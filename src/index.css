@@ -1,0 +1,171 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    user-select: text;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  code, pre, kbd {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Custom scrollbar for horizontal Miller columns */
+.custom-horizontal-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(156, 163, 175, 0.4) transparent;
+}
+
+.custom-horizontal-scroll::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+.custom-horizontal-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-horizontal-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(156, 163, 175, 0.4);
+  border-radius: 9999px;
+}
+
+.custom-horizontal-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(156, 163, 175, 0.6);
+}
+
+/* Tabular nums utility */
+.tabular-numbers {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Gingko Writer Iconic Ocean Canvas Theme (from reference image) */
+.theme-ocean {
+  --canvas-bg: #1b74b3;
+  --column-border: rgba(18, 93, 145, 0.7);
+  --column-bg: rgba(22, 102, 159, 0.45);
+  background-color: var(--canvas-bg) !important;
+}
+
+.theme-ocean header {
+  background-color: rgba(18, 93, 145, 0.95) !important;
+  border-color: rgba(255, 255, 255, 0.15) !important;
+  color: #ffffff !important;
+}
+
+.theme-ocean .ancestor-breadcrumb {
+  background-color: rgba(15, 80, 126, 0.95) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #e0f2fe !important;
+}
+
+.theme-ocean .miller-column {
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+
+.theme-ocean .miller-column-header {
+  background-color: rgba(16, 86, 135, 0.7) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #ffffff !important;
+}
+
+/* Ensure zero border radius on cards for completely seamless snapping */
+[id^="card-node-"] {
+  border-radius: 0 !important;
+}
+
+/* Card aesthetics inside ocean theme to mirror reference screenshot */
+.theme-ocean [id^="card-node-"].is-lineage-card {
+  background-color: #ffffff !important;
+  border-left: 4px solid #f59e0b !important;
+  color: #0f172a !important;
+  opacity: 1 !important;
+  box-shadow: none !important;
+}
+
+.theme-ocean [id^="card-node-"].is-lineage-card h3,
+.theme-ocean [id^="card-node-"].is-lineage-card input {
+  color: #0f172a !important;
+}
+
+.theme-ocean [id^="card-node-"].is-lineage-card p,
+.theme-ocean [id^="card-node-"].is-lineage-card textarea,
+.theme-ocean [id^="card-node-"].is-lineage-card div {
+  color: #334155 !important;
+}
+
+/* Focused child cards sit flat with solid background and amber left border */
+.theme-ocean [id^="card-node-"].is-focused-child-card {
+  background-color: #ffffff !important;
+  border-left: 4px solid #fbbf24 !important;
+  color: #0f172a !important;
+  opacity: 1 !important;
+  box-shadow: none !important;
+}
+
+.theme-ocean [id^="card-node-"].is-focused-child-card h3,
+.theme-ocean [id^="card-node-"].is-focused-child-card input {
+  color: #0f172a !important;
+}
+
+.theme-ocean [id^="card-node-"].is-focused-child-card p,
+.theme-ocean [id^="card-node-"].is-focused-child-card textarea,
+.theme-ocean [id^="card-node-"].is-focused-child-card div {
+  color: #334155 !important;
+}
+
+/* Non-lineage, unfocused cards have soft translucent surface */
+.theme-ocean [id^="card-node-"]:not(.is-lineage-card):not(.is-focused-child-card) {
+  background-color: rgba(255, 255, 255, 0.60) !important;
+  border-color: rgba(18, 93, 145, 0.22) !important;
+  border-left: 4px solid transparent !important;
+  color: #1e293b !important;
+  opacity: 0.65 !important;
+}
+
+.theme-ocean [id^="card-node-"]:not(.is-lineage-card):not(.is-focused-child-card):hover {
+  background-color: rgba(255, 255, 255, 0.90) !important;
+  opacity: 0.95 !important;
+}
+
+.theme-ocean [id^="card-node-"]:not(.is-lineage-card) h3,
+.theme-ocean [id^="card-node-"]:not(.is-lineage-card) input,
+.theme-ocean [id^="card-node-"]:not(.is-lineage-card) p,
+.theme-ocean [id^="card-node-"]:not(.is-lineage-card) textarea,
+.theme-ocean [id^="card-node-"]:not(.is-lineage-card) span,
+.theme-ocean [id^="card-node-"]:not(.is-lineage-card) div {
+  color: #1e293b !important;
+}
+
+/* Warm Paper Canvas Theme: feels like one large canvas of writing paper */
+.theme-paper {
+  --canvas-bg: #f8f6f0;
+  background-color: var(--canvas-bg) !important;
+}
+
+.theme-paper header {
+  background-color: #fbf9f5 !important;
+  border-color: rgba(0, 0, 0, 0.06) !important;
+  color: #1c1917 !important;
+}
+
+.theme-paper .ancestor-breadcrumb {
+  background-color: #fbf9f5 !important;
+  border-color: rgba(0, 0, 0, 0.05) !important;
+  color: #57534e !important;
+}
+
+.theme-paper .miller-column {
+  background-color: transparent !important;
+  border-color: transparent !important;
+}
+

@@ -237,6 +237,28 @@ export function markdownToTree(rawMarkdown: string): DocumentState {
 
   // Construct hierarchy based on heading levels
   for (const block of blocks) {
+    // Check if any leading body line contains comment metadata
+    for (let i = 0; i < Math.min(block.bodyLines.length, 3); i++) {
+      const match = block.bodyLines[i].match(COMMENT_REGEX);
+      if (match) {
+        if (match[1]) block.id = match[1];
+        if (match[2]) {
+          const parsedStatus = match[2].toLowerCase() as CardStatus;
+          if (['draft', 'ready', 'in-progress', 'done', 'blocked'].includes(parsedStatus)) {
+            block.status = parsedStatus;
+          }
+        }
+        if (match[3]) {
+          const parsedRole = match[3].toLowerCase() as CardRole;
+          if (['context', 'spec', 'task', 'constraint'].includes(parsedRole)) {
+            block.role = parsedRole;
+          }
+        }
+        block.bodyLines.splice(i, 1);
+        break;
+      }
+    }
+
     const level = Math.min(Math.max(block.level, 1), 6);
     let parentId: string | null = null;
 

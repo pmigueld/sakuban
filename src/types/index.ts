@@ -1,6 +1,14 @@
 export type DocumentMode = 'plain' | 'agentic';
 export type CardStatus = 'draft' | 'ready' | 'in-progress' | 'done' | 'blocked';
 export type CardRole = 'context' | 'spec' | 'task' | 'constraint';
+export type ActiveHighlightStyle = 'blue' | 'emerald' | 'violet' | 'amber';
+export type CanvasTheme =
+  | 'paper'
+  | 'ocean'
+  | 'dark'
+  | 'solarized-dark'
+  | 'solarized-light'
+  | 'system';
 
 export interface CardNode {
   id: string;              // Stable short slug/id, e.g., "auth-jwt"

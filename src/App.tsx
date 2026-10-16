@@ -3,62 +3,40 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useMachine } from '@xstate/react';
 import { workspaceMachine } from './machines/workspaceMachine';
-import { Header, CanvasTheme } from './components/Header';
-import { AncestorBreadcrumb } from './components/AncestorBreadcrumb';
-import { MillerCanvas } from './components/MillerCanvas';
-import { ContextSliceDrawer } from './components/ContextSliceDrawer';
-import { MarkdownImportModal } from './components/MarkdownImportModal';
-import { DecomposeModal } from './components/DecomposeModal';
+import { usePreferences } from './features/theme';
+import { Header } from './features/navigation';
+import { AncestorBreadcrumb, MillerCanvas } from './features/outliner';
+import { ContextSliceDrawer } from './features/inspector';
+import { MarkdownImportModal } from './features/markdown-sync';
+import { DecomposeModal } from './features/agentic';
 import { computeBacklinks, treeToMarkdown } from './lib/markdownEngine';
 import { createDefaultStorageAdapter } from './lib/storageAdapter';
-import { CardNode, CardRole, CardStatus, DocumentMode, DocumentState } from './types';
+import { CardNode, CardRole, DocumentMode, DocumentState } from './types';
 
 const storage = createDefaultStorageAdapter();
 
 export default function App() {
   const [state, send] = useMachine(workspaceMachine);
-  const [zenModeOverride, setZenModeOverride] = useState<boolean | null>(null);
-  const [canvasTheme, setCanvasTheme] = useState<CanvasTheme>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('sakuban_canvas_theme') as CanvasTheme | null;
-      if (saved === 'ocean' || saved === 'dark' || saved === 'paper') return saved;
-    }
-    return 'ocean'; // Default to Gingko Ocean as in the user's reference screenshot
-  });
+  const { doc, activeCardId, editingDraft, inspectingTab, inspectingScope } = state.context;
+
+  // Modern encapsulated preferences state machine hook
+  const {
+    canvasTheme,
+    effectiveTheme,
+    zenMode,
+    showAllCards,
+    activeHighlightStyle,
+    setTheme,
+    toggleZenMode,
+    toggleShowAllCards,
+    setActiveHighlightStyle,
+  } = usePreferences(doc.mode);
 
   const [isRawMdModalOpen, setIsRawMdModalOpen] = useState(false);
   const [decomposeTargetCard, setDecomposeTargetCard] = useState<CardNode | null>(null);
-
-  // Show all cards toggle (full tree view vs focused branch view)
-  const [showAllCards, setShowAllCards] = useState<boolean>(() => {
-    return localStorage.getItem('sakuban_show_all_cards') === 'true';
-  });
-
-  useEffect(() => {
-    localStorage.setItem('sakuban_show_all_cards', showAllCards ? 'true' : 'false');
-  }, [showAllCards]);
-
-  const { doc, activeCardId, editingDraft, inspectingTab, inspectingScope } = state.context;
-
-  // Zen Mode: Default to true in Plain Outliner, or follow user's manual toggle
-  const zenMode = zenModeOverride !== null ? zenModeOverride : doc.mode === 'plain';
-
-  // Apply theme classes to html document element
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.remove('dark', 'theme-ocean', 'theme-paper');
-    if (canvasTheme === 'dark') {
-      root.classList.add('dark');
-    } else if (canvasTheme === 'ocean') {
-      root.classList.add('theme-ocean');
-    } else if (canvasTheme === 'paper') {
-      root.classList.add('theme-paper');
-    }
-    localStorage.setItem('sakuban_canvas_theme', canvasTheme);
-  }, [canvasTheme]);
 
   // Load saved document on startup
   useEffect(() => {
@@ -93,10 +71,14 @@ export default function App() {
   return (
     <div
       className={`flex flex-col h-screen w-screen overflow-hidden font-sans transition-colors ${
-        canvasTheme === 'ocean'
+        effectiveTheme === 'ocean'
           ? 'theme-ocean bg-[#1b74b3]'
-          : canvasTheme === 'dark'
-          ? 'bg-zinc-950 text-zinc-100'
+          : effectiveTheme === 'dark'
+          ? 'theme-dark bg-zinc-950 text-zinc-100'
+          : effectiveTheme === 'solarized-dark'
+          ? 'theme-solarized-dark bg-[#002b36] text-[#839496]'
+          : effectiveTheme === 'solarized-light'
+          ? 'theme-solarized-light bg-[#fdf6e3] text-[#657b83]'
           : 'theme-paper bg-[#f8f6f0] text-stone-900'
       }`}
     >
@@ -105,16 +87,16 @@ export default function App() {
         documentTitle={doc.title}
         documentMode={doc.mode}
         zenMode={zenMode}
-        onToggleZenMode={() => setZenModeOverride(!zenMode)}
+        onToggleZenMode={() => toggleZenMode()}
         showAllCards={showAllCards}
-        onToggleShowAllCards={setShowAllCards}
+        onToggleShowAllCards={toggleShowAllCards}
         canvasTheme={canvasTheme}
-        onChangeCanvasTheme={setCanvasTheme}
+        onChangeCanvasTheme={setTheme}
+        activeHighlightStyle={activeHighlightStyle}
+        onChangeActiveHighlightStyle={setActiveHighlightStyle}
         onUpdateTitle={(title: string) => send({ type: 'SET_DOCUMENT_TITLE', title })}
         onToggleMode={(mode: DocumentMode) => {
           send({ type: 'SET_DOCUMENT_MODE', mode });
-          // In Plain Outliner, default view is Zen mode
-          setZenModeOverride(mode === 'plain');
         }}
         onOpenInspectSlice={(scope?: 'active' | 'all') =>
           send({ type: 'OPEN_INSPECT_SLICE', tab: 'xml', scope })
@@ -134,6 +116,7 @@ export default function App() {
           send({ type: 'OPEN_INSPECT_SLICE', tab: 'xml', scope })
         }
         zenMode={zenMode}
+        activeHighlightStyle={activeHighlightStyle}
       />
 
       {/* 3. Miller Columns Canvas (Gingko Layout) */}
@@ -145,6 +128,7 @@ export default function App() {
         documentMode={doc.mode}
         zenMode={zenMode}
         showAllCards={showAllCards}
+        activeHighlightStyle={activeHighlightStyle}
         backlinksMap={backlinksMap}
         onSelectCard={(cardId: string) => send({ type: 'SELECT_CARD', cardId })}
         onStartEditing={(cardId?: string) => send({ type: 'START_EDITING', cardId })}

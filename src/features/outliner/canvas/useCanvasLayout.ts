@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { CardNode } from '../../../types';
+import { CardNode, DOC_ROOT_ID } from '../../../types';
 import { getChildren, getRootCards } from '../../../machines/workspaceMachine';
 
 export interface PreparedColumn {
@@ -14,19 +14,19 @@ export interface PreparedColumn {
 }
 
 export function useCanvasLayout(params: {
+  documentTitle?: string;
   cards: Record<string, CardNode>;
   activeCardId: string;
   activeLineage: string[];
-  showAllCards: boolean;
   cardHeights: Record<string, number>;
   depthMap: Record<string, number>;
   maxTreeDepth: number;
 }): PreparedColumn[] {
   const {
+    documentTitle = 'Untitled Document',
     cards,
     activeCardId,
     activeLineage,
-    showAllCards,
     cardHeights,
     depthMap,
     maxTreeDepth,
@@ -51,119 +51,99 @@ export function useCanvasLayout(params: {
       return { positions, totalHeight };
     };
 
-    const preparedCols: PreparedColumn[] = [];
+    const docRootCard: CardNode = {
+      id: DOC_ROOT_ID,
+      title: documentTitle,
+      body: '',
+      status: 'ready',
+      parentId: null,
+      order: 0,
+      links: [],
+    };
 
-    if (!showAllCards) {
-      // 1. FOCUSED BRANCH MODE:
-      const rootCards = getRootCards(cards);
-      const rootPos = getLocalPositions(rootCards);
-
-      preparedCols.push({
+    const docRootPos = getLocalPositions([docRootCard]);
+    const preparedCols: PreparedColumn[] = [
+      {
         columnIndex: 0,
-        columnTitle: 'Root Specifications',
+        columnTitle: 'Document Root',
         parentCard: null,
-        cards: rootCards,
-        localPositions: rootPos.positions,
-        totalHeight: rootPos.totalHeight,
+        cards: [docRootCard],
+        localPositions: docRootPos.positions,
+        totalHeight: docRootPos.totalHeight,
         rawShift: 0,
         colShift: 0,
-      });
+      },
+    ];
 
-      for (let i = 0; i < activeLineage.length; i++) {
-        const parentId = activeLineage[i];
-        const parent = cards[parentId];
-        if (!parent) break;
+    const rootCards = getRootCards(cards);
+    const rootPos = getLocalPositions(rootCards);
+    const docRootCenter = docRootPos.positions[DOC_ROOT_ID]?.center ?? docRootPos.totalHeight / 2;
+    const col1RawShift = docRootCenter - rootPos.totalHeight / 2;
 
-        const children = getChildren(parentId, cards);
-        const childPos = getLocalPositions(children);
+    preparedCols.push({
+      columnIndex: 1,
+      columnTitle: 'Root Specifications',
+      parentCard: docRootCard,
+      cards: rootCards,
+      localPositions: rootPos.positions,
+      totalHeight: rootPos.totalHeight,
+      rawShift: col1RawShift,
+      colShift: 0,
+    });
 
-        const prevCol = preparedCols[i];
-        const parentLocalPos = prevCol.localPositions[parentId];
-        const parentGlobalCenter = parentLocalPos
-          ? prevCol.rawShift + parentLocalPos.center
-          : prevCol.rawShift + prevCol.totalHeight / 2;
+    // Full Tree View (Show All Cards is always active)
+    const numLevels = Math.max(1, maxTreeDepth);
 
-        const colLocalCenter = childPos.totalHeight / 2;
-        const rawShift = parentGlobalCenter - colLocalCenter;
+    for (let depth = 1; depth <= numLevels; depth++) {
+      const prevCol = preparedCols[depth];
+      const prevCards = prevCol.cards;
 
-        preparedCols.push({
-          columnIndex: i + 1,
-          columnTitle: `Sub of "${parent.title}"`,
-          parentCard: parent,
-          cards: children,
-          localPositions: childPos.positions,
-          totalHeight: childPos.totalHeight,
-          rawShift,
-          colShift: 0,
-        });
+      const colCards: CardNode[] = [];
+      for (const p of prevCards) {
+        const children = getChildren(p.id, cards);
+        colCards.push(...children);
       }
-    } else {
-      // 2. SHOW ALL CARDS MODE:
-      const numLevels = Math.max(1, maxTreeDepth);
 
-      const rootCards = getRootCards(cards);
-      const rootPos = getLocalPositions(rootCards);
+      const colPos = getLocalPositions(colCards);
+
+      const activeParentId = activeLineage[depth - 1] || null;
+      const activeParent = activeParentId ? cards[activeParentId] || null : null;
+
+      let rawShift = prevCol.rawShift;
+
+      if (activeParentId && prevCol.localPositions[activeParentId]) {
+        const parentGlobalCenter =
+          prevCol.rawShift + prevCol.localPositions[activeParentId].center;
+
+        const activeChildren = getChildren(activeParentId, cards);
+        if (activeChildren.length > 0) {
+          const firstChild = activeChildren[0];
+          const lastChild = activeChildren[activeChildren.length - 1];
+          const top = colPos.positions[firstChild.id]?.top ?? 0;
+          const bottom =
+            colPos.positions[lastChild.id]?.bottom ?? colPos.totalHeight;
+          const groupCenter = (top + bottom) / 2;
+          rawShift = parentGlobalCenter - groupCenter;
+        } else {
+          rawShift = parentGlobalCenter - colPos.totalHeight / 2;
+        }
+      }
 
       preparedCols.push({
-        columnIndex: 0,
-        columnTitle: 'Root Specifications',
-        parentCard: null,
-        cards: rootCards,
-        localPositions: rootPos.positions,
-        totalHeight: rootPos.totalHeight,
-        rawShift: 0,
+        columnIndex: depth + 1,
+        columnTitle: activeParent
+          ? `Level ${depth + 1} (${activeParent.title})`
+          : `Level ${depth + 1}`,
+        parentCard: activeParent,
+        cards: colCards,
+        localPositions: colPos.positions,
+        totalHeight: colPos.totalHeight,
+        rawShift,
         colShift: 0,
       });
+    }
 
-      for (let depth = 1; depth <= numLevels; depth++) {
-        const prevCol = preparedCols[depth - 1];
-        const prevCards = prevCol.cards;
-
-        const colCards: CardNode[] = [];
-        for (const p of prevCards) {
-          const children = getChildren(p.id, cards);
-          colCards.push(...children);
-        }
-
-        const colPos = getLocalPositions(colCards);
-
-        const activeParentId = activeLineage[depth - 1] || null;
-        const activeParent = activeParentId ? cards[activeParentId] || null : null;
-
-        let rawShift = prevCol.rawShift;
-
-        if (activeParentId && prevCol.localPositions[activeParentId]) {
-          const parentGlobalCenter =
-            prevCol.rawShift + prevCol.localPositions[activeParentId].center;
-
-          const activeChildren = getChildren(activeParentId, cards);
-          if (activeChildren.length > 0) {
-            const firstChild = activeChildren[0];
-            const lastChild = activeChildren[activeChildren.length - 1];
-            const top = colPos.positions[firstChild.id]?.top ?? 0;
-            const bottom =
-              colPos.positions[lastChild.id]?.bottom ?? colPos.totalHeight;
-            const groupCenter = (top + bottom) / 2;
-            rawShift = parentGlobalCenter - groupCenter;
-          } else {
-            rawShift = parentGlobalCenter - colPos.totalHeight / 2;
-          }
-        }
-
-        preparedCols.push({
-          columnIndex: depth,
-          columnTitle: activeParent
-            ? `Level ${depth + 1} (${activeParent.title})`
-            : `Level ${depth + 1}`,
-          parentCard: activeParent,
-          cards: colCards,
-          localPositions: colPos.positions,
-          totalHeight: colPos.totalHeight,
-          rawShift,
-          colShift: 0,
-        });
-      }
-
+    if (activeCardId !== DOC_ROOT_ID) {
       const activeCardChildren = getChildren(activeCardId, cards);
       const activeDepth = depthMap[activeCardId] ?? 0;
       if (activeCardChildren.length > 0 && activeDepth === maxTreeDepth) {
@@ -175,7 +155,7 @@ export function useCanvasLayout(params: {
         const rawShift = parentGlobalCenter - childPos.totalHeight / 2;
 
         preparedCols.push({
-          columnIndex: maxTreeDepth + 1,
+          columnIndex: maxTreeDepth + 2,
           columnTitle: `Sub of "${cards[activeCardId]?.title || 'Active'}"`,
           parentCard: cards[activeCardId] || null,
           cards: activeCardChildren,
@@ -200,5 +180,13 @@ export function useCanvasLayout(params: {
     }
 
     return preparedCols;
-  }, [cards, activeCardId, activeLineage, showAllCards, cardHeights, depthMap, maxTreeDepth]);
+  }, [
+    documentTitle,
+    cards,
+    activeCardId,
+    activeLineage,
+    cardHeights,
+    depthMap,
+    maxTreeDepth,
+  ]);
 }

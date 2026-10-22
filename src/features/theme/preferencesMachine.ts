@@ -5,23 +5,21 @@ import { THEME_META_COLORS } from './themeConstants';
 export interface PreferencesContext {
   canvasTheme: CanvasTheme;
   systemIsDark: boolean;
-  showAllCards: boolean;
-  zenModeOverride: boolean | null;
   activeHighlightStyle: ActiveHighlightStyle;
+  readOnly: boolean;
 }
 
 export type PreferencesEvent =
   | { type: 'SET_THEME'; theme: CanvasTheme }
   | { type: 'SYSTEM_DARK_CHANGED'; isDark: boolean }
-  | { type: 'TOGGLE_SHOW_ALL_CARDS'; showAll?: boolean }
-  | { type: 'TOGGLE_ZEN_MODE'; enabled?: boolean }
-  | { type: 'RESET_ZEN_MODE' }
-  | { type: 'SET_HIGHLIGHT_STYLE'; style: ActiveHighlightStyle };
+  | { type: 'SET_HIGHLIGHT_STYLE'; style: ActiveHighlightStyle }
+  | { type: 'SET_READ_ONLY'; readOnly: boolean }
+  | { type: 'TOGGLE_READ_ONLY' };
 
 function readInitialPreferences(): PreferencesContext {
   let canvasTheme: CanvasTheme = 'system';
-  let showAllCards = false;
   let activeHighlightStyle: ActiveHighlightStyle = 'blue';
+  let readOnly = false;
 
   if (typeof window !== 'undefined') {
     const savedTheme = localStorage.getItem('sakuban_canvas_theme') as CanvasTheme | null;
@@ -36,11 +34,19 @@ function readInitialPreferences(): PreferencesContext {
       canvasTheme = savedTheme;
     }
 
-    showAllCards = localStorage.getItem('sakuban_show_all_cards') === 'true';
-
     const savedHighlight = localStorage.getItem('sakuban_active_highlight_style') as ActiveHighlightStyle | null;
-    if (savedHighlight === 'blue' || savedHighlight === 'emerald' || savedHighlight === 'violet' || savedHighlight === 'amber') {
+    if (
+      savedHighlight === 'blue' ||
+      savedHighlight === 'emerald' ||
+      savedHighlight === 'violet' ||
+      savedHighlight === 'amber'
+    ) {
       activeHighlightStyle = savedHighlight;
+    }
+
+    const savedReadOnly = localStorage.getItem('sakuban_read_only');
+    if (savedReadOnly === 'true') {
+      readOnly = true;
     }
   }
 
@@ -52,9 +58,8 @@ function readInitialPreferences(): PreferencesContext {
   return {
     canvasTheme,
     systemIsDark,
-    showAllCards,
-    zenModeOverride: null,
     activeHighlightStyle,
+    readOnly,
   };
 }
 
@@ -110,8 +115,8 @@ export const preferencesMachine = setup({
 
       if (typeof window !== 'undefined') {
         localStorage.setItem('sakuban_canvas_theme', context.canvasTheme);
-        localStorage.setItem('sakuban_show_all_cards', context.showAllCards ? 'true' : 'false');
         localStorage.setItem('sakuban_active_highlight_style', context.activeHighlightStyle);
+        localStorage.setItem('sakuban_read_only', String(context.readOnly));
       }
     },
   },
@@ -139,34 +144,26 @@ export const preferencesMachine = setup({
             'syncDOMAndStorage',
           ],
         },
-        TOGGLE_SHOW_ALL_CARDS: {
-          actions: [
-            assign({
-              showAllCards: ({ context, event }) =>
-                event.showAll !== undefined ? event.showAll : !context.showAllCards,
-            }),
-            'syncDOMAndStorage',
-          ],
-        },
-        TOGGLE_ZEN_MODE: {
-          actions: assign({
-            zenModeOverride: ({ context, event }) =>
-              event.enabled !== undefined
-                ? event.enabled
-                : context.zenModeOverride === null
-                ? false
-                : !context.zenModeOverride,
-          }),
-        },
-        RESET_ZEN_MODE: {
-          actions: assign({
-            zenModeOverride: null,
-          }),
-        },
         SET_HIGHLIGHT_STYLE: {
           actions: [
             assign({
               activeHighlightStyle: ({ event }) => event.style,
+            }),
+            'syncDOMAndStorage',
+          ],
+        },
+        SET_READ_ONLY: {
+          actions: [
+            assign({
+              readOnly: ({ event }) => event.readOnly,
+            }),
+            'syncDOMAndStorage',
+          ],
+        },
+        TOGGLE_READ_ONLY: {
+          actions: [
+            assign({
+              readOnly: ({ context }) => !context.readOnly,
             }),
             'syncDOMAndStorage',
           ],

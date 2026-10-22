@@ -2,7 +2,7 @@ import { DocumentState } from '../types';
 
 export const SAMPLE_MARKDOWN = `---
 title: "Sakuban Keikaku Specification"
-mode: "agentic"
+mode: "plain"
 ---
 
 # 1. Architecture Core <!-- card:id="arch-core" status="done" role="context" -->
@@ -58,7 +58,7 @@ Floating popover triggered by typing double brackets in edit mode. Computes fuzz
 export function getSampleDocument(): DocumentState {
   return {
     title: 'Sakuban Keikaku Specification',
-    mode: 'agentic',
+    mode: 'plain',
     cards: {
       'arch-core': {
         id: 'arch-core',

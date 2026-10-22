@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createActor } from 'xstate';
-import { workspaceMachine, getSiblings, getChildren, getActiveLineage } from '../../machines/workspaceMachine';
+import { workspaceMachine, getSiblings, getChildren, getActiveLineage, DOC_ROOT_ID } from '../../machines/workspaceMachine';
 import { DocumentState } from '../../types';
 
 function createTestMachine(customDoc?: DocumentState) {
@@ -249,6 +249,26 @@ describe('Workspace State Machine Features', () => {
       actor.send({ type: 'RESET_TO_SAMPLE' });
       const snapshot = actor.getSnapshot();
       expect(Object.keys(snapshot.context.doc.cards).length).toBeGreaterThan(3);
+    });
+
+    it('supports Document Root Card selection, inline title editing, and full-document context slice', () => {
+      const actor = createTestMachine(sampleDoc);
+      actor.send({ type: 'SELECT_CARD', cardId: 'root-1' });
+
+      // NAV_LEFT from top-level card focuses the Document Root Card
+      actor.send({ type: 'NAV_LEFT' });
+      expect(actor.getSnapshot().context.activeCardId).toBe(DOC_ROOT_ID);
+
+      // Editing the Document Root Card updates the document title on commit
+      actor.send({ type: 'START_EDITING', cardId: DOC_ROOT_ID });
+      expect(actor.getSnapshot().context.editingDraft?.title).toBe('Test Blueprint');
+      actor.send({ type: 'UPDATE_DRAFT', title: 'Renamed From Root Card' });
+      actor.send({ type: 'COMMIT_DRAFT' });
+      expect(actor.getSnapshot().context.doc.title).toBe('Renamed From Root Card');
+
+      // Opening Context Slice while Document Root Card is active defaults scope to 'all'
+      actor.send({ type: 'OPEN_INSPECT_SLICE' });
+      expect(actor.getSnapshot().context.inspectingScope).toBe('all');
     });
   });
 });

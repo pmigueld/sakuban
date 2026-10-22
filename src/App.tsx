@@ -26,14 +26,12 @@ export default function App() {
   const {
     canvasTheme,
     effectiveTheme,
-    zenMode,
-    showAllCards,
     activeHighlightStyle,
+    readOnly,
     setTheme,
-    toggleZenMode,
-    toggleShowAllCards,
     setActiveHighlightStyle,
-  } = usePreferences(doc.mode);
+    toggleReadOnly,
+  } = usePreferences();
 
   const [isRawMdModalOpen, setIsRawMdModalOpen] = useState(false);
   const [decomposeTargetCard, setDecomposeTargetCard] = useState<CardNode | null>(null);
@@ -50,6 +48,13 @@ export default function App() {
   // Determine current active interaction state
   const isEditing = state.matches({ interaction: 'editingCard' });
   const isInspecting = state.matches({ interaction: 'inspectingSlice' });
+
+  const handleToggleReadOnly = useCallback(() => {
+    if (!readOnly && isEditing) {
+      send({ type: 'COMMIT_DRAFT' });
+    }
+    toggleReadOnly();
+  }, [readOnly, isEditing, send, toggleReadOnly]);
 
   // Determine sync state
   const isSaving = state.matches({ documentSync: 'saving' });
@@ -86,10 +91,8 @@ export default function App() {
       <Header
         documentTitle={doc.title}
         documentMode={doc.mode}
-        zenMode={zenMode}
-        onToggleZenMode={() => toggleZenMode()}
-        showAllCards={showAllCards}
-        onToggleShowAllCards={toggleShowAllCards}
+        readOnly={readOnly}
+        onToggleReadOnly={handleToggleReadOnly}
         canvasTheme={canvasTheme}
         onChangeCanvasTheme={setTheme}
         activeHighlightStyle={activeHighlightStyle}
@@ -110,24 +113,23 @@ export default function App() {
       {/* 2. Mobile & Desktop Ancestor Breadcrumb Bar */}
       <AncestorBreadcrumb
         activeCardId={activeCardId}
+        documentTitle={doc.title}
+        documentMode={doc.mode}
+        readOnly={readOnly}
         cards={doc.cards}
         onSelectCard={(cardId: string) => send({ type: 'SELECT_CARD', cardId })}
-        onOpenInspectSlice={(scope?: 'active' | 'all') =>
-          send({ type: 'OPEN_INSPECT_SLICE', tab: 'xml', scope })
-        }
-        zenMode={zenMode}
         activeHighlightStyle={activeHighlightStyle}
       />
 
       {/* 3. Miller Columns Canvas (Gingko Layout) */}
       <MillerCanvas
+        documentTitle={doc.title}
         cards={doc.cards}
         activeCardId={activeCardId}
-        editingCardId={isEditing ? editingDraft?.id || activeCardId : null}
+        editingCardId={isEditing && !readOnly ? editingDraft?.id || activeCardId : null}
         draftState={editingDraft}
         documentMode={doc.mode}
-        zenMode={zenMode}
-        showAllCards={showAllCards}
+        readOnly={readOnly}
         activeHighlightStyle={activeHighlightStyle}
         backlinksMap={backlinksMap}
         onSelectCard={(cardId: string) => send({ type: 'SELECT_CARD', cardId })}

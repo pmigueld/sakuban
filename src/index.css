@@ -6,6 +6,7 @@
   :root {
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
+    --noise-pattern: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.028'/%3E%3C/svg%3E");
   }
 
   body {
@@ -23,7 +24,7 @@
 /* Custom scrollbar for horizontal Miller columns */
 .custom-horizontal-scroll {
   scrollbar-width: thin;
-  scrollbar-color: rgba(156, 163, 175, 0.4) transparent;
+  scrollbar-color: rgba(120, 113, 108, 0.45) transparent;
 }
 
 .custom-horizontal-scroll::-webkit-scrollbar {
@@ -32,16 +33,18 @@
 }
 
 .custom-horizontal-scroll::-webkit-scrollbar-track {
-  background: transparent;
+  background: rgba(0, 0, 0, 0.04);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 .custom-horizontal-scroll::-webkit-scrollbar-thumb {
-  background-color: rgba(156, 163, 175, 0.4);
+  background-color: rgba(120, 113, 108, 0.45);
   border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
 }
 
 .custom-horizontal-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(156, 163, 175, 0.6);
+  background-color: rgba(120, 113, 108, 0.65);
 }
 
 /* Tabular nums utility */
@@ -49,53 +52,400 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Ensure zero border radius on cards for completely seamless snapping */
-[id^="card-node-"] {
-  border-radius: 0 !important;
+/* ========================================================
+   SKEUOMORPHIC CONTROLS, BUTTONS, KEYCAPS & RECESSED WELLS
+   (Inspired by Gingko Writer & Tactile Stationery)
+   ======================================================== */
+
+.skeuo-header {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(245, 242, 235, 0.85) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 3px rgba(28, 25, 23, 0.08),
+    0 2px 6px rgba(28, 25, 23, 0.04);
+}
+
+.dark .skeuo-header {
+  background-image: linear-gradient(180deg, rgba(39, 39, 45, 0.92) 0%, rgba(24, 24, 28, 0.96) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.skeuo-breadcrumb-bar {
+  box-shadow:
+    inset 0 2px 4px rgba(28, 25, 23, 0.07),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.6);
+}
+
+.dark .skeuo-breadcrumb-bar {
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.45),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.skeuo-seal {
+  background-image: linear-gradient(180deg, rgba(251, 191, 36, 0.22) 0%, rgba(217, 119, 6, 0.14) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    0 1px 2px rgba(120, 53, 15, 0.14);
+}
+
+.dark .skeuo-seal {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+/* Raised Tactile Button */
+.skeuo-btn {
+  background-image: linear-gradient(180deg, #ffffff 0%, #f5f2eb 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(28, 25, 23, 0.05),
+    0 1px 2px rgba(28, 25, 23, 0.1),
+    0 2px 4px -1px rgba(28, 25, 23, 0.06);
+}
+
+.skeuo-btn:hover {
+  background-image: linear-gradient(180deg, #ffffff 0%, #faf8f3 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 2px 4px rgba(28, 25, 23, 0.13),
+    0 3px 6px -1px rgba(28, 25, 23, 0.08);
+}
+
+.skeuo-btn:active,
+.skeuo-btn-depressed {
+  background-image: linear-gradient(180deg, #e7e2d8 0%, #f2efe9 100%);
+  box-shadow:
+    inset 0 2px 4px rgba(28, 25, 23, 0.18),
+    inset 0 1px 1px rgba(28, 25, 23, 0.12),
+    0 1px 0 rgba(255, 255, 255, 0.75) !important;
+  transform: translateY(0.5px);
+}
+
+.dark .skeuo-btn {
+  background-image: linear-gradient(180deg, #2c2e36 0%, #202228 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+    0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.dark .skeuo-btn:hover {
+  background-image: linear-gradient(180deg, #343740 0%, #262930 100%);
+}
+
+.dark .skeuo-btn:active,
+.dark .skeuo-btn-depressed {
+  background-image: linear-gradient(180deg, #16181d 0%, #1f2127 100%);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.65),
+    0 1px 0 rgba(255, 255, 255, 0.05) !important;
+  transform: translateY(0.5px);
+}
+
+/* Primary Brass/Amber Tactile Button */
+.skeuo-btn-primary {
+  background-image: linear-gradient(180deg, #e08214 0%, #c26508 100%);
+  border: 1px solid #9e5005;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    0 1px 2px rgba(28, 25, 23, 0.2),
+    0 3px 6px -1px rgba(180, 83, 9, 0.25);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25);
+}
+
+.skeuo-btn-primary:hover {
+  background-image: linear-gradient(180deg, #ea8d1c 0%, #cc6d0a 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 2px 5px rgba(28, 25, 23, 0.25),
+    0 4px 8px -1px rgba(180, 83, 9, 0.32);
+}
+
+.skeuo-btn-primary:active {
+  background-image: linear-gradient(180deg, #b55d06 0%, #cc6d0a 100%);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.35),
+    0 1px 0 rgba(255, 255, 255, 0.2);
+  transform: translateY(0.5px);
+}
+
+/* Recessed Stamp / Slot */
+.skeuo-recessed {
+  box-shadow:
+    inset 0 1px 2px rgba(28, 25, 23, 0.1),
+    0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+.dark .skeuo-recessed {
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.55),
+    0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Mechanical Keycap <kbd> */
+.skeuo-kbd {
+  background-image: linear-gradient(180deg, #ffffff 0%, #f1ede4 100%);
+  border: 1px solid #d6d0c4;
+  border-bottom-width: 2px;
+  border-bottom-color: #b8b0a2;
+  color: #44403c;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 1px 1px rgba(0, 0, 0, 0.08);
+}
+
+.dark .skeuo-kbd {
+  background-image: linear-gradient(180deg, #2d3039 0%, #21232a 100%);
+  border: 1px solid #3f4350;
+  border-bottom-width: 2px;
+  border-bottom-color: #15171c;
+  color: #d4d4d8;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+/* Protruding Edge Tab on Focused Card */
+.skeuo-edge-tab {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 2px 6px rgba(15, 23, 42, 0.24),
+    0 1px 2px rgba(15, 23, 42, 0.16);
+}
+
+/* Empty Column Recessed Slot */
+.skeuo-empty-slot {
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.dark .skeuo-empty-slot {
+  box-shadow:
+    inset 0 1px 4px rgba(0, 0, 0, 0.45),
+    0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.skeuo-popover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 10px 25px -5px rgba(15, 23, 42, 0.22),
+    0 4px 10px -2px rgba(15, 23, 42, 0.12);
+}
+
+.dark .skeuo-popover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 12px 28px -5px rgba(0, 0, 0, 0.65),
+    0 4px 12px -2px rgba(0, 0, 0, 0.45);
 }
 
 /* ========================================================
-   THEME 1: Gingko Writer Iconic Ocean
+   GINGKO WRITER SKEUOMORPHIC INDEX CARD PHYSICS
+   ======================================================== */
+
+/* Group-aware card corners: sibling groups form perforated paper stacks */
+[id^="card-node-"].is-group-first {
+  border-top-left-radius: 4px !important;
+  border-top-right-radius: 4px !important;
+}
+
+[id^="card-node-"].is-group-last {
+  border-bottom-left-radius: 4px !important;
+  border-bottom-right-radius: 4px !important;
+}
+
+[id^="card-node-"].is-group-middle:not(.is-group-last) {
+  border-radius: 0 !important;
+}
+
+/* 1. Active Focused Card: Lifted closest to the writer with crisp paper stock & multi-stage shadow */
+[id^="card-node-"].is-selected-active-card:not(.is-read-only-card) {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, #ffffff 0%, #fcfaf5 100%);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    inset 0 -2px 0 rgba(28, 25, 23, 0.06),
+    0 12px 26px -6px rgba(15, 23, 42, 0.22),
+    0 4px 10px -2px rgba(15, 23, 42, 0.13),
+    0 1px 3px rgba(15, 23, 42, 0.1);
+}
+
+/* Subtle top fountain-ink trim on active card */
+[id^="card-node-"].is-selected-active-card.skeuo-accent-blue:not(.is-read-only-card) {
+  border-top-color: rgba(37, 99, 235, 0.55) !important;
+  box-shadow:
+    inset 0 2px 0 rgba(37, 99, 235, 0.75),
+    inset 0 -2px 0 rgba(28, 25, 23, 0.06),
+    0 12px 26px -6px rgba(15, 23, 42, 0.24),
+    0 4px 10px -2px rgba(15, 23, 42, 0.14);
+}
+
+[id^="card-node-"].is-selected-active-card.skeuo-accent-emerald:not(.is-read-only-card) {
+  border-top-color: rgba(5, 150, 105, 0.55) !important;
+  box-shadow:
+    inset 0 2px 0 rgba(5, 150, 105, 0.75),
+    inset 0 -2px 0 rgba(28, 25, 23, 0.06),
+    0 12px 26px -6px rgba(15, 23, 42, 0.24),
+    0 4px 10px -2px rgba(15, 23, 42, 0.14);
+}
+
+[id^="card-node-"].is-selected-active-card.skeuo-accent-violet:not(.is-read-only-card) {
+  border-top-color: rgba(124, 58, 237, 0.55) !important;
+  box-shadow:
+    inset 0 2px 0 rgba(124, 58, 237, 0.75),
+    inset 0 -2px 0 rgba(28, 25, 23, 0.06),
+    0 12px 26px -6px rgba(15, 23, 42, 0.24),
+    0 4px 10px -2px rgba(15, 23, 42, 0.14);
+}
+
+[id^="card-node-"].is-selected-active-card.skeuo-accent-amber:not(.is-read-only-card) {
+  border-top-color: rgba(217, 119, 6, 0.65) !important;
+  box-shadow:
+    inset 0 2px 0 rgba(217, 119, 6, 0.85),
+    inset 0 -2px 0 rgba(28, 25, 23, 0.06),
+    0 12px 26px -6px rgba(15, 23, 42, 0.24),
+    0 4px 10px -2px rgba(15, 23, 42, 0.14);
+}
+
+/* Warm desk-lamp illumination when editing a card */
+[id^="card-node-"].is-editing-card:not(.is-read-only-card) {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, #fffefb 0%, #fef9ec 100%) !important;
+}
+
+/* 2. Active Lineage & Focused Child Cards: Connected active branch paper stock */
+[id^="card-node-"].skeuo-card-lineage:not(.is-read-only-card),
+[id^="card-node-"].skeuo-card-child:not(.is-read-only-card) {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, #ffffff 0%, #faf7f0 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(28, 25, 23, 0.06),
+    0 5px 14px -3px rgba(15, 23, 42, 0.14),
+    0 2px 5px -1px rgba(15, 23, 42, 0.08);
+}
+
+/* 3. Unfocused Background Cards: Recessed flat on desk surface */
+[id^="card-node-"].skeuo-card-unfocused:not(.is-read-only-card) {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, rgba(246, 243, 236, 0.88) 0%, rgba(238, 233, 223, 0.88) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+[id^="card-node-"].skeuo-card-unfocused:not(.is-read-only-card):hover {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, #ffffff 0%, #f8f5ee 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 4px 10px -2px rgba(15, 23, 42, 0.12),
+    0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+/* Stacked Paper Deck Edge for cards that have children (Gingko stack indicator) */
+[id^="card-node-"].has-children-stack:not(.is-read-only-card)::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  right: -3px;
+  width: 3px;
+  background-color: rgba(250, 247, 240, 0.92);
+  border-top: 1px solid rgba(120, 113, 108, 0.35);
+  border-right: 1px solid rgba(120, 113, 108, 0.4);
+  border-bottom: 1px solid rgba(120, 113, 108, 0.45);
+  border-top-right-radius: 2px;
+  border-bottom-right-radius: 2px;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.dark [id^="card-node-"].has-children-stack:not(.is-read-only-card)::after {
+  background-color: rgba(36, 39, 46, 0.92);
+  border-color: rgba(82, 82, 91, 0.5);
+}
+
+/* ========================================================
+   THEME 1: Gingko Writer Iconic Ocean Desk
    ======================================================== */
 .theme-ocean {
-  --canvas-bg: #1b74b3;
-  --column-border: rgba(18, 93, 145, 0.7);
-  --column-bg: rgba(22, 102, 159, 0.45);
+  --canvas-bg: #1668a3;
   background-color: var(--canvas-bg) !important;
+  background-image:
+    var(--noise-pattern),
+    radial-gradient(circle at 50% 30%, #2282c6 0%, #1668a3 55%, #0e4975 100%) !important;
 }
 
 .theme-ocean header {
-  background-color: rgba(18, 93, 145, 0.95) !important;
-  border-color: rgba(255, 255, 255, 0.15) !important;
+  background-color: rgba(15, 79, 125, 0.94) !important;
+  background-image: linear-gradient(180deg, rgba(26, 106, 163, 0.95) 0%, rgba(14, 75, 120, 0.98) 100%) !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 2px 8px rgba(5, 29, 48, 0.35) !important;
   color: #ffffff !important;
 }
 
-.theme-ocean header button:not([class*="bg-amber"]),
+.theme-ocean header button:not(.skeuo-btn-primary):not(.skeuo-btn-depressed),
 .theme-ocean header span:not([class*="bg-amber"]):not([class*="text-emerald"]):not([class*="text-amber"]) {
   color: #e0f2fe !important;
 }
 
-.theme-ocean header button:not([class*="bg-amber"]):hover {
-  background-color: rgba(255, 255, 255, 0.12) !important;
+.theme-ocean header button.skeuo-btn {
+  background-image: linear-gradient(180deg, rgba(28, 114, 175, 0.95) 0%, rgba(16, 86, 136, 0.95) 100%) !important;
+  border-color: rgba(125, 211, 252, 0.28) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 1px 2px rgba(5, 29, 48, 0.35) !important;
+}
+
+.theme-ocean header button.skeuo-btn:hover {
+  background-image: linear-gradient(180deg, rgba(34, 128, 194, 0.98) 0%, rgba(20, 98, 154, 0.98) 100%) !important;
   color: #ffffff !important;
 }
 
-.theme-ocean header .border-stone-200 {
-  border-color: rgba(255, 255, 255, 0.18) !important;
+.theme-ocean header button.skeuo-btn-depressed {
+  background-image: linear-gradient(180deg, rgba(10, 55, 90, 0.95) 0%, rgba(15, 75, 120, 0.95) 100%) !important;
+  border-color: rgba(251, 191, 36, 0.6) !important;
+  color: #fde68a !important;
+  box-shadow:
+    inset 0 2px 4px rgba(4, 22, 38, 0.6),
+    0 1px 0 rgba(255, 255, 255, 0.15) !important;
 }
 
 .theme-ocean .ancestor-breadcrumb {
-  background-color: rgba(15, 80, 126, 0.95) !important;
-  border-color: rgba(255, 255, 255, 0.12) !important;
+  background-color: rgba(12, 66, 106, 0.94) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow:
+    inset 0 2px 4px rgba(4, 24, 41, 0.42),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.1) !important;
   color: #e0f2fe !important;
 }
 
-.theme-ocean .ancestor-breadcrumb button:not([class*="bg-blue"]):not([class*="bg-emerald"]):not([class*="bg-violet"]):not([class*="bg-amber"]) {
+.theme-ocean .ancestor-breadcrumb button:not(.skeuo-btn) {
   color: #bae6fd !important;
 }
 
-.theme-ocean .ancestor-breadcrumb button:hover {
-  background-color: rgba(255, 255, 255, 0.15) !important;
+.theme-ocean .ancestor-breadcrumb button.skeuo-btn {
+  background-image: linear-gradient(180deg, #ffffff 0%, #f0f9ff 100%) !important;
+  color: #0c4a6e !important;
+  border-color: rgba(255, 255, 255, 0.8) !important;
+}
+
+.theme-ocean .ancestor-breadcrumb button:not(.skeuo-btn):hover {
+  background-color: rgba(255, 255, 255, 0.14) !important;
   color: #ffffff !important;
 }
 
@@ -103,14 +453,12 @@
   color: #7dd3fc !important;
 }
 
-.theme-ocean .miller-column {
-  background-color: transparent !important;
-  border-color: transparent !important;
-}
-
 .theme-ocean .miller-column-header {
-  background-color: rgba(16, 86, 135, 0.7) !important;
-  border-color: rgba(255, 255, 255, 0.12) !important;
+  background-image: linear-gradient(180deg, rgba(22, 102, 158, 0.9) 0%, rgba(14, 78, 124, 0.92) 100%) !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 2px 5px rgba(5, 29, 48, 0.28) !important;
   color: #ffffff !important;
 }
 
@@ -119,134 +467,193 @@
 }
 
 .theme-ocean .miller-column-header button {
-  color: #e0f2fe !important;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.08) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  color: #f0f9ff !important;
 }
 
-.theme-ocean .miller-column-header button:hover {
-  background-color: rgba(255, 255, 255, 0.15) !important;
-  color: #ffffff !important;
+.theme-ocean [id^="card-node-"].is-selected-active-card:not(.is-read-only-card) {
+  box-shadow:
+    inset 0 2px 0 rgba(217, 119, 6, 0.8),
+    inset 0 -2px 0 rgba(28, 25, 23, 0.07),
+    0 14px 30px -5px rgba(5, 28, 48, 0.48),
+    0 5px 12px -2px rgba(5, 28, 48, 0.32),
+    0 1px 3px rgba(5, 28, 48, 0.25) !important;
+}
+
+.theme-ocean [id^="card-node-"].skeuo-card-lineage:not(.is-read-only-card),
+.theme-ocean [id^="card-node-"].skeuo-card-child:not(.is-read-only-card) {
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    inset 0 -1px 0 rgba(28, 25, 23, 0.07),
+    0 6px 16px -3px rgba(5, 28, 48, 0.36),
+    0 2px 6px -1px rgba(5, 28, 48, 0.22) !important;
+}
+
+.theme-ocean [id^="card-node-"].skeuo-card-unfocused:not(.is-read-only-card) {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, rgba(244, 248, 252, 0.86) 0%, rgba(230, 238, 246, 0.86) 100%) !important;
+  border-color: rgba(12, 62, 100, 0.28) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 2px 5px rgba(5, 28, 48, 0.22) !important;
 }
 
 /* ========================================================
-   THEME 2: Warm Paper Canvas
+   THEME 2: Warm Paper Desk (Tactile Linen & Cotton Bond)
    ======================================================== */
 .theme-paper {
-  --canvas-bg: #f8f6f0;
+  --canvas-bg: #ebe4d6;
   background-color: var(--canvas-bg) !important;
+  background-image:
+    var(--noise-pattern),
+    radial-gradient(circle at 50% 30%, #f3efe4 0%, #ebe4d6 60%, #ded5c3 100%) !important;
 }
 
 .theme-paper header {
-  background-color: #fbf9f5 !important;
-  border-color: rgba(0, 0, 0, 0.06) !important;
+  background-color: #f7f4ec !important;
+  border-color: rgba(68, 64, 60, 0.16) !important;
   color: #1c1917 !important;
 }
 
 .theme-paper .ancestor-breadcrumb {
-  background-color: #fbf9f5 !important;
-  border-color: rgba(0, 0, 0, 0.05) !important;
+  background-color: #ebe5d8 !important;
+  border-color: rgba(68, 64, 60, 0.14) !important;
   color: #57534e !important;
 }
 
-.theme-paper .miller-column {
-  background-color: transparent !important;
-  border-color: transparent !important;
-}
-
 .theme-paper .miller-column-header {
-  background-color: #f3f0e8 !important;
-  border-color: rgba(0, 0, 0, 0.06) !important;
+  background-image: linear-gradient(180deg, #f5f1e8 0%, #eae3d5 100%) !important;
+  border-color: rgba(68, 64, 60, 0.16) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 1px 3px rgba(45, 34, 20, 0.08) !important;
   color: #292524 !important;
 }
 
 /* ========================================================
-   THEME 3: Dark Studio (Minimal Zinc)
+   THEME 3: Dark Studio (Obsidian Drafting Mat)
    ======================================================== */
 .theme-dark {
-  --canvas-bg: #09090b;
+  --canvas-bg: #0c0d10;
   background-color: var(--canvas-bg) !important;
+  background-image:
+    var(--noise-pattern),
+    radial-gradient(circle at 50% 30%, #171920 0%, #0d0e12 60%, #08090b 100%) !important;
+}
+
+.theme-dark [id^="card-node-"].is-selected-active-card:not(.is-read-only-card) {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, #242730 0%, #1c1e26 100%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -2px 0 rgba(0, 0, 0, 0.45),
+    0 14px 30px -6px rgba(0, 0, 0, 0.7),
+    0 5px 12px -2px rgba(0, 0, 0, 0.5) !important;
+}
+
+.theme-dark [id^="card-node-"].skeuo-card-lineage:not(.is-read-only-card),
+.theme-dark [id^="card-node-"].skeuo-card-child:not(.is-read-only-card) {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, #1f2229 0%, #181a20 100%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.4),
+    0 6px 16px -3px rgba(0, 0, 0, 0.55),
+    0 2px 6px -1px rgba(0, 0, 0, 0.4) !important;
+}
+
+.theme-dark [id^="card-node-"].skeuo-card-unfocused:not(.is-read-only-card) {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, rgba(24, 26, 32, 0.85) 0%, rgba(18, 20, 25, 0.85) 100%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 1px 3px rgba(0, 0, 0, 0.4) !important;
+}
+
+.theme-dark [id^="card-node-"].is-editing-card:not(.is-read-only-card) {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, #282b36 0%, #1f222b 100%) !important;
 }
 
 /* ========================================================
    THEME 4: Solarized Dark (Ethan Schoonover official palette)
-   Base03: #002b36, Base02: #073642, Base01: #586e75, Base00: #657b83
-   Base0: #839496, Base1: #93a1a1, Base2: #eee8d5, Base3: #fdf6e3
-   Yellow: #b58900, Orange: #cb4b16, Red: #dc322f, Magenta: #d33682
-   Violet: #6c71c4, Blue: #268bd2, Cyan: #2aa198, Green: #859900
    ======================================================== */
 .theme-solarized-dark {
   --canvas-bg: #002b36;
   background-color: var(--canvas-bg) !important;
+  background-image:
+    var(--noise-pattern),
+    radial-gradient(circle at 50% 30%, #053542 0%, #002b36 60%, #001f27 100%) !important;
   color: #839496 !important;
 }
 
 .theme-solarized-dark header {
   background-color: #073642 !important;
-  border-color: rgba(88, 110, 117, 0.35) !important;
+  background-image: linear-gradient(180deg, #09404e 0%, #06313c 100%) !important;
+  border-color: rgba(88, 110, 117, 0.4) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(147, 161, 161, 0.12),
+    0 2px 6px rgba(0, 20, 26, 0.45) !important;
   color: #eee8d5 !important;
 }
 
-.theme-solarized-dark header button:not([class*="bg-amber"]),
+.theme-solarized-dark header button:not(.skeuo-btn-primary),
 .theme-solarized-dark header span:not([class*="bg-amber"]):not([class*="text-emerald"]):not([class*="text-amber"]) {
   color: #93a1a1 !important;
 }
 
-.theme-solarized-dark header button:not([class*="bg-amber"]):hover {
-  background-color: rgba(88, 110, 117, 0.25) !important;
+.theme-solarized-dark header button.skeuo-btn {
+  background-image: linear-gradient(180deg, #0b4452 0%, #073642 100%) !important;
+  border-color: rgba(88, 110, 117, 0.45) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(147, 161, 161, 0.14),
+    0 1px 2px rgba(0, 0, 0, 0.35) !important;
+}
+
+.theme-solarized-dark header button.skeuo-btn:hover {
+  background-image: linear-gradient(180deg, #0e4f5f 0%, #093e4b 100%) !important;
   color: #fdf6e3 !important;
 }
 
-.theme-solarized-dark header .border-stone-200,
-.theme-solarized-dark header .border-zinc-800 {
-  border-color: rgba(88, 110, 117, 0.3) !important;
-}
-
 .theme-solarized-dark .ancestor-breadcrumb {
-  background-color: #073642 !important;
-  border-color: rgba(88, 110, 117, 0.3) !important;
+  background-color: #052e39 !important;
+  border-color: rgba(88, 110, 117, 0.35) !important;
   color: #93a1a1 !important;
 }
 
-.theme-solarized-dark .ancestor-breadcrumb button:not([class*="bg-blue"]):not([class*="bg-emerald"]):not([class*="bg-violet"]):not([class*="bg-amber"]) {
+.theme-solarized-dark .ancestor-breadcrumb button:not(.skeuo-btn) {
   color: #839496 !important;
 }
 
-.theme-solarized-dark .ancestor-breadcrumb button:hover {
-  background-color: rgba(88, 110, 117, 0.25) !important;
-  color: #eee8d5 !important;
+.theme-solarized-dark .ancestor-breadcrumb button.skeuo-btn {
+  background-image: linear-gradient(180deg, #0c4756 0%, #073642 100%) !important;
+  color: #fdf6e3 !important;
+  border-color: rgba(42, 161, 152, 0.5) !important;
 }
 
 .theme-solarized-dark .ancestor-breadcrumb svg {
   color: #2aa198 !important;
 }
 
-.theme-solarized-dark .miller-column {
-  background-color: transparent !important;
-  border-color: transparent !important;
-}
-
 .theme-solarized-dark .miller-column-header {
-  background-color: #073642 !important;
-  border-color: rgba(88, 110, 117, 0.35) !important;
+  background-image: linear-gradient(180deg, #0a414f 0%, #073642 100%) !important;
+  border-color: rgba(88, 110, 117, 0.4) !important;
   color: #eee8d5 !important;
-}
-
-.theme-solarized-dark .miller-column-header span {
-  color: #eee8d5 !important;
-}
-
-.theme-solarized-dark .miller-column-header button {
-  color: #93a1a1 !important;
-}
-
-.theme-solarized-dark .miller-column-header button:hover {
-  background-color: rgba(88, 110, 117, 0.25) !important;
-  color: #fdf6e3 !important;
 }
 
 /* Solarized Dark Card Overrides */
-.theme-solarized-dark [id^="card-node-"] {
+.theme-solarized-dark [id^="card-node-"]:not(.is-read-only-card) {
   background-color: #073642 !important;
-  border-color: rgba(88, 110, 117, 0.35) !important;
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, #093e4c 0%, #073642 100%) !important;
+  border-color: rgba(88, 110, 117, 0.42) !important;
   color: #839496 !important;
 }
 
@@ -256,30 +663,35 @@
 }
 
 .theme-solarized-dark [id^="card-node-"] textarea {
-  color: #839496 !important;
+  color: #93a1a1 !important;
 }
 
-.theme-solarized-dark [id^="card-node-"].is-lineage-card {
-  background-color: #073642 !important;
-  border-left-color: #b58900 !important;
+.theme-solarized-dark [id^="card-node-"].is-selected-active-card:not(.is-read-only-card) {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, #0c4757 0%, #083a47 100%) !important;
+  box-shadow:
+    inset 0 2px 0 #2aa198,
+    inset 0 -2px 0 rgba(0, 20, 26, 0.5),
+    0 14px 28px -5px rgba(0, 18, 24, 0.65),
+    0 4px 10px -2px rgba(0, 18, 24, 0.45) !important;
 }
 
-.theme-solarized-dark [id^="card-node-"].is-focused-child-card {
-  background-color: #073642 !important;
-  border-left-color: #2aa198 !important;
+.theme-solarized-dark [id^="card-node-"].skeuo-card-lineage:not(.is-read-only-card),
+.theme-solarized-dark [id^="card-node-"].skeuo-card-child:not(.is-read-only-card) {
+  box-shadow:
+    inset 0 1px 0 rgba(147, 161, 161, 0.16),
+    0 6px 14px -3px rgba(0, 18, 24, 0.5) !important;
 }
 
-.theme-solarized-dark [id^="card-node-"].is-selected-active-card {
-  background-color: #073642 !important;
-}
-
-.theme-solarized-dark [id^="card-node-"]:not(.is-lineage-card):not(.is-selected-active-card):not(.is-focused-child-card) {
-  background-color: rgba(7, 54, 66, 0.65) !important;
-  border-color: rgba(88, 110, 117, 0.25) !important;
-}
-
-.theme-solarized-dark [id^="card-node-"]:not(.is-lineage-card):not(.is-selected-active-card):not(.is-focused-child-card):hover {
-  background-color: rgba(7, 54, 66, 0.9) !important;
+.theme-solarized-dark [id^="card-node-"].skeuo-card-unfocused:not(.is-read-only-card) {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, rgba(7, 54, 66, 0.72) 0%, rgba(5, 43, 53, 0.72) 100%) !important;
+  border-color: rgba(88, 110, 117, 0.28) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(147, 161, 161, 0.08),
+    0 1px 3px rgba(0, 18, 24, 0.35) !important;
 }
 
 .theme-solarized-dark [id^="card-node-"] button[title*="Jump to card"] {
@@ -290,83 +702,42 @@
 
 /* ========================================================
    THEME 5: Solarized Light (Ethan Schoonover official palette)
-   Base3: #fdf6e3, Base2: #eee8d5, Base1: #93a1a1, Base0: #839496
-   Base00: #657b83, Base01: #586e75, Base02: #073642, Base03: #002b36
    ======================================================== */
 .theme-solarized-light {
-  --canvas-bg: #fdf6e3;
+  --canvas-bg: #eee8d5;
   background-color: var(--canvas-bg) !important;
+  background-image:
+    var(--noise-pattern),
+    radial-gradient(circle at 50% 30%, #f7f1de 0%, #eee8d5 60%, #e2dbc4 100%) !important;
   color: #657b83 !important;
 }
 
 .theme-solarized-light header {
-  background-color: #eee8d5 !important;
+  background-color: #fdf6e3 !important;
+  background-image: linear-gradient(180deg, #fdf6e3 0%, #f3ecd8 100%) !important;
   border-color: rgba(88, 110, 117, 0.25) !important;
   color: #073642 !important;
 }
 
-.theme-solarized-light header button:not([class*="bg-amber"]),
-.theme-solarized-light header span:not([class*="bg-amber"]):not([class*="text-emerald"]):not([class*="text-amber"]) {
-  color: #586e75 !important;
-}
-
-.theme-solarized-light header button:not([class*="bg-amber"]):hover {
-  background-color: rgba(88, 110, 117, 0.15) !important;
-  color: #073642 !important;
-}
-
-.theme-solarized-light header .border-stone-200,
-.theme-solarized-light header .border-zinc-800 {
-  border-color: rgba(88, 110, 117, 0.2) !important;
-}
-
 .theme-solarized-light .ancestor-breadcrumb {
-  background-color: #eee8d5 !important;
-  border-color: rgba(88, 110, 117, 0.2) !important;
+  background-color: #e8e1cc !important;
+  border-color: rgba(88, 110, 117, 0.22) !important;
   color: #586e75 !important;
-}
-
-.theme-solarized-light .ancestor-breadcrumb button:not([class*="bg-blue"]):not([class*="bg-emerald"]):not([class*="bg-violet"]):not([class*="bg-amber"]) {
-  color: #657b83 !important;
-}
-
-.theme-solarized-light .ancestor-breadcrumb button:hover {
-  background-color: rgba(88, 110, 117, 0.15) !important;
-  color: #073642 !important;
-}
-
-.theme-solarized-light .ancestor-breadcrumb svg {
-  color: #268bd2 !important;
-}
-
-.theme-solarized-light .miller-column {
-  background-color: transparent !important;
-  border-color: transparent !important;
 }
 
 .theme-solarized-light .miller-column-header {
-  background-color: #eee8d5 !important;
-  border-color: rgba(88, 110, 117, 0.2) !important;
-  color: #073642 !important;
-}
-
-.theme-solarized-light .miller-column-header span {
-  color: #073642 !important;
-}
-
-.theme-solarized-light .miller-column-header button {
-  color: #586e75 !important;
-}
-
-.theme-solarized-light .miller-column-header button:hover {
-  background-color: rgba(88, 110, 117, 0.15) !important;
+  background-image: linear-gradient(180deg, #fdf6e3 0%, #eee8d5 100%) !important;
+  border-color: rgba(88, 110, 117, 0.25) !important;
   color: #073642 !important;
 }
 
 /* Solarized Light Card Overrides */
-.theme-solarized-light [id^="card-node-"] {
-  background-color: #ffffff !important;
-  border-color: rgba(88, 110, 117, 0.25) !important;
+.theme-solarized-light [id^="card-node-"]:not(.is-read-only-card) {
+  background-color: #fdf6e3 !important;
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, #fffdf6 0%, #fdf6e3 100%) !important;
+  border-color: rgba(88, 110, 117, 0.28) !important;
   color: #657b83 !important;
 }
 
@@ -376,34 +747,50 @@
 }
 
 .theme-solarized-light [id^="card-node-"] textarea {
-  color: #657b83 !important;
+  color: #586e75 !important;
 }
 
-.theme-solarized-light [id^="card-node-"].is-lineage-card {
-  background-color: #ffffff !important;
-  border-left-color: #b58900 !important;
-}
-
-.theme-solarized-light [id^="card-node-"].is-focused-child-card {
-  background-color: #ffffff !important;
-  border-left-color: #2aa198 !important;
-}
-
-.theme-solarized-light [id^="card-node-"].is-selected-active-card {
-  background-color: #ffffff !important;
-}
-
-.theme-solarized-light [id^="card-node-"]:not(.is-lineage-card):not(.is-selected-active-card):not(.is-focused-child-card) {
-  background-color: rgba(238, 232, 213, 0.65) !important;
+.theme-solarized-light [id^="card-node-"].skeuo-card-unfocused:not(.is-read-only-card) {
+  background-image:
+    var(--noise-pattern),
+    linear-gradient(180deg, rgba(245, 239, 222, 0.78) 0%, rgba(238, 232, 213, 0.78) 100%) !important;
   border-color: rgba(88, 110, 117, 0.2) !important;
-}
-
-.theme-solarized-light [id^="card-node-"]:not(.is-lineage-card):not(.is-selected-active-card):not(.is-focused-child-card):hover {
-  background-color: rgba(238, 232, 213, 0.9) !important;
 }
 
 .theme-solarized-light [id^="card-node-"] button[title*="Jump to card"] {
   background-color: rgba(38, 139, 210, 0.12) !important;
   border-color: rgba(38, 139, 210, 0.3) !important;
   color: #268bd2 !important;
+}
+
+/* ========================================================
+   SEAMLESS READER MODE (Read-Only Toggle)
+   ======================================================== */
+[id^="card-node-"].is-read-only-card,
+[id^="card-node-"].is-read-only-card:hover {
+  background-color: transparent !important;
+  background-image: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+}
+
+.theme-ocean [id^="card-node-"].is-read-only-card h3 {
+  color: #ffffff !important;
+}
+
+.theme-ocean [id^="card-node-"].is-read-only-card div,
+.theme-ocean [id^="card-node-"].is-read-only-card p,
+.theme-ocean [id^="card-node-"].is-read-only-card span,
+.theme-ocean [id^="card-node-"].is-read-only-card em {
+  color: #e0f2fe !important;
+}
+
+.theme-ocean [id^="card-node-"].is-read-only-card strong {
+  color: #ffffff !important;
+}
+
+.theme-ocean [id^="card-node-"].is-read-only-card code {
+  background-color: rgba(15, 80, 126, 0.65) !important;
+  color: #f0f9ff !important;
 }

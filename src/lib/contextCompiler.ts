@@ -1,4 +1,4 @@
-import { CardNode, ContextSliceResult, FullDocumentSliceResult } from '../types';
+import { CardNode, ContextSliceResult, FullDocumentSliceResult, DOC_ROOT_ID } from '../types';
 import { extractLinks } from './markdownEngine';
 
 /**
@@ -190,6 +190,14 @@ function escapeXml(unsafe: string): string {
  */
 export function calculateBranchTokens(activeCardId: string, cards: Record<string, CardNode>): number {
   let totalChars = 0;
+
+  if (activeCardId === DOC_ROOT_ID) {
+    for (const c of Object.values(cards)) {
+      totalChars += c.title.length + c.body.length;
+    }
+    return Math.ceil(totalChars / 4);
+  }
+
   let curr: CardNode | undefined = cards[activeCardId];
   const visited = new Set<string>();
 

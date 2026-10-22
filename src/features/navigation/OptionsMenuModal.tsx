@@ -15,16 +15,15 @@ import {
   Sliders,
   Keyboard,
   Globe,
+  BookOpen,
 } from 'lucide-react';
 
 export interface OptionsMenuModalProps {
   isOpen: boolean;
   onClose: () => void;
   // View Settings
-  showAllCards: boolean;
-  onToggleShowAllCards: (showAll: boolean) => void;
-  zenMode: boolean;
-  onToggleZenMode: () => void;
+  readOnly?: boolean;
+  onToggleReadOnly?: () => void;
   canvasTheme: CanvasTheme;
   onChangeCanvasTheme: (theme: CanvasTheme) => void;
   documentMode: DocumentMode;
@@ -41,10 +40,8 @@ export interface OptionsMenuModalProps {
 export const OptionsMenuModal: React.FC<OptionsMenuModalProps> = ({
   isOpen,
   onClose,
-  showAllCards,
-  onToggleShowAllCards,
-  zenMode,
-  onToggleZenMode,
+  readOnly = false,
+  onToggleReadOnly,
   canvasTheme,
   onChangeCanvasTheme,
   documentMode,
@@ -80,7 +77,7 @@ export const OptionsMenuModal: React.FC<OptionsMenuModalProps> = ({
                 Workspace Options & Settings
               </h2>
               <p className="text-xs text-stone-500 dark:text-zinc-400">
-                Configure your outliner view, canvas themes, and export tools
+                Configure your document mode, canvas themes, and export tools
               </p>
             </div>
           </div>
@@ -138,91 +135,118 @@ export const OptionsMenuModal: React.FC<OptionsMenuModalProps> = ({
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           {activeTab === 'view' && (
             <div className="space-y-5">
-              {/* 1. Show All Cards Toggle */}
-              <div className="flex items-start justify-between gap-4 p-4 rounded-xl border border-stone-200 dark:border-zinc-800 bg-stone-50/50 dark:bg-zinc-800/30">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs md:text-sm font-semibold text-stone-900 dark:text-zinc-100">
-                      Show All Cards (Full Tree View)
-                    </span>
-                    <span
-                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-medium ${
-                        showAllCards
-                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                          : 'bg-stone-200 text-stone-600 dark:bg-zinc-700 dark:text-zinc-300'
-                      }`}
-                    >
-                      {showAllCards ? 'All Cards Visible' : 'Focused Branch Only'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-stone-500 dark:text-zinc-400 leading-relaxed">
-                    When enabled, all cards across all branches remain visible simultaneously.
-                    The active slice and its entire ancestor path are vibrantly highlighted and aligned.
-                  </p>
+              {/* 1. Document Mode (Plain Outliner vs Agentic Architecture) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-stone-800 dark:text-zinc-200 uppercase tracking-wider font-mono">
+                    Document Mode
+                  </label>
+                  <span className="text-[11px] text-stone-500 dark:text-zinc-400">
+                    Controls card detail level and agentic metadata
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onToggleShowAllCards(!showAllCards)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                    showAllCards ? 'bg-amber-600' : 'bg-stone-300 dark:bg-zinc-700'
-                  }`}
-                  role="switch"
-                  aria-checked={showAllCards}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                      showAllCards ? 'translate-x-5' : 'translate-x-0'
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onToggleMode('plain')}
+                    className={`flex items-start gap-3 p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      documentMode === 'plain'
+                        ? 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-50/40 dark:bg-amber-950/20'
+                        : 'border-stone-200 dark:border-zinc-800 hover:border-stone-300 dark:hover:border-zinc-700 bg-white dark:bg-zinc-900'
                     }`}
-                  />
-                </button>
+                  >
+                    <Feather className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-stone-900 dark:text-zinc-100">
+                          Plain Outliner
+                        </span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-100/80 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300">
+                          Default
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-stone-500 dark:text-zinc-400 mt-1 block leading-relaxed">
+                        Distraction-free outliner focused on writing specs and plans in context-sliceable Markdown.
+                      </span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onToggleMode('agentic')}
+                    className={`flex items-start gap-3 p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      documentMode === 'agentic'
+                        ? 'border-purple-500 ring-2 ring-purple-500/20 bg-purple-50/40 dark:bg-purple-950/20'
+                        : 'border-stone-200 dark:border-zinc-800 hover:border-stone-300 dark:hover:border-zinc-700 bg-white dark:bg-zinc-900'
+                    }`}
+                  >
+                    <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="text-xs font-bold text-stone-900 dark:text-zinc-100 block">
+                        Agentic Architecture
+                      </span>
+                      <span className="text-[11px] text-stone-500 dark:text-zinc-400 mt-1 block leading-relaxed">
+                        Detailed card view with status badges, atomic roles (Task, Spec, Context, Constraint), token footprints, and decomposition.
+                      </span>
+                    </div>
+                  </button>
+                </div>
               </div>
 
-              {/* 2. Zen Mode Toggle */}
-              <div className="flex items-start justify-between gap-4 p-4 rounded-xl border border-stone-200 dark:border-zinc-800 bg-stone-50/50 dark:bg-zinc-800/30">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs md:text-sm font-semibold text-stone-900 dark:text-zinc-100">
-                      Zen Mode (Distraction-Free Outliner)
-                    </span>
-                    <span
-                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-medium ${
-                        zenMode
-                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                          : 'bg-stone-200 text-stone-600 dark:bg-zinc-700 dark:text-zinc-300'
-                      }`}
-                    >
-                      {zenMode ? 'Zen Active' : 'Metadata Mode'}
+              {/* 1b. Read-Only Seamless Reader Toggle */}
+              {onToggleReadOnly && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-stone-800 dark:text-zinc-200 uppercase tracking-wider font-mono">
+                      Reader Mode
+                    </label>
+                    <span className="text-[11px] text-stone-500 dark:text-zinc-400">
+                      Fades card borders for uninterrupted reading and text selection
                     </span>
                   </div>
-                  <p className="text-xs text-stone-500 dark:text-zinc-400 leading-relaxed">
-                    Hides status pills, role tags, column headers, and token counters so you can write
-                    as if editing on one continuous, seamless canvas of paper.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={onToggleZenMode}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                    zenMode ? 'bg-amber-600' : 'bg-stone-300 dark:bg-zinc-700'
-                  }`}
-                  role="switch"
-                  aria-checked={zenMode}
-                >
-                  <span
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                      zenMode ? 'translate-x-5' : 'translate-x-0'
+                  <button
+                    type="button"
+                    onClick={onToggleReadOnly}
+                    aria-pressed={readOnly}
+                    className={`w-full flex items-center justify-between gap-4 p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      readOnly
+                        ? 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-50/40 dark:bg-amber-950/20'
+                        : 'border-stone-200 dark:border-zinc-800 hover:border-stone-300 dark:hover:border-zinc-700 bg-white dark:bg-zinc-900'
                     }`}
-                  />
-                </button>
-              </div>
+                  >
+                    <div className="flex items-start gap-3">
+                      <BookOpen className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="text-xs font-bold text-stone-900 dark:text-zinc-100 block">
+                          Read-Only Seamless Reader
+                        </span>
+                        <span className="text-[11px] text-stone-500 dark:text-zinc-400 mt-1 block leading-relaxed">
+                          Turns the document into one seamless reader where card borders fade away to focus on text content. Cards cannot be clicked or selected; cursor becomes a text cursor for selecting text and panning around.
+                        </span>
+                      </div>
+                    </div>
+                    <div
+                      className={`w-9 h-5 rounded-full transition-colors shrink-0 relative ${
+                        readOnly ? 'bg-amber-600 dark:bg-amber-500' : 'bg-stone-300 dark:bg-zinc-700'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
+                          readOnly ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </div>
+                  </button>
+                </div>
+              )}
 
-              {/* 3. Canvas Theme Selector */}
+              {/* 2. Canvas Theme Selector */}
               <ThemeSelector
                 currentTheme={canvasTheme}
                 onSelectTheme={onChangeCanvasTheme}
               />
 
-              {/* 4. Selected Card Highlight Style */}
+              {/* 3. Selected Card Highlight Style */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-stone-800 dark:text-zinc-200 uppercase tracking-wider font-mono">
@@ -285,54 +309,6 @@ export const OptionsMenuModal: React.FC<OptionsMenuModalProps> = ({
                       </span>
                     </button>
                   ))}
-                </div>
-              </div>
-
-              {/* 5. Document Mode */}
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-stone-800 dark:text-zinc-200 uppercase tracking-wider font-mono">
-                  Document Mode
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => onToggleMode('plain')}
-                    className={`flex items-start gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                      documentMode === 'plain'
-                        ? 'border-amber-500 ring-2 ring-amber-500/20 bg-amber-50/40 dark:bg-amber-950/20'
-                        : 'border-stone-200 dark:border-zinc-800 hover:border-stone-300 dark:hover:border-zinc-700 bg-white dark:bg-zinc-900'
-                    }`}
-                  >
-                    <Feather className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="text-xs font-bold text-stone-900 dark:text-zinc-100 block">
-                        Plain Outliner
-                      </span>
-                      <span className="text-[11px] text-stone-500 dark:text-zinc-400 mt-0.5 block">
-                        Clean hierarchical writing and thought mapping. Ideal for essays, books, and notes.
-                      </span>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onToggleMode('agentic')}
-                    className={`flex items-start gap-3 p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                      documentMode === 'agentic'
-                        ? 'border-purple-500 ring-2 ring-purple-500/20 bg-purple-50/40 dark:bg-purple-950/20'
-                        : 'border-stone-200 dark:border-zinc-800 hover:border-stone-300 dark:hover:border-zinc-700 bg-white dark:bg-zinc-900'
-                    }`}
-                  >
-                    <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="text-xs font-bold text-stone-900 dark:text-zinc-100 block">
-                        Agentic Architecture
-                      </span>
-                      <span className="text-[11px] text-stone-500 dark:text-zinc-400 mt-0.5 block">
-                        Phase 2 context compiler with atomic roles (Task, Context, Tool, Constraint, Prompt).
-                      </span>
-                    </div>
-                  </button>
                 </div>
               </div>
             </div>

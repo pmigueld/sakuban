@@ -1,6 +1,9 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
 
-export function useCanvasPanning(containerRef: React.RefObject<HTMLDivElement | null>) {
+export function useCanvasPanning(
+  containerRef: React.RefObject<HTMLDivElement | null>,
+  readOnly = false
+) {
   const [isSpacePressed, setIsSpacePressed] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
   const isDraggingRef = useRef(false);
@@ -54,9 +57,13 @@ export function useCanvasPanning(containerRef: React.RefObject<HTMLDivElement | 
       if (!isMiddleClick && !isLeftClick) return;
 
       const target = e.target as HTMLElement;
-      const isCardOrControl = target.closest(
-        '[id^="card-node-"], button, input, textarea, a, select, [role="button"]'
-      );
+      const isCardOrControl = readOnly
+        ? target.closest(
+            '[data-text-selectable="true"], button, input, textarea, a, select, [role="button"]'
+          )
+        : target.closest(
+            '[id^="card-node-"], button, input, textarea, a, select, [role="button"]'
+          );
 
       // Pan if middle click, or if Spacebar is held, or if clicking directly on canvas background
       const shouldPan = isMiddleClick || isSpacePressed || !isCardOrControl;
@@ -86,6 +93,7 @@ export function useCanvasPanning(containerRef: React.RefObject<HTMLDivElement | 
           hasDragged = true;
           isDraggingRef.current = true;
           setIsPanning(true);
+          window.getSelection()?.removeAllRanges();
         }
 
         if (hasDragged) {
@@ -149,7 +157,7 @@ export function useCanvasPanning(containerRef: React.RefObject<HTMLDivElement | 
       window.addEventListener('pointerup', onPointerUp);
       window.addEventListener('pointercancel', onPointerUp);
     },
-    [containerRef, isSpacePressed, stopMomentum]
+    [containerRef, isSpacePressed, readOnly, stopMomentum]
   );
 
   return {

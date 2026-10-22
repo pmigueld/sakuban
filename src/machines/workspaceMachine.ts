@@ -1,8 +1,10 @@
 import { setup, assign } from 'xstate';
-import { CardNode, CardRole, CardStatus, DocumentMode, DocumentState } from '../types';
+import { CardNode, CardRole, CardStatus, DocumentMode, DocumentState, DOC_ROOT_ID } from '../types';
 import { generateSlug, updateLinkedTitles, extractLinks, computeBacklinks } from '../lib/markdownEngine';
 import { createDefaultStorageAdapter } from '../lib/storageAdapter';
 import { getSampleDocument } from '../lib/sampleDocument';
+
+export { DOC_ROOT_ID };
 
 const storage = createDefaultStorageAdapter();
 
@@ -215,9 +217,15 @@ export const workspaceMachine = setup({
             NAV_LEFT: {
               actions: assign({
                 activeCardId: ({ context }) => {
+                  if (context.activeCardId === DOC_ROOT_ID) {
+                    return DOC_ROOT_ID;
+                  }
                   const curr = context.doc.cards[context.activeCardId];
                   if (curr && curr.parentId && context.doc.cards[curr.parentId]) {
                     return curr.parentId;
+                  }
+                  if (curr && curr.parentId === null) {
+                    return DOC_ROOT_ID;
                   }
                   return context.activeCardId;
                 },
@@ -226,6 +234,13 @@ export const workspaceMachine = setup({
             NAV_RIGHT: {
               actions: assign({
                 activeCardId: ({ context }) => {
+                  if (context.activeCardId === DOC_ROOT_ID) {
+                    const roots = getRootCards(context.doc.cards);
+                    if (roots.length > 0) {
+                      return roots[0].id;
+                    }
+                    return context.activeCardId;
+                  }
                   const children = getChildren(context.activeCardId, context.doc.cards);
                   if (children.length > 0) {
                     return children[0].id;
@@ -239,6 +254,15 @@ export const workspaceMachine = setup({
               actions: assign({
                 editingDraft: ({ context, event }) => {
                   const targetId = event.cardId || context.activeCardId;
+                  if (targetId === DOC_ROOT_ID) {
+                    return {
+                      id: DOC_ROOT_ID,
+                      title: context.doc.title,
+                      body: '',
+                      status: 'ready',
+                      isNew: false,
+                    };
+                  }
                   const card = context.doc.cards[targetId];
                   if (!card) return null;
                   return {
@@ -254,6 +278,7 @@ export const workspaceMachine = setup({
               }),
             },
             CREATE_SIBLING: {
+              guard: ({ context, event }) => (event.belowCardId || context.activeCardId) !== DOC_ROOT_ID,
               target: 'editingCard',
               actions: assign(({ context, event }) => {
                 const targetCardId = event.belowCardId || context.activeCardId;
@@ -305,15 +330,19 @@ export const workspaceMachine = setup({
             CREATE_CHILD: {
               target: 'editingCard',
               actions: assign(({ context, event }) => {
-                const parentCardId = event.parentCardId || context.activeCardId;
-                const children = getChildren(parentCardId, context.doc.cards);
+                const rawParentId = event.parentCardId || context.activeCardId;
+                const isFromDocRoot = rawParentId === DOC_ROOT_ID;
+                const parentCardId = isFromDocRoot ? null : rawParentId;
+                const children = isFromDocRoot
+                  ? getRootCards(context.doc.cards)
+                  : getChildren(rawParentId, context.doc.cards);
 
                 const existingIds = new Set(Object.keys(context.doc.cards));
-                const newId = generateSlug('new-child', existingIds);
+                const newId = generateSlug(isFromDocRoot ? 'new-card' : 'new-child', existingIds);
 
                 const newCard: CardNode = {
                   id: newId,
-                  title: 'New Child Card',
+                  title: isFromDocRoot ? 'New Card Title' : 'New Child Card',
                   body: '',
                   status: 'draft',
                   role: context.doc.mode === 'agentic' ? 'task' : undefined,
@@ -435,7 +464,8 @@ export const workspaceMachine = setup({
               target: 'inspectingSlice',
               actions: assign({
                 inspectingTab: ({ event }) => event.tab || 'xml',
-                inspectingScope: ({ event }) => event.scope || 'active',
+                inspectingScope: ({ context, event }) =>
+                  event.scope || (context.activeCardId === DOC_ROOT_ID ? 'all' : 'active'),
               }),
             },
             DECOMPOSE_APPLY: {
@@ -545,6 +575,15 @@ export const workspaceMachine = setup({
               actions: assign(({ context }) => {
                 const draft = context.editingDraft;
                 if (!draft) return { editingDraft: null };
+
+                if (draft.id === DOC_ROOT_ID) {
+                  const newDocTitle = draft.title.trim() || context.doc.title || 'Untitled Document';
+                  return {
+                    doc: { ...context.doc, title: newDocTitle },
+                    editingDraft: null,
+                    activeCardId: DOC_ROOT_ID,
+                  };
+                }
 
                 const existingCard = context.doc.cards[draft.id];
                 const oldTitle = existingCard ? existingCard.title : '';

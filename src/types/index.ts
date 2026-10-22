@@ -1,3 +1,5 @@
+export const DOC_ROOT_ID = '__doc_root__';
+
 export type DocumentMode = 'plain' | 'agentic';
 export type CardStatus = 'draft' | 'ready' | 'in-progress' | 'done' | 'blocked';
 export type CardRole = 'context' | 'spec' | 'task' | 'constraint';

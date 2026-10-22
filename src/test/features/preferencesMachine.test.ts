@@ -40,22 +40,6 @@ describe('Preferences Machine & Theme Engine', () => {
     actor.stop();
   });
 
-  it('toggles showAllCards preference and persists to localStorage', () => {
-    const actor = createActor(preferencesMachine).start();
-
-    expect(actor.getSnapshot().context.showAllCards).toBe(false);
-
-    actor.send({ type: 'TOGGLE_SHOW_ALL_CARDS' });
-    expect(actor.getSnapshot().context.showAllCards).toBe(true);
-    expect(localStorage.getItem('sakuban_show_all_cards')).toBe('true');
-
-    actor.send({ type: 'TOGGLE_SHOW_ALL_CARDS', showAll: false });
-    expect(actor.getSnapshot().context.showAllCards).toBe(false);
-    expect(localStorage.getItem('sakuban_show_all_cards')).toBe('false');
-
-    actor.stop();
-  });
-
   it('updates active highlight style and persists', () => {
     const actor = createActor(preferencesMachine).start();
 
@@ -69,16 +53,18 @@ describe('Preferences Machine & Theme Engine', () => {
     actor.stop();
   });
 
-  it('handles zen mode overrides and resets', () => {
+  it('toggles readOnly mode and persists to localStorage', () => {
     const actor = createActor(preferencesMachine).start();
 
-    expect(actor.getSnapshot().context.zenModeOverride).toBeNull();
+    expect(actor.getSnapshot().context.readOnly).toBe(false);
 
-    actor.send({ type: 'TOGGLE_ZEN_MODE', enabled: true });
-    expect(actor.getSnapshot().context.zenModeOverride).toBe(true);
+    actor.send({ type: 'TOGGLE_READ_ONLY' });
+    expect(actor.getSnapshot().context.readOnly).toBe(true);
+    expect(localStorage.getItem('sakuban_read_only')).toBe('true');
 
-    actor.send({ type: 'RESET_ZEN_MODE' });
-    expect(actor.getSnapshot().context.zenModeOverride).toBeNull();
+    actor.send({ type: 'SET_READ_ONLY', readOnly: false });
+    expect(actor.getSnapshot().context.readOnly).toBe(false);
+    expect(localStorage.getItem('sakuban_read_only')).toBe('false');
 
     actor.stop();
   });

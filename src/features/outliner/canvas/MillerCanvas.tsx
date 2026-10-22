@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
-import { CardNode, CardRole, CardStatus, DocumentMode, ActiveHighlightStyle } from '../../../types';
+import { CardNode, CardRole, CardStatus, DocumentMode, ActiveHighlightStyle, DOC_ROOT_ID } from '../../../types';
 import { Column } from '../column';
 import { getActiveLineage } from '../../../machines/workspaceMachine';
 import { useCanvasPanning } from './useCanvasPanning';
@@ -7,6 +7,7 @@ import { useCanvasLayout } from './useCanvasLayout';
 import { useCanvasKeyboard } from './useCanvasKeyboard';
 
 export interface MillerCanvasProps {
+  documentTitle?: string;
   cards: Record<string, CardNode>;
   activeCardId: string;
   editingCardId: string | null;
@@ -17,8 +18,6 @@ export interface MillerCanvasProps {
     role?: CardRole;
   } | null;
   documentMode: DocumentMode;
-  zenMode?: boolean;
-  showAllCards?: boolean;
   backlinksMap: Record<string, string[]>;
   onSelectCard: (id: string) => void;
   onStartEditing: (id?: string) => void;
@@ -37,17 +36,18 @@ export interface MillerCanvasProps {
   onNavLeft: () => void;
   onNavRight: () => void;
   activeHighlightStyle?: ActiveHighlightStyle;
+  readOnly?: boolean;
 }
 
 export const MillerCanvas: React.FC<MillerCanvasProps> = ({
+  documentTitle = 'Untitled Document',
   cards,
   activeCardId,
   editingCardId,
   draftState,
   documentMode,
-  zenMode = true,
-  showAllCards = false,
   activeHighlightStyle = 'blue',
+  readOnly = false,
   backlinksMap,
   onSelectCard,
   onStartEditing,
@@ -115,6 +115,10 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
 
   // Track descendants of active card so focused child cards can be visually styled with accent
   const activeDescendantsSet = useMemo(() => {
+    if (activeCardId === DOC_ROOT_ID) {
+      return new Set<string>(Object.keys(cards));
+    }
+
     const set = new Set<string>();
     const queue = [activeCardId];
     while (queue.length > 0) {
@@ -129,12 +133,12 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
     return set;
   }, [activeCardId, cards]);
 
-  // 2D Canvas Layout Engine
+  // 2D Canvas Layout Engine (Full Tree View)
   const columnsData = useCanvasLayout({
+    documentTitle,
     cards,
     activeCardId,
     activeLineage,
-    showAllCards,
     cardHeights,
     depthMap,
     maxTreeDepth,
@@ -142,8 +146,10 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
 
   // Global keyboard navigation
   useCanvasKeyboard({
+    readOnly,
     editingCardId,
     activeCardId,
+    onSelectCard,
     onAddSibling,
     onAddChild,
     onStartEditing,
@@ -157,11 +163,11 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
 
   // Canvas Panning
   const { isPanning, isSpacePressed, isDraggingRef, handlePointerDown } =
-    useCanvasPanning(containerRef);
+    useCanvasPanning(containerRef, readOnly);
 
   // Smooth auto-centering: keep active card centered in the middle of the large canvas
   useEffect(() => {
-    if (isDraggingRef.current) return;
+    if (isDraggingRef.current || readOnly) return;
 
     const activeEl = document.getElementById(`card-node-${activeCardId}`);
     const container = containerRef.current;
@@ -186,7 +192,7 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
     });
 
     return () => cancelAnimationFrame(raf);
-  }, [activeCardId, isDraggingRef]);
+  }, [activeCardId, isDraggingRef, readOnly]);
 
   return (
     <div
@@ -197,17 +203,29 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
           ? 'cursor-grabbing select-none'
           : isSpacePressed
           ? 'cursor-grab select-none'
+          : readOnly
+          ? 'cursor-text select-text'
           : 'cursor-default'
       }`}
       tabIndex={0}
     >
       <div
         ref={canvasContentRef}
-        className={`m-auto min-w-max min-h-max p-12 md:p-20 lg:p-28 flex items-center justify-center relative select-none ${
-          isPanning ? 'cursor-grabbing' : isSpacePressed ? 'cursor-grab' : 'cursor-grab'
+        className={`m-auto min-w-max min-h-max p-12 md:p-20 lg:p-28 flex items-center justify-center relative ${
+          isPanning
+            ? 'cursor-grabbing select-none'
+            : isSpacePressed
+            ? 'cursor-grab select-none'
+            : readOnly
+            ? 'cursor-text select-text'
+            : 'cursor-grab select-none'
         }`}
       >
-        <div className="relative flex items-start select-none cursor-default">
+        <div
+          className={`relative flex items-start ${
+            readOnly ? 'cursor-text select-text' : 'select-none cursor-default'
+          }`}
+        >
           {columnsData.map((col) => (
             <Column
               key={col.columnIndex}
@@ -222,8 +240,7 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
               editingCardId={editingCardId}
               draftState={draftState}
               documentMode={documentMode}
-              zenMode={zenMode}
-              showAllCards={showAllCards}
+              readOnly={readOnly}
               colShift={col.colShift}
               backlinksMap={backlinksMap}
               onSelectCard={onSelectCard}
@@ -237,7 +254,7 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
               onMoveCardOrder={onMoveCardOrder}
               onFollowLink={onFollowLink}
               onOpenDecompose={onOpenDecompose}
-              onAddRootCard={col.columnIndex === 0 ? () => onAddSibling(activeCardId) : undefined}
+              onAddRootCard={col.columnIndex === 1 ? () => onAddChild(DOC_ROOT_ID) : undefined}
               onCardHeightChange={handleCardHeightChange}
               activeHighlightStyle={activeHighlightStyle}
             />

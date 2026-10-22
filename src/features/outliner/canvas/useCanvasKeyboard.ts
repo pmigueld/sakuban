@@ -1,8 +1,11 @@
 import { useEffect } from 'react';
+import { DOC_ROOT_ID } from '../../../types';
 
 export interface UseCanvasKeyboardParams {
+  readOnly?: boolean;
   editingCardId: string | null;
   activeCardId: string;
+  onSelectCard?: (id: string) => void;
   onAddSibling: (belowCardId: string) => void;
   onAddChild: (parentCardId: string) => void;
   onStartEditing: (id?: string) => void;
@@ -15,8 +18,10 @@ export interface UseCanvasKeyboardParams {
 }
 
 export function useCanvasKeyboard({
+  readOnly = false,
   editingCardId,
   activeCardId,
+  onSelectCard,
   onAddSibling,
   onAddChild,
   onStartEditing,
@@ -29,7 +34,7 @@ export function useCanvasKeyboard({
 }: UseCanvasKeyboardParams) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (editingCardId) return;
+      if (readOnly || editingCardId) return;
 
       const target = e.target as HTMLElement;
       if (
@@ -41,17 +46,19 @@ export function useCanvasKeyboard({
         return;
       }
 
-      // Mod+Enter -> Add Sibling below active card
+      // Mod+Enter -> Add Sibling below active card (except on Document Root card)
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
-        onAddSibling(activeCardId);
+        if (activeCardId !== DOC_ROOT_ID) {
+          onAddSibling(activeCardId);
+        }
         return;
       }
 
-      // Mod+A -> Select All (Open Context Slice for Entire Document)
+      // Mod+A -> Select Document Root card (Select All / Entire Document)
       if ((e.key === 'a' || e.key === 'A') && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
-        onOpenInspectSlice?.('all');
+        onSelectCard?.(DOC_ROOT_ID);
         return;
       }
 
@@ -69,10 +76,11 @@ export function useCanvasKeyboard({
         return;
       }
 
-      // Delete or Backspace -> Delete active card when not editing text
+      // Delete or Backspace -> Delete active card when not editing text (except Document Root card)
       if (
         (e.key === 'Delete' || (e.key === 'Backspace' && (e.metaKey || e.ctrlKey))) &&
-        activeCardId
+        activeCardId &&
+        activeCardId !== DOC_ROOT_ID
       ) {
         e.preventDefault();
         onDeleteCard(activeCardId);
@@ -105,8 +113,10 @@ export function useCanvasKeyboard({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
+    readOnly,
     editingCardId,
     activeCardId,
+    onSelectCard,
     onNavUp,
     onNavDown,
     onNavLeft,

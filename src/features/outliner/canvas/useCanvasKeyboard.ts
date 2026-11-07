@@ -1,7 +1,20 @@
 import { useEffect } from 'react';
 import { DOC_ROOT_ID } from '../../../types';
 
+/** Canvas commands that don't need their own callback prop. */
+export type CanvasCommand =
+  | 'undo'
+  | 'redo'
+  | 'indent'
+  | 'outdent'
+  | 'move-up'
+  | 'move-down'
+  | 'merge-up'
+  | 'focus-branch'
+  | 'search';
+
 export interface UseCanvasKeyboardParams {
+  onCommand?: (command: CanvasCommand) => void;
   readOnly?: boolean;
   editingCardId: string | null;
   activeCardId: string;
@@ -31,10 +44,14 @@ export function useCanvasKeyboard({
   onNavDown,
   onNavLeft,
   onNavRight,
+  onCommand,
 }: UseCanvasKeyboardParams) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (readOnly || editingCardId) return;
+
+      // Leave keys alone while a dialog, menu or the command palette is open.
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="alertdialog"]')) return;
 
       const target = e.target as HTMLElement;
       if (
@@ -45,6 +62,24 @@ export function useCanvasKeyboard({
       ) {
         return;
       }
+
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      const command = (c: CanvasCommand) => {
+        e.preventDefault();
+        onCommand?.(c);
+      };
+      if (mod && key === 'z') return command(e.shiftKey ? 'redo' : 'undo');
+      if (mod && key === 'y') return command('redo');
+      if (mod && e.shiftKey && key === 'm') return command('merge-up');
+      if (e.altKey && !mod && activeCardId !== DOC_ROOT_ID) {
+        if (e.key === 'ArrowRight') return command('indent');
+        if (e.key === 'ArrowLeft') return command('outdent');
+        if (e.key === 'ArrowUp') return command('move-up');
+        if (e.key === 'ArrowDown') return command('move-down');
+      }
+      if (!mod && !e.altKey && key === 'z') return command('focus-branch');
+      if (!mod && !e.altKey && e.key === '/') return command('search');
 
       // Mod+Enter -> Add Sibling below active card (except on Document Root card)
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -126,5 +161,6 @@ export function useCanvasKeyboard({
     onAddChild,
     onDeleteCard,
     onOpenInspectSlice,
+    onCommand,
   ]);
 }

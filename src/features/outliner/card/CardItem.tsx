@@ -1,10 +1,12 @@
 import React, { useRef, useEffect, useLayoutEffect } from 'react';
-import { CardNode, CardRole, CardStatus, DocumentMode, ActiveHighlightStyle } from '../../../types';
-import { HIGHLIGHT_STYLES } from './highlightStyles';
+import { Plus } from 'lucide-react';
+import { CardDraft, CardNode, DraftPatch, DocumentMode } from '../../../types';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { CardToolbar } from './CardToolbar';
 import { CardView } from './CardView';
 import { CardEditor } from './CardEditor';
-import { Plus } from 'lucide-react';
+import { CardMeta } from './CardMeta';
 
 export interface CardItemProps {
   card: CardNode;
@@ -16,31 +18,24 @@ export interface CardItemProps {
   isDescendantOfActive?: boolean;
   isEditing: boolean;
   documentMode: DocumentMode;
-  backlinks?: string[];
   childCount: number;
+  /** Space above this card in its column (keeps layout math and rendering in sync). */
+  gapAbove?: number;
+  searchTerms?: string[];
   onSelect: () => void;
   onStartEditing: () => void;
   onCommitEditing: () => void;
   onCancelEditing: () => void;
-  onUpdateDraft: (updates: { title?: string; body?: string; status?: CardStatus; role?: CardRole }) => void;
+  onUpdateDraft: (updates: DraftPatch) => void;
   onAddChild: () => void;
   onAddSibling: () => void;
   onDelete: () => void;
   onMoveOrder: (direction: 'up' | 'down') => void;
   onFollowLink?: (cardId: string) => void;
   onOpenDecompose?: (card: CardNode) => void;
-  isFirst?: boolean;
-  isLast?: boolean;
-  isGroupFirst?: boolean;
-  isGroupLast?: boolean;
-  draftState?: {
-    title: string;
-    body: string;
-    status: CardStatus;
-    role?: CardRole;
-  } | null;
+  onReleaseClaim?: () => void;
+  draftState?: CardDraft | null;
   onHeightChange?: (id: string, height: number) => void;
-  activeHighlightStyle?: ActiveHighlightStyle;
   readOnly?: boolean;
 }
 
@@ -55,6 +50,8 @@ export const CardItem: React.FC<CardItemProps> = ({
   isEditing,
   documentMode,
   childCount,
+  gapAbove = 0,
+  searchTerms,
   onSelect,
   onStartEditing,
   onCommitEditing,
@@ -66,26 +63,21 @@ export const CardItem: React.FC<CardItemProps> = ({
   onMoveOrder,
   onFollowLink,
   onOpenDecompose,
-  isFirst = true,
-  isGroupFirst = true,
-  isGroupLast = true,
+  onReleaseClaim,
   draftState,
   onHeightChange,
-  activeHighlightStyle = 'blue',
   readOnly = false,
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const initialFocusTargetRef = useRef<'title' | 'body' | null>(null);
 
-  // Measure height dynamically for 2D canvas column centering
+  // Measure height so the canvas can align columns to their parents.
   useLayoutEffect(() => {
     if (cardRef.current && onHeightChange) {
       const h = cardRef.current.offsetHeight;
-      if (h > 0) {
-        onHeightChange(card.id, h);
-      }
+      if (h > 0) onHeightChange(card.id, h);
     }
-  }, [card.id, onHeightChange, card.title, card.body, card.status, card.role, isEditing, draftState, readOnly]);
+  }, [card, onHeightChange, isEditing, draftState, readOnly]);
 
   useEffect(() => {
     if (!cardRef.current || !onHeightChange) return;
@@ -93,25 +85,22 @@ export const CardItem: React.FC<CardItemProps> = ({
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const h = Math.round(entry.borderBoxSize?.[0]?.blockSize ?? el.offsetHeight);
-        if (h > 0) {
-          onHeightChange(card.id, h);
-        }
+        if (h > 0) onHeightChange(card.id, h);
       }
     });
     observer.observe(el);
     return () => observer.disconnect();
   }, [card.id, onHeightChange]);
 
-  // Click-outside listener while editing to cleanly commit changes
+  // Commit when clicking outside the card while editing (ignoring popovers/menus in portals).
   useEffect(() => {
     if (!isEditing) return;
-
     const handlePointerDownOutside = (e: MouseEvent | TouchEvent) => {
-      if (cardRef.current && !cardRef.current.contains(e.target as Node)) {
-        onCommitEditing();
-      }
+      const target = e.target as HTMLElement;
+      if (cardRef.current?.contains(target)) return;
+      if (target.closest('[data-radix-popper-content-wrapper], [role="dialog"], [role="menu"]')) return;
+      onCommitEditing();
     };
-
     document.addEventListener('mousedown', handlePointerDownOutside);
     document.addEventListener('touchstart', handlePointerDownOutside);
     return () => {
@@ -120,70 +109,32 @@ export const CardItem: React.FC<CardItemProps> = ({
     };
   }, [isEditing, onCommitEditing]);
 
-  const activeHighlight = HIGHLIGHT_STYLES[activeHighlightStyle] || HIGHLIGHT_STYLES.blue;
-  const stackClasses = !isFirst ? '-mt-[1px]' : '';
-
-  const groupCornerClasses = [
-    isGroupFirst ? 'is-group-first' : 'is-group-middle',
-    isGroupLast ? 'is-group-last' : '',
-    !readOnly && childCount > 0 ? 'has-children-stack' : '',
-    isEditing && !readOnly ? 'is-editing-card' : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-
-  // Gingko Writer-inspired tactile index-card surface states (or seamless borderless reader in readOnly mode)
-  let surfaceClasses = '';
-  if (readOnly) {
-    surfaceClasses =
-      'is-read-only-card bg-transparent dark:bg-transparent border border-transparent opacity-100 shadow-none ring-0 cursor-text select-text';
-  } else if (isActive) {
-    surfaceClasses = `${activeHighlight.surfaceClasses} is-lineage-card`;
-  } else if (isAncestor) {
-    surfaceClasses =
-      'is-lineage-card skeuo-card-lineage bg-white dark:bg-zinc-900 border border-stone-300/95 dark:border-zinc-700/95 z-10 opacity-100';
-  } else if (isDescendantOfActive) {
-    surfaceClasses =
-      'is-focused-child-card skeuo-card-child bg-white dark:bg-zinc-900 border border-stone-300/90 dark:border-zinc-700/90 z-10 opacity-100';
-  } else {
-    surfaceClasses =
-      'is-unfocused-card skeuo-card-unfocused bg-stone-100/80 dark:bg-zinc-900/65 hover:bg-white/95 dark:hover:bg-zinc-900/90 border border-stone-300/75 dark:border-zinc-800/80 z-0 opacity-75 hover:opacity-100';
-  }
-
   const charLength = isDocRoot
     ? (card.title?.length || 0) +
       Object.values(allCards).reduce((sum, c) => sum + (c.title?.length || 0) + (c.body?.length || 0), 0)
     : (card.title?.length || 0) + (card.body?.length || 0);
   const tokenEstimate = Math.ceil(charLength / 4);
 
-  const isPlainMode = documentMode === 'plain';
-
   return (
     <div
       ref={cardRef}
       id={`card-node-${card.id}`}
+      data-state={isActive ? 'active' : isAncestor ? 'lineage' : isDescendantOfActive ? 'descendant' : 'idle'}
       onClick={() => {
-        if (!readOnly && !isActive) {
-          onSelect();
-        }
+        if (!readOnly && !isActive) onSelect();
       }}
-      className={`skeuo-card group relative transition-all duration-200 ${stackClasses} ${groupCornerClasses} ${surfaceClasses} p-4 md:p-4.5 mb-0 select-text`}
-    >
-      {/* Active Selection Tactile Brass/Ink Index Tab Indicator */}
-      {!readOnly && isActive && !isPlainMode && (
-        <div
-          className="absolute top-2.5 right-2.5 flex items-center gap-1.5 pointer-events-none transition-opacity z-20"
-          title="Currently Focused Card"
-        >
-          <span
-            className={`hidden sm:inline text-[9px] font-mono uppercase tracking-wider font-bold px-1.5 py-0.5 rounded-[3px] ${activeHighlight.badgeBg} ${activeHighlight.badgeText}`}
-          >
-            Focused
-          </span>
-        </div>
+      style={{ marginTop: gapAbove }}
+      className={cn(
+        'group relative rounded-lg border bg-card text-card-foreground p-4 transition-[opacity,box-shadow,border-color] duration-150',
+        readOnly && 'border-transparent bg-transparent shadow-none select-text',
+        !readOnly && childCount > 0 && 'card-stack',
+        !readOnly && isEditing && 'border-primary ring-2 ring-primary/25 shadow-lg',
+        !readOnly && !isEditing && isActive && 'border-highlight ring-2 ring-highlight/25 shadow-lg',
+        !readOnly && !isActive && !isEditing && (isAncestor || isDescendantOfActive) && 'shadow-sm',
+        !readOnly && !isActive && !isEditing && !isAncestor && !isDescendantOfActive &&
+          'opacity-60 shadow-xs hover:opacity-100'
       )}
-
-      {/* 1. Header Toolbar (hidden in Read-Only mode to focus on text content) */}
+    >
       {!readOnly && (
         <CardToolbar
           status={draftState?.status ?? card.status}
@@ -194,6 +145,7 @@ export const CardItem: React.FC<CardItemProps> = ({
           charLength={charLength}
           tokenEstimate={tokenEstimate}
           childCount={childCount}
+          showActions={isActive}
           onUpdateStatus={(status) => onUpdateDraft({ status })}
           onUpdateRole={(role) => onUpdateDraft({ role })}
           onMoveOrder={onMoveOrder}
@@ -204,7 +156,6 @@ export const CardItem: React.FC<CardItemProps> = ({
         />
       )}
 
-      {/* 2. Inline Editing vs View Mode */}
       {isEditing && !readOnly ? (
         <CardEditor
           initialTitle={card.title}
@@ -214,6 +165,11 @@ export const CardItem: React.FC<CardItemProps> = ({
           allCards={allCards}
           currentCardId={card.id}
           isDocRoot={isDocRoot}
+          details={{
+            acceptance: draftState?.acceptance ?? card.acceptance,
+            outcome: draftState?.outcome ?? card.outcome,
+            dependsOn: draftState?.dependsOn ?? card.dependsOn,
+          }}
           initialFocusTarget={initialFocusTargetRef.current}
           onUpdateDraft={onUpdateDraft}
           onCommit={onCommitEditing}
@@ -225,6 +181,7 @@ export const CardItem: React.FC<CardItemProps> = ({
           body={card.body}
           isDocRoot={isDocRoot}
           readOnly={readOnly}
+          searchTerms={searchTerms}
           onStartEditing={(target) => {
             if (readOnly) return;
             initialFocusTargetRef.current = target;
@@ -233,39 +190,47 @@ export const CardItem: React.FC<CardItemProps> = ({
           onFollowLink={readOnly ? undefined : onFollowLink}
         />
       )}
+      {!isEditing && !isDocRoot && (
+        <CardMeta
+          card={card}
+          allCards={allCards}
+          readOnly={readOnly}
+          onFollowLink={readOnly ? undefined : onFollowLink}
+          onReleaseClaim={onReleaseClaim}
+        />
+      )}
 
-      {/* Quick Add Child tactile tab pointing to next column on right edge (only shown on focused/active card when not readOnly) */}
       {!readOnly && isActive && !isEditing && (
-        <button
+        <Button
           type="button"
+          size="xs"
           onClick={(e) => {
             e.stopPropagation();
             onAddChild();
           }}
-          className="skeuo-edge-tab skeuo-btn-primary absolute -right-3.5 top-1/2 -translate-y-1/2 z-30 flex items-center gap-1 px-2 py-0.5 text-white rounded-full text-[10px] font-semibold transition-transform hover:scale-105 cursor-pointer opacity-100"
-          title="Add Child Card in next column (Mod + Right Arrow)"
+          className="absolute -right-3 top-1/2 -translate-y-1/2 z-30 rounded-full shadow-md"
+          title="Add child card (⌘→)"
         >
-          <Plus className="w-3 h-3" />
-          <span className="hidden sm:inline">Child</span>
-        </button>
+          <Plus />
+          Child
+        </Button>
       )}
 
-      {/* Quick Add Sibling tactile tab below card on bottom edge (only shown on focused/active non-root card when not readOnly) */}
       {!readOnly && isActive && !isEditing && !isDocRoot && (
-        <div className="absolute -bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center transition-transform opacity-100">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onAddSibling();
-            }}
-            className="skeuo-edge-tab skeuo-btn inline-flex items-center gap-1 px-2.5 py-0.5 bg-white dark:bg-zinc-800 text-stone-700 dark:text-zinc-200 border border-stone-300 dark:border-zinc-600 rounded-full text-[10px] font-semibold transition-transform hover:scale-105 cursor-pointer"
-            title="Add Sibling Card below (Mod + Enter)"
-          >
-            <Plus className="w-3 h-3 text-amber-600 dark:text-amber-400" />
-            <span>Sibling</span>
-          </button>
-        </div>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          onClick={(e) => {
+            e.stopPropagation();
+            onAddSibling();
+          }}
+          className="absolute -bottom-3 left-1/2 -translate-x-1/2 z-30 rounded-full bg-card shadow-sm"
+          title="Add sibling card below (⌘↵)"
+        >
+          <Plus />
+          Sibling
+        </Button>
       )}
     </div>
   );

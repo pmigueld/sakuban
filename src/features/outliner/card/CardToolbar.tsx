@@ -1,7 +1,17 @@
-import React, { useState } from 'react';
-import { CardRole, CardStatus, DocumentMode } from '../../../types';
-import { STATUS_CONFIG, ROLE_CONFIG } from './highlightStyles';
-import { ChevronUp, ChevronDown, Trash2, Sparkles } from 'lucide-react';
+import React from 'react';
+import { ArrowDown, ArrowUp, ChevronDown, Sparkles, Trash2 } from 'lucide-react';
+import { CARD_ROLES, CARD_STATUSES, CardRole, CardStatus, DocumentMode } from '../../../types';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
+import { ROLE_META, STATUS_META } from './cardStyles';
 
 export interface CardToolbarProps {
   status: CardStatus;
@@ -12,13 +22,42 @@ export interface CardToolbarProps {
   charLength: number;
   tokenEstimate: number;
   childCount: number;
+  showActions: boolean;
   onUpdateStatus: (status: CardStatus) => void;
   onUpdateRole: (role: CardRole) => void;
   onMoveOrder: (direction: 'up' | 'down') => void;
   onDelete: () => void;
-  onAddSibling?: () => void;
-  onAddChild?: () => void;
+  onAddSibling: () => void;
+  onAddChild: () => void;
   onOpenDecompose?: () => void;
+}
+
+function IconAction({ label, onClick, children, destructive }: {
+  label: string;
+  onClick: () => void;
+  children: React.ReactNode;
+  destructive?: boolean;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={label}
+          onClick={(e) => {
+            e.stopPropagation();
+            onClick();
+          }}
+          className={cn('text-muted-foreground', destructive && 'hover:text-destructive')}
+        >
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 export const CardToolbar: React.FC<CardToolbarProps> = ({
@@ -27,309 +66,99 @@ export const CardToolbar: React.FC<CardToolbarProps> = ({
   documentMode,
   isDocRoot = false,
   hierarchicalNumber,
-  charLength,
   tokenEstimate,
-  childCount,
+  showActions,
   onUpdateStatus,
   onUpdateRole,
   onMoveOrder,
   onDelete,
   onOpenDecompose,
 }) => {
-  const [showStatusMenu, setShowStatusMenu] = useState(false);
-  const [showRoleMenu, setShowRoleMenu] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const agentic = documentMode === 'agentic';
+  const statusMeta = STATUS_META[status] ?? STATUS_META.draft;
 
-  const isPlainMode = documentMode === 'plain';
-  const statusInfo = STATUS_CONFIG[status] || STATUS_CONFIG.draft;
-  const currentRole = role || (documentMode === 'agentic' ? 'task' : undefined);
-  const roleInfo = currentRole ? ROLE_CONFIG[currentRole] : null;
-
-  if (isDocRoot) {
-    if (isPlainMode) return null;
-    return (
-      <div className="flex items-center justify-between gap-1 mb-2 pb-1.5 border-b border-stone-200/70 dark:border-zinc-800/80 select-none">
-        <span className="skeuo-recessed font-mono text-[10px] font-semibold text-amber-800 dark:text-amber-400 bg-amber-100/75 dark:bg-amber-950/70 px-1.5 py-0.5 rounded-[3px]">
-          DOC
-        </span>
-        <span
-          className="skeuo-recessed text-[10px] font-mono tabular-nums bg-stone-100/90 dark:bg-zinc-800/80 px-1.5 py-0.5 rounded-[3px] text-stone-500 dark:text-zinc-400"
-          title={`${charLength} chars (~${tokenEstimate} tokens across document)`}
-        >
-          ~{tokenEstimate} tkn
-        </span>
-      </div>
-    );
-  }
-
-  // Floating hover tools in Plain Outliner Mode
-  if (isPlainMode) {
-    return (
-      <div
-        className={`absolute top-2 right-2 flex items-center gap-1 transition-opacity z-20 ${
-          confirmingDelete ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-        }`}
-      >
-        {!confirmingDelete && (
-          <div className="flex items-center gap-0.5 bg-white/90 dark:bg-zinc-800/90 border border-stone-200/90 dark:border-zinc-700/90 rounded-[4px] p-0.5 shadow-2xs">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onMoveOrder('up');
-              }}
-              className="p-1 text-stone-500 hover:text-stone-800 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-stone-100 dark:hover:bg-zinc-700/80 rounded-[3px] transition-colors cursor-pointer"
-              title="Move Up"
-            >
-              <ChevronUp className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onMoveOrder('down');
-              }}
-              className="p-1 text-stone-500 hover:text-stone-800 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-stone-100 dark:hover:bg-zinc-700/80 rounded-[3px] transition-colors cursor-pointer"
-              title="Move Down"
-            >
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setConfirmingDelete(true);
-              }}
-              className="p-1 text-stone-500 hover:text-rose-600 dark:text-zinc-400 dark:hover:text-rose-400 hover:bg-stone-100 dark:hover:bg-zinc-700/80 rounded-[3px] transition-colors cursor-pointer"
-              title="Delete Card"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {confirmingDelete && (
-          <div
-            className="skeuo-popover flex items-center gap-1.5 bg-white dark:bg-zinc-900 border border-rose-300 dark:border-rose-700/80 text-rose-700 dark:text-rose-300 px-2 py-1 rounded-[4px] shadow-lg z-30"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <span className="font-semibold text-[10px] whitespace-nowrap">
-              {childCount > 0 ? `Delete +${childCount} sub?` : 'Delete card?'}
-            </span>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setConfirmingDelete(false);
-                onDelete();
-              }}
-              className="px-2 py-0.5 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-[3px] text-[10px] transition-colors cursor-pointer"
-              title="Confirm Delete"
-            >
-              Yes
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setConfirmingDelete(false);
-              }}
-              className="px-1.5 py-0.5 hover:bg-stone-100 dark:hover:bg-zinc-800 rounded-[3px] text-[10px] text-stone-500 cursor-pointer"
-              title="Cancel"
-            >
-              ✕
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // Full Metadata Bar in Agentic Architecture mode (styled like an index card top rule)
   return (
-    <div className="flex items-center justify-between gap-1 mb-2 pb-1.5 border-b border-stone-200/60 dark:border-zinc-800/70 select-none">
-      <div className="flex items-center gap-1.5 flex-wrap">
-        {hierarchicalNumber && (
-          <span className="skeuo-recessed font-mono text-[10px] font-semibold text-stone-500 dark:text-zinc-400 bg-stone-100/90 dark:bg-zinc-800/80 px-1.5 py-0.5 rounded-[3px] tabular-numbers">
-            {hierarchicalNumber}
-          </span>
-        )}
+    <div className="flex items-center gap-1.5 mb-2 min-h-6" onClick={(e) => e.stopPropagation()}>
+      {hierarchicalNumber && (
+        <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{hierarchicalNumber}</span>
+      )}
 
-        {/* Status Dropdown Control */}
-        <div className="relative">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowStatusMenu(!showStatusMenu);
-              setShowRoleMenu(false);
-            }}
-            className={`skeuo-btn inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] text-[10px] font-medium transition-all cursor-pointer ${statusInfo.bg} ${statusInfo.text} border border-stone-300/60 dark:border-zinc-700/60 hover:opacity-90`}
-            title="Change Card Status"
-          >
-            <span className={`w-1.5 h-1.5 rounded-full ${statusInfo.dot}`} />
-            <span>{statusInfo.label}</span>
-          </button>
+      {!isDocRoot && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Badge asChild variant="outline" className={cn('cursor-pointer gap-1.5', statusMeta.badge)}>
+              <button type="button" aria-label={`Status: ${statusMeta.label}`}>
+                <span className={cn('size-1.5 rounded-full', statusMeta.dot)} />
+                {statusMeta.label}
+                <ChevronDown className="size-3 opacity-60" />
+              </button>
+            </Badge>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {CARD_STATUSES.map((s) => (
+              <DropdownMenuItem key={s} onSelect={() => onUpdateStatus(s)}>
+                <span className={cn('size-2 rounded-full', STATUS_META[s].dot)} />
+                {STATUS_META[s].label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
 
-          {showStatusMenu && (
-            <div
-              className="skeuo-popover absolute left-0 top-full mt-1 z-30 w-28 bg-white dark:bg-zinc-900 rounded-[4px] shadow-lg border border-stone-200 dark:border-zinc-800 py-1 text-xs"
-              onClick={(e) => e.stopPropagation()}
+      {!isDocRoot && agentic && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Badge
+              asChild
+              variant="outline"
+              className={cn('cursor-pointer', role ? ROLE_META[role].badge : 'text-muted-foreground border-dashed')}
             >
-              {(Object.keys(STATUS_CONFIG) as CardStatus[]).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => {
-                    onUpdateStatus(st);
-                    setShowStatusMenu(false);
-                  }}
-                  className={`w-full flex items-center gap-2 px-2.5 py-1 text-left hover:bg-stone-100 dark:hover:bg-zinc-800 cursor-pointer ${
-                    status === st ? 'font-semibold text-amber-600 dark:text-amber-400' : ''
-                  }`}
-                >
-                  <span className={`w-1.5 h-1.5 rounded-full ${STATUS_CONFIG[st].dot}`} />
-                  <span>{STATUS_CONFIG[st].label}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+              <button type="button" aria-label={`Role: ${role ?? 'none'}`}>
+                {role ? ROLE_META[role].label : 'Role'}
+              </button>
+            </Badge>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {CARD_ROLES.map((r) => (
+              <DropdownMenuItem key={r} onSelect={() => onUpdateRole(r)}>
+                {ROLE_META[r].label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
 
-        {/* Role Dropdown Control in Agentic Mode */}
-        {documentMode === 'agentic' && roleInfo && (
-          <div className="relative">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowRoleMenu(!showRoleMenu);
-                setShowStatusMenu(false);
-              }}
-              className={`skeuo-btn inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] text-[10px] font-mono font-medium transition-all cursor-pointer ${roleInfo.bg} ${roleInfo.text} border border-stone-300/60 dark:border-zinc-700/60 hover:opacity-90`}
-              title="Change Agent Role"
-            >
-              <span>{roleInfo.label}</span>
-            </button>
+      <div className="flex-1" />
 
-            {showRoleMenu && (
-              <div
-                className="skeuo-popover absolute left-0 top-full mt-1 z-30 w-32 bg-white dark:bg-zinc-900 rounded-[4px] shadow-lg border border-stone-200 dark:border-zinc-800 py-1 text-xs"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {(Object.keys(ROLE_CONFIG) as CardRole[]).map((rl) => (
-                  <button
-                    key={rl}
-                    type="button"
-                    onClick={() => {
-                      onUpdateRole(rl);
-                      setShowRoleMenu(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-2.5 py-1 text-left hover:bg-stone-100 dark:hover:bg-zinc-800 cursor-pointer ${
-                      role === rl ? 'font-semibold text-amber-600 dark:text-amber-400' : ''
-                    }`}
-                  >
-                    <span>{ROLE_CONFIG[rl].label}</span>
-                    <span className="text-[10px] opacity-60 uppercase">{rl}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Right side: Decompose, Token Stamp, Reorder and Delete controls */}
-      <div className="flex items-center gap-1 shrink-0 text-stone-400 dark:text-zinc-500">
-        {documentMode === 'agentic' && onOpenDecompose && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenDecompose();
-            }}
-            className="skeuo-btn inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] text-[10px] font-medium text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/60 transition-all cursor-pointer border border-purple-200 dark:border-purple-800"
-            title="Decompose card into child tasks/specs"
-          >
-            <Sparkles className="w-3 h-3" />
-            <span>Decompose</span>
-          </button>
-        )}
-
-        <span
-          className="skeuo-recessed text-[10px] font-mono tabular-nums bg-stone-100/90 dark:bg-zinc-800/80 px-1.5 py-0.5 rounded-[3px] text-stone-500 dark:text-zinc-400 mx-0.5"
-          title={`${charLength} chars (~${tokenEstimate} tokens)`}
-        >
+      {agentic && (
+        <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-muted-foreground" title="Approximate tokens">
           ~{tokenEstimate} tkn
         </span>
+      )}
 
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onMoveOrder('up');
-          }}
-          className="p-1 text-stone-400 hover:text-stone-700 dark:hover:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 rounded-[3px] transition-colors cursor-pointer"
-          title="Move Up"
+      {!isDocRoot && (
+        <div
+          className={cn(
+            'flex items-center transition-opacity',
+            showActions ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+          )}
         >
-          <ChevronUp className="w-3 h-3" />
-        </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onMoveOrder('down');
-          }}
-          className="p-1 text-stone-400 hover:text-stone-700 dark:hover:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 rounded-[3px] transition-colors cursor-pointer"
-          title="Move Down"
-        >
-          <ChevronDown className="w-3 h-3" />
-        </button>
-
-        {confirmingDelete ? (
-          <div
-            className="skeuo-popover flex items-center gap-1 bg-white dark:bg-zinc-900 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 px-1.5 py-0.5 rounded-[4px] shadow-md z-30"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <span className="font-medium text-[10px] whitespace-nowrap">
-              {childCount > 0 ? `Delete +${childCount}?` : 'Delete?'}
-            </span>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setConfirmingDelete(false);
-                onDelete();
-              }}
-              className="px-1.5 py-0.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-[3px] text-[10px] transition-colors cursor-pointer"
-            >
-              Yes
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setConfirmingDelete(false);
-              }}
-              className="px-1 py-0.5 hover:bg-stone-100 dark:hover:bg-zinc-800 rounded-[3px] text-[10px] text-stone-500 cursor-pointer"
-            >
-              ✕
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setConfirmingDelete(true);
-            }}
-            className="p-1 text-stone-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-stone-100 dark:hover:bg-zinc-800 rounded-[3px] transition-colors cursor-pointer"
-            title="Delete Card"
-          >
-            <Trash2 className="w-3 h-3" />
-          </button>
-        )}
-      </div>
+          {agentic && onOpenDecompose && (
+            <IconAction label="Decompose into sub-cards" onClick={onOpenDecompose}>
+              <Sparkles />
+            </IconAction>
+          )}
+          <IconAction label="Move up" onClick={() => onMoveOrder('up')}>
+            <ArrowUp />
+          </IconAction>
+          <IconAction label="Move down" onClick={() => onMoveOrder('down')}>
+            <ArrowDown />
+          </IconAction>
+          <IconAction label="Delete card" onClick={onDelete} destructive>
+            <Trash2 />
+          </IconAction>
+        </div>
+      )}
     </div>
   );
 };

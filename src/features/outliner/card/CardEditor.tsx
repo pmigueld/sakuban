@@ -1,7 +1,14 @@
 import React, { useRef, useEffect } from 'react';
-import { CardNode, CardStatus, CardRole } from '../../../types';
+import { CardNode, DraftPatch } from '../../../types';
 import { LinkAutocomplete } from './LinkAutocomplete';
-import { MarkdownView } from './MarkdownView';
+import { ChevronRight } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Input } from '@/components/ui/input';
+import { Kbd } from '@/components/ui/kbd';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { useCanvasActions } from '../canvas/canvasActions';
 
 interface CardEditorProps {
   initialTitle: string;
@@ -11,8 +18,10 @@ interface CardEditorProps {
   allCards: Record<string, CardNode>;
   currentCardId: string;
   isDocRoot?: boolean;
+  /** Current acceptance / outcome / dependency values (draft over saved card). */
+  details?: { acceptance?: string; outcome?: string; dependsOn?: string[] };
   initialFocusTarget: 'title' | 'body' | null;
-  onUpdateDraft: (updates: { title?: string; body?: string; status?: CardStatus; role?: CardRole }) => void;
+  onUpdateDraft: (updates: DraftPatch) => void;
   onCommit: () => void;
   onCancel: () => void;
 }
@@ -25,11 +34,13 @@ export const CardEditor: React.FC<CardEditorProps> = ({
   allCards,
   currentCardId,
   isDocRoot = false,
+  details,
   initialFocusTarget,
   onUpdateDraft,
   onCommit,
   onCancel,
 }) => {
+  const { splitCard } = useCanvasActions();
   const titleInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -39,6 +50,11 @@ export const CardEditor: React.FC<CardEditorProps> = ({
 
   const titleValue = draftTitle ?? initialTitle;
   const bodyValue = draftBody ?? initialBody;
+  const [depsText, setDepsText] = React.useState((details?.dependsOn ?? []).join(', '));
+  const unknownDeps = depsText
+    .split(',')
+    .map((d) => d.trim())
+    .filter((d) => d && (!allCards[d] || d === currentCardId));
 
   // Auto-resize textarea seamlessly
   useEffect(() => {
@@ -158,81 +174,134 @@ export const CardEditor: React.FC<CardEditorProps> = ({
     }
   };
 
+  const fieldClass = 'min-h-0 resize-none px-2 py-1 text-[12.5px] leading-relaxed';
+
   return (
-    <div
-      ref={containerRef}
-      className="space-y-2"
-      onBlur={handleContainerBlur}
-      onClick={(e) => e.stopPropagation()}
-    >
-      {/* Seamless Title Input — with subtle index-card ruled line underneath */}
+    <div ref={containerRef} className="space-y-2" onBlur={handleContainerBlur} onClick={(e) => e.stopPropagation()}>
       <input
         ref={titleInputRef}
         type="text"
         value={titleValue}
         onChange={(e) => onUpdateDraft({ title: e.target.value })}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
+          if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
             e.preventDefault();
-            if (isDocRoot) {
-              onCommit();
-            } else {
-              textareaRef.current?.focus();
-            }
+            textareaRef.current?.focus();
             return;
           }
           handleKeyDown(e);
         }}
-        placeholder={isDocRoot ? 'Document Title...' : 'Card Title...'}
-        className="w-full text-sm md:text-[15px] font-bold text-stone-900 dark:text-zinc-100 bg-transparent border-0 border-b border-dashed border-stone-300/80 dark:border-zinc-700/80 pb-1 outline-none p-0 focus:ring-0 leading-snug tracking-tight placeholder:text-stone-400 dark:placeholder:text-zinc-500 cursor-text"
+        placeholder={isDocRoot ? 'Document title' : 'Card title'}
+        className="w-full border-0 border-b border-dashed bg-transparent p-0 pb-1 text-[15px] font-semibold leading-snug tracking-tight text-foreground outline-none placeholder:text-muted-foreground focus:border-primary"
       />
 
-      {/* Body Area: Non-editable for Document Root card in this version */}
-      {isDocRoot ? (
-        <MarkdownView content={initialBody} />
-      ) : (
-        <div className="relative">
-          <textarea
-            ref={textareaRef}
-            value={bodyValue}
-            onChange={handleBodyChange}
-            onKeyDown={(e) => {
-              if (e.key === 'Backspace' && bodyValue === '' && titleInputRef.current) {
-                titleInputRef.current.focus();
-              }
-              handleKeyDown(e);
-            }}
-            placeholder="Write your thoughts... (Markdown supported, type [[ to link)"
-            rows={1}
-            className="w-full text-xs md:text-[13px] text-stone-700 dark:text-zinc-300 bg-transparent border-0 outline-none p-0 focus:ring-0 leading-relaxed resize-none custom-horizontal-scroll placeholder:text-stone-400/80 dark:placeholder:text-zinc-600 overflow-hidden cursor-text"
-          />
+      <div className="relative">
+        <textarea
+          ref={textareaRef}
+          value={bodyValue}
+          onChange={isDocRoot ? (e) => onUpdateDraft({ body: e.target.value }) : handleBodyChange}
+          onKeyDown={(e) => {
+            if (!isDocRoot && e.key === 'Backspace' && bodyValue === '' && titleInputRef.current) {
+              titleInputRef.current.focus();
+            }
+            // Alt+Enter or Mod+J: split the card at the cursor.
+            const splitKey = (e.key === 'Enter' && e.altKey) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j');
+            if (!isDocRoot && splitCard && splitKey && autocompleteQuery === null) {
+              e.preventDefault();
+              splitCard(e.currentTarget.selectionStart);
+              return;
+            }
+            handleKeyDown(e);
+          }}
+          placeholder={
+            isDocRoot
+              ? 'Document brief: goals, conventions and context every agent should see…'
+              : 'Write in Markdown. Type [[ to link another card.'
+          }
+          rows={2}
+          className="w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[13px] leading-relaxed text-card-foreground outline-none placeholder:text-muted-foreground"
+        />
+        {!isDocRoot && autocompleteQuery !== null && (
+          <LinkAutocomplete suggestions={suggestions} selectedIndex={autocompleteIndex} onSelect={handleInsertLink} />
+        )}
+      </div>
 
-          {/* Fuzzy Link Autocomplete Popover */}
-          {autocompleteQuery !== null && (
-            <LinkAutocomplete
-              suggestions={suggestions}
-              selectedIndex={autocompleteIndex}
-              onSelect={handleInsertLink}
-            />
-          )}
-        </div>
+      {!isDocRoot && (
+        <Collapsible defaultOpen={!!(details?.acceptance || details?.outcome || details?.dependsOn?.length)}>
+          <CollapsibleTrigger className="group/details inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer">
+            <ChevronRight className="size-3 transition-transform group-data-[state=open]/details:rotate-90" />
+            Acceptance, outcome &amp; dependencies
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-2 space-y-2.5">
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">Acceptance criteria</Label>
+              <Textarea
+                value={details?.acceptance ?? ''}
+                onChange={(e) => onUpdateDraft({ acceptance: e.target.value })}
+                onKeyDown={handleKeyDown}
+                rows={2}
+                placeholder="- [ ] What must be true for this slice to be done"
+                className={fieldClass}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">Outcome</Label>
+              <Textarea
+                value={details?.outcome ?? ''}
+                onChange={(e) => onUpdateDraft({ outcome: e.target.value })}
+                onKeyDown={handleKeyDown}
+                rows={2}
+                placeholder="What was delivered, where, and anything left open"
+                className={fieldClass}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[11px] text-muted-foreground">Depends on (card ids, comma-separated)</Label>
+              <Input
+                type="text"
+                value={depsText}
+                list={`dep-options-${currentCardId}`}
+                onChange={(e) => {
+                  setDepsText(e.target.value);
+                  onUpdateDraft({
+                    dependsOn: e.target.value
+                      .split(',')
+                      .map((d) => d.trim())
+                      .filter(Boolean),
+                  });
+                }}
+                onKeyDown={handleKeyDown}
+                placeholder="e.g. db-schema, auth-api"
+                className="h-7 font-mono text-[12px]"
+              />
+              <datalist id={`dep-options-${currentCardId}`}>
+                {Object.values(allCards)
+                  .filter((c) => c.id !== currentCardId)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title}
+                    </option>
+                  ))}
+              </datalist>
+              {unknownDeps.length > 0 && (
+                <span className="font-mono text-[11px] text-destructive">ignored: {unknownDeps.join(', ')}</span>
+              )}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
       )}
 
-      {/* Tactile editing footer bar with mechanical keycap and Save button */}
-      <div className="flex items-center justify-between pt-1.5 border-t border-stone-200/60 dark:border-zinc-800/70 text-[10px] text-stone-500 dark:text-zinc-400 select-none">
-        <span className="flex items-center gap-1">
-          <kbd className="skeuo-kbd font-mono px-1.5 py-0.5 rounded-[3px] text-[9px] font-semibold">
-            {isDocRoot ? 'Enter' : 'Ctrl+Enter'}
-          </kbd>
-          <span>to save</span>
+      <div className="flex items-center justify-between border-t pt-2 text-[11px] text-muted-foreground">
+        <span className="flex items-center gap-1.5">
+          <Kbd>⌘</Kbd>
+          <Kbd>↵</Kbd>
+          save
+          <Kbd className="ml-1.5">Esc</Kbd>
+          cancel
         </span>
-        <button
-          type="button"
-          onClick={onCommit}
-          className="skeuo-btn-primary px-2.5 py-0.5 rounded-[3px] text-[10px] text-white font-semibold cursor-pointer"
-        >
-          Save Card
-        </button>
+        <Button type="button" size="xs" onClick={onCommit}>
+          Save
+        </Button>
       </div>
     </div>
   );

@@ -1,1 +1,1 @@
-export * from './ContextSliceDrawer';
+export * from './InspectorPanel';

@@ -1,4 +1,4 @@
-import '@testing-library/jest-dom';
+import '@testing-library/jest-dom/vitest';
 
 // Polyfill window.matchMedia for theme tests
 if (typeof window !== 'undefined') {
@@ -27,4 +27,18 @@ if (typeof window !== 'undefined') {
       clearTimeout(id);
     };
   }
+}
+
+// Layout APIs used by the canvas, resizable panels and Radix components.
+if (typeof window !== 'undefined') {
+  class ResizeObserverStub {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  window.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObserver;
+  Element.prototype.scrollBy ??= function scrollBy() {};
+  Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+  Element.prototype.hasPointerCapture ??= () => false;
+  Element.prototype.releasePointerCapture ??= () => {};
 }

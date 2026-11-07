@@ -1,79 +1,69 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { LocalStorageAdapter, createDefaultStorageAdapter } from '../../lib/storageAdapter';
+import { BrowserBackend, BROWSER_STORAGE_KEY, downloadMarkdown } from '../../lib/storageAdapter';
 import { DocumentState } from '../../types';
 
-describe('Storage Adapter Features', () => {
-  let adapter: LocalStorageAdapter;
+const legacyDoc: DocumentState = {
+  title: 'Persistent Outliner Doc',
+  mode: 'plain',
+  cards: {
+    c1: { id: 'c1', title: 'Stored Card', body: 'Stored content', status: 'ready', parentId: null, order: 0, links: [] },
+  },
+};
+
+describe('Browser storage backend', () => {
+  let backend: BrowserBackend;
 
   beforeEach(() => {
     localStorage.clear();
-    adapter = new LocalStorageAdapter();
+    backend = new BrowserBackend();
   });
 
-  it('loads sample document when localStorage is empty', async () => {
-    const doc = await adapter.loadDocument();
-    expect(doc).not.toBeNull();
-    expect(doc?.title).toBeDefined();
-    expect(doc?.cards).toBeDefined();
-    expect(Object.keys(doc?.cards || {}).length).toBeGreaterThan(0);
+  it('returns null when nothing is stored', async () => {
+    expect(await backend.read()).toBeNull();
   });
 
-  it('saves and reloads document state from localStorage', async () => {
-    const customDoc: DocumentState = {
-      title: 'Persistent Outliner Doc',
-      mode: 'plain',
-      cards: {
-        c1: {
-          id: 'c1',
-          title: 'Stored Card',
-          body: 'Stored content',
-          status: 'ready',
-          parentId: null,
-          order: 0,
-          links: [],
-        },
-      },
-    };
-
-    await adapter.saveDocument(customDoc);
-    const loadedDoc = await adapter.loadDocument();
-
-    expect(loadedDoc).not.toBeNull();
-    expect(loadedDoc?.title).toBe('Persistent Outliner Doc');
-    expect(loadedDoc?.cards['c1'].title).toBe('Stored Card');
+  it('writes and reads Markdown text', async () => {
+    await backend.write('# Hello <!-- card:id="hello" status="draft" -->\n');
+    expect(await backend.read()).toContain('card:id="hello"');
+    expect(localStorage.getItem(BROWSER_STORAGE_KEY)).toContain('# Hello');
   });
 
-  it('falls back to sample document if stored JSON is corrupted', async () => {
+  it('migrates the legacy v1 JSON document to Markdown', async () => {
+    localStorage.setItem('sakuban_document_v1', JSON.stringify(legacyDoc));
+    const text = await backend.read();
+    expect(text).toContain('title: "Persistent Outliner Doc"');
+    expect(text).toContain('# Stored Card <!-- card:id="c1" status="ready" -->');
+    expect(localStorage.getItem(BROWSER_STORAGE_KEY)).toBe(text);
+  });
+
+  it('ignores corrupted legacy JSON', async () => {
     localStorage.setItem('sakuban_document_v1', 'invalid-json{{{');
-    const doc = await adapter.loadDocument();
-
-    expect(doc).not.toBeNull();
-    expect(doc?.title).toBeDefined();
-    expect(Object.keys(doc?.cards || {}).length).toBeGreaterThan(0);
+    expect(await backend.read()).toBeNull();
   });
 
-  it('exports markdown by triggering DOM download click', async () => {
+  it('notifies watchers when another tab changes the stored spec', () => {
+    const onChange = vi.fn();
+    const stop = backend.watch(onChange);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'unrelated' }));
+    window.dispatchEvent(new StorageEvent('storage', { key: BROWSER_STORAGE_KEY }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    stop();
+    window.dispatchEvent(new StorageEvent('storage', { key: BROWSER_STORAGE_KEY }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('downloads markdown by triggering a DOM click', async () => {
     const createObjectURLMock = vi.fn().mockReturnValue('blob:mock-url');
     const revokeObjectURLMock = vi.fn();
     window.URL.createObjectURL = createObjectURLMock;
     window.URL.revokeObjectURL = revokeObjectURLMock;
-
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
-    await adapter.exportMarkdown('test-spec.md', '# Test Markdown Content');
+    await downloadMarkdown('test-spec.md', '# Test Markdown Content');
 
     expect(createObjectURLMock).toHaveBeenCalled();
     expect(clickSpy).toHaveBeenCalled();
     expect(revokeObjectURLMock).toHaveBeenCalledWith('blob:mock-url');
-
     clickSpy.mockRestore();
-  });
-
-  it('factory createDefaultStorageAdapter returns functional StorageAdapter', () => {
-    const defaultAdapter = createDefaultStorageAdapter();
-    expect(defaultAdapter).toBeDefined();
-    expect(typeof defaultAdapter.loadDocument).toBe('function');
-    expect(typeof defaultAdapter.saveDocument).toBe('function');
-    expect(typeof defaultAdapter.exportMarkdown).toBe('function');
   });
 });

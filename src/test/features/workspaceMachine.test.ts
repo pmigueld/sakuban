@@ -4,7 +4,7 @@ import { workspaceMachine, getSiblings, getChildren, getActiveLineage, DOC_ROOT_
 import { DocumentState } from '../../types';
 
 function createTestMachine(customDoc?: DocumentState) {
-  const actor = createActor(workspaceMachine);
+  const actor = createActor(workspaceMachine, { input: {} });
   actor.start();
 
   if (customDoc) {
@@ -270,5 +270,83 @@ describe('Workspace State Machine Features', () => {
       actor.send({ type: 'OPEN_INSPECT_SLICE' });
       expect(actor.getSnapshot().context.inspectingScope).toBe('all');
     });
+  });
+});
+
+describe('Collaboration-aware workspace', () => {
+  const base: DocumentState = {
+    title: 'Collab',
+    mode: 'agentic',
+    cards: {
+      a: { id: 'a', title: 'A', body: 'a', status: 'ready', parentId: null, order: 0, links: [] },
+      b: { id: 'b', title: 'B', body: 'b', status: 'ready', parentId: null, order: 1, links: [] },
+    },
+  };
+  const start = () => {
+    const actor = createActor(workspaceMachine, { input: { doc: base } });
+    actor.start();
+    return actor;
+  };
+
+  it('starts from the provided document without marking it dirty', () => {
+    const actor = start();
+    expect(actor.getSnapshot().context.doc).toBe(base);
+    expect(actor.getSnapshot().matches({ documentSync: 'clean' })).toBe(true);
+  });
+
+  it('applies external changes without dirtying and keeps local edits made meanwhile', () => {
+    const actor = start();
+    actor.send({ type: 'START_EDITING', cardId: 'a' });
+    actor.send({ type: 'UPDATE_DRAFT', body: 'a local' });
+    actor.send({ type: 'COMMIT_DRAFT' });
+    const local = actor.getSnapshot().context.doc;
+    expect(local.cards.a.log?.[0]).toMatchObject({ actor: 'human', action: 'edited body' });
+
+    // An agent edited card b on disk, relative to the original document.
+    const theirs = { ...base, cards: { ...base.cards, b: { ...base.cards.b, body: 'b agent', rev: 1 } } };
+    actor.send({ type: 'EXTERNAL_DOCUMENT_CHANGED', doc: theirs, base });
+    const merged = actor.getSnapshot().context.doc;
+    expect(merged.cards.a.body).toBe('a local');
+    expect(merged.cards.b.body).toBe('b agent');
+  });
+
+  it('edits the brief from the document root and acceptance/dependencies on cards', () => {
+    const actor = start();
+    actor.send({ type: 'START_EDITING', cardId: DOC_ROOT_ID });
+    actor.send({ type: 'UPDATE_DRAFT', body: 'Shared brief' });
+    actor.send({ type: 'COMMIT_DRAFT' });
+    expect(actor.getSnapshot().context.doc.preamble).toBe('Shared brief');
+
+    actor.send({ type: 'START_EDITING', cardId: 'b' });
+    actor.send({ type: 'UPDATE_DRAFT', acceptance: '- [ ] works', dependsOn: ['a', 'missing', 'b'] });
+    actor.send({ type: 'COMMIT_DRAFT' });
+    const b = actor.getSnapshot().context.doc.cards.b;
+    expect(b.acceptance).toBe('- [ ] works');
+    expect(b.dependsOn).toEqual(['a']);
+    expect(b.log?.at(-1)?.action).toBe('edited acceptance, dependencies');
+
+    // A cycle is refused; the previous dependencies are kept.
+    actor.send({ type: 'START_EDITING', cardId: 'a' });
+    actor.send({ type: 'UPDATE_DRAFT', dependsOn: ['b'] });
+    actor.send({ type: 'COMMIT_DRAFT' });
+    expect(actor.getSnapshot().context.doc.cards.a.dependsOn).toBeUndefined();
+  });
+
+  it('lets a human release an agent claim', () => {
+    const claimed: DocumentState = {
+      ...base,
+      cards: {
+        ...base.cards,
+        a: { ...base.cards.a, status: 'in-progress', owner: 'agent-1', claimExpiresAt: '2999-01-01T00:00:00.000Z' },
+      },
+    };
+    const actor = createActor(workspaceMachine, { input: { doc: claimed } });
+    actor.start();
+    actor.send({ type: 'RELEASE_CLAIM', cardId: 'a' });
+    const a = actor.getSnapshot().context.doc.cards.a;
+    expect(a.owner).toBeUndefined();
+    expect(a.status).toBe('ready');
+    expect(a.log?.at(-1)).toMatchObject({ actor: 'human', note: 'Released claim held by agent-1' });
+    expect(actor.getSnapshot().matches({ documentSync: 'dirty' })).toBe(true);
   });
 });

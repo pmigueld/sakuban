@@ -88,6 +88,10 @@ describe('Hierarchy & Navigation Tree Algorithms', () => {
         inspectingTab: 'xml',
         inspectingScope: 'active',
         lastSavedAt: null,
+        past: [],
+        future: [],
+        draftBase: null,
+        focusBranch: false,
       };
 
       const result = deleteCardFromContext(context, 'c1_1');

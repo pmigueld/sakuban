@@ -1,11 +1,13 @@
 import React from 'react';
-import { MarkdownView } from './MarkdownView';
+import { MarkdownView, highlightText } from './MarkdownView';
+import { cn } from '@/lib/utils';
 
 interface CardViewProps {
   title: string;
   body: string;
   isDocRoot?: boolean;
   readOnly?: boolean;
+  searchTerms?: string[];
   onStartEditing: (target: 'title' | 'body') => void;
   onFollowLink?: (cardId: string) => void;
 }
@@ -15,35 +17,35 @@ export const CardView: React.FC<CardViewProps> = ({
   body,
   isDocRoot = false,
   readOnly = false,
+  searchTerms,
   onStartEditing,
   onFollowLink,
-}) => {
-  return (
-    <div
+}) => (
+  <div
+    onDoubleClick={(e) => {
+      if (readOnly) return;
+      e.stopPropagation();
+      onStartEditing(isDocRoot ? 'title' : 'body');
+    }}
+    className={readOnly ? 'cursor-text select-text' : 'cursor-default'}
+  >
+    <h3
+      data-text-selectable="true"
       onDoubleClick={(e) => {
         if (readOnly) return;
         e.stopPropagation();
-        onStartEditing(isDocRoot ? 'title' : 'body');
+        onStartEditing('title');
       }}
-      className={readOnly ? 'cursor-text select-text' : 'cursor-pointer'}
+      className={cn('mb-1.5 text-[15px] font-semibold leading-snug tracking-tight text-foreground', isDocRoot && 'text-base')}
     >
-      {/* Card Heading */}
-      <h3
-        data-text-selectable="true"
-        onDoubleClick={(e) => {
-          if (readOnly) return;
-          e.stopPropagation();
-          onStartEditing('title');
-        }}
-        className={`text-sm md:text-[15px] font-bold text-stone-900 dark:text-zinc-100 mb-1.5 leading-snug tracking-tight transition-opacity ${
-          readOnly ? 'cursor-text select-text' : 'hover:opacity-90'
-        }`}
-      >
-        {title}
-      </h3>
-
-      {/* Card Markdown Body */}
-      <MarkdownView content={body} onLinkClick={onFollowLink} readOnly={readOnly} />
-    </div>
-  );
-};
+      {highlightText(title, searchTerms)}
+    </h3>
+    <MarkdownView
+      content={body}
+      onLinkClick={onFollowLink}
+      readOnly={readOnly}
+      highlight={searchTerms}
+      emptyText={isDocRoot ? 'Double-click to write the document brief every agent sees.' : 'Double-click to write…'}
+    />
+  </div>
+);

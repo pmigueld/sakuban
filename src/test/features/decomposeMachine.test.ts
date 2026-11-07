@@ -1,91 +1,106 @@
-import { describe, it, expect } from 'vitest';
-import { createActor } from 'xstate';
+import { describe, it, expect, vi } from 'vitest';
+import { createActor, waitFor } from 'xstate';
 import { decomposeMachine } from '../../features/agentic/decomposeMachine';
+import { AgentProviderAdapter, outlineProvider } from '../../features/agentic/providers';
 import { CardNode } from '../../types';
 
-describe('Decompose Machine', () => {
-  const sampleCard: CardNode = {
-    id: 'test-card',
-    title: 'Authentication Subsystem',
-    body: 'Must implement OAuth 2.0 PKCE flow with JWT token refresh.',
-    status: 'draft',
-    role: 'spec',
-    parentId: null,
-    order: 0,
-    links: [],
-  };
+const targetCard: CardNode = {
+  id: 'test-card',
+  title: 'Test Card',
+  body: 'Card body for decomposition.\n\n- Build schema\n- Add API\n  with pagination',
+  status: 'ready',
+  role: 'spec',
+  parentId: null,
+  order: 0,
+  links: [],
+};
 
-  const sampleCards: Record<string, CardNode> = {
-    'test-card': sampleCard,
-  };
+const stub = (fn: AgentProviderAdapter['decomposeCard']): AgentProviderAdapter => ({
+  id: 'stub',
+  name: 'Stub',
+  description: 'test',
+  requiresApiKey: false,
+  decomposeCard: fn,
+});
 
-  it('initializes in idle state with given input context', () => {
-    const actor = createActor(decomposeMachine, {
-      input: { targetCard: sampleCard, allCards: sampleCards },
-    }).start();
+const start = (providers: AgentProviderAdapter[], preamble?: string) => {
+  const actor = createActor(decomposeMachine, {
+    input: { targetCard, allCards: { [targetCard.id]: targetCard }, providers, preamble },
+  });
+  actor.start();
+  return actor;
+};
 
-    const snapshot = actor.getSnapshot();
-    expect(snapshot.value).toBe('idle');
-    expect(snapshot.context.targetCard.id).toBe('test-card');
-    expect(snapshot.context.selectedProviderId).toBe('vercel-ai-claude');
-    expect(snapshot.context.generatedCards).toEqual([]);
-
-    actor.stop();
+describe('Decompose machine', () => {
+  it('starts idle with the first provider that needs no key', () => {
+    const actor = start([{ ...stub(async () => []), id: 'keyed', requiresApiKey: true }, stub(async () => [])]);
+    expect(actor.getSnapshot().value).toBe('idle');
+    expect(actor.getSnapshot().context.selectedProviderId).toBe('stub');
   });
 
-  it('allows provider and custom prompt updates in idle state', () => {
-    const actor = createActor(decomposeMachine, {
-      input: { targetCard: sampleCard, allCards: sampleCards },
-    }).start();
-
-    actor.send({ type: 'SET_PROVIDER', providerId: 'google-genai-gemini' });
-    expect(actor.getSnapshot().context.selectedProviderId).toBe('google-genai-gemini');
-
-    actor.send({ type: 'SET_PROMPT', prompt: 'Include rate limiting specs' });
-    expect(actor.getSnapshot().context.customPrompt).toBe('Include rate limiting specs');
-
-    actor.stop();
-  });
-
-  it('runs decomposition and transitions to reviewing state with generated subcards', async () => {
-    const actor = createActor(decomposeMachine, {
-      input: { targetCard: sampleCard, allCards: sampleCards },
-    }).start();
-
+  it('passes the context slice, brief and guidance to the provider', async () => {
+    const decompose = vi.fn<AgentProviderAdapter['decomposeCard']>(async () => [{ title: 'A', body: '', role: 'task' }]);
+    const actor = start([stub(decompose)], 'Project brief');
+    actor.send({ type: 'SET_PROMPT', prompt: 'Focus on tests' });
     actor.send({ type: 'START_DECOMPOSE' });
-    expect(actor.getSnapshot().value).toBe('generating');
+    await waitFor(actor, (s) => s.matches('reviewing'));
+    const request = decompose.mock.calls[0][0];
+    expect(request.guidance).toBe('Focus on tests');
+    expect(request.targetCard.id).toBe('test-card');
+    expect(request.sliceMarkdown).toContain('# Document Brief\nProject brief');
+    expect(request.sliceMarkdown).toContain('# Target Execution Slice');
+  });
 
-    // Wait for the async decomposition actor to finish
-    await new Promise<void>((resolve) => {
-      actor.subscribe((snapshot) => {
-        if (snapshot.value === 'reviewing') {
-          resolve();
-        }
-      });
-    });
-
-    const snapshot = actor.getSnapshot();
-    expect(snapshot.value).toBe('reviewing');
-    expect(snapshot.context.generatedCards.length).toBeGreaterThan(0);
-
-    // Test updating a generated subcard
-    actor.send({
-      type: 'UPDATE_SUBCARD',
-      index: 0,
-      field: 'title',
-      value: 'Customized Title',
-    });
-    expect(actor.getSnapshot().context.generatedCards[0].title).toBe('Customized Title');
-
-    // Test adding a manual subcard
-    const initialCount = actor.getSnapshot().context.generatedCards.length;
+  it('lets the user edit, add and remove proposals during review', async () => {
+    const actor = start([outlineProvider]);
+    actor.send({ type: 'SET_PROVIDER', providerId: 'outline' });
+    actor.send({ type: 'START_DECOMPOSE' });
+    await waitFor(actor, (s) => s.matches('reviewing'));
+    expect(actor.getSnapshot().context.generatedCards.map((c) => [c.title, c.body])).toEqual([
+      ['Build schema', ''],
+      ['Add API', 'with pagination'],
+    ]);
+    actor.send({ type: 'UPDATE_SUBCARD', index: 0, field: 'acceptance', value: '- [ ] migrations' });
     actor.send({ type: 'ADD_MANUAL_SUBCARD' });
-    expect(actor.getSnapshot().context.generatedCards.length).toBe(initialCount + 1);
+    actor.send({ type: 'REMOVE_SUBCARD', index: 1 });
+    const cards = actor.getSnapshot().context.generatedCards;
+    expect(cards.map((c) => c.title)).toEqual(['Build schema', 'Sub-task 3']);
+    expect(cards[0].acceptance).toBe('- [ ] migrations');
+  });
 
-    // Test removing a subcard
-    actor.send({ type: 'REMOVE_SUBCARD', index: 0 });
-    expect(actor.getSnapshot().context.generatedCards.length).toBe(initialCount);
+  it('surfaces provider errors and can retry', async () => {
+    let fail = true;
+    const actor = start([
+      stub(async () => {
+        if (fail) throw new Error('Add an Anthropic API key to use Claude.');
+        return [{ title: 'Ok', body: '', role: 'task' }];
+      }),
+    ]);
+    actor.send({ type: 'START_DECOMPOSE' });
+    await waitFor(actor, (s) => s.matches('error'));
+    expect(actor.getSnapshot().context.error).toBe('Add an Anthropic API key to use Claude.');
+    fail = false;
+    actor.send({ type: 'START_DECOMPOSE' });
+    await waitFor(actor, (s) => s.matches('reviewing'));
+    expect(actor.getSnapshot().context.error).toBeNull();
+  });
 
-    actor.stop();
+  it('can cancel an in-flight request', async () => {
+    let aborted = false;
+    const actor = start([
+      stub(
+        ({ signal }) =>
+          new Promise((_, reject) => {
+            signal?.addEventListener('abort', () => {
+              aborted = true;
+              reject(new Error('aborted'));
+            });
+          })
+      ),
+    ]);
+    actor.send({ type: 'START_DECOMPOSE' });
+    actor.send({ type: 'CANCEL' });
+    expect(actor.getSnapshot().value).toBe('idle');
+    expect(aborted).toBe(true);
   });
 });

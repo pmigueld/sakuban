@@ -1,42 +1,47 @@
 import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react';
-import { CardNode, CardRole, CardStatus, DocumentMode, ActiveHighlightStyle, DOC_ROOT_ID } from '../../../types';
+import { CardDraft, CardNode, DraftPatch, DocumentMode, DOC_ROOT_ID } from '../../../types';
 import { Column } from '../column';
 import { getActiveLineage } from '../../../machines/workspaceMachine';
 import { useCanvasPanning } from './useCanvasPanning';
 import { useCanvasLayout } from './useCanvasLayout';
-import { useCanvasKeyboard } from './useCanvasKeyboard';
+import { CanvasCommand, useCanvasKeyboard } from './useCanvasKeyboard';
+import { CanvasActionsContext } from './canvasActions';
 
 export interface MillerCanvasProps {
   documentTitle?: string;
   cards: Record<string, CardNode>;
   activeCardId: string;
   editingCardId: string | null;
-  draftState: {
-    title: string;
-    body: string;
-    status: CardStatus;
-    role?: CardRole;
-  } | null;
+  draftState: CardDraft | null;
   documentMode: DocumentMode;
-  backlinksMap: Record<string, string[]>;
   onSelectCard: (id: string) => void;
   onStartEditing: (id?: string) => void;
   onCommitEditing: () => void;
   onCancelEditing: () => void;
-  onUpdateDraft: (updates: { title?: string; body?: string; status?: CardStatus; role?: CardRole }) => void;
+  onUpdateDraft: (updates: DraftPatch) => void;
   onAddChild: (parentCardId: string) => void;
   onAddSibling: (belowCardId: string) => void;
   onDeleteCard: (id: string) => void;
   onMoveCardOrder: (id: string, direction: 'up' | 'down') => void;
   onFollowLink: (id: string) => void;
   onOpenDecompose: (card: CardNode) => void;
+  onReleaseClaim?: (cardId: string) => void;
+  documentBrief?: string;
   onOpenInspectSlice?: (scope?: 'active' | 'all') => void;
   onNavUp: () => void;
   onNavDown: () => void;
   onNavLeft: () => void;
   onNavRight: () => void;
-  activeHighlightStyle?: ActiveHighlightStyle;
   readOnly?: boolean;
+  onCommand?: (command: CanvasCommand) => void;
+  /** Split the card being edited at this offset in its body. */
+  onSplitCard?: (offset: number) => void;
+  /** Branch focus: only the active card's lineage and descendants are shown. */
+  focusBranch?: boolean;
+  agentSessions?: Record<string, { status: string; branch: string }>;
+  onOpenAgent?: (cardId: string) => void;
+  /** Terms to highlight on cards (from the search panel). */
+  searchTerms?: string[];
 }
 
 export const MillerCanvas: React.FC<MillerCanvasProps> = ({
@@ -46,9 +51,8 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
   editingCardId,
   draftState,
   documentMode,
-  activeHighlightStyle = 'blue',
   readOnly = false,
-  backlinksMap,
+  searchTerms,
   onSelectCard,
   onStartEditing,
   onCommitEditing,
@@ -60,11 +64,18 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
   onMoveCardOrder,
   onFollowLink,
   onOpenDecompose,
+  onReleaseClaim,
+  documentBrief,
   onOpenInspectSlice,
   onNavUp,
   onNavDown,
   onNavLeft,
   onNavRight,
+  onCommand,
+  onSplitCard,
+  focusBranch = false,
+  agentSessions,
+  onOpenAgent,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasContentRef = useRef<HTMLDivElement>(null);
@@ -133,15 +144,49 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
     return set;
   }, [activeCardId, cards]);
 
-  // 2D Canvas Layout Engine (Full Tree View)
+  // Hierarchical numbers ("1.2.3") and child counts, computed once per document change.
+  const { numbering, childCounts } = useMemo(() => {
+    const byParent = new Map<string | null, CardNode[]>();
+    for (const c of Object.values(cards)) {
+      const key = c.parentId && cards[c.parentId] ? c.parentId : null;
+      if (!byParent.has(key)) byParent.set(key, []);
+      byParent.get(key)!.push(c);
+    }
+    const numbering: Record<string, string> = {};
+    const childCounts: Record<string, number> = { [DOC_ROOT_ID]: byParent.get(null)?.length ?? 0 };
+    const walk = (parentId: string | null, prefix: string) => {
+      const kids = (byParent.get(parentId) ?? []).sort((a, b) => a.order - b.order);
+      kids.forEach((c, i) => {
+        numbering[c.id] = prefix ? `${prefix}.${i + 1}` : `${i + 1}`;
+        childCounts[c.id] = byParent.get(c.id)?.length ?? 0;
+        walk(c.id, numbering[c.id]);
+      });
+    };
+    walk(null, '');
+    return { numbering, childCounts };
+  }, [cards]);
+
+  // Branch focus hides everything outside the active card's lineage and subtree.
+  const layoutCards = useMemo(() => {
+    if (!focusBranch || activeCardId === DOC_ROOT_ID || !cards[activeCardId]) return cards;
+    const visible = new Set([...activeLineage, ...activeDescendantsSet]);
+    return Object.fromEntries(Object.entries(cards).filter(([id]) => visible.has(id)));
+  }, [focusBranch, activeCardId, cards, activeLineage, activeDescendantsSet]);
+  const layoutDepth = useMemo(
+    () => Math.max(0, ...Object.keys(layoutCards).map((id) => depthMap[id] ?? 0)),
+    [layoutCards, depthMap]
+  );
+
+  // 2D Canvas Layout Engine
   const columnsData = useCanvasLayout({
     documentTitle,
-    cards,
+    documentBrief,
+    cards: layoutCards,
     activeCardId,
     activeLineage,
     cardHeights,
     depthMap,
-    maxTreeDepth,
+    maxTreeDepth: layoutDepth,
   });
 
   // Global keyboard navigation
@@ -159,46 +204,54 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
     onNavDown,
     onNavLeft,
     onNavRight,
+    onCommand,
   });
 
   // Canvas Panning
   const { isPanning, isSpacePressed, isDraggingRef, handlePointerDown } =
     useCanvasPanning(containerRef, readOnly);
 
-  // Smooth auto-centering: keep active card centered in the middle of the large canvas
+  // Where the selected card sits in the tree: re-center when it moves (indent, outdent, undo,
+  // branch focus) as well as when the selection changes.
+  const activePlacement = `${activeLineage.join('/')}#${cards[activeCardId]?.order ?? ''}#${focusBranch}`;
+
+  // Keep the selected card centered. Columns re-align (200 ms transition) after a selection
+  // changes, so center once immediately and again when the layout has settled. Long jumps are
+  // instant: a long smooth scroll would be interrupted by the re-alignment.
   useEffect(() => {
     if (isDraggingRef.current || readOnly) return;
+    const center = () => {
+      const activeEl = document.getElementById(`card-node-${activeCardId}`);
+      const container = containerRef.current;
+      if (!activeEl || !container) return;
+      const a = activeEl.getBoundingClientRect();
+      const c = container.getBoundingClientRect();
+      const deltaX = a.left + a.width / 2 - (c.left + c.width / 2);
+      // Tall cards align to the top instead of hiding their beginning.
+      const deltaY = a.height > c.height * 0.8 ? a.top - c.top - 24 : a.top + a.height / 2 - (c.top + c.height / 2);
+      if (Math.abs(deltaX) < 20 && Math.abs(deltaY) < 20) return;
+      const far = Math.abs(deltaX) > c.width * 1.5 || Math.abs(deltaY) > c.height * 1.5;
+      container.scrollBy({ left: deltaX, top: deltaY, behavior: far ? 'auto' : 'smooth' });
+    };
+    const raf = requestAnimationFrame(center);
+    const settle = setTimeout(center, 260);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(settle);
+    };
+  }, [activeCardId, activePlacement, isDraggingRef, readOnly]);
 
-    const activeEl = document.getElementById(`card-node-${activeCardId}`);
-    const container = containerRef.current;
-    if (!activeEl || !container) return;
-
-    const raf = requestAnimationFrame(() => {
-      const activeRect = activeEl.getBoundingClientRect();
-      const containerRect = container.getBoundingClientRect();
-
-      const deltaX =
-        activeRect.left + activeRect.width / 2 - (containerRect.left + containerRect.width / 2);
-      const deltaY =
-        activeRect.top + activeRect.height / 2 - (containerRect.top + containerRect.height / 2);
-
-      if (Math.abs(deltaX) > 20 || Math.abs(deltaY) > 20) {
-        container.scrollBy({
-          left: deltaX,
-          top: deltaY,
-          behavior: 'smooth',
-        });
-      }
-    });
-
-    return () => cancelAnimationFrame(raf);
-  }, [activeCardId, isDraggingRef, readOnly]);
+  const canvasActions = useMemo(
+    () => ({ splitCard: onSplitCard, agentSessions, openAgent: onOpenAgent }),
+    [onSplitCard, agentSessions, onOpenAgent]
+  );
 
   return (
+    <CanvasActionsContext.Provider value={canvasActions}>
     <div
       ref={containerRef}
       onPointerDown={handlePointerDown}
-      className={`relative flex-1 w-full h-full overflow-auto bg-transparent custom-horizontal-scroll focus:outline-none flex ${
+      className={`thin-scrollbar relative flex h-full w-full flex-1 overflow-auto bg-canvas focus:outline-none ${
         isPanning
           ? 'cursor-grabbing select-none'
           : isSpacePressed
@@ -211,7 +264,7 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
     >
       <div
         ref={canvasContentRef}
-        className={`m-auto min-w-max min-h-max p-12 md:p-20 lg:p-28 flex items-center justify-center relative ${
+        className={`relative m-auto flex min-h-max min-w-max items-center justify-center p-16 lg:p-24 ${
           isPanning
             ? 'cursor-grabbing select-none'
             : isSpacePressed
@@ -230,7 +283,6 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
             <Column
               key={col.columnIndex}
               columnIndex={col.columnIndex}
-              columnTitle={col.columnTitle}
               cards={col.cards}
               allCards={cards}
               parentCard={col.parentCard}
@@ -242,7 +294,9 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
               documentMode={documentMode}
               readOnly={readOnly}
               colShift={col.colShift}
-              backlinksMap={backlinksMap}
+              numbering={numbering}
+              childCounts={childCounts}
+              searchTerms={searchTerms}
               onSelectCard={onSelectCard}
               onStartEditing={onStartEditing}
               onCommitEditing={onCommitEditing}
@@ -254,13 +308,13 @@ export const MillerCanvas: React.FC<MillerCanvasProps> = ({
               onMoveCardOrder={onMoveCardOrder}
               onFollowLink={onFollowLink}
               onOpenDecompose={onOpenDecompose}
-              onAddRootCard={col.columnIndex === 1 ? () => onAddChild(DOC_ROOT_ID) : undefined}
+              onReleaseClaim={onReleaseClaim}
               onCardHeightChange={handleCardHeightChange}
-              activeHighlightStyle={activeHighlightStyle}
             />
           ))}
         </div>
       </div>
     </div>
+    </CanvasActionsContext.Provider>
   );
 };

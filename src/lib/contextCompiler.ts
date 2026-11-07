@@ -1,169 +1,311 @@
-import { CardNode, ContextSliceResult, FullDocumentSliceResult, DOC_ROOT_ID } from '../types';
-import { extractLinks } from './markdownEngine';
+import { CardNode, ContextSliceResult, FullDocumentSliceResult, SliceCardSummary, DOC_ROOT_ID } from '../types';
+import { computeBacklinks, extractLinks } from './markdownEngine';
+import { isClaimActive } from './specOps';
+
+export interface SliceOptions {
+  /** Document-level brief (the Markdown preamble), included at the top of every slice. */
+  preamble?: string;
+  /** Soft token budget; long bodies of supporting cards are trimmed to fit. */
+  budgetTokens?: number;
+  /** 1 (default): cards linked from the target and its ancestors. 2: also the cards those link to. */
+  linkDepth?: 1 | 2;
+  /** Include full bodies of sibling cards instead of titles and status only. */
+  siblingBodies?: boolean;
+  /** Include full bodies of child cards instead of titles and status only. */
+  childBodies?: boolean;
+  now?: Date;
+}
+
+const TRIMMED_BODY_CHARS = 600;
+
+const linksOf = (card: CardNode) => (card.links?.length > 0 ? card.links : extractLinks(card.body));
+
+function summarize(card: CardNode, now: Date): SliceCardSummary {
+  const summary: SliceCardSummary = { id: card.id, title: card.title, status: card.status };
+  if (card.role) summary.role = card.role;
+  if (isClaimActive(card, now)) summary.owner = card.owner;
+  if (card.outcome) summary.outcome = card.outcome;
+  return summary;
+}
+
+function sortedChildren(parentId: string | null, cards: Record<string, CardNode>): CardNode[] {
+  return Object.values(cards)
+    .filter((c) => c.parentId === parentId)
+    .sort((a, b) => a.order - b.order);
+}
+
+function trimBody(body: string): string {
+  const text = body.trim();
+  if (text.length <= TRIMMED_BODY_CHARS) return text;
+  return `${text.slice(0, TRIMMED_BODY_CHARS).trimEnd()}\n…(trimmed to fit the token budget)`;
+}
 
 /**
  * Deterministic Context Slice Compiler
- * A card is an independent execution slice. Its context consists strictly of:
- * 1. Ancestor Chain: Column 1 Root down to immediate parent (excluding siblings)
- * 2. Explicit Linked References: Any card referenced via [[#id|Title]] in target card or ancestor chain
- * 3. Target Card: The selected card itself
+ * A card is an independent execution slice. Its context consists of:
+ * 1. Ancestor Chain: Column 1 Root down to immediate parent (excluding sibling bodies)
+ * 2. Explicit Linked References: cards referenced via [[#id|Title]] in the target or its ancestors
+ * 3. Dependencies (dependsOn) and inherited constraint cards along the lineage
+ * 4. Awareness summaries: siblings (parallel work), children and backlinks — titles/status only
+ * 5. Target Card: the selected card itself, with acceptance criteria and claim info
  */
 export function compileCardContextSlice(
   cardId: string,
-  cards: Record<string, CardNode>
+  cards: Record<string, CardNode>,
+  options: SliceOptions = {}
 ): ContextSliceResult | null {
   const targetCard = cards[cardId];
   if (!targetCard) return null;
+  const now = options.now ?? new Date();
 
-  // 1. Traverse up the tree to build ancestor chain: [Root, ..., Parent]
+  // 1. Ancestor chain: [Root, ..., Parent]
   const ancestorChain: CardNode[] = [];
   let currParentId = targetCard.parentId;
   const visited = new Set<string>();
-
   while (currParentId && cards[currParentId] && !visited.has(currParentId)) {
     visited.add(currParentId);
     ancestorChain.push(cards[currParentId]);
     currParentId = cards[currParentId].parentId;
   }
-  ancestorChain.reverse(); // Now ordered: Root -> ... -> Immediate Parent
+  ancestorChain.reverse();
+  const lineageIds = new Set([targetCard.id, ...ancestorChain.map((a) => a.id)]);
 
-  // 2. Collect explicit linked references from target card and its ancestor chain
-  const linkedIdsToCollect = new Set<string>();
+  // 2. Explicit links from the target and its ancestors
+  const linkedIds = new Set<string>();
+  for (const c of [targetCard, ...ancestorChain]) for (const id of linksOf(c)) linkedIds.add(id);
+  for (const id of lineageIds) linkedIds.delete(id);
+  // A card that is both linked and a dependency is listed once, as a dependency.
+  for (const id of targetCard.dependsOn ?? []) linkedIds.delete(id);
+  const explicitLinks = [...linkedIds]
+    .map((id) => cards[id])
+    .filter(Boolean)
+    .sort((a, b) => a.id.localeCompare(b.id));
 
-  const targetLinks = targetCard.links?.length > 0 ? targetCard.links : extractLinks(targetCard.body);
-  for (const linkId of targetLinks) {
-    linkedIdsToCollect.add(linkId);
+  // 3. Dependencies and constraints inherited along the lineage
+  const dependencies = (targetCard.dependsOn ?? [])
+    .map((id) => cards[id])
+    .filter((c): c is CardNode => !!c && !lineageIds.has(c.id));
+  const included = new Set([...lineageIds, ...linkedIds, ...dependencies.map((d) => d.id)]);
+
+  // Second hop: what the referenced cards themselves link to.
+  const indirectLinks: CardNode[] = [];
+  if (options.linkDepth === 2) {
+    const hop2 = new Set<string>();
+    for (const ref of [...explicitLinks, ...dependencies]) for (const id of linksOf(ref)) if (!included.has(id)) hop2.add(id);
+    indirectLinks.push(...[...hop2].map((id) => cards[id]).filter(Boolean).sort((a, b) => a.id.localeCompare(b.id)));
+    for (const c of indirectLinks) included.add(c.id);
   }
-
-  for (const ancestor of ancestorChain) {
-    const ancestorLinks = ancestor.links?.length > 0 ? ancestor.links : extractLinks(ancestor.body);
-    for (const linkId of ancestorLinks) {
-      linkedIdsToCollect.add(linkId);
-    }
-  }
-
-  // Exclude target card and ancestors from explicit linked references list to prevent redundancy
-  linkedIdsToCollect.delete(targetCard.id);
-  for (const ancestor of ancestorChain) {
-    linkedIdsToCollect.delete(ancestor.id);
-  }
-
-  const explicitLinks: CardNode[] = [];
-  for (const linkId of linkedIdsToCollect) {
-    if (cards[linkId]) {
-      explicitLinks.push(cards[linkId]);
-    }
-  }
-
-  // Sort explicit links deterministically by id
-  explicitLinks.sort((a, b) => a.id.localeCompare(b.id));
-
-  // 3. Compile clean Markdown Slice
-  const mdParts: string[] = [];
-
-  mdParts.push(`# Project Context: Ancestor Lineage for [${targetCard.title}]`);
-  if (ancestorChain.length === 0) {
-    mdParts.push(`*(This card is a Root Level 1 item with no parent context)*\n`);
-  } else {
-    ancestorChain.forEach((ancestor, index) => {
-      const depth = index + 1;
-      const prefix = '#'.repeat(Math.min(depth + 1, 6));
-      const roleStr = ancestor.role ? ` [Role: ${ancestor.role}]` : '';
-      mdParts.push(`${prefix} Level ${depth}: ${ancestor.title} (${ancestor.id})${roleStr}`);
-      if (ancestor.body.trim()) {
-        mdParts.push(ancestor.body.trim());
+  const constraints: CardNode[] = [];
+  for (const parentId of [null, ...ancestorChain.map((a) => a.id)]) {
+    for (const c of sortedChildren(parentId, cards)) {
+      if (c.role === 'constraint' && !included.has(c.id)) {
+        constraints.push(c);
+        included.add(c.id);
       }
-      mdParts.push('');
-    });
-  }
-
-  if (explicitLinks.length > 0) {
-    mdParts.push(`\n# Explicit Linked References (${explicitLinks.length})`);
-    for (const ref of explicitLinks) {
-      const roleStr = ref.role ? ` [Role: ${ref.role}]` : '';
-      mdParts.push(`### Reference: ${ref.title} (#${ref.id}) [Status: ${ref.status}]${roleStr}`);
-      if (ref.body.trim()) {
-        mdParts.push(ref.body.trim());
-      }
-      mdParts.push('');
     }
   }
 
-  mdParts.push(`\n# Target Execution Slice`);
-  const targetRoleStr = targetCard.role ? ` [Role: ${targetCard.role}]` : '';
-  mdParts.push(`## ${targetCard.title} [Status: ${targetCard.status}]${targetRoleStr}`);
-  mdParts.push(`- Card ID: \`${targetCard.id}\``);
-  if (targetCard.parentId) {
-    mdParts.push(`- Parent ID: \`${targetCard.parentId}\``);
+  // 4. Awareness summaries (or full cards, when asked for)
+  const siblingCards = sortedChildren(targetCard.parentId, cards).filter((c) => c.id !== targetCard.id);
+  const childCards = sortedChildren(targetCard.id, cards);
+  const siblings = siblingCards.map((c) => summarize(c, now));
+  const children = childCards.map((c) => summarize(c, now));
+  const fullSiblings = options.siblingBodies ? siblingCards.filter((c) => !included.has(c.id)) : [];
+  const fullChildren = options.childBodies ? childCards.filter((c) => !included.has(c.id)) : [];
+  const backlinks = (computeBacklinks(cards)[targetCard.id] ?? [])
+    .filter((id) => cards[id] && id !== targetCard.id)
+    .sort()
+    .map((id) => summarize(cards[id], now));
+
+  // Bodies of supporting cards, trimmed when over budget (farthest context first).
+  const bodies = new Map<string, string>();
+  for (const c of [...ancestorChain, ...explicitLinks, ...indirectLinks, ...dependencies, ...constraints, ...fullSiblings, ...fullChildren]) {
+    bodies.set(c.id, c.body.trim());
   }
-  mdParts.push('');
-  if (targetCard.body.trim()) {
-    mdParts.push(targetCard.body.trim());
-  } else {
-    mdParts.push('*(Empty card specification)*');
+  const truncated: string[] = [];
+
+  const preamble = options.preamble?.trim();
+  const claim = isClaimActive(targetCard, now) ? targetCard : null;
+
+  const summaryLine = (s: SliceCardSummary) =>
+    `- \`${s.id}\` ${s.title} [Status: ${s.status}]${s.role ? ` [Role: ${s.role}]` : ''}${s.owner ? ` [Claimed by: ${s.owner}]` : ''}`;
+
+  const renderMarkdown = () => {
+    const md: string[] = [];
+    if (preamble) {
+      md.push('# Document Brief', preamble, '');
+    }
+    md.push(`# Project Context: Ancestor Lineage for [${targetCard.title}]`);
+    if (ancestorChain.length === 0) {
+      md.push(`*(This card is a Root Level 1 item with no parent context)*\n`);
+    } else {
+      ancestorChain.forEach((ancestor, index) => {
+        const depth = index + 1;
+        const prefix = '#'.repeat(Math.min(depth + 1, 6));
+        const roleStr = ancestor.role ? ` [Role: ${ancestor.role}]` : '';
+        md.push(`${prefix} Level ${depth}: ${ancestor.title} (${ancestor.id})${roleStr}`);
+        const body = bodies.get(ancestor.id);
+        if (body) md.push(body);
+        md.push('');
+      });
+    }
+
+    const pushRefs = (heading: string, list: CardNode[], label: string) => {
+      if (list.length === 0) return;
+      md.push(`\n# ${heading} (${list.length})`);
+      for (const ref of list) {
+        const roleStr = ref.role ? ` [Role: ${ref.role}]` : '';
+        md.push(`### ${label}: ${ref.title} (#${ref.id}) [Status: ${ref.status}]${roleStr}`);
+        const body = bodies.get(ref.id);
+        if (body) md.push(body);
+        if (ref.outcome) md.push(`**Outcome:** ${ref.outcome}`);
+        md.push('');
+      }
+    };
+    pushRefs('Explicit Linked References', explicitLinks, 'Reference');
+    pushRefs('Indirect References (second hop)', indirectLinks, 'Reference');
+    pushRefs('Dependencies', dependencies, 'Dependency');
+    pushRefs('Inherited Constraints', constraints, 'Constraint');
+    pushRefs('Sibling Cards', fullSiblings, 'Sibling');
+    pushRefs('Child Cards', fullChildren, 'Child');
+
+    const siblingSummaries = options.siblingBodies ? [] : siblings;
+    const childSummaries = options.childBodies ? [] : children;
+    if (siblingSummaries.length || childSummaries.length || backlinks.length) {
+      md.push(`\n# Parallel Work Awareness`);
+      md.push('*Titles and status only. Stay within the target card; coordinate through notes rather than editing these.*');
+      if (siblingSummaries.length) md.push('\n**Sibling slices:**', ...siblingSummaries.map(summaryLine));
+      if (childSummaries.length) md.push('\n**Sub-slices of the target:**', ...childSummaries.map(summaryLine));
+      if (backlinks.length) md.push('\n**Cards referencing the target:**', ...backlinks.map(summaryLine));
+    }
+
+    md.push(`\n# Target Execution Slice`);
+    const targetRoleStr = targetCard.role ? ` [Role: ${targetCard.role}]` : '';
+    md.push(`## ${targetCard.title} [Status: ${targetCard.status}]${targetRoleStr}`);
+    md.push(`- Card ID: \`${targetCard.id}\``);
+    if (targetCard.parentId) md.push(`- Parent ID: \`${targetCard.parentId}\``);
+    md.push(`- Revision: ${targetCard.rev ?? 0}`);
+    if (claim) md.push(`- Claimed by: ${claim.owner} until ${claim.claimExpiresAt ?? 'released'}`);
+    if (targetCard.dependsOn?.length) md.push(`- Depends on: ${targetCard.dependsOn.map((d) => `\`${d}\``).join(', ')}`);
+    md.push('');
+    md.push(targetCard.body.trim() || '*(Empty card specification)*');
+    if (targetCard.acceptance?.trim()) md.push('', '### Acceptance Criteria', targetCard.acceptance.trim());
+    if (targetCard.outcome?.trim()) md.push('', '### Outcome', targetCard.outcome.trim());
+    return md.join('\n');
+  };
+
+  const attrs = (c: CardNode | SliceCardSummary, extra = '') =>
+    `id="${escapeXml(c.id)}" status="${escapeXml(c.status)}"${c.role ? ` role="${escapeXml(c.role)}"` : ''}${extra}`;
+
+  const renderXml = () => {
+    const x: string[] = [];
+    x.push(`<?xml version="1.0" encoding="UTF-8"?>`);
+    x.push(`<execution_slice id="${escapeXml(targetCard.id)}">`);
+    if (preamble) x.push(`  <document_brief>${cdata(preamble)}</document_brief>`);
+
+    x.push(`  <project_context>`);
+    if (ancestorChain.length === 0) {
+      x.push(`    <!-- Target card is root item -->`);
+    } else {
+      ancestorChain.forEach((ancestor, idx) => {
+        x.push(`    <ancestor depth="${idx + 1}" ${attrs(ancestor)}>`);
+        x.push(`      <title>${escapeXml(ancestor.title)}</title>`);
+        x.push(`      <body>${cdata(bodies.get(ancestor.id) ?? '')}</body>`);
+        x.push(`    </ancestor>`);
+      });
+    }
+    x.push(`  </project_context>`);
+
+    const pushRefs = (tag: string, item: string, list: CardNode[]) => {
+      x.push(`  <${tag} count="${list.length}">`);
+      for (const ref of list) {
+        x.push(`    <${item} ${attrs(ref)}>`);
+        x.push(`      <title>${escapeXml(ref.title)}</title>`);
+        x.push(`      <body>${cdata(bodies.get(ref.id) ?? '')}</body>`);
+        if (ref.outcome) x.push(`      <outcome>${cdata(ref.outcome)}</outcome>`);
+        x.push(`    </${item}>`);
+      }
+      x.push(`  </${tag}>`);
+    };
+    pushRefs('linked_references', 'reference', explicitLinks);
+    if (indirectLinks.length) pushRefs('indirect_references', 'reference', indirectLinks);
+    if (dependencies.length) pushRefs('dependencies', 'dependency', dependencies);
+    if (constraints.length) pushRefs('inherited_constraints', 'constraint', constraints);
+    if (fullSiblings.length) pushRefs('immediate_siblings', 'sibling', fullSiblings);
+    if (fullChildren.length) pushRefs('immediate_children', 'child', fullChildren);
+
+    const pushSummaries = (tag: string, list: SliceCardSummary[]) => {
+      if (!list.length) return;
+      x.push(`    <${tag}>`);
+      for (const s of list) {
+        x.push(`      <card ${attrs(s, s.owner ? ` owner="${escapeXml(s.owner)}"` : '')}>${escapeXml(s.title)}</card>`);
+      }
+      x.push(`    </${tag}>`);
+    };
+    const siblingSummaries = options.siblingBodies ? [] : siblings;
+    const childSummaries = options.childBodies ? [] : children;
+    if (siblingSummaries.length || childSummaries.length || backlinks.length) {
+      x.push(`  <awareness note="Titles and status only; do not edit these cards.">`);
+      pushSummaries('siblings', siblingSummaries);
+      pushSummaries('children', childSummaries);
+      pushSummaries('backlinks', backlinks);
+      x.push(`  </awareness>`);
+    }
+
+    const targetExtra =
+      ` rev="${targetCard.rev ?? 0}"` +
+      (claim ? ` owner="${escapeXml(claim.owner!)}"` : '') +
+      (targetCard.dependsOn?.length ? ` depends_on="${escapeXml(targetCard.dependsOn.join(','))}"` : '');
+    x.push(`  <target_card ${attrs(targetCard, targetExtra)}>`);
+    x.push(`    <title>${escapeXml(targetCard.title)}</title>`);
+    x.push(`    <body>${cdata(targetCard.body.trim())}</body>`);
+    if (targetCard.acceptance?.trim()) x.push(`    <acceptance>${cdata(targetCard.acceptance.trim())}</acceptance>`);
+    if (targetCard.outcome?.trim()) x.push(`    <outcome>${cdata(targetCard.outcome.trim())}</outcome>`);
+    x.push(`  </target_card>`);
+    x.push(`</execution_slice>`);
+    return x.join('\n');
+  };
+
+  const render = () => ({ markdownSlice: renderMarkdown(), xmlSlice: renderXml() });
+  let { markdownSlice, xmlSlice } = render();
+  if (options.budgetTokens !== undefined) {
+    // Trim the farthest context first: constraints, dependencies, references, then root-most ancestors.
+    const trimOrder = [...fullSiblings, ...fullChildren, ...indirectLinks, ...constraints, ...dependencies, ...explicitLinks, ...ancestorChain];
+    for (const c of trimOrder) {
+      if (Math.ceil(xmlSlice.length / 4) <= options.budgetTokens) break;
+      const body = bodies.get(c.id) ?? '';
+      if (body.length <= TRIMMED_BODY_CHARS) continue;
+      bodies.set(c.id, trimBody(body));
+      truncated.push(c.id);
+      ({ markdownSlice, xmlSlice } = render());
+    }
   }
 
-  const markdownSlice = mdParts.join('\n');
-
-  // 4. Compile Agent XML Slice
-  const xmlParts: string[] = [];
-  xmlParts.push(`<?xml version="1.0" encoding="UTF-8"?>`);
-  xmlParts.push(`<execution_slice id="${escapeXml(targetCard.id)}">`);
-
-  xmlParts.push(`  <project_context>`);
-  if (ancestorChain.length === 0) {
-    xmlParts.push(`    <!-- Target card is root item -->`);
-  } else {
-    ancestorChain.forEach((ancestor, idx) => {
-      xmlParts.push(
-        `    <ancestor depth="${idx + 1}" id="${escapeXml(ancestor.id)}" status="${escapeXml(
-          ancestor.status
-        )}"${ancestor.role ? ` role="${escapeXml(ancestor.role)}"` : ''}>`
-      );
-      xmlParts.push(`      <title>${escapeXml(ancestor.title)}</title>`);
-      xmlParts.push(`      <body><![CDATA[${ancestor.body.trim()}]]></body>`);
-      xmlParts.push(`    </ancestor>`);
-    });
-  }
-  xmlParts.push(`  </project_context>`);
-
-  xmlParts.push(`  <linked_references count="${explicitLinks.length}">`);
-  for (const ref of explicitLinks) {
-    xmlParts.push(
-      `    <reference id="${escapeXml(ref.id)}" status="${escapeXml(ref.status)}"${
-        ref.role ? ` role="${escapeXml(ref.role)}"` : ''
-      }>`
-    );
-    xmlParts.push(`      <title>${escapeXml(ref.title)}</title>`);
-    xmlParts.push(`      <body><![CDATA[${ref.body.trim()}]]></body>`);
-    xmlParts.push(`    </reference>`);
-  }
-  xmlParts.push(`  </linked_references>`);
-
-  xmlParts.push(
-    `  <target_card id="${escapeXml(targetCard.id)}" status="${escapeXml(targetCard.status)}"${
-      targetCard.role ? ` role="${escapeXml(targetCard.role)}"` : ''
-    }>`
-  );
-  xmlParts.push(`    <title>${escapeXml(targetCard.title)}</title>`);
-  xmlParts.push(`    <body><![CDATA[${targetCard.body.trim()}]]></body>`);
-  xmlParts.push(`  </target_card>`);
-  xmlParts.push(`</execution_slice>`);
-
-  const xmlSlice = xmlParts.join('\n');
   const charCount = xmlSlice.length;
-  const tokenEstimate = Math.ceil(charCount / 4);
-
   return {
     cardId,
     targetCard,
     ancestorChain,
     explicitLinks,
+    indirectLinks,
+    dependencies,
+    constraints,
+    siblings,
+    children,
+    backlinks,
+    truncated,
     markdownSlice,
     xmlSlice,
     charCount,
-    tokenEstimate,
+    tokenEstimate: Math.ceil(charCount / 4),
+    budgetTokens: options.budgetTokens,
+    overBudget: options.budgetTokens !== undefined && Math.ceil(charCount / 4) > options.budgetTokens,
   };
+}
+
+/** Wraps text in CDATA, splitting any "]]>" so the body can never break out of the section. */
+function cdata(text: string): string {
+  return `<![CDATA[${text.replace(/]]>/g, ']]]]><![CDATA[>')}]]>`;
 }
 
 function escapeXml(unsafe: string): string {
@@ -215,7 +357,8 @@ export function calculateBranchTokens(activeCardId: string, cards: Record<string
  * Encompasses the entire document hierarchy, metadata, all sections, and explicit references
  */
 export function compileFullDocumentContextSlice(
-  doc: { title: string; mode: string; cards: Record<string, CardNode> }
+  doc: { title: string; mode: string; cards: Record<string, CardNode>; preamble?: string },
+  now: Date = new Date()
 ): FullDocumentSliceResult {
   const cards = doc.cards;
   const rootCards = Object.values(cards)
@@ -260,6 +403,9 @@ export function compileFullDocumentContextSlice(
   mdParts.push(
     `*Scope: Complete Document (${orderedCards.length} cards, ${rootCards.length} root branches) | Mode: ${doc.mode}*\n`
   );
+  if (doc.preamble?.trim()) {
+    mdParts.push(`## Document Brief`, doc.preamble.trim(), '');
+  }
 
   if (explicitLinks.length > 0) {
     mdParts.push(`## Explicit Linked References Across Document (${explicitLinks.length})`);
@@ -278,13 +424,17 @@ export function compileFullDocumentContextSlice(
     const roleStr = card.role ? ` [Role: ${card.role}]` : '';
     mdParts.push(`\n${headerPrefix} ${hierNum} ${card.title} [Status: ${card.status}]${roleStr}`);
     mdParts.push(
-      `- Card ID: \`${card.id}\`${card.parentId ? ` | Parent: \`${card.parentId}\`` : ' | Root Branch'}`
+      `- Card ID: \`${card.id}\`${card.parentId ? ` | Parent: \`${card.parentId}\`` : ' | Root Branch'}` +
+        (isClaimActive(card, now) ? ` | Claimed by: ${card.owner}` : '') +
+        (card.dependsOn?.length ? ` | Depends on: ${card.dependsOn.join(', ')}` : '')
     );
     if (card.body.trim()) {
       mdParts.push(`\n${card.body.trim()}`);
     } else {
       mdParts.push(`\n*(Empty card content)*`);
     }
+    if (card.acceptance?.trim()) mdParts.push(`\n**Acceptance Criteria:**\n${card.acceptance.trim()}`);
+    if (card.outcome?.trim()) mdParts.push(`\n**Outcome:** ${card.outcome.trim()}`);
   }
 
   const markdownSlice = mdParts.join('\n');
@@ -299,6 +449,7 @@ export function compileFullDocumentContextSlice(
   xmlParts.push(`    <total_cards>${orderedCards.length}</total_cards>`);
   xmlParts.push(`    <root_branches_count>${rootCards.length}</root_branches_count>`);
   xmlParts.push(`  </document_meta>`);
+  if (doc.preamble?.trim()) xmlParts.push(`  <document_brief>${cdata(doc.preamble.trim())}</document_brief>`);
 
   xmlParts.push(`  <linked_references count="${explicitLinks.length}">`);
   for (const ref of explicitLinks) {
@@ -308,7 +459,7 @@ export function compileFullDocumentContextSlice(
       }>`
     );
     xmlParts.push(`      <title>${escapeXml(ref.title)}</title>`);
-    xmlParts.push(`      <body><![CDATA[${ref.body.trim()}]]></body>`);
+    xmlParts.push(`      <body>${cdata(ref.body.trim())}</body>`);
     xmlParts.push(`    </reference>`);
   }
   xmlParts.push(`  </linked_references>`);
@@ -322,10 +473,14 @@ export function compileFullDocumentContextSlice(
         card.status
       )}"${card.parentId ? ` parent_id="${escapeXml(card.parentId)}"` : ''}${
         card.role ? ` role="${escapeXml(card.role)}"` : ''
+      }${isClaimActive(card, now) ? ` owner="${escapeXml(card.owner!)}"` : ''}${
+        card.dependsOn?.length ? ` depends_on="${escapeXml(card.dependsOn.join(','))}"` : ''
       }>`
     );
     xmlParts.push(`      <title>${escapeXml(card.title)}</title>`);
-    xmlParts.push(`      <body><![CDATA[${card.body.trim()}]]></body>`);
+    xmlParts.push(`      <body>${cdata(card.body.trim())}</body>`);
+    if (card.acceptance?.trim()) xmlParts.push(`      <acceptance>${cdata(card.acceptance.trim())}</acceptance>`);
+    if (card.outcome?.trim()) xmlParts.push(`      <outcome>${cdata(card.outcome.trim())}</outcome>`);
     xmlParts.push(`    </card>`);
   }
   xmlParts.push(`  </cards>`);

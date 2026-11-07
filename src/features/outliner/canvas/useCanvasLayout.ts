@@ -13,8 +13,17 @@ export interface PreparedColumn {
   colShift: number;
 }
 
+/** Vertical gap between cards in a column: tight within a sibling group, wider between groups. */
+export const CARD_GAP = 8;
+export const GROUP_GAP = 24;
+
+export function cardGap(prev: CardNode, next: CardNode): number {
+  return prev.parentId === next.parentId ? CARD_GAP : GROUP_GAP;
+}
+
 export function useCanvasLayout(params: {
   documentTitle?: string;
+  documentBrief?: string;
   cards: Record<string, CardNode>;
   activeCardId: string;
   activeLineage: string[];
@@ -24,6 +33,7 @@ export function useCanvasLayout(params: {
 }): PreparedColumn[] {
   const {
     documentTitle = 'Untitled Document',
+    documentBrief = '',
     cards,
     activeCardId,
     activeLineage,
@@ -40,21 +50,19 @@ export function useCanvasLayout(params: {
       let currentTop = 0;
       for (let idx = 0; idx < cardsList.length; idx++) {
         const c = cardsList[idx];
+        if (idx > 0) currentTop += cardGap(cardsList[idx - 1], c);
         const h = getCardH(c.id);
-        const top = currentTop;
-        const bottom = top + h;
-        const center = top + h / 2;
-        positions[c.id] = { top, bottom, center };
-        currentTop = bottom - 1; // 1px border snap overlap
+        positions[c.id] = { top: currentTop, bottom: currentTop + h, center: currentTop + h / 2 };
+        currentTop += h;
       }
-      const totalHeight = cardsList.length > 0 ? currentTop + 1 : 80;
+      const totalHeight = cardsList.length > 0 ? currentTop : 80;
       return { positions, totalHeight };
     };
 
     const docRootCard: CardNode = {
       id: DOC_ROOT_ID,
       title: documentTitle,
-      body: '',
+      body: documentBrief,
       status: 'ready',
       parentId: null,
       order: 0,
@@ -182,6 +190,7 @@ export function useCanvasLayout(params: {
     return preparedCols;
   }, [
     documentTitle,
+    documentBrief,
     cards,
     activeCardId,
     activeLineage,

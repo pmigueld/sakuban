@@ -116,6 +116,8 @@ export interface InsertOptions {
   after: Section | null;
   /** Insert as the last subsection of `after` instead of as its next sibling. */
   asChild?: boolean;
+  /** Insert in front of this section, at its level. `after` is then ignored. */
+  before?: Section | null;
   title?: string;
   /** Heading level when `after` is null. */
   level?: number;
@@ -128,13 +130,15 @@ export interface InsertResult {
 }
 
 export function insertSection(chapter: Chapter, options: InsertOptions): InsertResult {
-  const { after, asChild = false, title = 'New section' } = options;
+  const { after, before: ahead = null, asChild = false, title = 'New section' } = options;
   const eol = chapter.eol;
   const starts = lineStarts(chapter.content);
-  const insertLine = after ? after.subtreeEndLine : chapter.lines.length;
-  const level = after
-    ? Math.min(asChild ? after.level + 1 : after.level, 6)
-    : Math.min(Math.max(options.level ?? 1, 1), 6);
+  const insertLine = ahead ? ahead.headingLine : after ? after.subtreeEndLine : chapter.lines.length;
+  const level = ahead
+    ? ahead.level
+    : after
+      ? Math.min(asChild ? after.level + 1 : after.level, 6)
+      : Math.min(Math.max(options.level ?? 1, 1), 6);
 
   const offset = starts[insertLine];
   const before = chapter.content.slice(0, offset);

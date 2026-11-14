@@ -1,6 +1,7 @@
 import { ApiError, api, subscribeToServer } from '../api/client';
 import {
   Chapter,
+  InsertOptions,
   NavDirection,
   RunScope,
   RunTarget,
@@ -383,10 +384,19 @@ export async function ensureMarker(ref: string): Promise<boolean> {
 }
 
 /** Adds a section after the given one (or as its last subsection) and opens it for editing. */
-export async function addSection(ref: string, asChild: boolean): Promise<void> {
+export function addSection(ref: string, asChild: boolean): Promise<void> {
+  return insertAndEdit(ref, (section) => ({ after: section, asChild }));
+}
+
+/** Adds a section in front of the given one, at its level, and opens it for editing. */
+export function addSectionAbove(ref: string): Promise<void> {
+  return insertAndEdit(ref, (section) => ({ after: null, before: section }));
+}
+
+async function insertAndEdit(ref: string, place: (section: Section) => InsertOptions): Promise<void> {
   let headingLine = -1;
   const target = onSection(ref, (chapter, section) => {
-    const result = insertSection(chapter, { after: section, asChild });
+    const result = insertSection(chapter, place(section));
     headingLine = result.headingLine;
     return result.content;
   });

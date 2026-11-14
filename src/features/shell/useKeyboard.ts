@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import {
   addSection,
+  addSectionAbove,
   move,
   moveInColumn,
   openMargin,
@@ -60,7 +61,7 @@ export function useKeyboard(readOnly: boolean): void {
       if (mod && event.key === 'Enter') {
         if (ref && !readOnly) {
           event.preventDefault();
-          void addSection(ref, false);
+          void (event.shiftKey ? addSectionAbove(ref) : addSection(ref, false));
         }
         return;
       }

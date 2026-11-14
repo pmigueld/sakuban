@@ -11,6 +11,8 @@ export interface ColumnGroup {
   parentRef: string | null;
   /** The chapter's file path, shown above its top sections so the reader knows which file they are in. */
   label: string | null;
+  /** What the chapter says before its first heading; only on the group of its top sections. */
+  preamble: string | null;
   sections: Section[];
 }
 
@@ -21,22 +23,37 @@ export interface Column {
 
 export function buildColumns(spec: SpecWorkspace): Column[] {
   const columns: Column[] = [];
-  for (const section of spec.sections) {
-    while (columns.length <= section.depth) columns.push({ depth: columns.length, groups: [] });
-    const column = columns[section.depth];
-    const key = `${section.chapterKey}#${section.parentId ?? ''}`;
-    const last = column.groups[column.groups.length - 1];
-    if (last && last.key === key) {
-      last.sections.push(section);
-      continue;
-    }
-    column.groups.push({
-      key,
-      chapterKey: section.chapterKey,
-      parentRef: section.parentId ? `${section.chapterKey}#${section.parentId}` : null,
-      label: section.parentId ? null : (spec.chapterByKey.get(section.chapterKey)?.path ?? null),
-      sections: [section],
+  const columnAt = (depth: number): Column => {
+    while (columns.length <= depth) columns.push({ depth: columns.length, groups: [] });
+    return columns[depth];
+  };
+  for (const chapter of spec.chapters) {
+    // Every chapter has a place in the first column, even one that has no sections yet.
+    columnAt(0).groups.push({
+      key: `${chapter.key}#`,
+      chapterKey: chapter.key,
+      parentRef: null,
+      label: chapter.path,
+      preamble: chapter.preamble || null,
+      sections: [],
     });
+    for (const section of chapter.sections) {
+      const column = columnAt(section.depth);
+      const key = `${chapter.key}#${section.parentId ?? ''}`;
+      const last = column.groups[column.groups.length - 1];
+      if (last && last.key === key) {
+        last.sections.push(section);
+        continue;
+      }
+      column.groups.push({
+        key,
+        chapterKey: chapter.key,
+        parentRef: `${chapter.key}#${section.parentId}`,
+        label: null,
+        preamble: null,
+        sections: [section],
+      });
+    }
   }
   return columns;
 }

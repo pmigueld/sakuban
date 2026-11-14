@@ -58,6 +58,8 @@ The second way to see the specification is the one Gingko Writer made: a tree of
 
 Each section is a card holding its heading and its own body. Columns go by depth: the top sections of every chapter in the first, their subsections in the second, and so on. Within a column the cards sit in reading order, grouped by the section they belong to, and each chapter's group in the first column carries its file name.
 
+Text a chapter has before its first heading is shown as a card without a heading at the top of that group. It is not a section, so it cannot be selected or run; a double click opens the chapter's raw text to edit it. A chapter with no sections yet still has its group, with a button to add the first one.
+
 Gaps are kept small on purpose. Columns touch, with no gutter between them. Sibling cards stack edge to edge with a hairline between them, and a slightly larger gap separates one group from the next. A card's place in the tree is read from position and light, not from space around it.
 
 ### Light and alignment <!-- section:id="columns-light" status="done" -->
@@ -70,7 +72,7 @@ With [[#context-highlight|context highlighting]] on, light follows what a model 
 
 ### Writing in columns <!-- section:id="columns-writing" status="done" -->
 
-Up and Down move within the column, across groups and chapters; Left goes to the parent and Right to the first subsection. Enter or a double click edits the card in place, with the same editor and the same lossless writes as the document. The selected card shows where a new one can go: below it, or beneath it in the next column. Alt with Up or Down moves the card among its siblings. Status and run count sit at the card's top right, and nothing else about implementation appears on a card.
+Up and Down move within the column, across groups and chapters; Left goes to the parent and Right to the first subsection. Enter or a double click edits the card in place, with the same editor and the same lossless writes as the document. The selected card shows where a new one can go: above it, below it, or beneath it in the next column. Alt with Up or Down moves the card among its siblings. Status and run count sit at the card's top right, and nothing else about implementation appears on a card.
 
 ## Contents <!-- section:id="contents" status="done" -->
 
@@ -125,6 +127,7 @@ Beneath the table, the worktrees currently on disk are listed with their branche
 | Left / Right, or H / L | Parent section, first subsection |
 | Enter | Edit the selected section |
 | Cmd/Ctrl + Enter | Save while editing; otherwise add a section below |
+| Cmd/Ctrl + Shift + Enter | Add a section above |
 | Cmd/Ctrl + Right | Add a subsection |
 | Escape | Leave the editor, close a run, stop highlighting |
 | Cmd/Ctrl + K | Quick switcher |

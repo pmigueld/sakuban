@@ -85,7 +85,7 @@ Sakuban never re-serialises a chapter. Every edit is a splice of the original te
 
 - Edit a section's source: its heading line and own body, as raw markdown. The marker is hidden while editing and put back on save. The heading must stay on the first line.
 - Set or clear a section's status.
-- Add a section after the selected one, or as its last child.
+- Add a section before or after the selected one, or as its last child.
 - Delete a section together with its subsections.
 - Move a section and its subsections up or down among its siblings.
 - Promote or demote a section and its subsections by one heading level.

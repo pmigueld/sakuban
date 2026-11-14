@@ -339,3 +339,20 @@ describe('rewriteLinkChapters', () => {
     expect(rewriteLinkChapters(untouched, rename)).toBe(untouched);
   });
 });
+
+describe('insertSection before a section', () => {
+  it('puts the new heading in front, at the same level, and leaves the rest byte for byte', () => {
+    const content = ['---', 'title: T', '---', 'Opening text.', '', '# One', '', 'Body.', '', '## Two', '', 'More.', ''].join('\n');
+    const chapter = parseChapter({ path: 'a.md', content });
+    const two = chapter.sections.find((s) => s.title === 'Two')!;
+    const inner = insertSection(chapter, { after: null, before: two });
+    expect(inner.content).toBe(content.replace('## Two', '## New section\n\n## Two'));
+    expect(inner.content.split('\n')[inner.headingLine]).toBe('## New section');
+
+    const one = chapter.sections.find((s) => s.title === 'One')!;
+    const first = insertSection(chapter, { after: null, before: one });
+    expect(first.content).toBe(content.replace('# One', '# New section\n\n# One'));
+    // The chapter's opening text stays above the new first section.
+    expect(parseChapter({ path: 'a.md', content: first.content }).preamble).toBe('Opening text.');
+  });
+});

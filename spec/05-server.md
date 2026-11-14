@@ -90,7 +90,7 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 | --- | --- |
 | `GET /workspace` | Name, paths, git state, whether runs are available, and every chapter with its content and hash. |
 | `PUT /files` | Write a chapter. Body: `path`, `content`, `baseHash` (`null` to create). Answers 409 with the current file when `baseHash` is out of date. |
-| `POST /files/rename` | Rename a chapter and update the refs stored in run records. |
+| `POST /files/rename` | Rename a chapter, rewrite the links that named it, and update the refs stored in run records. |
 | `DELETE /files` | Delete a chapter. Body: `path`, `baseHash`. |
 
 ### Events <!-- section:id="api-events" status="done" -->

@@ -3,7 +3,7 @@
  * by splicing the original text. Bytes outside the edited range are never touched, so a chapter
  * that is opened and saved without changes is identical on disk.
  */
-import { formatHeadingLine, formatMarker, parseHeadingLine, parseMarker } from './parse';
+import { WIKILINK_RE, fencedLines, formatHeadingLine, formatMarker, parseHeadingLine, parseMarker } from './parse';
 import { Chapter, Section, SectionMarker, SectionStatus } from './types';
 
 /**
@@ -239,4 +239,37 @@ export function structuralDamage(before: Chapter, after: Chapter, editedId: stri
     if (!same(section, after.sections[offset + i])) damaged.push(section.title);
   });
   return damaged;
+}
+
+/**
+ * Rewrites the chapter part of wikilinks. `rename` is given the chapter name as written and returns
+ * what to write instead, or null to leave that link alone. Fragments, labels, code and comments are
+ * not touched, and neither is any line without a rewritten link.
+ */
+export function rewriteLinkChapters(content: string, rename: (chapter: string) => string | null): string {
+  const lines = content.split('\n');
+  const skipped = fencedLines(lines);
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (skipped[i] || !line.includes('[[')) continue;
+    // Inline code is blanked, not removed, so a match's position is its position in the line.
+    const masked = line.replace(/(`+)[^`]*?\1/g, (code) => '\0'.repeat(code.length));
+    let out = '';
+    let last = 0;
+    for (const match of masked.matchAll(WIKILINK_RE)) {
+      const chapter = match[1];
+      if (!chapter.trim()) continue;
+      const next = rename(chapter);
+      if (next === null || next === chapter) continue;
+      const start = (match.index ?? 0) + 2;
+      out += line.slice(last, start) + next;
+      last = start + chapter.length;
+    }
+    if (last > 0) {
+      lines[i] = out + line.slice(last);
+      changed = true;
+    }
+  }
+  return changed ? lines.join('\n') : content;
 }

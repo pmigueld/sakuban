@@ -522,8 +522,11 @@ export async function renameChapter(key: string, newPath: string): Promise<void>
   if (target === chapter.path) return;
   const { selectedRef } = getState();
   try {
-    const { file } = await api.renameFile(chapter.path, target);
-    applyFiles([file], [chapter.path]);
+    const { file, rewritten, skipped } = await api.renameFile(chapter.path, target);
+    applyFiles([file, ...rewritten], [chapter.path]);
+    if (skipped.length > 0) {
+      notify('error', `Links to the old name were left in ${skipped.join(', ')}, which changed on disk meanwhile. Update them by hand.`);
+    }
     // Follow the selection to the chapter's new key, and pick up the refs the server rewrote in run records.
     if (selectedRef?.startsWith(`${key}#`)) {
       const moved = `${chapterKeyOf(file.path)}${selectedRef.slice(key.length)}`;

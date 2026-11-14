@@ -66,7 +66,7 @@ const q = (params: Record<string, string | undefined>): string => {
 export const api = {
   workspace: () => request<WorkspaceSnapshot>('GET', '/api/workspace'),
   writeFile: (body: WriteFileRequest) => request<{ file: SpecFileData }>('PUT', '/api/files', body),
-  renameFile: (from: string, to: string) => request<{ file: SpecFileData }>('POST', '/api/files/rename', { from, to }),
+  renameFile: (from: string, to: string) => request<{ file: SpecFileData; rewritten: SpecFileData[]; skipped: string[] }>('POST', '/api/files/rename', { from, to }),
   deleteFile: (path: string, baseHash: string) => request<{ ok: true }>('DELETE', '/api/files', { path, baseHash }),
 
   agents: () => request<AgentInfo[]>('GET', '/api/agents'),

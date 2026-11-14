@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { hashText } from '../../src/core/hash.ts';
+import { buildWorkspace, resolveLink } from '../../src/core/workspace.ts';
 import type { ServerEvent } from '../../src/core/types.ts';
 import { createApp } from '../app.ts';
 import { createContext, loadUserConfig, loadWorkspaceConfig } from '../context.ts';
@@ -80,6 +81,37 @@ describe('workspace routes', () => {
     expect(stale.status).toBe(409);
     expect(stale.data).toMatchObject({ error: 'conflict', file: { content: `${INTRO}More.\n` } });
     expect(ws.read('spec/01-intro.md')).toBe(`${INTRO}More.\n`);
+  });
+
+  it('rewrites the links that named a renamed chapter, in every chapter', async () => {
+    const ws = makeWorkspace({
+      files: {
+        'spec/01-intro.md': '# Intro\n\nSee [[02-other#detail]], [[other]] and itself: [[01-intro#intro|here]].\n',
+        'spec/02-other.md': '---\nparent: "[[intro#intro]]"\n---\n\n# Other\n\n## Detail\n\nBack to [[intro]]. Not a link: `[[02-other]]`.\n',
+      },
+    });
+    const { base } = await serve(ws);
+
+    const renamed = await call(base, 'POST', '/api/files/rename', { from: '02-other.md', to: 'part/05-rest.md' });
+    expect(renamed.status).toBe(200);
+    expect(renamed.data.skipped).toEqual([]);
+    expect(renamed.data.rewritten.map((f: { path: string }) => f.path)).toEqual(['01-intro.md']);
+    // A link that used the full name gets the new full name, folder included; the short one stays short.
+    expect(ws.read('spec/01-intro.md')).toBe('# Intro\n\nSee [[part/05-rest#detail]], [[rest]] and itself: [[01-intro#intro|here]].\n');
+    // The renamed chapter's own text does not name itself in prose, so it is byte for byte the same.
+    expect(renamed.data.file.content).toBe(ws.read('spec/part/05-rest.md'));
+    expect(ws.read('spec/part/05-rest.md')).toContain('Not a link: `[[02-other]]`');
+
+    // Renaming the other one rewrites the link in the first chapter's own text and in the second's front matter.
+    const second = await call(base, 'POST', '/api/files/rename', { from: '01-intro.md', to: '01-start.md' });
+    expect(second.data.file.content).toContain('itself: [[01-start#intro|here]]');
+    expect(ws.read('spec/part/05-rest.md')).toContain('parent: "[[start#intro]]"');
+    expect(ws.read('spec/part/05-rest.md')).toContain('Back to [[start]].');
+
+    const snapshot = await call(base, 'GET', '/api/workspace');
+    const built = buildWorkspace(snapshot.data.files);
+    const broken = built.chapters.flatMap((c) => c.sections.flatMap((s) => s.links.filter((l) => resolveLink(built, c.key, l).kind === 'broken')));
+    expect(broken).toEqual([]);
   });
 
   it('creates, renames and deletes chapters', async () => {

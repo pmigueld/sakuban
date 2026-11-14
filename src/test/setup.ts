@@ -1,5 +1,11 @@
 import '@testing-library/jest-dom';
 
+// jsdom has no layout, so it leaves the scrolling methods out.
+if (typeof Element !== 'undefined') {
+  Element.prototype.scrollTo ??= () => {};
+  Element.prototype.scrollIntoView ??= () => {};
+}
+
 // Polyfill window.matchMedia for theme tests
 if (typeof window !== 'undefined') {
   Object.defineProperty(window, 'matchMedia', {

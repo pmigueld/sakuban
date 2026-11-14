@@ -1,0 +1,121 @@
+---
+title: Local Server
+---
+
+# Local Server <!-- section:id="server" status="done" -->
+
+Sakuban runs as a small server on the author's machine. It is the only part that touches the file system, git and agent processes; the interface is a browser client of it. The exact request and response shapes are the TypeScript types in `src/core/types.ts`, which both sides import.
+
+## Process <!-- section:id="process" status="done" -->
+
+The server is started in, or pointed at, a workspace directory. It serves the interface and the API on one port. In development, or when no build exists, it embeds the Vite dev server; otherwise it serves the built files.
+
+A workspace that is not a git repository still opens and can be edited; history and runs are unavailable and the interface says why.
+
+### Who may call it <!-- section:id="access" status="done" -->
+
+The server can write files and start processes, so it answers only its own page. It listens on the loopback interface only. It refuses any request whose `Host` is not a loopback name, which stops another site reaching it through a rebound domain name, and any request carrying an `Origin` that is not its own. Requests that change anything must be JSON, which a form on another site cannot send.
+
+This is a boundary against other web pages, not against the machine: any program running as the author can call the API, just as it can run the same commands directly.
+
+Paths in requests are relative to the specification folder, must end in `.md`, may not name hidden files, and may not leave the folder even through a symlink. Git and agents are always started with argument lists, never through a shell.
+
+## Configuration <!-- section:id="config" status="done" -->
+
+Configuration is split by whether it can run a command.
+
+`sakuban.config.json` in the workspace root travels with the repository and holds only settings that cannot execute anything. Every key is optional.
+
+```json
+{
+  "specDir": "spec",
+  "maxParallelRuns": 3
+}
+```
+
+`config.json` in the author's own Sakuban folder (`~/.sakuban`, or the folder named by `SAKUBAN_HOME`) holds everything about how agents are started. A workspace cannot override it.
+
+```json
+{
+  "runTimeoutMinutes": 90,
+  "worktreeRoot": "/absolute/path/for/worktrees",
+  "agents": {
+    "claude": { "permissionMode": "auto", "disallowedTools": ["Bash(git push *)"], "extraArgs": [] },
+    "opencode": { "autoApprove": true, "extraArgs": [] },
+    "my-agent": {
+      "label": "My agent",
+      "command": ["my-agent", "--model", "{model}"],
+      "prompt": "stdin",
+      "parser": "text",
+      "models": ["small", "large"]
+    }
+  }
+}
+```
+
+`prompt` is how a custom agent receives the context: `stdin`, `arg` (appended as the last argument) or `file` (a path substituted for `{promptFile}`). `parser` is `text`, `claude-stream-json` or `opencode-json`.
+
+## Storage <!-- section:id="storage" status="done" -->
+
+| Path | Contents | In git |
+| --- | --- | --- |
+| `spec/**/*.md` | The specification | Yes |
+| `sakuban.config.json` | Workspace configuration | Yes |
+| `.sakuban/runs/<id>.json` | Run record | No |
+| `.sakuban/runs/<id>.context.txt` | Compiled context given to the run | No |
+| `.sakuban/runs/<id>.stdout.jsonl` | The agent's output, exactly as written | No |
+| `.sakuban/runs/<id>.events.jsonl` | The parsed log | No |
+| `~/.sakuban/config.json` | The author's agent settings | No |
+| `~/.sakuban/worktrees/<workspace>/<id>/` | Run worktree | No |
+
+`.sakuban/` contains its own ignore file so nothing in it is ever staged. Chapters are written through a temporary file, so a reader never sees half a chapter.
+
+## API <!-- section:id="api" status="done" -->
+
+All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` with a 4xx or 5xx status.
+
+### Workspace <!-- section:id="api-workspace" status="done" -->
+
+| Route | Purpose |
+| --- | --- |
+| `GET /workspace` | Name, paths, git state, whether runs are available, and every chapter with its content and hash. |
+| `PUT /files` | Write a chapter. Body: `path`, `content`, `baseHash` (`null` to create). Answers 409 with the current file when `baseHash` is out of date. |
+| `POST /files/rename` | Rename a chapter and update the refs stored in run records. |
+| `DELETE /files` | Delete a chapter. Body: `path`, `baseHash`. |
+
+### Events <!-- section:id="api-events" status="done" -->
+
+`GET /events` is a server-sent event stream. The server watches the specification folder and pushes:
+
+| Event | When |
+| --- | --- |
+| `files` | Chapters changed or were removed on disk, by anyone. Carries the changed files and the git state. |
+| `git` | The branch, head or set of uncommitted chapters changed. |
+| `run` | A run was created or changed. Carries the run. |
+| `run-removed` | A run was deleted. |
+| `run-event` | A line was appended to a run's log. |
+
+### Runs <!-- section:id="api-runs" status="done" -->
+
+| Route | Purpose |
+| --- | --- |
+| `GET /agents` | Agents, whether each is installed, and their models. |
+| `GET /runs` | Every run. |
+| `POST /runs` | Start runs. Body: `sectionRef`, `scope`, `targets` (a list of agent, model and effort) and the `expectedRevision` the author was shown. One run per target; 409 when the revision no longer matches. |
+| `GET /runs/:id/context` | The compiled context the run was given. |
+| `GET /runs/:id/events` | The run's log so far. |
+| `GET /runs/:id/diff` | Unified diff of the run's branch against its starting commit, optionally for one `path`, and for code, specification or both. |
+| `POST /runs/:id/cancel` | Stop a queued or running run. |
+| `POST /runs/:id/continue` | Continue a finished run with what changed in the specification. |
+| `POST /runs/:id/verdict` | Record the author's verdict. |
+| `POST /runs/:id/remove-worktree` | Remove the worktree, keep the branch. |
+| `DELETE /runs/:id` | Remove the worktree, the branch and the record. |
+
+### History <!-- section:id="api-history" status="done" -->
+
+| Route | Purpose |
+| --- | --- |
+| `GET /history?path=` | Commits touching a chapter, or the whole specification when `path` is omitted. |
+| `GET /history/section?ref=` | The versions of one section, newest first, each with its source text. The working copy is the first entry when it differs from the last commit. |
+| `POST /checkpoint` | Commit the specification folder. Body: `message`. |
+| `GET /git/worktrees` | Worktrees on disk and their branches. |

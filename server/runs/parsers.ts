@@ -1,0 +1,543 @@
+/**
+ * Turns an agent's raw standard output, one line at a time, into run events, usage and a closing
+ * summary. Pure and synchronous: the same lines always produce the same result, so usage can be
+ * re-derived from the stored raw output after a parser fix.
+ */
+import { emptyTokenCounts, emptyUsage, type RunEventKind, type RunUsage, type TokenCounts } from '../../src/core/types.ts';
+import type { ParserKind } from '../agents.ts';
+
+export interface ParsedEvent {
+  kind: RunEventKind;
+  text: string;
+  tool?: string;
+  detail?: string;
+  isError?: boolean;
+}
+
+export interface Terminal {
+  ok: boolean;
+  message: string | null;
+}
+
+export interface AgentParser {
+  readonly kind: ParserKind;
+  /** A successful run must end with a terminal success event (only agents that always emit one). */
+  readonly expectsTerminal: boolean;
+  feed(line: string): ParsedEvent[];
+  /** Called once at the end; flushes anything held back. */
+  finish(): ParsedEvent[];
+  usage(): RunUsage;
+  readonly sessionId: string | null;
+  readonly resolvedModel: string | null;
+  readonly summary: string | null;
+  readonly terminal: Terminal | null;
+}
+
+const DETAIL_LIMIT = 4000;
+const LINE_LIMIT = 300;
+
+export function truncate(text: string, limit = DETAIL_LIMIT): string {
+  return text.length > limit ? `${text.slice(0, limit)}\n… (${text.length - limit} more characters)` : text;
+}
+
+function firstLine(text: string, limit = LINE_LIMIT): string {
+  const line = text.split('\n').find((l) => l.trim() !== '') ?? '';
+  return line.length > limit ? `${line.slice(0, limit)}…` : line;
+}
+
+function stringify(value: unknown): string {
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value, null, 2) ?? '';
+  } catch {
+    return String(value);
+  }
+}
+
+function num(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function add(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return a + b;
+}
+
+function addCounts(into: TokenCounts, from: TokenCounts): void {
+  into.inputTokens = add(into.inputTokens, from.inputTokens);
+  into.outputTokens = add(into.outputTokens, from.outputTokens);
+  into.cacheReadTokens = add(into.cacheReadTokens, from.cacheReadTokens);
+  into.cacheWriteTokens = add(into.cacheWriteTokens, from.cacheWriteTokens);
+  into.reasoningTokens = add(into.reasoningTokens, from.reasoningTokens);
+  into.costUsd = add(into.costUsd, from.costUsd);
+}
+
+/** A one-line description of a tool call: the command, the file, the pattern. */
+export function describeToolInput(tool: string, input: unknown): string {
+  if (input && typeof input === 'object') {
+    const o = input as Record<string, unknown>;
+    for (const key of ['command', 'file_path', 'filePath', 'path', 'pattern', 'url', 'query', 'description', 'prompt']) {
+      if (typeof o[key] === 'string' && o[key]) return `${tool}: ${firstLine(o[key] as string)}`;
+    }
+  }
+  return tool;
+}
+
+function toolResultText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (part && typeof part === 'object' && (part as { type?: unknown }).type === 'text') {
+          return String((part as { text?: unknown }).text ?? '');
+        }
+        if (part && typeof part === 'object' && (part as { type?: unknown }).type === 'image') return '[image]';
+        return stringify(part);
+      })
+      .join('\n');
+  }
+  return stringify(content);
+}
+
+function parseJson(line: string): Record<string, unknown> | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const value: unknown = JSON.parse(trimmed);
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+// ───────────────────────────── Claude Code (stream-json) ─────────────────────────────
+
+/**
+ * Claude Code `-p --output-format stream-json --verbose`.
+ *
+ * Usage: one API message arrives as several `assistant` events (one per content block) that repeat
+ * the same `message.id` and `usage`, so live counts are kept per message id and never summed per
+ * event. They are provisional. The final `result` event replaces them: totals are the sum of
+ * `modelUsage` (which includes subagents and background calls, unlike `result.usage`).
+ */
+export function createClaudeParser(): AgentParser {
+  const messages = new Map<string, { model: string; counts: TokenCounts }>();
+  let final: RunUsage | null = null;
+  let costIsEstimate = false;
+  let sessionId: string | null = null;
+  let resolvedModel: string | null = null;
+  let summary: string | null = null;
+  let terminal: Terminal | null = null;
+  let anonymous = 0;
+
+  function liveUsage(): RunUsage {
+    const usage = emptyUsage();
+    usage.costIsEstimate = costIsEstimate;
+    for (const { model, counts } of messages.values()) {
+      addCounts(usage, counts);
+      const byModel = (usage.byModel[model] ??= emptyTokenCounts());
+      addCounts(byModel, counts);
+    }
+    return usage;
+  }
+
+  function onAssistant(event: Record<string, unknown>): ParsedEvent[] {
+    const message = (event.message ?? {}) as Record<string, unknown>;
+    const out: ParsedEvent[] = [];
+    const model = typeof message.model === 'string' ? message.model : 'unknown';
+    const usage = message.usage as Record<string, unknown> | undefined;
+    if (usage) {
+      const id = typeof message.id === 'string' ? message.id : `anonymous-${anonymous++}`;
+      const counts: TokenCounts = {
+        inputTokens: num(usage.input_tokens),
+        outputTokens: num(usage.output_tokens),
+        cacheReadTokens: num(usage.cache_read_input_tokens),
+        cacheWriteTokens: num(usage.cache_creation_input_tokens),
+        reasoningTokens: null,
+        costUsd: null,
+      };
+      const previous = messages.get(id);
+      if (previous) {
+        // Same message, another content block: keep the largest figure seen, never add.
+        for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) {
+          const a = previous.counts[key];
+          const b = counts[key];
+          previous.counts[key] = a === null ? b : b === null ? a : Math.max(a, b);
+        }
+      } else {
+        messages.set(id, { model, counts });
+      }
+    }
+    const content = Array.isArray(message.content) ? message.content : [];
+    for (const block of content as Array<Record<string, unknown>>) {
+      if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+        out.push({ kind: 'text', text: block.text });
+      } else if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
+        out.push({ kind: 'thinking', text: block.thinking });
+      } else if (block.type === 'tool_use') {
+        const tool = typeof block.name === 'string' ? block.name : 'tool';
+        out.push({ kind: 'tool', tool, text: describeToolInput(tool, block.input), detail: truncate(stringify(block.input)) });
+      }
+    }
+    return out;
+  }
+
+  function onUser(event: Record<string, unknown>): ParsedEvent[] {
+    const message = (event.message ?? {}) as Record<string, unknown>;
+    const content = Array.isArray(message.content) ? message.content : [];
+    const out: ParsedEvent[] = [];
+    for (const block of content as Array<Record<string, unknown>>) {
+      if (block.type !== 'tool_result') continue;
+      const text = toolResultText(block.content);
+      out.push({
+        kind: 'tool-result',
+        text: firstLine(text) || '(no output)',
+        detail: truncate(text),
+        ...(block.is_error === true ? { isError: true } : {}),
+      });
+    }
+    return out;
+  }
+
+  function onResult(event: Record<string, unknown>): ParsedEvent[] {
+    const ok = event.subtype === 'success' && event.is_error !== true;
+    const text = typeof event.result === 'string' ? event.result : null;
+    terminal = { ok, message: ok ? null : text || String(event.subtype ?? 'error') };
+    if (ok && text) summary = text;
+    if (typeof event.session_id === 'string') sessionId ??= event.session_id;
+
+    const usage = emptyUsage();
+    usage.costIsEstimate = costIsEstimate;
+    const modelUsage = event.modelUsage as Record<string, Record<string, unknown>> | undefined;
+    if (modelUsage && typeof modelUsage === 'object' && Object.keys(modelUsage).length > 0) {
+      let thinking: number | null = null;
+      for (const [model, m] of Object.entries(modelUsage)) {
+        const counts: TokenCounts = {
+          inputTokens: num(m.inputTokens),
+          outputTokens: num(m.outputTokens),
+          cacheReadTokens: num(m.cacheReadInputTokens),
+          cacheWriteTokens: num(m.cacheCreationInputTokens),
+          // Claude counts thinking inside output; this is informational only.
+          reasoningTokens: num(m.thinkingTokens),
+          costUsd: num(m.costUSD),
+        };
+        usage.byModel[model] = counts;
+        addCounts(usage, counts);
+        thinking = add(thinking, counts.reasoningTokens);
+      }
+      usage.reasoningTokens = thinking;
+    } else if (event.usage && typeof event.usage === 'object') {
+      const u = event.usage as Record<string, unknown>;
+      usage.inputTokens = num(u.input_tokens);
+      usage.outputTokens = num(u.output_tokens);
+      usage.cacheReadTokens = num(u.cache_read_input_tokens);
+      usage.cacheWriteTokens = num(u.cache_creation_input_tokens);
+    } else {
+      Object.assign(usage, liveUsage(), { byModel: liveUsage().byModel });
+    }
+    const totalCost = num(event.total_cost_usd);
+    if (totalCost !== null) usage.costUsd = totalCost;
+    usage.turns = num(event.num_turns);
+    usage.complete = true;
+    final = usage;
+    return ok ? [] : [{ kind: 'error', text: terminal.message ?? 'The agent reported an error', isError: true }];
+  }
+
+  return {
+    kind: 'claude-stream-json',
+    expectsTerminal: true,
+    feed(line) {
+      const event = parseJson(line);
+      if (!event) return line.trim() ? [{ kind: 'text', text: line }] : [];
+      switch (event.type) {
+        case 'system': {
+          if (event.subtype === 'init') {
+            if (typeof event.session_id === 'string') sessionId = event.session_id;
+            if (typeof event.model === 'string') resolvedModel = event.model;
+            costIsEstimate = event.apiKeySource === 'none';
+            const version = typeof event.claude_code_version === 'string' ? ` ${event.claude_code_version}` : '';
+            const mode = typeof event.permissionMode === 'string' ? `, permission mode ${event.permissionMode}` : '';
+            return [{ kind: 'status', text: `Claude Code${version} started with ${resolvedModel ?? 'its default model'}${mode}` }];
+          }
+          if (event.subtype === 'compact_boundary') return [{ kind: 'status', text: 'The conversation was compacted' }];
+          return [];
+        }
+        case 'assistant':
+          return onAssistant(event);
+        case 'user':
+          return onUser(event);
+        case 'result':
+          return onResult(event);
+        case 'rate_limit_event': {
+          const info = (event.rate_limit_info ?? {}) as Record<string, unknown>;
+          if (info.status === 'allowed' || info.status === undefined) return [];
+          return [{ kind: 'status', text: `Usage limit: ${String(info.status)}` }];
+        }
+        default:
+          return [];
+      }
+    },
+    finish: () => [],
+    usage: () => final ?? liveUsage(),
+    get sessionId() {
+      return sessionId;
+    },
+    get resolvedModel() {
+      return resolvedModel;
+    },
+    get summary() {
+      return summary;
+    },
+    get terminal() {
+      return terminal;
+    },
+  };
+}
+
+// ───────────────────────────── opencode (run --format json) ─────────────────────────────
+
+export interface OpencodeParser extends AgentParser {
+  /**
+   * Replaces the counts with the session's own record from `opencode session export`, which is
+   * authoritative (standard output drops the final step's `step_finish`). `sinceMs` limits the
+   * count to this run's messages when the session was continued; null takes the session total.
+   */
+  applyExport(exported: unknown, sinceMs: number | null): boolean;
+}
+
+/**
+ * opencode `run --format json`: `step_start`, `text`, `reasoning`, `tool_use`, `step_finish`
+ * (tokens per step, cost), `error`. Live counts sum `step_finish` events. A `step_finish` whose
+ * reason is not `tool-calls` ends the turn.
+ */
+export function createOpencodeParser(): OpencodeParser {
+  const counts = emptyTokenCounts();
+  let steps = 0;
+  let sawUsage = false;
+  let complete = false;
+  let override: RunUsage | null = null;
+  let sessionId: string | null = null;
+  let resolvedModel: string | null = null;
+  let stepText: string[] = [];
+  let lastText: string | null = null;
+  let summaryOverride: string | null = null;
+  let terminal: Terminal | null = null;
+
+  function usage(): RunUsage {
+    if (override) return override;
+    const u = emptyUsage();
+    if (sawUsage) Object.assign(u, counts, { turns: steps });
+    u.complete = complete;
+    // opencode prices tokens itself from a table; it is never a bill.
+    u.costIsEstimate = true;
+    return u;
+  }
+
+  const parser: OpencodeParser = {
+    kind: 'opencode-json',
+    expectsTerminal: false,
+    feed(line) {
+      const event = parseJson(line);
+      if (!event) return line.trim() ? [{ kind: 'text', text: line }] : [];
+      if (typeof event.sessionID === 'string') sessionId ??= event.sessionID;
+      const part = (event.part ?? {}) as Record<string, unknown>;
+      switch (event.type) {
+        case 'step_start':
+          stepText = [];
+          return [];
+        case 'text': {
+          const text = typeof part.text === 'string' ? part.text : '';
+          if (!text.trim()) return [];
+          stepText.push(text);
+          lastText = text;
+          return [{ kind: 'text', text }];
+        }
+        case 'reasoning': {
+          const text = typeof part.text === 'string' ? part.text : '';
+          return text.trim() ? [{ kind: 'thinking', text }] : [];
+        }
+        case 'tool_use': {
+          const tool = typeof part.tool === 'string' ? part.tool : 'tool';
+          const state = (part.state ?? {}) as Record<string, unknown>;
+          const out: ParsedEvent[] = [
+            { kind: 'tool', tool, text: describeToolInput(tool, state.input), detail: truncate(stringify(state.input ?? '')) },
+          ];
+          if (state.status === 'completed' || state.status === 'error') {
+            const result = stringify(state.status === 'error' ? (state.error ?? state.output ?? '') : (state.output ?? ''));
+            out.push({
+              kind: 'tool-result',
+              text: firstLine(result) || '(no output)',
+              detail: truncate(result),
+              ...(state.status === 'error' ? { isError: true } : {}),
+            });
+          }
+          return out;
+        }
+        case 'step_finish': {
+          const tokens = (part.tokens ?? {}) as Record<string, unknown>;
+          const cache = (tokens.cache ?? {}) as Record<string, unknown>;
+          addCounts(counts, {
+            inputTokens: num(tokens.input),
+            outputTokens: num(tokens.output),
+            cacheReadTokens: num(cache.read),
+            cacheWriteTokens: num(cache.write),
+            reasoningTokens: num(tokens.reasoning),
+            costUsd: num(part.cost),
+          });
+          sawUsage = true;
+          steps++;
+          const reason = typeof part.reason === 'string' ? part.reason : null;
+          if (reason && reason !== 'tool-calls') {
+            const ok = reason === 'stop' || reason === 'end-turn' || reason === 'end_turn';
+            terminal = { ok, message: ok ? null : `The model stopped: ${reason}` };
+            complete = ok;
+          }
+          return [];
+        }
+        case 'error': {
+          const error = (event.error ?? part.error ?? {}) as Record<string, unknown>;
+          const data = (error.data ?? {}) as Record<string, unknown>;
+          const message =
+            (typeof data.message === 'string' && data.message) ||
+            (typeof error.message === 'string' && error.message) ||
+            (typeof error.name === 'string' && error.name) ||
+            'opencode reported an error';
+          terminal = { ok: false, message };
+          return [{ kind: 'error', text: message, isError: true }];
+        }
+        default:
+          return [];
+      }
+    },
+    finish: () => [],
+    usage,
+    applyExport(exported, sinceMs) {
+      if (!exported || typeof exported !== 'object') return false;
+      const root = exported as Record<string, unknown>;
+      const info = (root.info ?? {}) as Record<string, unknown>;
+      const messages = (Array.isArray(root.messages) ? root.messages : []) as Array<Record<string, unknown>>;
+      const created = (m: Record<string, unknown>) => num((m.time as Record<string, unknown> | undefined)?.created) ?? 0;
+      const mine = messages.filter((m) => sinceMs === null || created(m) >= sinceMs);
+      const toCounts = (t: unknown, cost: unknown): TokenCounts => {
+        const tokens = (t ?? {}) as Record<string, unknown>;
+        const cache = (tokens.cache ?? {}) as Record<string, unknown>;
+        return {
+          inputTokens: num(tokens.input),
+          outputTokens: num(tokens.output),
+          cacheReadTokens: num(cache.read),
+          cacheWriteTokens: num(cache.write),
+          reasoningTokens: num(tokens.reasoning),
+          costUsd: num(cost),
+        };
+      };
+      const u = emptyUsage();
+      u.costIsEstimate = true;
+      let assistantSteps = 0;
+      for (const m of mine) {
+        if (m.type !== 'assistant' || !m.tokens) continue;
+        assistantSteps++;
+        const model = m.model as Record<string, unknown> | undefined;
+        const key = model && typeof model.id === 'string' ? `${String(model.providerID ?? '')}/${model.id}`.replace(/^\//, '') : 'unknown';
+        addCounts((u.byModel[key] ??= emptyTokenCounts()), toCounts(m.tokens, m.cost));
+      }
+      if (sinceMs === null && info.tokens) {
+        // The session total also counts background calls (such as titling the session).
+        Object.assign(u, toCounts(info.tokens, info.cost));
+      } else {
+        for (const counts of Object.values(u.byModel)) addCounts(u, counts);
+      }
+      if (assistantSteps === 0 && !(sinceMs === null && info.tokens)) return false;
+      u.turns = assistantSteps;
+      u.complete = true;
+      override = u;
+      complete = true;
+
+      const model = info.model as Record<string, unknown> | undefined;
+      if (model && typeof model.id === 'string') {
+        resolvedModel = `${String(model.providerID ?? '')}/${model.id}`.replace(/^\//, '');
+      }
+      // The idle marker after this run's prompt says how the turn ended.
+      const idle = [...mine].reverse().find((m) => m.type === 'idle');
+      if (idle && typeof idle.outcome === 'string') {
+        terminal = idle.outcome === 'succeeded' ? { ok: true, message: null } : { ok: false, message: `opencode reported ${idle.outcome}` };
+      }
+      if (!lastText) {
+        const last = [...mine].reverse().find((m) => m.type === 'assistant' && Array.isArray(m.content));
+        const text = ((last?.content as Array<Record<string, unknown>>) ?? [])
+          .filter((c) => c.type === 'text' && typeof c.text === 'string')
+          .map((c) => c.text as string)
+          .join('\n')
+          .trim();
+        if (text) summaryOverride = text;
+      }
+      return true;
+    },
+    get sessionId() {
+      return sessionId;
+    },
+    get resolvedModel() {
+      return resolvedModel;
+    },
+    get summary() {
+      if (summaryOverride) return summaryOverride;
+      const text = stepText.join('\n').trim();
+      return text || lastText;
+    },
+    get terminal() {
+      return terminal;
+    },
+  };
+  return parser;
+}
+
+// ───────────────────────────── Plain text ─────────────────────────────
+
+const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+
+/** Any other command: each line of output is text; the last paragraph is the summary. */
+export function createTextParser(): AgentParser {
+  const tail: string[] = [];
+  return {
+    kind: 'text',
+    expectsTerminal: false,
+    feed(line) {
+      const clean = line.replace(ANSI, '').replace(/\r$/, '');
+      tail.push(clean);
+      if (tail.length > 200) tail.shift();
+      return clean.trim() ? [{ kind: 'text', text: clean }] : [];
+    },
+    finish: () => [],
+    usage: () => emptyUsage(),
+    sessionId: null,
+    resolvedModel: null,
+    get summary() {
+      const lines = [...tail];
+      while (lines.length > 0 && !lines[lines.length - 1].trim()) lines.pop();
+      const lastBlank = lines.map((l) => l.trim()).lastIndexOf('');
+      const text = lines.slice(lastBlank + 1).join('\n').trim();
+      return text ? truncate(text) : null;
+    },
+    terminal: null,
+  };
+}
+
+export function createParser(kind: ParserKind): AgentParser {
+  switch (kind) {
+    case 'claude-stream-json':
+      return createClaudeParser();
+    case 'opencode-json':
+      return createOpencodeParser();
+    default:
+      return createTextParser();
+  }
+}
+
+/** Parses a whole output at once. For tests and for re-deriving usage from a stored log. */
+export function parseAll(kind: ParserKind, output: string): { parser: AgentParser; events: ParsedEvent[] } {
+  const parser = createParser(kind);
+  const events: ParsedEvent[] = [];
+  for (const line of output.split('\n')) events.push(...parser.feed(line));
+  events.push(...parser.finish());
+  return { parser, events };
+}

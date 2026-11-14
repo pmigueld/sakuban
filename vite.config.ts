@@ -13,17 +13,16 @@ export default defineConfig(() => {
     },
     server: {
       port: 3000,
-      host: '0.0.0.0',
-      // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modify—file watching is disabled to prevent flickering during agent edits.
-      hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      host: '127.0.0.1',
+      // Run records and other tools' worktrees inside this folder must never trigger a reload. The
+      // patterns are anchored to the project root: the project may itself live inside such a folder.
+      watch: {ignored: ['.sakuban', '.cindy-worktrees'].map((dir) => `${path.resolve(import.meta.dirname, dir)}/**`)},
     },
     test: {
       globals: true,
       environment: 'jsdom',
       setupFiles: './src/test/setup.ts',
+      exclude: ['**/node_modules/**', '**/dist/**', '**/.sakuban/**', '**/.cindy-worktrees/**'],
     },
   };
 });

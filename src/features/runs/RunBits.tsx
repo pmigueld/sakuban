@@ -1,0 +1,111 @@
+import { useState } from 'react';
+import { Check, Copy } from 'lucide-react';
+import { Run, RunStatus, SpecWorkspace, TokenCounts, compileContext, contextDrift } from '../../core';
+import { formatCost, formatExact, formatTokens } from '../../lib/format';
+import { RUN_STATUS_LABEL } from '../../lib/runs';
+
+export function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="icon-btn !h-6 !w-6 shrink-0"
+      title={copied ? 'Copied' : label}
+      aria-label={label}
+      onClick={(event) => {
+        event.stopPropagation();
+        void navigator.clipboard.writeText(text).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        });
+      }}
+    >
+      {copied ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
+    </button>
+  );
+}
+
+/** Status as a dot and a word: colour never carries the meaning alone. */
+export function RunStatusBadge({ status }: { status: RunStatus }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-2">
+      <span className="dot" data-run={status} />
+      {RUN_STATUS_LABEL[status]}
+    </span>
+  );
+}
+
+const FIGURES: Array<{ key: keyof TokenCounts; label: string; hint: string }> = [
+  { key: 'inputTokens', label: 'Input', hint: 'Uncached tokens sent to the model' },
+  { key: 'outputTokens', label: 'Output', hint: 'Tokens the model produced' },
+  { key: 'cacheReadTokens', label: 'Cache read', hint: 'Input tokens served from the prompt cache' },
+  { key: 'cacheWriteTokens', label: 'Cache write', hint: 'Input tokens written to the prompt cache' },
+];
+
+/**
+ * The four token counts as labelled figures. A bar would hide the small numbers that matter
+ * (output, uncached input) behind cache reads, which are routinely a hundred times larger.
+ */
+export function TokenFigures({ usage, peak }: { usage: TokenCounts; peak?: TokenCounts }) {
+  return (
+    <dl className="figures">
+      {FIGURES.map(({ key, label, hint }) => {
+        const value = usage[key];
+        const max = peak?.[key] ?? null;
+        return (
+          <div key={key} className="figure" title={`${hint}: ${formatExact(value)}`}>
+            <dt>{label}</dt>
+            <dd className={value === null ? 'is-unknown' : ''}>{formatTokens(value)}</dd>
+            {peak && (
+              <div className="meter mt-1" aria-hidden>
+                {value !== null && max ? <span style={{ width: `${Math.max(2, (value / max) * 100)}%` }} /> : null}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+/** One compact line of the four counts, for lists. */
+export function TokenLine({ usage }: { usage: TokenCounts }) {
+  if (usage.inputTokens === null && usage.outputTokens === null) {
+    return <span className="text-ink-3">Tokens not reported</span>;
+  }
+  return (
+    <span className="num text-[11.5px] text-ink-2">
+      <span title={`Input: ${formatExact(usage.inputTokens)}`}>in {formatTokens(usage.inputTokens)}</span>
+      <span className="text-ink-3"> · </span>
+      <span title={`Output: ${formatExact(usage.outputTokens)}`}>out {formatTokens(usage.outputTokens)}</span>
+      <span className="text-ink-3"> · </span>
+      <span title={`Cache read: ${formatExact(usage.cacheReadTokens)}. Cache write: ${formatExact(usage.cacheWriteTokens)}`}>
+        cache {formatTokens(usage.cacheReadTokens)} read, {formatTokens(usage.cacheWriteTokens)} written
+      </span>
+    </span>
+  );
+}
+
+export function costLabel(run: Run): string {
+  if (run.usage.costUsd === null) return '—';
+  return `${formatCost(run.usage.costUsd)}${run.usage.costIsEstimate ? ' est.' : ''}`;
+}
+
+export interface Drift {
+  kind: 'current' | 'stale' | 'orphaned';
+  /** One sentence for the author. */
+  text: string;
+}
+
+/** Says whether the specification a run was given still stands, and if not, what moved. */
+export function runDrift(spec: SpecWorkspace, run: Run): Drift {
+  const now = compileContext(spec, run.sectionRef, run.scope);
+  if (!now) return { kind: 'orphaned', text: 'The section this run implemented is no longer in the specification.' };
+  if (now.revision === run.revision) return { kind: 'current', text: 'The specification has not changed since this run.' };
+  const drift = contextDrift(run.contextParts, now.parts);
+  if (!drift) return { kind: 'stale', text: 'The specification has changed since this run.' };
+  const pieces: string[] = [];
+  if (drift.target) pieces.push('the section itself');
+  if (drift.context.length > 0) pieces.push(`${drift.context.length} piece${drift.context.length === 1 ? '' : 's'} of its context`);
+  return { kind: 'stale', text: `Changed since this run: ${pieces.join(' and ')}.` };
+}

@@ -4,6 +4,7 @@ import { Chapter, compileContext, getDescendants, getLineage, getSection } from 
 import { addFirstSection, createChapter, openRawChapter } from '../../store/actions';
 import { getState, setState, useApp } from '../../store/store';
 import { groupRunsByRef, isActive } from '../../lib/runs';
+import { Seal } from '../shell/Seal';
 import { Markdown } from './Markdown';
 import { SectionBlock, sectionDomId, type SectionMark } from './SectionBlock';
 import { RawChapterEditor } from './SectionEditor';
@@ -12,7 +13,7 @@ function EmptyWorkspace({ specDir }: { specDir: string }) {
   const [title, setTitle] = useState('');
   return (
     <div className="mx-auto max-w-md px-6 py-24 text-center">
-      <div className="seal mx-auto mb-5 !h-11 !w-11 !text-2xl">策</div>
+      <Seal className="mx-auto mb-5 !h-11 !w-11" />
       <h1 className="font-serif text-2xl font-semibold text-ink">Start the specification</h1>
       <p className="mt-2 text-sm leading-relaxed text-ink-2">
         There are no chapters in <code className="rounded bg-code px-1 py-0.5 text-[12px]">{specDir}/</code> yet. Each chapter is a markdown

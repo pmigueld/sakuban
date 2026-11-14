@@ -1,4 +1,10 @@
+<p align="center">
+  <img src=".github/banner.svg" alt="Sakuban — flowing card columns connected by an agent" width="100%">
+</p>
+
 # Sakuban (策盤)
+
+*Just according to keikaku.*
 
 A living specification that agents build from.
 

@@ -1,6 +1,0 @@
-{
-  "name": "Sakuban (策盤) — Core Outliner & Context Slicer",
-  "description": "Horizontal Miller-column Markdown outliner and deterministic context-slicing application for technical specifications and agentic planning.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

@@ -1,0 +1,1536 @@
+/**
+ * Starts, follows, stops and records runs.
+ *
+ * Process model: each agent is started detached, as the leader of its own process group, through a
+ * tiny wrapper that records its exit code. Its input comes from a file and its output goes to files,
+ * which this engine tails. A Sakuban restart therefore never stops a run: on startup a run whose
+ * process is still alive is followed again, and one whose process is gone is finalised.
+ */
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve, sep } from 'node:path';
+import { compileContext, contextDrift } from '../../src/core/context.ts';
+import { hashText } from '../../src/core/hash.ts';
+import { chapterKeyOf } from '../../src/core/parse.ts';
+import type {
+  FileChange,
+  Run,
+  RunDiff,
+  RunEndReason,
+  RunEvent,
+  RunOutcome,
+  RunScope,
+  RunStatus,
+  RunTarget,
+  SpecFileData,
+  WorktreeInfo,
+} from '../../src/core/types.ts';
+import { emptyUsage } from '../../src/core/types.ts';
+import { buildWorkspace, resolveStoredRef } from '../../src/core/workspace.ts';
+import { agentEnv, agentSpecs, buildLaunch, getAgent, validateEffort, validateModel, type ParserKind } from '../agents.ts';
+import { HttpError, ensureDataDir, type ServerContext } from '../context.ts';
+import {
+  SAKUBAN_COMMIT_CONFIG,
+  commitIdentityEnv,
+  git,
+  gitOk,
+  gitRetry,
+  readBlobs,
+  repoInfo,
+  specRepoPath,
+  withRepoLock,
+  type RepoInfo,
+} from '../git.ts';
+import { buildContinuationNote } from './continuation.ts';
+import { createParser, type AgentParser, type OpencodeParser, type ParsedEvent } from './parsers.ts';
+import { RunStore, assertRunId, newRunId, type ExitInfo } from './store.ts';
+
+const WRAPPER = resolve(import.meta.dirname, 'wrapper.mjs');
+const STDERR_EVENT_LIMIT = 400;
+const SESSION_ID_RE = /^[A-Za-z0-9_][\w.:-]{0,199}$/;
+
+export interface EngineOptions {
+  /** How often output files are read and processes checked. */
+  pollMs?: number;
+  /** Time between asking a run to stop and killing it. */
+  killGraceMs?: number;
+}
+
+interface Active {
+  id: string;
+  parser: AgentParser;
+  pid: number;
+  startTime: string | null;
+  /** Set when this server started the process; null after a restart. */
+  child: ChildProcess | null;
+  exited: ExitInfo | null;
+  stdoutOffset: number;
+  stderrOffset: number;
+  stdoutRest: Buffer;
+  stderrRest: Buffer;
+  stderrEvents: number;
+  stopReason: 'cancelled' | 'timeout' | null;
+  killTimer: NodeJS.Timeout | null;
+  deadline: number;
+  finalizing: boolean;
+  /** When the process behind `pid` was last confirmed to be the one this run started. */
+  identityCheckedAt: number;
+  lastSaved: number;
+  dirty: boolean;
+  done: Promise<void>;
+  resolveDone: () => void;
+}
+
+export const isActive = (run: Pick<Run, 'status'>) => run.status === 'queued' || run.status === 'running';
+
+// ───────────────────────────── Processes ─────────────────────────────
+
+/**
+ * Start time of a process as `ps` reports it, used to tell it apart from a later one with the same
+ * pid. `ps` words the time in the caller's language and time zone, so both are fixed: a server
+ * started from another shell must read the same text.
+ */
+export function processStartTime(pid: number, fixedWording = true): string | null {
+  try {
+    const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: fixedWording ? { ...process.env, LC_ALL: 'C', LANG: 'C', TZ: 'UTC' } : process.env,
+    });
+    return out.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+export function processAlive(pid: number, startTime: string | null): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EPERM') return false;
+  }
+  if (startTime) {
+    const now = processStartTime(pid);
+    // A time recorded before the wording was fixed is in that server's own language and time zone.
+    if (now !== null && now !== startTime && processStartTime(pid, false) !== startTime) return false;
+  }
+  return true;
+}
+
+function signalGroup(pid: number, signal: NodeJS.Signals): void {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+function readFrom(file: string, offset: number): Buffer {
+  let fd: number;
+  try {
+    fd = openSync(file, 'r');
+  } catch {
+    return Buffer.alloc(0);
+  }
+  try {
+    const size = fstatSync(fd).size;
+    if (size <= offset) return Buffer.alloc(0);
+    const buffer = Buffer.alloc(size - offset);
+    let read = 0;
+    while (read < buffer.length) {
+      const n = readSync(fd, buffer, read, buffer.length - read, offset + read);
+      if (n === 0) break;
+      read += n;
+    }
+    return buffer.subarray(0, read);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function splitLines(rest: Buffer, chunk: Buffer): { lines: string[]; rest: Buffer; consumed: number } {
+  const data = rest.length > 0 ? Buffer.concat([rest, chunk]) : chunk;
+  const lines: string[] = [];
+  let start = 0;
+  for (let i = 0; i < data.length; i++) {
+    if (data[i] === 10) {
+      lines.push(data.subarray(start, i).toString('utf8').replace(/\r$/, ''));
+      start = i + 1;
+    }
+  }
+  return { lines, rest: data.subarray(start), consumed: start };
+}
+
+/** Feeds `onLine` the lines of `file` up to byte `end`, a chunk at a time. Returns the bytes read. */
+function replayLines(file: string, end: number | null, onLine: (line: string) => void): number {
+  let fd: number;
+  try {
+    fd = openSync(file, 'r');
+  } catch {
+    return 0;
+  }
+  try {
+    const limit = Math.min(end ?? Infinity, fstatSync(fd).size);
+    const chunk = Buffer.alloc(1 << 20);
+    let rest: Buffer = Buffer.alloc(0);
+    let offset = 0;
+    while (offset < limit) {
+      const n = readSync(fd, chunk, 0, Math.min(chunk.length, limit - offset), offset);
+      if (n === 0) break;
+      offset += n;
+      const split = splitLines(rest, chunk.subarray(0, n));
+      for (const line of split.lines) onLine(line);
+      rest = Buffer.from(split.rest); // a copy: `chunk` is reused
+    }
+    if (rest.length > 0) onLine(rest.toString('utf8').replace(/\r$/, ''));
+    return offset;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The last few lines of a file, reading only its end. */
+function lastLines(file: string, count: number): string {
+  if (!existsSync(file)) return '';
+  const size = fstatSize(file);
+  return readFrom(file, Math.max(0, size - 8192)).toString('utf8').trim().split('\n').slice(-count).join('\n');
+}
+
+function now(): string {
+  return new Date().toISOString();
+}
+
+// ───────────────────────────── Diffs ─────────────────────────────
+
+const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '-M'];
+
+/** Changed files between `base` and `head` (or the working tree when head is null). */
+export async function diffFiles(cwd: string, base: string, head: string | null, pathspecs: string[]): Promise<FileChange[]> {
+  const range = head ? [base, head] : [base];
+  const [numstat, names] = await Promise.all([
+    gitOk(cwd, ['diff', ...DIFF_FLAGS, '--numstat', '-z', ...range, '--', ...pathspecs]),
+    gitOk(cwd, ['diff', ...DIFF_FLAGS, '--name-status', '-z', ...range, '--', ...pathspecs]),
+  ]);
+
+  const counts = new Map<string, { added: number; removed: number; binary: boolean }>();
+  const n = numstat.split('\0');
+  for (let i = 0; i < n.length; i++) {
+    const record = n[i];
+    if (!record) continue;
+    const [added, removed, path] = record.split('\t');
+    let target = path;
+    if (path === '') {
+      // Rename: the old and new paths follow as separate entries.
+      i += 2;
+      target = n[i];
+    }
+    if (target === undefined) continue;
+    const binary = added === '-' && removed === '-';
+    counts.set(target, { added: binary ? 0 : Number(added) || 0, removed: binary ? 0 : Number(removed) || 0, binary });
+  }
+
+  const files: FileChange[] = [];
+  const t = names.split('\0');
+  for (let i = 0; i < t.length; i++) {
+    const code = t[i];
+    if (!code) continue;
+    let path = t[++i];
+    let oldPath: string | undefined;
+    if (code.startsWith('R') || code.startsWith('C')) {
+      oldPath = path;
+      path = t[++i];
+    }
+    if (path === undefined) break;
+    const status: FileChange['status'] =
+      code.startsWith('A') || code.startsWith('C') ? 'added' : code.startsWith('D') ? 'deleted' : code.startsWith('R') ? 'renamed' : 'modified';
+    const c = counts.get(path) ?? { added: 0, removed: 0, binary: false };
+    files.push({ path, ...(oldPath && code.startsWith('R') ? { oldPath } : {}), status, added: c.added, removed: c.removed, binary: c.binary });
+  }
+  return files;
+}
+
+function inSpec(file: FileChange, specPath: string): boolean {
+  const prefix = `${specPath}/`;
+  return file.path.startsWith(prefix) || (file.status === 'deleted' && file.path.startsWith(prefix));
+}
+
+/** Validates a repository-relative path from a request. */
+export function validateRepoPath(input: unknown): string | null {
+  if (input === undefined || input === null || input === '') return null;
+  if (typeof input !== 'string' || input.length > 1024 || /[\0\r\n]/.test(input)) {
+    throw new HttpError(400, 'path must be a file path inside the repository');
+  }
+  const path = input.replace(/\\/g, '/');
+  if (path.startsWith('/') || path.startsWith('-') || path.startsWith(':') || path.split('/').some((s) => s === '..' || s === '.' || s === '')) {
+    throw new HttpError(400, 'path must be a file path inside the repository');
+  }
+  return path;
+}
+
+// ───────────────────────────── Engine ─────────────────────────────
+
+interface Snapshot {
+  startCommit: string;
+  startBranch: string | null;
+  baseCommit: string;
+  files: SpecFileData[];
+}
+
+interface LockFile {
+  pid: number;
+  startTime: string | null;
+  instance: string;
+  startedAt: string;
+}
+
+export class RunEngine {
+  readonly store: RunStore;
+  private owner = false;
+  private holder: LockFile | null = null;
+  private readonly instance = randomUUID();
+  private readonly lockPath: string;
+  private readonly active = new Map<string, Active>();
+  private readonly starting = new Set<string>();
+  private readonly cancelWhileStarting = new Set<string>();
+  /**
+   * Runs this server queued itself and whose worktree is ready. Only these are ever started, so a
+   * record on disk cannot start an agent, and a run is not started in a half-made worktree.
+   */
+  private readonly launchable = new Set<string>();
+  /** Runs with a continuation being prepared, so a second request for the same run is refused. */
+  private readonly continuing = new Set<string>();
+  private timer: NodeJS.Timeout | null = null;
+  private ticking = false;
+  private closed = false;
+  private readonly pollMs: number;
+  private readonly killGraceMs: number;
+  private readonly onExit = () => this.releaseLock();
+
+  constructor(
+    readonly ctx: ServerContext,
+    options: EngineOptions = {}
+  ) {
+    this.store = new RunStore(join(ctx.dataDir, 'runs'), { worktreeDir: ctx.worktreeDir, stateDir: ctx.stateDir });
+    this.lockPath = join(ctx.dataDir, 'server.lock');
+    this.pollMs = options.pollMs ?? 300;
+    this.killGraceMs = options.killGraceMs ?? 5000;
+  }
+
+  async init(): Promise<void> {
+    ensureDataDir(this.ctx);
+    this.store.ensureDir();
+    this.store.load();
+    if (this.store.ignored > 0) {
+      console.warn(`[sakuban] ${this.store.ignored} run record(s) in ${this.store.dir} were not made by Sakuban on this machine and are ignored.`);
+    }
+    if (this.acquireLock()) await this.recover();
+    this.timer = setInterval(() => void this.tick(), this.pollMs);
+    this.timer.unref();
+  }
+
+  /** Stops following runs and releases the lock. Agents keep running; the next server picks them up. */
+  close(): void {
+    this.closed = true;
+    if (this.timer) clearInterval(this.timer);
+    for (const a of this.active.values()) if (a.killTimer) clearTimeout(a.killTimer);
+    this.active.clear();
+    this.releaseLock();
+  }
+
+  get isOwner(): boolean {
+    return this.owner;
+  }
+
+  // ── Lock: one server manages the runs of a workspace.
+
+  private acquireLock(): boolean {
+    if (this.owner) return true;
+    if (this.closed) return false;
+    const me: LockFile = { pid: process.pid, startTime: processStartTime(process.pid), instance: this.instance, startedAt: now() };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        writeFileSync(this.lockPath, JSON.stringify(me), { flag: 'wx' });
+        this.owner = true;
+        this.holder = null;
+        process.on('exit', this.onExit);
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+      let held: LockFile | null = null;
+      try {
+        held = JSON.parse(readFileSync(this.lockPath, 'utf8')) as LockFile;
+      } catch {
+        held = null;
+      }
+      if (held && processAlive(held.pid, held.startTime)) {
+        this.holder = held;
+        return false;
+      }
+      rmSync(this.lockPath, { force: true }); // left by a server that is gone
+    }
+    return false;
+  }
+
+  private releaseLock(): void {
+    if (!this.owner) return;
+    this.owner = false;
+    process.off('exit', this.onExit);
+    try {
+      const held = JSON.parse(readFileSync(this.lockPath, 'utf8')) as LockFile;
+      if (held.instance === this.instance) rmSync(this.lockPath, { force: true });
+    } catch {
+      // Nothing to release.
+    }
+  }
+
+  private notOwnerReason(): string {
+    const pid = this.holder?.pid;
+    return `Another Sakuban server${pid ? ` (process ${pid})` : ''} is managing runs for this workspace. Use that one, or stop it first.`;
+  }
+
+  private async requireOwner(): Promise<void> {
+    if (this.owner) return;
+    if (this.acquireLock()) {
+      await this.recover();
+      return;
+    }
+    throw new HttpError(409, this.notOwnerReason());
+  }
+
+  // ── Availability.
+
+  async availability(): Promise<{ available: boolean; reason: string | null }> {
+    if (!this.owner) {
+      if (this.acquireLock()) await this.recover();
+      else return { available: false, reason: this.notOwnerReason() };
+    }
+    const repo = await repoInfo(this.ctx.root);
+    return this.repoProblem(repo) ?? { available: true, reason: null };
+  }
+
+  private repoProblem(repo: RepoInfo | null): { available: false; reason: string } | null {
+    if (!repo) {
+      return {
+        available: false,
+        reason: 'This folder is not a git repository, so runs cannot start. Run `git init` here and make a first commit.',
+      };
+    }
+    if (!repo.head) {
+      return { available: false, reason: 'This repository has no commits yet. Make a first commit, then runs can start.' };
+    }
+    if (repo.operation) {
+      return {
+        available: false,
+        reason: `A ${repo.operation} is in progress in this repository. Finish it or abort it (\`git ${repo.operation} --continue\` or \`--abort\`), then runs can start.`,
+      };
+    }
+    return null;
+  }
+
+  private async requireRepo(): Promise<RepoInfo> {
+    await this.requireOwner();
+    const repo = await repoInfo(this.ctx.root);
+    const problem = this.repoProblem(repo);
+    if (problem) throw new HttpError(409, problem.reason);
+    return repo!;
+  }
+
+  // ── Reading.
+
+  list(): Run[] {
+    if (!this.owner) this.store.load(); // another server writes the records
+    return this.store.list();
+  }
+
+  get(id: unknown): Run {
+    if (!this.owner) this.store.load();
+    return this.store.require(id);
+  }
+
+  context(id: unknown): { context: string } {
+    const run = this.get(id);
+    return { context: this.store.readText(run.id, 'context') ?? '' };
+  }
+
+  events(id: unknown): RunEvent[] {
+    const run = this.get(id);
+    return this.store.readEvents(run.id);
+  }
+
+  // ── Snapshot: the author's specification, without touching their index or files.
+
+  private async snapshot(repo: RepoInfo, commit: boolean): Promise<Snapshot> {
+    const top = repo.toplevel;
+    const spec = specRepoPath(this.ctx, repo);
+    return withRepoLock(repo.commonDir, async () => {
+      const head = await gitOk(top, ['rev-parse', '--verify', 'HEAD^{commit}']);
+      const branch = await git(top, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+      const status = await gitOk(top, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', `:(top,literal)${spec}`]);
+      let base = head;
+      let tree = await gitOk(top, ['rev-parse', `${head}^{tree}`]);
+      if (status) {
+        const dir = mkdtempSync(join(tmpdir(), 'sakuban-index-'));
+        try {
+          const env = { GIT_INDEX_FILE: join(dir, 'index') };
+          await gitOk(top, ['read-tree', head], { env });
+          await gitOk(top, ['add', '-A', '--', `:(top,literal)${spec}`], { env });
+          const written = await gitOk(top, ['write-tree'], { env });
+          if (written !== tree) {
+            tree = written;
+            if (commit) {
+              const identity = await commitIdentityEnv(top);
+              base = await gitOk(
+                top,
+                ['commit-tree', '--no-gpg-sign', '-p', head, '-m', `Sakuban: snapshot of uncommitted changes in ${spec}/`, written],
+                { env: identity }
+              );
+            }
+          }
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }
+      const files = await this.readSpecTree(top, tree, spec);
+      return { startCommit: head, startBranch: branch.code === 0 ? branch.stdout.trim() : null, baseCommit: base, files };
+    });
+  }
+
+  /** The chapters in a tree, as the workspace lists them: `.md` files, hidden names skipped. */
+  private async readSpecTree(top: string, tree: string, spec: string): Promise<SpecFileData[]> {
+    const listing = await git(top, ['ls-tree', '-r', '-z', `${tree}:${spec}`]);
+    if (listing.code !== 0) return [];
+    const entries: Array<{ object: string; path: string }> = [];
+    for (const record of listing.stdout.split('\0')) {
+      const match = /^(\d+) (\w+) ([0-9a-f]+)\t(.+)$/s.exec(record);
+      if (!match) continue;
+      const [, mode, type, object, path] = match;
+      if (type !== 'blob' || mode === '120000' || !/\.md$/i.test(path) || path.split('/').some((s) => s.startsWith('.'))) continue;
+      entries.push({ object, path });
+    }
+    const contents = await readBlobs(top, entries.map((e) => e.object));
+    return entries.flatMap((entry, i) => {
+      const content = contents[i];
+      return content === null ? [] : [{ path: entry.path, content, hash: hashText(content), mtimeMs: 0 }];
+    });
+  }
+
+  // ── Starting.
+
+  private async branchName(top: string, sectionId: string, runId: string): Promise<string> {
+    const slug =
+      sectionId
+        .toLowerCase()
+        .normalize('NFKD')
+        .replace(/[^a-z0-9._-]+/g, '-')
+        .replace(/\.{2,}/g, '.')
+        .replace(/^[-.]+|[-.]+$/g, '')
+        .replace(/\.lock$/, '')
+        .slice(0, 40)
+        .replace(/[-.]+$/, '') || 'section';
+    const exists = async (ref: string) => (await git(top, ['rev-parse', '--verify', '--quiet', ref])).code === 0;
+    // A branch named `sakuban` makes every `sakuban/...` name impossible.
+    const namespace = !(await exists('refs/heads/sakuban')) ? 'sakuban/' : !(await exists('refs/heads/sakuban-runs')) ? 'sakuban-runs/' : 'sakuban-run-';
+    const name = `${namespace}${slug}-${runId}`;
+    if ((await git(top, ['check-ref-format', '--branch', name])).code === 0) return name;
+    return `${namespace}run-${runId}`;
+  }
+
+  private publish(run: Run): void {
+    this.ctx.bus.publish({ type: 'run', run });
+  }
+
+  private emit(id: string, events: ParsedEvent[]): void {
+    if (events.length === 0) return;
+    const stamped: RunEvent[] = events.map((e) => ({ seq: this.store.nextSeq(id), at: now(), ...e }));
+    this.store.appendEvents(id, stamped);
+    for (const event of stamped) this.ctx.bus.publish({ type: 'run-event', runId: id, event });
+  }
+
+  private status(id: string, text: string, isError = false): void {
+    this.emit(id, [{ kind: isError ? 'error' : 'status', text, ...(isError ? { isError: true } : {}) }]);
+  }
+
+  async start(body: unknown): Promise<Run[]> {
+    const request = (body ?? {}) as Record<string, unknown>;
+    const sectionRef = request.sectionRef;
+    if (typeof sectionRef !== 'string' || !sectionRef.trim() || sectionRef.length > 1000) throw new HttpError(400, 'sectionRef is required');
+    const scope = request.scope;
+    if (scope !== 'slice' && scope !== 'chain') throw new HttpError(400, 'scope must be "slice" or "chain"');
+    const expected = request.expectedRevision;
+    if (expected !== undefined && expected !== null && typeof expected !== 'string') throw new HttpError(400, 'expectedRevision must be a string');
+    const rawTargets = request.targets;
+    if (!Array.isArray(rawTargets) || rawTargets.length === 0) throw new HttpError(400, 'Choose at least one agent and model');
+    if (rawTargets.length > 12) throw new HttpError(400, 'At most 12 runs can be started at once');
+
+    const repo = await this.requireRepo();
+
+    // Every target is checked before anything is written.
+    const targets = [];
+    for (const raw of rawTargets as RunTarget[]) {
+      if (!raw || typeof raw !== 'object') throw new HttpError(400, 'Each target needs an agentId');
+      const agent = await getAgent(this.ctx, raw.agentId);
+      if (!agent.info.available) throw new HttpError(409, `${agent.info.label} is not available: ${agent.info.reason ?? 'unknown reason'}`);
+      targets.push({ agent, model: validateModel(raw.model), effort: validateEffort(agent.spec, raw.effort) });
+    }
+
+    const snapshot = await this.snapshot(repo, true);
+    const ws = buildWorkspace(snapshot.files);
+    const compiled = compileContext(ws, sectionRef, scope as RunScope, { specDir: this.ctx.specDir });
+    if (!compiled) throw new HttpError(404, `There is no section ${sectionRef} in the specification`);
+    if (expected && expected !== compiled.revision) {
+      const message =
+        'The specification changed after the context was shown, so the runs were not started. Review the context again and start them once more.';
+      throw new HttpError(409, message, { error: message, revision: compiled.revision });
+    }
+    const section = ws.sectionByRef.get(compiled.targetRef)!;
+
+    const runs: Run[] = [];
+    for (const target of targets) {
+      const id = newRunId();
+      const run: Run = {
+        id,
+        sectionRef: compiled.targetRef,
+        sectionTitle: section.title,
+        scope: scope as RunScope,
+        coveredRefs: compiled.coveredRefs,
+        agentId: target.agent.spec.id,
+        agentLabel: target.agent.info.label,
+        agentVersion: target.agent.info.version,
+        model: target.model,
+        resolvedModel: null,
+        effort: target.effort,
+        command: [],
+        // Claude Code takes the session id we choose; opencode reports its own once it starts.
+        sessionId: target.agent.spec.builtin === 'claude' ? randomUUID() : null,
+        parentRunId: null,
+        revision: compiled.revision,
+        contextChars: compiled.chars,
+        contextTokensEstimate: compiled.tokensEstimate,
+        contextParts: compiled.parts,
+        status: 'queued',
+        endReason: null,
+        createdAt: now(),
+        startedAt: null,
+        finishedAt: null,
+        startCommit: snapshot.startCommit,
+        startBranch: snapshot.startBranch,
+        baseCommit: snapshot.baseCommit,
+        branch: await this.branchName(repo.toplevel, section.id, id),
+        worktreePath: join(this.ctx.worktreeDir, id),
+        worktreeRemoved: false,
+        usage: emptyUsage(),
+        outcome: null,
+        verdict: null,
+        error: null,
+        exitCode: null,
+      };
+      this.store.writeText(id, 'context', compiled.text);
+      this.store.save(run);
+      this.publish(run);
+      await this.createWorktree(repo, run);
+      if (this.store.get(id)?.status === 'queued') this.launchable.add(id);
+      runs.push(this.store.get(id)!);
+    }
+    this.pump();
+    return runs;
+  }
+
+  private async createWorktree(repo: RepoInfo, run: Run): Promise<void> {
+    try {
+      mkdirSync(this.ctx.worktreeDir, { recursive: true });
+      await withRepoLock(repo.commonDir, () =>
+        gitRetry(repo.toplevel, ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-b', run.branch!, '--', run.worktreePath!, run.baseCommit!])
+      );
+      const base = run.baseCommit === run.startCommit ? run.baseCommit!.slice(0, 8) : `${run.baseCommit!.slice(0, 8)} (your commit plus a snapshot of the uncommitted specification)`;
+      this.status(run.id, `Created worktree ${run.worktreePath} on branch ${run.branch}, from ${base}`);
+      if (existsSync(join(run.worktreePath!, '.gitmodules'))) {
+        this.status(run.id, 'This repository has submodules; they are not checked out in run worktrees.');
+      }
+    } catch (error) {
+      const failed = this.store.get(run.id)!;
+      Object.assign(failed, {
+        status: 'failed' as RunStatus,
+        endReason: 'spawn-failed' as RunEndReason,
+        error: `The worktree could not be created: ${(error as Error).message}`,
+        finishedAt: now(),
+        worktreeRemoved: true,
+      });
+      this.store.save(failed);
+      this.status(run.id, failed.error!, true);
+      this.publish(failed);
+    }
+  }
+
+  /** Starts queued runs while there are free slots, oldest first. */
+  private pump(): void {
+    if (!this.owner || this.closed) return;
+    let slots = this.ctx.config.maxParallelRuns - this.active.size - this.starting.size;
+    const queued = this.store
+      .list()
+      .filter((r) => r.status === 'queued' && this.launchable.has(r.id) && !this.starting.has(r.id) && !this.active.has(r.id))
+      .reverse();
+    for (const run of queued) {
+      if (slots <= 0) break;
+      slots--;
+      this.starting.add(run.id);
+      this.launchable.delete(run.id);
+      void this.launch(run.id)
+        .catch((error) => this.launchFailed(run.id, error))
+        .catch((error) => console.error('[sakuban] run could not start:', error))
+        .finally(() => {
+          this.starting.delete(run.id);
+          // A launch that failed gives its slot back only now, so the next run is looked for again.
+          this.pump();
+        });
+    }
+  }
+
+  /** A launch that threw must not leave its run waiting for ever. */
+  private async launchFailed(id: string, error: unknown): Promise<void> {
+    console.error('[sakuban] run could not start:', error);
+    const run = this.store.get(id);
+    if (!run || run.status !== 'queued') return;
+    run.error = `The agent could not be started: ${(error as Error).message}`;
+    await this.finalizeWithoutProcess(run, 'failed', 'spawn-failed');
+  }
+
+  private parserKind(agentId: string): ParserKind {
+    const spec = agentSpecs(this.ctx).find((s) => s.id === agentId);
+    if (spec) return spec.parser;
+    return agentId === 'claude' ? 'claude-stream-json' : agentId === 'opencode' ? 'opencode-json' : 'text';
+  }
+
+  private async launch(id: string): Promise<void> {
+    const run = this.store.get(id);
+    if (!run || run.status !== 'queued') return;
+    const fail = async (reason: RunEndReason, message: string) => {
+      run.error = message;
+      await this.finalizeWithoutProcess(run, 'failed', reason);
+    };
+
+    const agent = await getAgent(this.ctx, run.agentId).catch(() => null);
+    if (!agent || !agent.info.available || !agent.executable) {
+      return fail('spawn-failed', `${run.agentLabel} is not available: ${agent?.info.reason ?? 'it is no longer configured'}`);
+    }
+    const repo = await repoInfo(this.ctx.root);
+    const cwd = run.worktreePath ? join(run.worktreePath, repo?.prefix ?? '') : null;
+    if (!cwd || run.worktreeRemoved || !existsSync(cwd)) return fail('spawn-failed', 'The run’s worktree is missing.');
+
+    const paths = this.store.paths(id);
+    const prompt = this.store.readText(id, 'context') ?? '';
+    let plan;
+    try {
+      plan = buildLaunch(agent.spec, {
+        model: run.model,
+        effort: run.effort,
+        sessionId: run.sessionId,
+        resume: run.parentRunId !== null,
+        promptFile: paths.context,
+        prompt,
+      });
+    } catch (error) {
+      return fail('spawn-failed', (error as Error).message);
+    }
+    plan.argv[0] = agent.executable;
+
+    rmSync(paths.exit, { force: true });
+    const out = openSync(paths.stdout, 'a');
+    const err = openSync(paths.stderr, 'a');
+    const input = plan.stdin ? openSync(paths.context, 'r') : 'ignore';
+    let child: ChildProcess;
+    try {
+      child = spawn(process.execPath, [WRAPPER, paths.exit, ...plan.argv], {
+        cwd,
+        detached: true,
+        stdio: [input, out, err],
+        env: agentEnv(id, cwd),
+      });
+    } catch (error) {
+      return fail('spawn-failed', `The agent could not be started: ${(error as Error).message}`);
+    } finally {
+      closeSync(out);
+      closeSync(err);
+      if (typeof input === 'number') closeSync(input);
+    }
+    if (!child.pid) {
+      child.on('error', () => undefined);
+      return fail('spawn-failed', 'The agent could not be started.');
+    }
+    child.unref();
+    const pid = child.pid;
+    const startTime = processStartTime(pid);
+    const stdoutOffset = existsSync(paths.stdout) ? fstatSize(paths.stdout) : 0;
+    const stderrOffset = existsSync(paths.stderr) ? fstatSize(paths.stderr) : 0;
+    this.store.writeProc(id, { pid, startTime, spawnedAt: now(), stdoutOffset, stderrOffset });
+
+    const active = this.track(id, {
+      parser: createParser(this.parserKind(run.agentId)),
+      pid,
+      startTime,
+      child,
+      stdoutOffset,
+      stderrOffset,
+      deadline: Date.now() + this.ctx.user.runTimeoutMinutes * 60_000,
+    });
+    child.on('exit', (code, signal) => {
+      active.exited ??= { code, signal };
+    });
+    child.on('error', (error) => {
+      active.exited ??= { code: null, signal: null, error: error.message };
+    });
+
+    run.status = 'running';
+    run.startedAt = now();
+    run.command = plan.display.map((part, i) => (i === 0 ? agent.executable! : part));
+    this.store.save(run);
+    this.status(id, `Started ${run.agentLabel}${run.model ? ` (${run.model})` : ''} in ${cwd}`);
+    this.publish(run);
+
+    if (this.cancelWhileStarting.delete(id)) {
+      active.stopReason = 'cancelled';
+      this.stop(active);
+    }
+  }
+
+  private track(
+    id: string,
+    init: Pick<Active, 'parser' | 'pid' | 'startTime' | 'child' | 'stdoutOffset' | 'stderrOffset' | 'deadline'>
+  ): Active {
+    let resolveDone = () => {};
+    const done = new Promise<void>((resolve) => (resolveDone = resolve));
+    const active: Active = {
+      id,
+      ...init,
+      exited: null,
+      stdoutRest: Buffer.alloc(0),
+      stderrRest: Buffer.alloc(0),
+      stderrEvents: 0,
+      stopReason: null,
+      killTimer: null,
+      finalizing: false,
+      identityCheckedAt: Date.now(),
+      lastSaved: 0,
+      dirty: false,
+      done,
+      resolveDone,
+    };
+    this.active.set(id, active);
+    return active;
+  }
+
+  // ── Following output.
+
+  private async tick(): Promise<void> {
+    if (this.ticking || this.closed) return;
+    this.ticking = true;
+    try {
+      for (const active of [...this.active.values()]) {
+        if (active.finalizing) continue;
+        try {
+          await this.service(active);
+        } catch (error) {
+          console.error('[sakuban] run follow-up failed:', error);
+        }
+      }
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async service(active: Active): Promise<void> {
+    this.drain(active);
+    // After a restart there is no child handle, only a pid, and a pid can be handed to a new process
+    // once the old one is gone. Checking the start time costs a `ps`, so it is done every few seconds.
+    let ended: boolean;
+    if (active.child) {
+      ended = active.exited !== null;
+    } else if (!processAlive(active.pid, null)) {
+      ended = true;
+    } else if (Date.now() - active.identityCheckedAt > 5000) {
+      active.identityCheckedAt = Date.now();
+      ended = !processAlive(active.pid, active.startTime);
+    } else {
+      ended = false;
+    }
+    if (ended) {
+      await this.finalize(active);
+      return;
+    }
+    if (!active.stopReason && Date.now() > active.deadline) {
+      active.stopReason = 'timeout';
+      this.status(active.id, `Stopping: the run exceeded ${this.ctx.user.runTimeoutMinutes} minutes`);
+      this.stop(active);
+    }
+  }
+
+  /** Reads whatever the agent has written since last time and turns complete lines into events. */
+  private drain(active: Active, flush = false): void {
+    const paths = this.store.paths(active.id);
+    const events: ParsedEvent[] = [];
+
+    const out = splitLines(active.stdoutRest, readFrom(paths.stdout, active.stdoutOffset + active.stdoutRest.length));
+    active.stdoutOffset += out.consumed;
+    active.stdoutRest = Buffer.from(out.rest);
+    const outLines = out.lines;
+    if (flush && active.stdoutRest.length > 0) {
+      outLines.push(active.stdoutRest.toString('utf8'));
+      active.stdoutOffset += active.stdoutRest.length;
+      active.stdoutRest = Buffer.alloc(0);
+    }
+    for (const line of outLines) events.push(...active.parser.feed(line));
+
+    const err = splitLines(active.stderrRest, readFrom(paths.stderr, active.stderrOffset + active.stderrRest.length));
+    active.stderrOffset += err.consumed;
+    active.stderrRest = Buffer.from(err.rest);
+    const errLines = err.lines;
+    if (flush && active.stderrRest.length > 0) {
+      errLines.push(active.stderrRest.toString('utf8'));
+      active.stderrOffset += active.stderrRest.length;
+      active.stderrRest = Buffer.alloc(0);
+    }
+    for (const line of errLines) {
+      if (!line.trim()) continue;
+      active.stderrEvents++;
+      if (active.stderrEvents <= STDERR_EVENT_LIMIT) events.push({ kind: 'stderr', text: line });
+      else if (active.stderrEvents === STDERR_EVENT_LIMIT + 1) {
+        events.push({ kind: 'status', text: `Further standard error output is only in ${paths.stderr}` });
+      }
+    }
+    if (flush) events.push(...active.parser.finish());
+
+    if (events.length === 0 && outLines.length === 0) return;
+    this.emit(active.id, events);
+    const proc = this.store.readProc(active.id);
+    if (proc) this.store.writeProc(active.id, { ...proc, stdoutOffset: active.stdoutOffset, stderrOffset: active.stderrOffset });
+
+    const run = this.store.get(active.id);
+    if (!run) return;
+    run.usage = active.parser.usage();
+    run.sessionId ??= active.parser.sessionId;
+    run.resolvedModel = active.parser.resolvedModel ?? run.resolvedModel;
+    active.dirty = true;
+    if (Date.now() - active.lastSaved > 1000 || flush) {
+      active.lastSaved = Date.now();
+      active.dirty = false;
+      this.store.save(run);
+      this.publish(run);
+    }
+  }
+
+  // ── Stopping.
+
+  private stop(active: Active): void {
+    signalGroup(active.pid, 'SIGTERM');
+    if (active.killTimer) clearTimeout(active.killTimer);
+    active.killTimer = setTimeout(() => {
+      if (this.active.has(active.id) && processAlive(active.pid, active.startTime)) signalGroup(active.pid, 'SIGKILL');
+    }, this.killGraceMs);
+    active.killTimer.unref();
+  }
+
+  async cancel(id: unknown): Promise<Run> {
+    await this.requireOwner();
+    const run = this.store.require(id);
+    if (run.status === 'queued') {
+      if (this.starting.has(run.id)) {
+        this.cancelWhileStarting.add(run.id);
+        await this.waitForStart(run.id);
+      } else {
+        await this.finalizeWithoutProcess(run, 'cancelled', 'cancelled');
+        return this.store.get(run.id)!;
+      }
+    }
+    const active = this.active.get(run.id);
+    if (!active) {
+      if (isActive(this.store.get(run.id)!)) throw new HttpError(409, 'This run is not being followed by this server');
+      return this.store.get(run.id)!;
+    }
+    if (!active.stopReason) {
+      active.stopReason = 'cancelled';
+      this.status(run.id, 'Cancelling');
+      this.stop(active);
+    }
+    // Give it a moment to stop so the answer usually carries the final state.
+    await Promise.race([active.done, new Promise((r) => setTimeout(r, this.killGraceMs + 2000))]);
+    return this.store.get(run.id)!;
+  }
+
+  private async waitForStart(id: string): Promise<void> {
+    for (let i = 0; i < 100 && this.starting.has(id); i++) await new Promise((r) => setTimeout(r, 50));
+  }
+
+  // ── Finishing.
+
+  /** For a run that never started a process (cancelled while queued, or failed to start). */
+  private async finalizeWithoutProcess(run: Run, status: RunStatus, endReason: RunEndReason): Promise<void> {
+    this.launchable.delete(run.id);
+    run.status = status;
+    run.endReason = endReason;
+    run.finishedAt = now();
+    try {
+      run.outcome = await this.measure(run, null);
+    } catch {
+      run.outcome = null;
+    }
+    this.store.save(run);
+    if (run.error) this.status(run.id, run.error, true);
+    this.status(run.id, status === 'cancelled' ? 'Cancelled before it started' : 'Did not start');
+    this.publish(run);
+    this.pump();
+  }
+
+  private async finalize(active: Active): Promise<void> {
+    if (active.finalizing) return;
+    active.finalizing = true;
+    if (active.killTimer) clearTimeout(active.killTimer);
+    const id = active.id;
+    try {
+      this.drain(active, true);
+      const run = this.store.get(id);
+      if (!run) return;
+      const exit = this.store.readExit(id) ?? active.exited;
+
+      // Only opencode itself keeps a session record to read back; a custom agent that merely prints
+      // the same format must not be run a second time with opencode's arguments.
+      const builtin = agentSpecs(this.ctx).find((spec) => spec.id === run.agentId)?.builtin;
+      if (builtin === 'opencode' && active.parser.kind === 'opencode-json') await this.opencodeReadback(active, run);
+      // Anything the agent left running in its group (a dev server, a watcher) goes with it. Only
+      // for a group known to be ours: after a restart the pid of a long-dead wrapper may be reused.
+      if (active.child || processAlive(active.pid, active.startTime)) {
+        signalGroup(active.pid, 'SIGTERM');
+        this.killGroupLater(active.pid);
+      }
+
+      const parser = active.parser;
+      run.usage = parser.usage();
+      run.sessionId ??= parser.sessionId;
+      run.resolvedModel = parser.resolvedModel ?? run.resolvedModel;
+      run.exitCode = exit?.code ?? null;
+
+      let status: RunStatus;
+      let endReason: RunEndReason;
+      let error: string | null = null;
+      const terminal = parser.terminal;
+      if (active.stopReason === 'cancelled') {
+        status = 'cancelled';
+        endReason = 'cancelled';
+      } else if (active.stopReason === 'timeout') {
+        status = 'failed';
+        endReason = 'timeout';
+        error = `Stopped after ${this.ctx.user.runTimeoutMinutes} minutes`;
+      } else if (!exit) {
+        status = 'failed';
+        endReason = 'interrupted';
+        error = 'The agent stopped without recording how it ended (it was killed, or the machine restarted)';
+      } else if (exit.error) {
+        status = 'failed';
+        endReason = 'spawn-failed';
+        error = `The agent could not be started: ${exit.error}`;
+      } else if (exit.code === 0 && (!parser.expectsTerminal || terminal?.ok === true) && terminal?.ok !== false) {
+        status = 'succeeded';
+        endReason = 'completed';
+      } else {
+        status = 'failed';
+        endReason = 'agent-error';
+        error =
+          terminal?.message ??
+          (exit.code === 0
+            ? 'The agent exited without reporting a result'
+            : `The agent exited with ${exit.signal ? `signal ${exit.signal}` : `code ${exit.code}`}`);
+        if (exit.code !== 0 && !terminal?.message) {
+          const tail = lastLines(this.store.paths(id).stderr, 3);
+          if (tail) error += `: ${tail}`;
+        }
+      }
+
+      if (run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath)) {
+        try {
+          if (await this.commitLeftovers(run)) this.status(id, 'Committed the changes the agent left uncommitted');
+        } catch (e) {
+          this.status(id, `Uncommitted changes could not be committed: ${(e as Error).message}`, true);
+        }
+      }
+      try {
+        run.outcome = await this.measure(run, parser.summary);
+      } catch (e) {
+        this.status(id, `The changes could not be measured: ${(e as Error).message}`, true);
+      }
+
+      run.status = status;
+      run.endReason = endReason;
+      run.error = error;
+      run.finishedAt = now();
+      this.store.save(run);
+      this.status(id, `Finished: ${status}${error ? ` (${error})` : ''}`, status === 'failed');
+      this.publish(run);
+    } finally {
+      this.active.delete(id);
+      this.store.removeProc(id);
+      active.resolveDone();
+      this.pump();
+    }
+  }
+
+  /** Kills what is still in a run's process group after the grace period: something that ignored the request to stop. */
+  private killGroupLater(pid: number): void {
+    const timer = setTimeout(() => {
+      try {
+        process.kill(-pid, 'SIGKILL'); // the group only, never the bare pid, which may belong to something else by now
+      } catch {
+        // Nothing is left in the group.
+      }
+    }, this.killGraceMs);
+    timer.unref();
+  }
+
+  private async opencodeReadback(active: Active, run: Run): Promise<void> {
+    const sessionId = active.parser.sessionId ?? run.sessionId;
+    if (!sessionId || !/^[\w-]{1,200}$/.test(sessionId)) return;
+    const agent = await getAgent(this.ctx, run.agentId).catch(() => null);
+    if (!agent?.executable || !run.worktreePath) return;
+    const cwd = existsSync(run.worktreePath) ? run.worktreePath : this.ctx.root;
+    const output = await new Promise<string | null>((resolve) => {
+      const child = execFile(
+        agent.executable!,
+        ['session', 'export', '--standalone', sessionId],
+        { cwd, timeout: 60_000, maxBuffer: 64 * 1024 * 1024, env: agentEnv(run.id, cwd) },
+        (error, stdout) => resolve(error ? null : stdout)
+      );
+      child.stdin?.end();
+    });
+    if (!output) {
+      this.status(run.id, 'opencode’s session record could not be read; token counts are from its output only');
+      return;
+    }
+    try {
+      const since = run.parentRunId && run.startedAt ? Date.parse(run.startedAt) - 250 : null;
+      (active.parser as OpencodeParser).applyExport(JSON.parse(output), since);
+    } catch {
+      this.status(run.id, 'opencode’s session record could not be parsed; token counts are from its output only');
+    }
+  }
+
+  /** Commits whatever the agent left uncommitted, as Sakuban: unsigned, hooks skipped, with trailers. */
+  private async commitLeftovers(run: Run): Promise<boolean> {
+    const wt = run.worktreePath!;
+    // A commit the agent was killed in the middle of leaves a stale lock behind.
+    const lockPath = (await git(wt, ['rev-parse', '--git-path', 'index.lock'])).stdout.trim();
+    if (lockPath) {
+      const absolute = resolve(wt, lockPath);
+      if (existsSync(absolute)) rmSync(absolute, { force: true });
+    }
+    const status = await gitOk(wt, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+    if (!status) return false;
+    const repo = await repoInfo(wt);
+    const key = repo?.commonDir ?? wt;
+    const model = run.resolvedModel ?? run.model ?? 'default';
+    const message = [
+      `Sakuban: work ${run.agentLabel} left uncommitted`,
+      '',
+      `Sakuban-Run: ${run.id}`,
+      `Sakuban-Section: ${run.sectionRef}`,
+      `Sakuban-Revision: ${run.revision}`,
+      `Sakuban-Model: ${model}`,
+      '',
+    ].join('\n');
+    await withRepoLock(key, async () => {
+      await gitRetry(wt, ['add', '-A']);
+      const identity = await commitIdentityEnv(wt);
+      await gitRetry(wt, [...SAKUBAN_COMMIT_CONFIG, 'commit', '--no-verify', '--quiet', '-F', '-'], { input: message, env: identity });
+    });
+    return true;
+  }
+
+  /** What a run changed: commits and files from its base commit to its head, split into code and spec. */
+  private async measure(run: Run, summary: string | null): Promise<RunOutcome | null> {
+    if (!run.baseCommit) return null;
+    const repo = await repoInfo(this.ctx.root);
+    if (!repo) return null;
+    const spec = specRepoPath(this.ctx, repo);
+    const wt = run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath) ? run.worktreePath : null;
+    let head: string | null = null;
+    if (wt) head = (await git(wt, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).stdout.trim() || null;
+    if (!head && run.branch) head = (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).stdout.trim() || null;
+    if (!head) return { summary, commits: [], files: [], specFiles: [], added: 0, removed: 0, headCommit: null };
+
+    const descends = (await git(repo.toplevel, ['merge-base', '--is-ancestor', run.baseCommit, head])).code === 0;
+    if (!descends) this.status(run.id, 'The run’s branch no longer starts from its base commit; its diff may include unrelated changes', true);
+
+    const all = await diffFiles(repo.toplevel, run.baseCommit, head, []);
+    const files = all.filter((f) => !inSpec(f, spec));
+    const specFiles = all.filter((f) => inSpec(f, spec));
+    const log = await gitOk(repo.toplevel, ['log', '--format=%H%x1f%s%x1e', `${run.baseCommit}..${head}`]);
+    const commits = log
+      .split('\x1e')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map((entry) => {
+        const [sha, ...subject] = entry.split('\x1f');
+        return { sha, subject: subject.join('\x1f') };
+      });
+    return {
+      summary,
+      commits,
+      files,
+      specFiles,
+      added: files.reduce((n, f) => n + f.added, 0),
+      removed: files.reduce((n, f) => n + f.removed, 0),
+      headCommit: head,
+    };
+  }
+
+  // ── Recovery after a restart.
+
+  private async recover(): Promise<void> {
+    this.store.load();
+    for (const run of this.store.all()) {
+      if (this.active.has(run.id) || this.starting.has(run.id) || this.launchable.has(run.id)) continue;
+      try {
+        if (run.status === 'running') {
+          await this.recoverRunning(run);
+        } else if (run.status === 'queued') {
+          // Waiting when the last server stopped. It is not started now: only a run the author asks
+          // for while this server is up is ever started, never one found on disk.
+          run.error = 'Sakuban stopped before this run started. Start it again.';
+          await this.finalizeWithoutProcess(run, 'failed', 'interrupted');
+        }
+      } catch (error) {
+        // One unreadable run must not keep the server from starting.
+        console.error(`[sakuban] run ${run.id} could not be picked up:`, error);
+        this.active.delete(run.id);
+        Object.assign(run, {
+          status: 'failed' as RunStatus,
+          endReason: 'interrupted' as RunEndReason,
+          error: `This run could not be picked up after Sakuban restarted: ${(error as Error).message}`,
+          finishedAt: now(),
+        });
+        try {
+          this.store.save(run);
+        } catch {
+          // Reported above; the record stays as it was on disk.
+        }
+      }
+    }
+    this.pump();
+  }
+
+  private async recoverRunning(run: Run): Promise<void> {
+    const proc = this.store.readProc(run.id);
+    const parser = createParser(this.parserKind(run.agentId));
+    const paths = this.store.paths(run.id);
+    // Rebuild the parser's state from the output already turned into events.
+    const seen = replayLines(paths.stdout, proc ? proc.stdoutOffset : null, (line) => parser.feed(line));
+    const stdoutOffset = proc ? proc.stdoutOffset : seen;
+    const stderrOffset = proc ? proc.stderrOffset : existsSync(paths.stderr) ? fstatSize(paths.stderr) : 0;
+    const started = run.startedAt ? Date.parse(run.startedAt) : Date.now();
+    const active = this.track(run.id, {
+      parser,
+      pid: proc?.pid ?? -1,
+      startTime: proc?.startTime ?? null,
+      child: null,
+      stdoutOffset,
+      stderrOffset,
+      deadline: started + this.ctx.user.runTimeoutMinutes * 60_000,
+    });
+    if (proc && processAlive(proc.pid, proc.startTime)) {
+      this.status(run.id, 'Sakuban restarted; following this run again');
+    } else {
+      await this.finalize(active);
+    }
+  }
+
+  // ── Continuing.
+
+  async cont(id: unknown): Promise<Run> {
+    const repo = await this.requireRepo();
+    const parent = this.store.require(id);
+    // The checks below wait on git, so two requests for one run (a double click) could both pass them.
+    if (this.continuing.has(parent.id)) throw new HttpError(409, 'This run is already being continued.');
+    this.continuing.add(parent.id);
+    try {
+      return await this.continueFrom(repo, parent);
+    } finally {
+      this.continuing.delete(parent.id);
+    }
+  }
+
+  private async continueFrom(repo: RepoInfo, parent: Run): Promise<Run> {
+    if (isActive(parent)) throw new HttpError(409, 'This run is still in progress. Let it finish, or cancel it, before continuing it.');
+    const child = this.store.all().find((r) => r.parentRunId === parent.id);
+    if (child) throw new HttpError(409, `This run was already continued by run ${child.id}. Continue that one instead.`);
+    if (parent.worktreeRemoved || !parent.worktreePath || !existsSync(parent.worktreePath)) {
+      throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to continue.');
+    }
+    if (!parent.sessionId) throw new HttpError(409, 'The agent did not report a session for this run, so it cannot be continued.');
+    // The session id came from the agent's output and goes back onto its command line.
+    if (!SESSION_ID_RE.test(parent.sessionId)) throw new HttpError(409, 'The session this run reported cannot be resumed.');
+    const agent = await getAgent(this.ctx, parent.agentId).catch(() => null);
+    if (!agent) throw new HttpError(409, `${parent.agentLabel} is no longer configured.`);
+    if (!agent.spec.canResume) throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be continued.`);
+    if (!agent.info.available) throw new HttpError(409, `${agent.info.label} is not available: ${agent.info.reason ?? ''}`.trim());
+    if (this.store.all().some((r) => r.sessionId === parent.sessionId && isActive(r))) {
+      throw new HttpError(409, 'Another run is using this agent session.');
+    }
+
+    const snapshot = await this.snapshot(repo, false);
+    const ws = buildWorkspace(snapshot.files);
+    const section = resolveStoredRef(ws, parent.sectionRef);
+    if (!section) throw new HttpError(409, 'The section this run implemented is no longer in the specification.');
+    const compiled = compileContext(ws, section.ref, parent.scope, { specDir: this.ctx.specDir })!;
+    const drift = contextDrift(parent.contextParts, compiled.parts);
+    if (compiled.revision === parent.revision || !drift) {
+      throw new HttpError(
+        409,
+        'Nothing in the specification this run was given has changed, so there is nothing to continue with. Edit the specification first.'
+      );
+    }
+    const note = buildContinuationNote({ parentRunId: parent.id, before: this.store.compiledContext(parent.id) ?? '', now: compiled, drift });
+
+    const runId = newRunId();
+    const run: Run = {
+      ...parent,
+      id: runId,
+      parentRunId: parent.id,
+      model: validateModel(parent.model),
+      effort: validateEffort(agent.spec, parent.effort),
+      sectionRef: compiled.targetRef,
+      sectionTitle: section.title,
+      coveredRefs: compiled.coveredRefs,
+      agentLabel: agent.info.label,
+      agentVersion: agent.info.version,
+      resolvedModel: null,
+      command: [],
+      revision: compiled.revision,
+      contextChars: note.length,
+      contextTokensEstimate: Math.ceil(note.length / 4),
+      contextParts: compiled.parts,
+      status: 'queued',
+      endReason: null,
+      createdAt: now(),
+      startedAt: null,
+      finishedAt: null,
+      worktreeRemoved: false,
+      usage: emptyUsage(),
+      outcome: null,
+      verdict: null,
+      error: null,
+      exitCode: null,
+    };
+    this.store.writeText(runId, 'context', note);
+    this.store.writeText(runId, 'compiled', compiled.text);
+    this.store.save(run);
+    const what = [drift.target ? 'the target' : null, drift.context.length > 0 ? `context (${drift.context.join(', ')})` : null]
+      .filter(Boolean)
+      .join(' and ');
+    this.status(runId, `Continuing run ${parent.id} because ${what} changed`);
+    this.publish(run);
+    this.launchable.add(runId);
+    this.pump();
+    return this.store.get(runId)!;
+  }
+
+  // ── Verdicts, cleanup.
+
+  async setVerdict(id: unknown, body: unknown): Promise<Run> {
+    await this.requireOwner();
+    const run = this.store.require(id);
+    const verdict = (body as { verdict?: unknown } | null)?.verdict ?? null;
+    if (verdict !== null && verdict !== 'adopted' && verdict !== 'rejected') {
+      throw new HttpError(400, 'verdict must be "adopted", "rejected" or null');
+    }
+    run.verdict = verdict;
+    this.store.save(run);
+    this.publish(run);
+    return run;
+  }
+
+  async removeWorktree(id: unknown): Promise<Run> {
+    await this.requireOwner();
+    const run = this.store.require(id);
+    if (isActive(run)) throw new HttpError(409, 'The run is still in progress. Cancel it first.');
+    if (run.worktreeRemoved || !run.worktreePath) return run;
+    const sharing = this.store.all().filter((r) => r.worktreePath === run.worktreePath);
+    if (sharing.some(isActive)) throw new HttpError(409, 'A continuation of this run is still using the worktree.');
+    await this.dropWorktree(run.worktreePath);
+    for (const r of sharing) {
+      r.worktreeRemoved = true;
+      this.store.save(r);
+      this.publish(r);
+    }
+    return this.store.get(run.id)!;
+  }
+
+  private async dropWorktree(path: string): Promise<void> {
+    const repo = await repoInfo(this.ctx.root);
+    if (!repo) {
+      rmSync(path, { recursive: true, force: true });
+      return;
+    }
+    await withRepoLock(repo.commonDir, async () => {
+      if (existsSync(path)) {
+        const result = await git(repo.toplevel, ['worktree', 'remove', '--force', '--', path]);
+        if (result.code !== 0 && existsSync(path)) rmSync(path, { recursive: true, force: true });
+      }
+      await git(repo.toplevel, ['worktree', 'prune']);
+    });
+  }
+
+  async deleteRun(id: unknown): Promise<{ ok: true }> {
+    await this.requireOwner();
+    const run = this.store.require(id);
+    if (isActive(run)) throw new HttpError(409, 'The run is still in progress. Cancel it before deleting it.');
+    const shared = this.store.all().some((r) => r.id !== run.id && r.branch !== null && r.branch === run.branch);
+    if (!shared) {
+      const repo = await repoInfo(this.ctx.root);
+      if (repo && run.branch) {
+        const elsewhere = (await this.worktrees()).find(
+          (w) => w.branch === run.branch && (!run.worktreePath || !samePath(w.path, run.worktreePath))
+        );
+        if (elsewhere) {
+          throw new HttpError(409, `The branch ${run.branch} is checked out in ${elsewhere.path}. Switch that checkout to another branch first.`);
+        }
+      }
+      if (run.worktreePath && !run.worktreeRemoved) await this.dropWorktree(run.worktreePath);
+      if (repo && run.branch && (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).code === 0) {
+        await withRepoLock(repo.commonDir, () => gitRetry(repo.toplevel, ['branch', '-D', run.branch!]));
+      }
+    }
+    this.store.remove(run.id);
+    this.ctx.bus.publish({ type: 'run-removed', id: run.id });
+    return { ok: true };
+  }
+
+  // ── Chapter renames.
+
+  async renameChapter(from: string, to: string): Promise<void> {
+    if (!this.owner) return;
+    const fromKey = chapterKeyOf(from);
+    const toKey = chapterKeyOf(to);
+    const swap = (ref: string) => (ref === fromKey ? toKey : ref.startsWith(`${fromKey}#`) ? `${toKey}${ref.slice(fromKey.length)}` : ref);
+    for (const run of this.store.all()) {
+      const sectionRef = swap(run.sectionRef);
+      const coveredRefs = run.coveredRefs.map(swap);
+      const contextParts = run.contextParts.map((p) => ({ ...p, ref: swap(p.ref) }));
+      const changed =
+        sectionRef !== run.sectionRef ||
+        coveredRefs.some((r, i) => r !== run.coveredRefs[i]) ||
+        contextParts.some((p, i) => p.ref !== run.contextParts[i].ref);
+      if (!changed) continue;
+      Object.assign(run, { sectionRef, coveredRefs, contextParts });
+      this.store.save(run);
+      this.publish(run);
+    }
+  }
+
+  // ── Diffs and worktrees.
+
+  async diff(id: unknown, query: { path?: unknown; scope?: unknown }): Promise<RunDiff> {
+    const run = this.get(id);
+    const scope = query.scope ?? 'all';
+    if (scope !== 'all' && scope !== 'code' && scope !== 'spec') throw new HttpError(400, 'scope must be code, spec or all');
+    const path = validateRepoPath(query.path);
+    const repo = await repoInfo(this.ctx.root);
+    if (!repo || !run.baseCommit) return { diff: '', files: [] };
+    const spec = specRepoPath(this.ctx, repo);
+
+    let pathspecs: string[];
+    if (path) {
+      const underSpec = path.startsWith(`${spec}/`);
+      if ((scope === 'code' && underSpec) || (scope === 'spec' && !underSpec)) return { diff: '', files: [] };
+      pathspecs = [`:(top,literal)${path}`];
+    } else if (scope === 'code') {
+      pathspecs = [`:(top,exclude,literal)${spec}`];
+    } else if (scope === 'spec') {
+      pathspecs = [`:(top,literal)${spec}`];
+    } else {
+      pathspecs = [];
+    }
+
+    const wt = run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath) ? run.worktreePath : null;
+    let cwd = repo.toplevel;
+    let range: string[];
+    if (isActive(run) && wt) {
+      // While it runs: the worktree as it is now, committed or not (new untracked files are not shown).
+      cwd = wt;
+      range = [run.baseCommit];
+    } else {
+      const head =
+        run.outcome?.headCommit ??
+        (run.branch ? (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).stdout.trim() : '');
+      if (!head) return { diff: '', files: [] };
+      range = [run.baseCommit, head];
+    }
+    const [diff, files] = await Promise.all([
+      gitOk(cwd, ['diff', ...DIFF_FLAGS, '--src-prefix=a/', '--dst-prefix=b/', ...range, '--', ...pathspecs]),
+      diffFiles(cwd, range[0], range[1] ?? null, pathspecs),
+    ]);
+    return { diff: diff ? `${diff}\n` : '', files };
+  }
+
+  async worktrees(): Promise<WorktreeInfo[]> {
+    const repo = await repoInfo(this.ctx.root);
+    if (!repo) return [];
+    const out = await gitOk(repo.toplevel, ['worktree', 'list', '--porcelain', '-z']);
+    const list: WorktreeInfo[] = [];
+    let current: WorktreeInfo | null = null;
+    for (const token of out.split('\0')) {
+      if (token === '') {
+        if (current) list.push(current);
+        current = null;
+        continue;
+      }
+      const space = token.indexOf(' ');
+      const key = space === -1 ? token : token.slice(0, space);
+      const value = space === -1 ? '' : token.slice(space + 1);
+      if (key === 'worktree') current = { path: value, branch: null, head: null, runId: null, isMain: list.length === 0 };
+      else if (!current) continue;
+      else if (key === 'HEAD') current.head = value;
+      else if (key === 'branch') current.branch = value.replace(/^refs\/heads\//, '');
+    }
+    if (current) list.push(current);
+    const runRoot = realOrSame(this.ctx.worktreeDir);
+    for (const w of list) {
+      const rel = relative(runRoot, realOrSame(w.path));
+      if (rel && !rel.startsWith('..') && !rel.includes(sep) && /^\d{8}-\d{9}-[0-9a-z]{6}$/.test(rel)) w.runId = rel;
+    }
+    return list;
+  }
+}
+
+function realOrSame(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+function samePath(a: string, b: string): boolean {
+  return realOrSame(a) === realOrSame(b);
+}
+
+function fstatSize(file: string): number {
+  const fd = openSync(file, 'r');
+  try {
+    return fstatSync(fd).size;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export { assertRunId };
+
+export async function createRunEngine(ctx: ServerContext, options: EngineOptions = {}): Promise<RunEngine> {
+  const engine = new RunEngine(ctx, options);
+  await engine.init();
+  return engine;
+}

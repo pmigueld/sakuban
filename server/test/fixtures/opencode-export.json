@@ -1,0 +1,283 @@
+{
+  "info": {
+    "id": "ses_fixture0001",
+    "projectID": "project0001",
+    "model": {
+      "id": "glm-5.3-flash-free",
+      "providerID": "opencode",
+      "variant": "default"
+    },
+    "cost": 0,
+    "tokens": {
+      "input": 9287,
+      "output": 54,
+      "reasoning": 91,
+      "cache": {
+        "read": 22848,
+        "write": 0
+      }
+    },
+    "outcome": "succeeded",
+    "time": {
+      "created": 1794589969258,
+      "updated": 1794590004122,
+      "idle": 1794590004124
+    },
+    "title": "Running printf command to create hi.txt",
+    "location": {
+      "directory": "/work/run"
+    }
+  },
+  "messages": [
+    {
+      "id": "msg_0001",
+      "time": {
+        "created": 1794589969333
+      },
+      "text": "\"Run this exact shell command: printf hi > hi.txt && cat hi.txt . Then reply with the single word DONE.\"",
+      "files": [],
+      "type": "user"
+    },
+    {
+      "id": "msg_0002",
+      "time": {
+        "created": 1794589969346,
+        "streamed": 1794589971826,
+        "completed": 1794589971925
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "glm-5.3-flash-free",
+        "providerID": "opencode",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "The user wants me to run an exact shell command and reply with a single word. Simple task.",
+          "native": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1794589971301,
+            "completed": 1794589971817
+          }
+        },
+        {
+          "type": "tool",
+          "id": "call_0003",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "printf hi > hi.txt && cat hi.txt"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          },
+          "time": {
+            "created": 1794589971732,
+            "ran": 1794589971823,
+            "completed": 1794589971865
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "snap0004",
+        "end": "snap0005",
+        "files": [
+          "hi.txt"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 7836,
+        "output": 19,
+        "reasoning": 20,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_0006",
+      "time": {
+        "created": 1794589971937,
+        "streamed": 1794589973650,
+        "completed": 1794589973673
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "glm-5.3-flash-free",
+        "providerID": "opencode",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "The command printed \"hi\" as expected. Reply with single word DONE.",
+          "native": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1794589973300,
+            "completed": 1794589973644
+          }
+        },
+        {
+          "type": "text",
+          "text": "DONE"
+        }
+      ],
+      "snapshot": {
+        "start": "snap0005",
+        "end": "snap0005",
+        "files": []
+      },
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0,
+      "tokens": {
+        "input": 264,
+        "output": 3,
+        "reasoning": 15,
+        "cache": {
+          "read": 7616,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_0007",
+      "time": {
+        "created": 1794589973675
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "msg_0008",
+      "time": {
+        "created": 1794589999379
+      },
+      "text": "\"Run this exact shell command: printf there >> hi.txt && cat hi.txt . Then reply with the single word DONE2.\"",
+      "files": [],
+      "type": "user"
+    },
+    {
+      "id": "msg_0009",
+      "time": {
+        "created": 1794589999387,
+        "streamed": 1794590002280,
+        "completed": 1794590002357
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "glm-5.3-flash-free",
+        "providerID": "opencode",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_0010",
+          "name": "shell",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "command": "printf there >> hi.txt && cat hi.txt"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "hithere"
+              }
+            ]
+          },
+          "time": {
+            "created": 1794590002211,
+            "ran": 1794590002276,
+            "completed": 1794590002310
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "snap0005",
+        "end": "snap0011",
+        "files": [
+          "hi.txt"
+        ]
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 310,
+        "output": 19,
+        "reasoning": 0,
+        "cache": {
+          "read": 7616,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_0012",
+      "time": {
+        "created": 1794590002364,
+        "streamed": 1794590004102,
+        "completed": 1794590004122
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "glm-5.3-flash-free",
+        "providerID": "opencode",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "DONE2"
+        }
+      ],
+      "snapshot": {
+        "start": "snap0011",
+        "end": "snap0011",
+        "files": []
+      },
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0,
+      "tokens": {
+        "input": 336,
+        "output": 4,
+        "reasoning": 0,
+        "cache": {
+          "read": 7616,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_0013",
+      "time": {
+        "created": 1794590004124
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    }
+  ]
+}

@@ -1,0 +1,145 @@
+---
+title: Execution
+---
+
+# Execution <!-- section:id="execution" status="done" -->
+
+A run is one model implementing one slice or chain. Runs happen in the background, each in its own git worktree, and everything about them is recorded.
+
+## Runs <!-- section:id="runs" status="done" -->
+
+A run is created from four choices: a section, a scope, an agent and a model. There is no free-text instruction, see [[00-vision#spec-only-input|The spec is the only input]].
+
+Several runs can be started at once against the same slice, one per chosen model. They are compiled once, share a revision and a starting commit, and are therefore comparable.
+
+A run records:
+
+- the section ref and title, the scope, and every section it covers;
+- the agent, its version, the model asked for and the model the agent says it used, the effort, and the exact command line;
+- the revision, a hash of each part of the context, and the full context it was given;
+- the commit and branch it started from, its own branch and its worktree path;
+- its status, how it ended, and timestamps;
+- its usage, see [[#usage]];
+- its outcome: the model's closing summary, the commits it made, the files it changed with lines added and removed, and separately the specification files it changed;
+- the author's verdict on it, see [[#verdict]].
+
+## Agents <!-- section:id="agents" status="done" -->
+
+An agent is a command-line coding harness installed on the machine. Sakuban does not call model APIs itself; it drives the tools the author already uses, with their existing credentials and settings.
+
+| Agent | Invocation | Reports |
+| --- | --- | --- |
+| Claude Code | `claude -p --output-format stream-json --verbose`, context on standard input | Per-model input, output, cache read and cache write tokens; cost at list price; turns |
+| opencode | `opencode run --format json`, context as the message | Per-step input, output, reasoning, cache read and cache write tokens; cost |
+| Custom | Any command from the author's settings | Whatever its output parser understands; plain text otherwise |
+
+Agents that are not installed are shown as unavailable, with the reason. Each agent offers a list of models; any other model name can be typed in and is passed through unchanged.
+
+### Bring your own subscription <!-- section:id="sign-in" status="done" -->
+
+Sakuban never asks for an API key, never stores one and has no setting for one. A run uses whatever the agent tool is already signed in to on the author's machine: a subscription plan, or a tool such as opencode that keeps provider credentials itself. Signing in, switching accounts and paying are the agent tool's business, done in that tool.
+
+This is a rule, not a gap to fill later. Support for a new model provider arrives as support for an agent tool that can reach it, never as a place to paste a key.
+
+### Permissions <!-- section:id="permissions" status="done" -->
+
+A run has nobody to ask, so an agent is started with one standing permission: it may edit files and run commands inside its worktree, and it may not push. For Claude Code that is its `auto` permission mode, in which each action is reviewed before it runs, with prompts turned off and `git push` denied. For opencode it is `--auto`.
+
+The author can change these flags, but only in their own settings folder, see [[05-server#config|Configuration]]. A workspace cannot: opening someone else's repository must not change what pressing Run executes.
+
+## Worktrees and branches <!-- section:id="worktrees" status="done" -->
+
+Each run gets a new branch named `sakuban/<section-id>-<run-id>` and its own worktree. The agent runs with that worktree as its working directory, so parallel runs cannot touch each other or the author's checkout.
+
+Worktrees are kept outside the workspace, under `~/.sakuban/worktrees/<workspace>/<run-id>`. A full checkout inside the project would be picked up by the project's own type checker, test runner and file watchers.
+
+A run starts from the current commit. If the specification has uncommitted changes, a snapshot commit holding them is made for the run to start from, without touching the author's index or files, so the agent sees the same text the author sees and the run's diff contains only the agent's work. The context is compiled from that same snapshot.
+
+Removing a run's worktree keeps its branch. Deleting a run removes the worktree, the branch and the record.
+
+Runs need a git repository with at least one commit, and are refused while a merge or rebase is in progress. The interface says which of these is the case.
+
+## Run lifecycle <!-- section:id="lifecycle" status="done" -->
+
+A run is `queued`, then `running`, then one of `succeeded`, `failed` or `cancelled`.
+
+1. The specification is snapshotted and the context is compiled from the snapshot. If the result is not the revision the author was shown, nothing is started.
+2. The branch and worktree are created at once, for every model chosen, so all of them start from the same place.
+3. The agent is started when a slot is free. At most a configured number of runs execute at once; the rest wait as `queued`.
+4. The agent's output is written to a file as it arrives, parsed line by line into events (text, tool calls, usage), and appended to the run's log.
+5. When the agent exits, the run is finalised: anything it left uncommitted is committed on its branch, the diff against the starting commit is measured, changes to specification files are set apart as proposals, and the closing summary is kept.
+
+A run is `succeeded` when the agent exited cleanly and, where it reports one, said it finished without error. Every other ending is `failed` or `cancelled`, with the reason recorded. Finalising happens for every ending, so a cancelled or failed run still shows what it had written.
+
+Cancelling stops the agent and everything it started. A run that exceeds the time limit is stopped the same way.
+
+Agents run apart from the server. If the server stops, runs carry on; when it starts again it picks up the ones still going and finalises the ones that ended while it was away. A run that was still waiting for a slot is not started later: it is marked as not started, to be run again. An agent is only ever started because the author asked for it while the server was up, never because of something found on disk, see [[05-server#record-trust|which records are read]].
+
+Commits Sakuban makes on a run's branch carry trailers naming the run, the section, the revision and the model, so `git log` alone can answer what produced a line.
+
+## Continuing a run <!-- section:id="continuing" status="done" -->
+
+A finished run can be continued once the specification has changed since its revision. The continuation is a new run in the same worktree, on the same branch, in the same agent session. Its input is not a message from the author: it is the change to the specification, as a difference between the context the run was given and the context it would be given now.
+
+This is how a run that is nearly right gets finished without starting over, and without a prompt box. The correction is written into the specification, where the next model will read it too.
+
+A run cannot be continued while it is in progress, after its worktree is removed, when its agent cannot resume a session, or when nothing in its context has changed.
+
+## Proposals <!-- section:id="proposals" status="done" -->
+
+An agent may edit specification files in its worktree. Those edits are reported apart from its code, as proposals, and are never part of the author's specification unless the author makes the change. They are how an agent says the specification is wrong, incomplete or could be split.
+
+Accepting a proposal into the document with one action is planned, see [[#adopting]].
+
+## Usage <!-- section:id="usage" status="done" -->
+
+Every run reports four token counts, taken from the agent's own accounting and never estimated:
+
+- **Input**: uncached tokens sent to the model.
+- **Output**: tokens the model produced.
+- **Cache read**: input tokens served from the prompt cache.
+- **Cache write**: input tokens written to the prompt cache.
+
+Where the agent reports them, reasoning tokens, cost, number of turns and a per-model breakdown are kept as well. Reasoning tokens are shown beside the output count and never added to it, because agents differ on whether output already includes them.
+
+Counts update while a run is in progress and are marked as provisional until the agent reports its final totals. If an agent ends without reporting them, the run says so. When an agent reports nothing, the counts are shown as unknown rather than zero.
+
+Cost is what the agent computes from list prices. On a subscription login it is not what was charged, and it is labelled as an estimate.
+
+## Verdict <!-- section:id="verdict" status="done" -->
+
+The author can mark a run as adopted or rejected. The verdict is the author's record of what was kept; over time the ledger shows which models' work survives.
+
+## The ledger <!-- section:id="ledger" status="done" -->
+
+The ledger is every run in the workspace. It is stored as plain files under `.sakuban/runs/`: for each run a JSON record, the context it was given, the agent's raw output, and the parsed log. The folder is local to the machine and ignored by git.
+
+The ledger answers, for any run: which revision of which section it implemented, with which model, on which branch and worktree, what it cost in tokens, and what it changed.
+
+## History <!-- section:id="history" status="done" -->
+
+The history of the specification is its git history.
+
+- A chapter's history is the list of commits that touched its file.
+- A section's history is the subset of those commits in which that section's text changed, found by reading the section at each commit. Each entry can be compared with the one before it.
+- Uncommitted changes are shown as such. A checkpoint commits the specification folder, and only that folder, with a message.
+
+## Adopting work <!-- section:id="adopting" status="ready" -->
+
+Bringing a run's result into the main line is not built yet. Sakuban shows the branch and worktree of every run, so the work can be merged or cherry-picked with any git tool, and the verdict records the decision.
+
+The intended design keeps code and specification apart:
+
+- **Code**: apply the run's changes outside the specification folder onto the author's branch, leaving them staged for review.
+- **Specification**: show each proposal as document text beside the section it touches, to be accepted or declined one at a time.
+
+## Later <!-- section:id="later" status="draft" -->
+
+Ideas that fit the principles and are not designed yet.
+
+- A command run in every worktree after the agent finishes, such as the project's tests, so Compare can show which runs pass.
+- A command run in every worktree before the agent starts, such as installing dependencies, so models do not spend tokens on setup.
+- Comments on lines of a run's diff, sent to the agent when the run is continued.
+- A direct diff between two runs of the same file.
+- A Codex adapter: its command-line tool signs in with a ChatGPT plan and reports events as JSON, so it can be a third built-in agent with token counts and continuation. Planned for the next version.
+- Running each agent inside a container, such as Docker, with only its worktree mounted. Agents run unattended and are trusted to stay in their worktree; a container would enforce that instead of relying on the agent's own permission mode.

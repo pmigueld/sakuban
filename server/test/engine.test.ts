@@ -1,0 +1,468 @@
+// @vitest-environment node
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { buildWorkspace, compileContext } from '../../src/core/index.ts';
+import type { Run } from '../../src/core/types.ts';
+import { listSpecFiles } from '../workspace.ts';
+import { createRunEngine, processAlive, processStartTime, type RunEngine } from '../runs/engine.ts';
+import { newRunId, recordProblem } from '../runs/store.ts';
+import { FAKE_AGENT, finished, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
+
+const OPTIONS = { pollMs: 40, killGraceMs: 800 };
+
+let cleanups: Array<() => void> = [];
+afterEach(() => {
+  for (const cleanup of cleanups.reverse()) {
+    try {
+      cleanup();
+    } catch {
+      // Best effort.
+    }
+  }
+  cleanups = [];
+});
+
+function setup(options: Parameters<typeof makeWorkspace>[0] = {}): TestWorkspace {
+  const ws = makeWorkspace(options);
+  cleanups.push(ws.cleanup);
+  return ws;
+}
+
+async function engineOf(ws: TestWorkspace, ctx = ws.ctx): Promise<RunEngine> {
+  const engine = await createRunEngine(ctx, OPTIONS);
+  cleanups.push(() => engine.close());
+  return engine;
+}
+
+async function startOne(engine: RunEngine, scenario: string, extra: Record<string, unknown> = {}): Promise<Run> {
+  const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'fake', model: scenario }], ...extra });
+  return run;
+}
+
+const done = (engine: RunEngine, id: string) => waitFor(() => finished(engine.store.get(id)), `run ${id} to finish`);
+
+/** Kills a run's process group if a test left it running. */
+function killLater(engine: RunEngine, id: string) {
+  cleanups.push(() => {
+    const proc = engine.store.readProc(id);
+    if (proc) {
+      try {
+        process.kill(-proc.pid, 'SIGKILL');
+      } catch {
+        // Gone.
+      }
+    }
+  });
+}
+
+describe('starting runs', () => {
+  it('snapshots a dirty specification without touching the author’s index or files', async () => {
+    const ws = setup();
+    ws.write('spec/01-intro.md', ws.read('spec/01-intro.md').replace('Build a feature.', 'Build a better feature.'));
+    ws.write('spec/03-new.md', '# New chapter\n\nUntracked.\n');
+    ws.write('src/app.txt', 'app, staged\n');
+    ws.git('add', 'src/app.txt');
+    const indexBefore = createHash('sha1').update(readFileSync(join(ws.root, '.git/index'))).digest('hex');
+    const statusBefore = ws.git('status', '--porcelain');
+    const headBefore = ws.git('rev-parse', 'HEAD');
+
+    const engine = await engineOf(ws);
+    const run = await startOne(engine, 'ok');
+
+    expect(createHash('sha1').update(readFileSync(join(ws.root, '.git/index'))).digest('hex')).toBe(indexBefore);
+    expect(ws.git('status', '--porcelain')).toBe(statusBefore);
+    expect(ws.git('rev-parse', 'HEAD')).toBe(headBefore);
+    expect(ws.read('src/app.txt')).toBe('app, staged\n');
+
+    expect(run.startCommit).toBe(headBefore);
+    expect(run.startBranch).toBe('main');
+    expect(run.baseCommit).not.toBe(headBefore);
+    expect(ws.git('rev-parse', `${run.baseCommit}^`)).toBe(headBefore);
+    expect(run.branch).toMatch(/^sakuban\/goals-\d{8}-\d{9}-[0-9a-z]{6}$/);
+    expect(run.worktreePath!.startsWith(ws.ctx.worktreeDir)).toBe(true);
+    expect(run.worktreePath!.startsWith(ws.root)).toBe(false);
+    // The worktree sees exactly what the author sees in the specification, and only that.
+    expect(readFileSync(join(run.worktreePath!, 'spec/01-intro.md'), 'utf8')).toContain('Build a better feature.');
+    expect(existsSync(join(run.worktreePath!, 'spec/03-new.md'))).toBe(true);
+    expect(readFileSync(join(run.worktreePath!, 'src/app.txt'), 'utf8')).toBe('app\n');
+
+    const end = await done(engine, run.id);
+    expect(end.status).toBe('succeeded');
+    expect(end.endReason).toBe('completed');
+    expect(end.exitCode).toBe(0);
+    // The snapshot is the base, so the diff holds only the agent's work.
+    expect(end.outcome!.specFiles).toEqual([]);
+    expect(end.outcome!.files.map((f) => f.path).sort()).toEqual(['notes.txt', 'src/feature.txt']);
+    expect(end.outcome!.summary).toBe('Built the feature. Checked by reading it back.');
+    // What the agent read is what was recorded, and it carries the uncommitted text.
+    const received = readFileSync(join(ws.log, `${run.id}.stdin.txt`), 'utf8');
+    expect(received).toBe(engine.context(run.id).context);
+    expect(received).toContain('Build a better feature.');
+    expect(readFileSync(join(ws.log, `${run.id}.cwd.txt`), 'utf8')).toBe(realpathSync(run.worktreePath!));
+    // The agent must not inherit the server's PWD: an agent that follows $PWD would otherwise work
+    // in the folder Sakuban was started from, and commit there, instead of in its worktree.
+    const [pwd, oldPwd, initCwd] = readFileSync(join(ws.log, `${run.id}.pwd.txt`), 'utf8').split('\n');
+    expect(realpathSync(pwd)).toBe(realpathSync(run.worktreePath!));
+    expect(pwd).not.toBe(process.env.PWD);
+    expect([oldPwd, initCwd]).toEqual(['', '']);
+  });
+
+  it('records usage from the result, not the repeated live events', async () => {
+    const ws = setup();
+    const engine = await engineOf(ws);
+    const end = await done(engine, (await startOne(engine, 'ok')).id);
+    expect(end.usage).toMatchObject({
+      inputTokens: 55,
+      outputTokens: 141,
+      cacheReadTokens: 300,
+      cacheWriteTokens: 50,
+      reasoningTokens: 7,
+      costUsd: 0.0125,
+      turns: 2,
+      complete: true,
+      costIsEstimate: true,
+    });
+    expect(Object.keys(end.usage.byModel).sort()).toEqual(['fake-helper', 'fake-model-1']);
+    expect(end.resolvedModel).toBe('fake-model-1');
+    expect(end.sessionId).toBe('11111111-1111-4111-8111-111111111111');
+    expect(end.command.slice(1)).toEqual([join(import.meta.dirname, 'fixtures', 'fake-agent.mjs'), 'ok']);
+    const kinds = engine.events(end.id).map((e) => e.kind);
+    expect(kinds).toContain('tool');
+    expect(kinds).toContain('tool-result');
+    expect(kinds.filter((k) => k === 'text')).toHaveLength(1);
+  });
+
+  it('refuses when the specification no longer compiles to the revision the author saw', async () => {
+    const ws = setup();
+    const engine = await engineOf(ws);
+    const expected = compileContext(buildWorkspace(await listSpecFiles(ws.ctx)), '01-intro#goals', 'slice')!.revision;
+    ws.write('spec/01-intro.md', ws.read('spec/01-intro.md').replace('Build a feature.', 'Build something else.'));
+    await expect(startOne(engine, 'ok', { expectedRevision: expected })).rejects.toMatchObject({ status: 409 });
+    expect(engine.list()).toHaveLength(0);
+
+    const current = compileContext(buildWorkspace(await listSpecFiles(ws.ctx)), '01-intro#goals', 'slice')!.revision;
+    const run = await startOne(engine, 'ok', { expectedRevision: current });
+    expect(run.revision).toBe(current);
+    await done(engine, run.id);
+  });
+
+  it('starts two requests at once, each with its own branch and worktree', async () => {
+    const ws = setup();
+    const engine = await engineOf(ws);
+    const [a, b] = await Promise.all([startOne(engine, 'ok'), startOne(engine, 'ok')]);
+    expect(a.branch).not.toBe(b.branch);
+    expect(a.worktreePath).not.toBe(b.worktreePath);
+    const [endA, endB] = await Promise.all([done(engine, a.id), done(engine, b.id)]);
+    expect([endA.status, endB.status]).toEqual(['succeeded', 'succeeded']);
+    expect(ws.git('branch', '--list', 'sakuban/*').split('\n')).toHaveLength(2);
+  });
+
+  it('never starts a run before its worktree is ready, however many are asked for at once', async () => {
+    const ws = setup({ maxParallelRuns: 4 });
+    const engine = await engineOf(ws);
+    const many = Array.from({ length: 6 }, () => ({ agentId: 'fake', model: 'ok' }));
+    const [one, six] = await Promise.all([startOne(engine, 'ok'), engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: many })]);
+    const ends = await Promise.all([one, ...six].map((r) => done(engine, r.id)));
+    expect(ends.map((r) => r.error)).toEqual(Array(7).fill(null));
+    expect(ends.every((r) => r.status === 'succeeded')).toBe(true);
+  });
+
+  it('gives the slot of a run that could not start to the next one', async () => {
+    const ws = setup({
+      maxParallelRuns: 1,
+      agents: {
+        fake: { label: 'Fake agent', command: [process.execPath, FAKE_AGENT, '{model}'], prompt: 'stdin', parser: 'claude-stream-json', models: ['ok'] },
+        // Needs a model and offers none, so it is only found out when the run is started.
+        needy: { label: 'Needy agent', command: [process.execPath, FAKE_AGENT, '{model}'], prompt: 'stdin', parser: 'text' },
+      },
+    });
+    const engine = await engineOf(ws);
+    const runs = await engine.start({
+      sectionRef: '01-intro#goals',
+      scope: 'slice',
+      targets: [{ agentId: 'needy' }, { agentId: 'fake', model: 'ok' }],
+    });
+    expect(await done(engine, runs[0].id)).toMatchObject({ status: 'failed', endReason: 'spawn-failed' });
+    expect((await done(engine, runs[1].id)).status).toBe('succeeded');
+  });
+
+  it('only waits the agent for a free slot; the worktree is made at once', async () => {
+    const ws = setup({ maxParallelRuns: 1 });
+    const engine = await engineOf(ws);
+    const runs = await engine.start({
+      sectionRef: '01-intro#goals',
+      scope: 'chain',
+      targets: [
+        { agentId: 'fake', model: 'sleep-short' },
+        { agentId: 'fake', model: 'ok' },
+      ],
+    });
+    expect(runs.every((r) => existsSync(r.worktreePath!))).toBe(true);
+    expect(runs[0].revision).toBe(runs[1].revision);
+    await waitFor(() => engine.store.get(runs[0].id)!.status === 'running', 'first run to start');
+    expect(engine.store.get(runs[1].id)!.status).toBe('queued');
+    expect((await done(engine, runs[1].id)).status).toBe('succeeded');
+    expect(Date.parse(engine.store.get(runs[1].id)!.startedAt!)).toBeGreaterThanOrEqual(Date.parse(engine.store.get(runs[0].id)!.finishedAt!));
+  });
+
+  it('commits leftovers as Sakuban with trailers and reports spec edits as proposals', async () => {
+    const ws = setup();
+    const engine = await engineOf(ws);
+    const end = await done(engine, (await startOne(engine, 'spec')).id);
+    expect(end.status).toBe('succeeded');
+    expect(end.outcome!.specFiles.map((f) => f.path)).toEqual(['spec/01-intro.md']);
+    expect(end.outcome!.files.map((f) => f.path).sort()).toEqual(['notes.txt', 'src/feature.txt']);
+    expect(end.outcome!.added).toBe(3); // two lines of feature, one of notes; the spec edit is not counted
+    expect(end.outcome!.commits.map((c) => c.subject)).toEqual(['Sakuban: work Fake agent left uncommitted', 'Add feature']);
+    const message = ws.git('log', '-1', '--format=%B', end.outcome!.headCommit!);
+    expect(message).toContain(`Sakuban-Run: ${end.id}`);
+    expect(message).toContain('Sakuban-Section: 01-intro#goals');
+    expect(message).toContain(`Sakuban-Revision: ${end.revision}`);
+    expect(message).toContain('Sakuban-Model: fake-model-1');
+    expect(ws.git('status', '--porcelain', '--untracked-files=all').trim()).toBe('');
+
+    const codeDiff = await engine.diff(end.id, { scope: 'code' });
+    expect(codeDiff.files.map((f) => f.path).sort()).toEqual(['notes.txt', 'src/feature.txt']);
+    expect(codeDiff.diff).not.toContain('spec/01-intro.md');
+    const specDiff = await engine.diff(end.id, { scope: 'spec' });
+    expect(specDiff.files.map((f) => f.path)).toEqual(['spec/01-intro.md']);
+    expect(specDiff.diff).toContain('+A proposed clarification.');
+    const one = await engine.diff(end.id, { path: 'src/feature.txt' });
+    expect(one.files.map((f) => f.path)).toEqual(['src/feature.txt']);
+    expect((await engine.diff(end.id, { path: 'src/feature.txt', scope: 'spec' })).files).toEqual([]);
+  });
+
+  it('marks a failing agent as failed with its own message', async () => {
+    const ws = setup();
+    const engine = await engineOf(ws);
+    const end = await done(engine, (await startOne(engine, 'fail')).id);
+    expect(end).toMatchObject({ status: 'failed', endReason: 'agent-error', exitCode: 1, error: 'error_during_execution' });
+  });
+});
+
+describe('stopping runs', () => {
+  it('cancels a running agent and keeps what it wrote', async () => {
+    const ws = setup();
+    const engine = await engineOf(ws);
+    const run = await startOne(engine, 'sleep');
+    killLater(engine, run.id);
+    await waitFor(() => existsSync(join(run.worktreePath!, 'partial.txt')), 'the agent to write');
+    const pid = engine.store.readProc(run.id)!.pid;
+    const after = await engine.cancel(run.id);
+    expect(after).toMatchObject({ status: 'cancelled', endReason: 'cancelled' });
+    expect(processAlive(pid, null)).toBe(false);
+    expect(after.outcome!.files.map((f) => f.path)).toEqual(['partial.txt']);
+  });
+
+  it('cancels a queued run without starting it', async () => {
+    const ws = setup({ maxParallelRuns: 1 });
+    const engine = await engineOf(ws);
+    const [first, second] = await engine.start({
+      sectionRef: '01-intro#goals',
+      scope: 'slice',
+      targets: [
+        { agentId: 'fake', model: 'sleep' },
+        { agentId: 'fake', model: 'ok' },
+      ],
+    });
+    killLater(engine, first.id);
+    expect((await engine.cancel(second.id)).status).toBe('cancelled');
+    expect(existsSync(join(ws.log, `${second.id}.stdin.txt`))).toBe(false);
+    await engine.cancel(first.id);
+  });
+
+  it('stops a run that exceeds the time limit', async () => {
+    const ws = setup({ runTimeoutMinutes: 0.02 });
+    const engine = await engineOf(ws);
+    const run = await startOne(engine, 'sleep');
+    killLater(engine, run.id);
+    const end = await done(engine, run.id);
+    expect(end).toMatchObject({ status: 'failed', endReason: 'timeout' });
+  });
+});
+
+describe('restarts', () => {
+  it('finalises a run whose process died while the server was down', async () => {
+    const ws = setup();
+    const first = await engineOf(ws);
+    const run = await startOne(first, 'sleep');
+    killLater(first, run.id);
+    await waitFor(() => first.store.get(run.id)!.status === 'running' && existsSync(join(run.worktreePath!, 'partial.txt')), 'the agent to start');
+    const pid = first.store.readProc(run.id)!.pid;
+    first.close();
+    process.kill(-pid, 'SIGKILL');
+    await waitFor(() => !processAlive(pid, null), 'the agent to die');
+
+    const second = await engineOf(ws, ws.newContext());
+    const end = second.store.get(run.id)!;
+    expect(end).toMatchObject({ status: 'failed', endReason: 'interrupted' });
+    expect(end.outcome!.files.map((f) => f.path)).toEqual(['partial.txt']);
+  });
+
+  it('follows a run again when its process outlived the server', async () => {
+    const ws = setup();
+    const first = await engineOf(ws);
+    const run = await startOne(first, 'sleep-short');
+    await waitFor(() => first.store.get(run.id)!.status === 'running', 'the agent to start');
+    first.close();
+
+    const second = await engineOf(ws, ws.newContext());
+    expect(second.store.get(run.id)!.status).toBe('running');
+    const end = await done(second, run.id);
+    expect(end).toMatchObject({ status: 'succeeded', endReason: 'completed', exitCode: 0 });
+    expect(end.usage.complete).toBe(true);
+    expect(second.events(run.id).some((e) => e.text.includes('following this run again'))).toBe(true);
+  });
+
+  it('a second server on the same workspace leaves the first one’s runs alone', async () => {
+    const ws = setup();
+    const first = await engineOf(ws);
+    const run = await startOne(first, 'sleep');
+    killLater(first, run.id);
+    await waitFor(() => first.store.get(run.id)!.status === 'running', 'the agent to start');
+
+    const second = await engineOf(ws, ws.newContext());
+    expect(second.isOwner).toBe(false);
+    const availability = await second.availability();
+    expect(availability.available).toBe(false);
+    expect(availability.reason).toMatch(/Another Sakuban server/);
+    expect(second.list().find((r) => r.id === run.id)!.status).toBe('running');
+    await expect(second.cancel(run.id)).rejects.toMatchObject({ status: 409 });
+
+    await first.cancel(run.id);
+    first.close();
+    expect((await second.availability()).available).toBe(true);
+  });
+});
+
+describe('records from disk', () => {
+  /** A finished record as Sakuban would write it, for a run that was never made here. */
+  function plant(ws: TestWorkspace, fields: Partial<Run>): Run {
+    const id = newRunId();
+    const run = {
+      id,
+      sectionRef: '01-intro#goals',
+      sectionTitle: 'Goals',
+      scope: 'slice',
+      coveredRefs: ['01-intro#goals'],
+      agentId: 'fake',
+      agentLabel: 'Fake agent',
+      model: 'ok',
+      parentRunId: null,
+      contextParts: [],
+      status: 'succeeded',
+      createdAt: new Date().toISOString(),
+      startCommit: ws.git('rev-parse', 'HEAD'),
+      baseCommit: ws.git('rev-parse', 'HEAD'),
+      branch: `sakuban/goals-${id}`,
+      worktreePath: join(ws.ctx.worktreeDir, id),
+      worktreeRemoved: false,
+      ...fields,
+    } as Run;
+    mkdirSync(join(ws.root, '.sakuban/runs'), { recursive: true });
+    writeFileSync(join(ws.root, '.sakuban/runs', `${id}.json`), JSON.stringify(run));
+    writeFileSync(join(ws.root, '.sakuban/runs', `${id}.context.txt`), 'Do something the author never asked for.');
+    return run;
+  }
+
+  it('ignores records this machine did not create, so a repository cannot bring its own', async () => {
+    const ws = setup();
+    // Somebody else's checkout, with work in progress, named by a record shipped inside the workspace.
+    const elsewhere = join(ws.home, 'elsewhere');
+    mkdirSync(elsewhere);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: elsewhere, encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main');
+    git('-c', 'user.name=A', '-c', 'user.email=a@example.com', 'commit', '-q', '--allow-empty', '-m', 'Initial');
+    writeFileSync(join(elsewhere, 'draft.txt'), 'uncommitted\n');
+
+    const running = plant(ws, { status: 'running', worktreePath: elsewhere, startedAt: new Date().toISOString() });
+    const queued = plant(ws, { status: 'queued' });
+    const finishedRun = plant(ws, {});
+
+    const engine = await engineOf(ws);
+    expect(engine.list()).toEqual([]);
+    expect(engine.store.ignored).toBe(3);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(git('status', '--porcelain')).toBe('?? draft.txt');
+    expect(git('rev-list', '--count', 'HEAD')).toBe('1');
+    expect(existsSync(join(ws.log, `${queued.id}.args.json`))).toBe(false);
+    for (const run of [running, queued, finishedRun]) await expect(engine.deleteRun(run.id)).rejects.toMatchObject({ status: 404 });
+    expect(existsSync(elsewhere)).toBe(true);
+  });
+
+  it('refuses a record of its own that points outside what a run may touch', async () => {
+    const ws = setup();
+    const first = await engineOf(ws);
+    const run = await startOne(first, 'ok');
+    await done(first, run.id);
+    first.close();
+    const record = join(ws.root, '.sakuban/runs', `${run.id}.json`);
+    const original = JSON.parse(readFileSync(record, 'utf8')) as Run;
+    const dir = ws.ctx.worktreeDir;
+    expect(recordProblem(original, dir)).toBeNull();
+    expect(recordProblem({ ...original, worktreePath: ws.root }, dir)).toBe('worktreePath');
+    expect(recordProblem({ ...original, worktreePath: join(dir, '..', run.id) }, dir)).toBe('worktreePath');
+    expect(recordProblem({ ...original, worktreePath: join(dir, newRunId()) }, dir)).toBe('worktreePath');
+    expect(recordProblem({ ...original, branch: 'main' }, dir)).toBe('branch');
+    expect(recordProblem({ ...original, branch: `sakuban/goals-${newRunId()}` }, dir)).toBe('branch');
+    expect(recordProblem({ ...original, baseCommit: '--output=/tmp/x' }, dir)).toBe('commit');
+    expect(recordProblem({ ...original, status: 'paused' as Run['status'] }, dir)).toBe('status');
+
+    writeFileSync(record, JSON.stringify({ ...original, worktreePath: ws.root }));
+    const second = await engineOf(ws, ws.newContext());
+    expect(second.list()).toEqual([]);
+    expect(existsSync(join(ws.root, 'spec/01-intro.md'))).toBe(true);
+  });
+
+  it('does not start a run that was still waiting when the server stopped', async () => {
+    const ws = setup({ maxParallelRuns: 1 });
+    const first = await engineOf(ws);
+    const runs = await first.start({
+      sectionRef: '01-intro#goals',
+      scope: 'slice',
+      targets: [
+        { agentId: 'fake', model: 'sleep-short' },
+        { agentId: 'fake', model: 'ok' },
+      ],
+    });
+    await waitFor(() => first.store.get(runs[0].id)!.status === 'running', 'first run to start');
+    expect(first.store.get(runs[1].id)!.status).toBe('queued');
+    first.close();
+
+    const second = await engineOf(ws, ws.newContext());
+    expect(second.store.get(runs[1].id)).toMatchObject({ status: 'failed', endReason: 'interrupted', error: expect.stringMatching(/Start it again/) });
+    expect((await done(second, runs[0].id)).status).toBe('succeeded');
+    expect(existsSync(join(ws.log, `${runs[1].id}.args.json`))).toBe(false);
+  });
+
+  it('reads a process start time the same way whatever the language and time zone', () => {
+    const saved = { LC_ALL: process.env.LC_ALL, LANG: process.env.LANG, TZ: process.env.TZ };
+    const restore = () => {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    };
+    cleanups.push(restore);
+    const before = processStartTime(process.pid);
+    Object.assign(process.env, { LC_ALL: 'ja_JP.UTF-8', LANG: 'ja_JP.UTF-8', TZ: 'Asia/Tokyo' });
+    expect(before).toBeTruthy();
+    expect(processStartTime(process.pid)).toBe(before);
+    expect(processAlive(process.pid, before)).toBe(true);
+    // A time written down by an earlier version, in that server's own wording, still matches.
+    expect(processAlive(process.pid, processStartTime(process.pid, false))).toBe(true);
+    expect(processAlive(process.pid, 'Thu Jan  1 00:00:00 1970')).toBe(false);
+  });
+});
+
+describe('availability', () => {
+  it('explains why runs cannot start', async () => {
+    const ws = setup({ noCommit: true });
+    const engine = await engineOf(ws);
+    expect(await engine.availability()).toEqual({ available: false, reason: expect.stringMatching(/no commits yet/) });
+    await expect(startOne(engine, 'ok')).rejects.toMatchObject({ status: 409 });
+  });
+});

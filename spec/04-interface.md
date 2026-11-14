@@ -92,7 +92,7 @@ Below it are the section's runs, newest first. Each shows the model, status, dur
 
 Token counts are shown as figures rather than a proportional bar: cache reads are routinely a hundred times larger than everything else, and a bar would hide the numbers that matter.
 
-Opening a run shows its detail: the token counts, cost and turns; what it started from, its branch and worktree with copy buttons, and the command that started it; its revision and what has changed since; the model's closing summary; the changed files with their diffs; its proposals; the live log; and the exact context it was given. From here a run can be stopped, [[03-execution#continuing|continued]], given a verdict, have its worktree removed, or be deleted.
+Opening a run shows its detail: the token counts, cost and turns; what it started from, its branch and worktree with copy buttons, and the command that started it; its revision and what has changed since; the model's closing summary; the changed files with their diffs, and a button that [[03-execution#adopting|applies them]] to the author's checkout, staged; its [[03-execution#proposals|proposals]], each compared with the author's text and accepted or declined on its own; the live log; and the exact context it was given. From here a run can be stopped, [[03-execution#continuing|continued]], given a verdict, have its worktree removed, or be deleted.
 
 ### Context <!-- section:id="context-tab" status="done" -->
 

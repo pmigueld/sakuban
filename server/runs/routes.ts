@@ -35,6 +35,9 @@ export async function registerRuns(app: Express, ctx: ServerContext, options: En
     route(async (req) => ({ run: await engine.cont(req.params.id) }))
   );
   app.post('/api/runs/:id/verdict', route((req) => engine.setVerdict(req.params.id, req.body)));
+  app.post('/api/runs/:id/apply', route((req) => engine.applyCode(req.params.id)));
+  app.get('/api/runs/:id/proposals', route((req) => engine.proposals(req.params.id)));
+  app.post('/api/runs/:id/proposals', route((req) => engine.decideProposal(req.params.id, req.body)));
   app.post('/api/runs/:id/remove-worktree', route((req) => engine.removeWorktree(req.params.id)));
   app.delete('/api/runs/:id', route((req) => engine.deleteRun(req.params.id)));
   app.get('/api/git/worktrees', route(() => engine.worktrees()));

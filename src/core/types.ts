@@ -314,9 +314,15 @@ export interface Run {
   outcome: RunOutcome | null;
   /** The author's decision about this run's work. */
   verdict: RunVerdict | null;
+  /** When the run's code was applied to the author's checkout, staged for review. */
+  appliedAt?: string | null;
+  /** What the author decided about each of the run's proposals, by proposal key. */
+  proposalDecisions?: Record<string, ProposalDecision>;
   error: string | null;
   exitCode: number | null;
 }
+
+export type ProposalDecision = 'accepted' | 'declined';
 
 export type RunEventKind = 'status' | 'text' | 'thinking' | 'tool' | 'tool-result' | 'stderr' | 'error';
 

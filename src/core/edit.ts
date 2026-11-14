@@ -246,6 +246,26 @@ export function structuralDamage(before: Chapter, after: Chapter, editedId: stri
 }
 
 /**
+ * Inserts ready-made section text in front of `before`, or at the end of the chapter, with a blank
+ * line on either side. The text keeps its own heading level and marker.
+ */
+export function insertSource(chapter: Chapter, before: Section | null, source: string): string {
+  const eol = chapter.eol;
+  const offset = lineStarts(chapter.content)[before ? before.headingLine : chapter.lines.length];
+  const head = chapter.content.slice(0, offset);
+  const rest = chapter.content.slice(offset);
+  let lead = '';
+  if (head.length > 0) {
+    if (!head.endsWith('\n')) lead += eol;
+    if (!/\n\r?\n$/.test(head + lead) && head.trim() !== '') lead += eol;
+  }
+  const text = source.replace(/\s+$/, '').replace(/\r?\n/g, eol);
+  let tail = eol;
+  if (rest.length > 0 && !/^\r?\n/.test(rest)) tail += eol;
+  return head + lead + text + tail + rest;
+}
+
+/**
  * Rewrites the chapter part of wikilinks. `rename` is given the chapter name as written and returns
  * what to write instead, or null to leave that link alone. Fragments, labels, code and comments are
  * not touched, and neither is any line without a rewritten link.

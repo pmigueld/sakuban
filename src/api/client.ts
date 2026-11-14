@@ -2,6 +2,8 @@ import type {
   AgentInfo,
   Commit,
   GitState,
+  ProposalDecision,
+  ProposalFile,
   Run,
   RunDiff,
   RunEvent,
@@ -80,6 +82,10 @@ export const api = {
   continueRun: (id: string) => request<{ run: Run }>('POST', `/api/runs/${encodeURIComponent(id)}/continue`),
   setVerdict: (id: string, verdict: RunVerdict | null) =>
     request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/verdict`, { verdict }),
+  applyRun: (id: string) => request<{ run: Run; files: number; branch: string | null }>('POST', `/api/runs/${encodeURIComponent(id)}/apply`),
+  runProposals: (id: string) => request<{ files: ProposalFile[] }>('GET', `/api/runs/${encodeURIComponent(id)}/proposals`),
+  decideProposal: (id: string, key: string, decision: ProposalDecision | null) =>
+    request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/proposals`, { key, decision }),
   removeWorktree: (id: string) => request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/remove-worktree`),
   deleteRun: (id: string) => request<{ ok: true }>('DELETE', `/api/runs/${encodeURIComponent(id)}`),
 

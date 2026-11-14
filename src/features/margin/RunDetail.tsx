@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, CornerDownRight, FolderX, Square, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
+import { ArrowLeft, CornerDownRight, Download, FolderX, Square, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
 import { FileChange, Run, RunEvent, shortRevision } from '../../core';
 import { api } from '../../api/client';
-import { cancelRun, continueRun, deleteRun, openRun, removeRunWorktree, setVerdict } from '../../store/actions';
+import { applyRunCode, cancelRun, continueRun, deleteRun, openRun, removeRunWorktree, setVerdict } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatCost, formatDateTime, formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
 import { isActive, runDurationMs, runLabel } from '../../lib/runs';
 import { Markdown } from '../document/Markdown';
 import { DiffView } from '../runs/DiffView';
 import { CopyButton, RunStatusBadge, TokenFigures, runDrift } from '../runs/RunBits';
+import { Proposals } from './Proposals';
 
 type DetailTab = 'summary' | 'changes' | 'proposals' | 'log' | 'context';
 
@@ -169,6 +170,8 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const runs = useApp((s) => s.runs);
   const [tab, setTab] = useState<DetailTab>('summary');
+  const [applying, setApplying] = useState(false);
+  const branch = useApp((s) => s.git?.branch ?? null);
   const active = isActive(run);
   useTick(active);
 
@@ -186,7 +189,8 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const tabs: Array<[DetailTab, string]> = [
     ['summary', 'Summary'],
     ['changes', files.length > 0 ? `Changes ${files.length}` : 'Changes'],
-    ...(specFiles.length > 0 ? ([['proposals', `Proposals ${specFiles.length}`]] as Array<[DetailTab, string]>) : []),
+    // No count here: proposals are per section, and how many are left depends on the author's text.
+    ...(specFiles.length > 0 ? ([['proposals', 'Proposals']] as Array<[DetailTab, string]>) : []),
     ['log', 'Log'],
     ['context', 'Context'],
   ];
@@ -374,15 +378,32 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
                 <span className="num text-ok">+{run.outcome.added}</span> <span className="num text-bad">−{run.outcome.removed}</span>
               </p>
             )}
+            {!readOnly && !active && files.length > 0 && (
+              <div className="mb-2.5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${run.appliedAt ? '' : 'btn-primary'}`}
+                  disabled={applying}
+                  title="Copies these changes into your own checkout and stages them. Nothing is committed, and nothing is changed unless every file applies."
+                  onClick={() => {
+                    setApplying(true);
+                    void applyRunCode(run.id).finally(() => setApplying(false));
+                  }}
+                >
+                  <Download size={12} /> {run.appliedAt ? 'Apply again' : `Apply to ${branch ?? 'my checkout'}`}
+                </button>
+                <span className="text-[11.5px] leading-snug text-ink-3">
+                  {run.appliedAt ? `Applied and staged ${formatDateTime(run.appliedAt)}.` : 'Staged for you to review; not committed.'}
+                </span>
+              </div>
+            )}
             {run.outcome ? <FileList runId={run.id} files={files} scope="code" /> : <p className="text-[12.5px] text-ink-3">Changes are measured when the run ends.</p>}
           </>
         )}
         {tab === 'proposals' && (
           <>
-            <p className="mb-2 text-[12px] leading-snug text-ink-3">
-              This run edited the specification in its worktree. These are proposals: they are not part of your specification unless you make the
-              change yourself.
-            </p>
+            <Proposals run={run} readOnly={readOnly} />
+            <h4 className="mb-1 mt-4 border-t border-rule pt-3 text-[12px] text-ink-3">Files the run changed</h4>
             <FileList runId={run.id} files={specFiles} scope="spec" />
           </>
         )}

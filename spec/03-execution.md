@@ -30,8 +30,10 @@ An agent is a command-line coding harness installed on the machine. Sakuban does
 | Agent | Invocation | Reports |
 | --- | --- | --- |
 | Claude Code | `claude -p --output-format stream-json --verbose`, context on standard input | Per-model input, output, cache read and cache write tokens; cost at list price; turns |
-| opencode | `opencode run --format json`, context as the message | Per-step input, output, reasoning, cache read and cache write tokens; cost |
+| opencode | `opencode run --format json`, context on standard input | Per-step input, output, reasoning, cache read and cache write tokens; cost |
 | Custom | Any command from the author's settings | Whatever its output parser understands; plain text otherwise |
+
+The context never travels on a command line. There it would be capped by the operating system, at about 128 KB for one argument on Linux, which a large chain can exceed, and it would be readable in the machine's process list. A custom agent can still ask for it as an argument, and then carries that limit.
 
 Agents that are not installed are shown as unavailable, with the reason. Each agent offers a list of models; any other model name can be typed in and is passed through unchanged.
 

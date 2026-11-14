@@ -12,13 +12,21 @@
     "dev": "tsx server/index.ts --dev",
     "build": "vite build",
     "start": "tsx server/index.ts",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build",
+    "desktop:helper": "node scripts/build-helper.mjs",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
     "test": "vitest run",
+    "test:desktop": "cargo test --manifest-path src-tauri/Cargo.toml",
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
+    "@fontsource-variable/source-serif-4": "^5.3.1",
     "@tailwindcss/vite": "^4.3.3",
+    "@tauri-apps/api": "~2.12.4",
     "@vitejs/plugin-react": "^6.1.1",
     "@xstate/react": "^6.1.0",
     "diff": "^9.0.0",
@@ -33,6 +41,7 @@
     "xstate": "^5.33.2"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "~2.12.4",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.8",

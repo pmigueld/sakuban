@@ -2,7 +2,8 @@ import { memo, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { LinkTarget, WIKILINK_RE, fencedLines, resolveLink, toLinkTarget } from '../../core';
-import { select } from '../../store/actions';
+import { desktop, isDesktop } from '../../desktop/bridge';
+import { notify, select } from '../../store/actions';
 import { useApp } from '../../store/store';
 
 const WIKI_PREFIX = '#wiki?';
@@ -87,7 +88,17 @@ function components(chapterKey: string): Components {
         );
       }
       return (
-        <a href={href} target="_blank" rel="noreferrer noopener">
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer noopener"
+          onClick={(event) => {
+            // The desktop window never leaves the interface: the shell hands a web link to the author's browser.
+            if (!isDesktop()) return;
+            event.preventDefault();
+            if (href) desktop.openExternal(href).catch((error: unknown) => notify('error', typeof error === 'string' ? error : 'That link could not be opened'));
+          }}
+        >
           {children}
         </a>
       );

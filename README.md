@@ -34,6 +34,21 @@ bun run build
 bun run start
 ```
 
+## Desktop app
+
+Sakuban can also be built as an app with its own window, using [Tauri 2](https://tauri.app). It is the same interface and the same server; the server runs as a helper process that only the app can reach, with no network port open. This needs a [Rust](https://rustup.rs) toolchain as well as Bun.
+
+```sh
+bun run desktop:dev      # the app in a window, reloading as the interface is edited
+bun run desktop:build    # the installable app, under src-tauri/target/release/bundle/
+```
+
+On macOS the last step of a build lays out the disk image's window by driving Finder. Where that is not possible, such as a remote or automated session, build with `CI=true bun run desktop:build`, which skips it.
+
+Open a project with File → Open Folder, by dropping its folder on the app's icon, or by naming it: `open -a Sakuban /path/to/project` on macOS. The app starts in the folder that was open last.
+
+The build is for the machine it was made on and is not signed for distribution; signing, updates and builds for Windows and Linux are not done yet. How the app is put together, and what the page inside it may and may not do, is in [`spec/06-desktop.md`](spec/06-desktop.md).
+
 ## Agents
 
 Sakuban does not call model APIs and never asks for or stores an API key. It drives command-line agents already installed on your machine, using whatever each is signed in to: your own subscription, or a tool such as opencode that manages provider credentials itself.
@@ -57,8 +72,9 @@ node bin/sakuban.mjs context 03-execution#runs --chain    # a section and everyt
 ## Develop
 
 ```sh
-bun run test     # vitest: core, interface and server
-bun run lint     # type-check the client and the server
+bun run test           # vitest: core, interface and server, including the compiled desktop helper
+bun run test:desktop   # cargo: the desktop shell
+bun run lint           # type-check the client and the server
 ```
 
 | Folder | What is in it |
@@ -66,9 +82,12 @@ bun run lint     # type-check the client and the server
 | `spec/` | The specification of Sakuban itself |
 | `src/core/` | Parsing, lossless edits, links and the context compiler. Shared by the server and the browser |
 | `src/features/`, `src/store/` | The interface |
-| `server/` | The local server: files, git, agents and runs |
+| `server/` | The local server: files, git, agents and runs. `server/desktop.ts` is the same server as the desktop app's helper |
+| `src/desktop/` | The interface's side of the desktop app: everything the page may ask the shell for |
+| `src-tauri/` | The desktop shell: the window, and the only way from the page to the helper |
+| `scripts/` | Build steps, such as compiling the helper |
 
-The server listens on the loopback interface only and answers only its own page, but any program running as you can call it, just as it could run the same commands itself.
+The server listens on the loopback interface only and answers only its own page, but any program running as you can call it, just as it could run the same commands itself. The desktop app opens no port: its helper listens on a socket file only your account can reach.
 
 ## Licence
 

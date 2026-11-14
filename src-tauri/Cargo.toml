@@ -1,0 +1,38 @@
+[package]
+name = "sakuban-desktop"
+version = "0.0.0"
+description = "The Sakuban desktop app: a window around the interface and the helper that serves it"
+authors = ["Paolo Miguel de Leon"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.86"
+publish = false
+
+[[bin]]
+name = "sakuban"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# 2.11.6 is the first release with both 2026 IPC advisories fixed; never go below it.
+tauri = { version = "2.12", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "io-util", "process", "time", "sync", "rt", "macros"] }
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+getrandom = "0.3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import type { ServerEvent, WorkspaceSnapshot } from '../src/core/types.ts';
 import { HttpError, type ServerContext } from './context.ts';
@@ -53,6 +54,29 @@ export function guard(req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
+/** The header the desktop shell sends its per-launch secret in. */
+export const TOKEN_HEADER = 'x-sakuban-token';
+
+const digest = (value: string) => createHash('sha256').update(value).digest();
+
+/**
+ * Refuses every request that does not carry the secret. The desktop shell makes one up for each
+ * launch and hands it to the helper on standard input, so it is in no file, argument or environment
+ * variable, and the page never sees it: requests reach the helper only through the shell, which
+ * adds it. Both sides are hashed first so the comparison takes the same time for any guess.
+ */
+export function requireToken(token: string) {
+  const expected = digest(token);
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const given = req.headers[TOKEN_HEADER];
+    if (typeof given !== 'string' || !timingSafeEqual(digest(given), expected)) {
+      res.status(401).json({ error: 'This Sakuban server only answers the desktop app that started it' });
+      return;
+    }
+    next();
+  };
+}
+
 type Handler = (req: Request, res: Response) => Promise<unknown> | unknown;
 
 /** Wraps an async handler: the returned value is sent as JSON, thrown HttpErrors become responses. */
@@ -91,9 +115,15 @@ export interface SakubanApp {
 /** Registers further API routes (runs, history). Called before the error handler is installed. */
 export type RouteModule = (app: Express, ctx: ServerContext, helpers: { watcher: SpecWatcher }) => void | Promise<void>;
 
-export async function createApp(ctx: ServerContext, modules: RouteModule[] = []): Promise<SakubanApp> {
+export interface AppOptions {
+  /** When set, every request must carry this secret, see `requireToken`. */
+  token?: string;
+}
+
+export async function createApp(ctx: ServerContext, modules: RouteModule[] = [], options: AppOptions = {}): Promise<SakubanApp> {
   const app = express();
   app.disable('x-powered-by');
+  if (options.token !== undefined) app.use(requireToken(options.token));
   app.use(guard);
   app.use('/api', express.json({ limit: '16mb' }));
 

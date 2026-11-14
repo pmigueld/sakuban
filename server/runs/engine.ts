@@ -56,6 +56,12 @@ export interface EngineOptions {
   pollMs?: number;
   /** Time between asking a run to stop and killing it. */
   killGraceMs?: number;
+  /**
+   * The command that starts the agent wrapper; the exit file and the agent's command line are
+   * appended to it. Defaults to this Node running `wrapper.mjs`. The desktop helper is a single
+   * executable with no script on disk beside it, so it names itself in wrapper mode instead.
+   */
+  wrapper?: string[];
 }
 
 interface Active {
@@ -312,6 +318,7 @@ export class RunEngine {
   private closed = false;
   private readonly pollMs: number;
   private readonly killGraceMs: number;
+  private readonly wrapper: string[];
   private readonly onExit = () => this.releaseLock();
 
   constructor(
@@ -322,6 +329,7 @@ export class RunEngine {
     this.lockPath = join(ctx.dataDir, 'server.lock');
     this.pollMs = options.pollMs ?? 300;
     this.killGraceMs = options.killGraceMs ?? 5000;
+    this.wrapper = options.wrapper && options.wrapper.length > 0 ? [...options.wrapper] : [process.execPath, WRAPPER];
   }
 
   async init(): Promise<void> {
@@ -748,7 +756,8 @@ export class RunEngine {
     const input = plan.stdin ? openSync(paths.context, 'r') : 'ignore';
     let child: ChildProcess;
     try {
-      child = spawn(process.execPath, [WRAPPER, paths.exit, ...plan.argv], {
+      const [wrapperProgram, ...wrapperArgs] = this.wrapper;
+      child = spawn(wrapperProgram, [...wrapperArgs, paths.exit, ...plan.argv], {
         cwd,
         detached: true,
         stdio: [input, out, err],

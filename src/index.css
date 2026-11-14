@@ -273,19 +273,12 @@
   min-width: 0;
 }
 
+/* The mark is public/logo.svg, so it is the same drawing here as in the favicon and the banner. */
 .seal {
   flex-shrink: 0;
-  display: grid;
-  place-items: center;
+  display: block;
   width: 26px;
   height: 26px;
-  border-radius: 6px;
-  font-family: var(--font-serif);
-  font-size: 15px;
-  font-weight: 600;
-  color: #7a3f04;
-  background: linear-gradient(180deg, #f8d489 0%, #e9b55b 100%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6), 0 0 0 1px rgb(122 63 4 / 0.28);
 }
 
 .main {

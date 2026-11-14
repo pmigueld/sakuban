@@ -5,6 +5,7 @@ import { useApp } from '../../store/store';
 import { isActive } from '../../lib/runs';
 import { plural } from '../../lib/format';
 import { THEME_OPTIONS } from '../theme/themeConstants';
+import { Seal } from './Seal';
 import type { ActiveHighlightStyle, CanvasTheme } from '../theme/types';
 
 const ACCENTS: Array<{ id: ActiveHighlightStyle; name: string; swatch: string }> = [
@@ -114,11 +115,11 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
       >
         <PanelLeft size={15} />
       </button>
-      <div className="seal" aria-hidden>
-        策
-      </div>
+      <Seal />
       <div className="flex min-w-0 items-baseline gap-2">
-        <span className="font-semibold tracking-tight">Sakuban</span>
+        <span className="font-semibold tracking-tight" title="Just according to keikaku. (Translator’s note: keikaku means plan.)">
+          Sakuban
+        </span>
         {info && <span className="truncate text-chrome-ink-3">{info.name}</span>}
       </div>
 

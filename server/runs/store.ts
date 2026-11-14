@@ -7,12 +7,17 @@
  * - `<id>.stdout.jsonl`  the agent's raw standard output, kept so usage can be re-derived
  * - `<id>.stderr.log`    its standard error
  * - `<id>.events.jsonl`  normalised RunEvents
- * - `<id>.proc.json`     server-only: process id, start time and how far the output was read
  * - `<id>.exit.json`     written by the process wrapper when the agent exits
+ *
+ * `.sakuban/` is inside the workspace, and a workspace can be somebody else's repository. So two
+ * things are kept in the author's own Sakuban folder instead, where a repository cannot put them:
+ *
+ * - `<id>.run`           marks a run this machine created; a record without it is never read
+ * - `<id>.proc.json`     process id, start time and how far the output was read
  */
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Run, RunEvent } from '../../src/core/types.ts';
 import { HttpError } from '../context.ts';
 
@@ -38,6 +43,40 @@ export function newRunId(now = new Date()): string {
   let suffix = alphabet[Math.min(sequence, 35)];
   for (const byte of bytes) suffix += alphabet[byte % 36];
   return `${stamp}-${suffix}`;
+}
+
+const COMMIT_RE = /^[0-9a-f]{40,64}$/;
+/** A run's branch: one of the three namespaces, a slug, and the id of the run it was made for. */
+const BRANCH_RE = /^sakuban(?:\/|-runs\/|-run-)[a-z0-9._-]+-(\d{8}-\d{9}-[0-9a-z]{6})$/;
+const STATUSES: ReadonlySet<string> = new Set(['queued', 'running', 'succeeded', 'failed', 'cancelled']);
+
+/**
+ * Why a record read from disk cannot be used, or null. Every field that later reaches the file
+ * system, git or a process is checked here, so a loaded record can be used like one just written:
+ * its worktree is the one made for it under `worktreeDir`, its branch is a run branch, and its
+ * commits are commit ids, not options.
+ */
+export function recordProblem(run: Run, worktreeDir: string): string | null {
+  const isCommit = (value: unknown) => value === null || (typeof value === 'string' && COMMIT_RE.test(value));
+  if (!STATUSES.has(run.status)) return 'status';
+  if (typeof run.sectionRef !== 'string' || typeof run.createdAt !== 'string' || typeof run.agentId !== 'string') return 'shape';
+  if (!Array.isArray(run.coveredRefs) || !Array.isArray(run.contextParts)) return 'shape';
+  if (run.parentRunId !== null && (typeof run.parentRunId !== 'string' || !RUN_ID_RE.test(run.parentRunId))) return 'parentRunId';
+  if (!isCommit(run.baseCommit) || !isCommit(run.startCommit)) return 'commit';
+  // A run works on the branch and in the worktree made for it, or for the run it continues.
+  let madeFor = run.parentRunId === null ? run.id : null;
+  if (run.branch !== null) {
+    const match = typeof run.branch === 'string' ? BRANCH_RE.exec(run.branch) : null;
+    if (!match || (madeFor !== null && match[1] !== madeFor)) return 'branch';
+    madeFor = match[1];
+  }
+  if (run.worktreePath !== null) {
+    if (typeof run.worktreePath !== 'string') return 'worktreePath';
+    const name = basename(run.worktreePath);
+    if (!RUN_ID_RE.test(name) || run.worktreePath !== join(worktreeDir, name)) return 'worktreePath';
+    if (madeFor !== null && name !== madeFor) return 'worktreePath';
+  }
+  return null;
 }
 
 /** Validates a run id from a request before it is used in any path. */
@@ -87,14 +126,31 @@ function readJson<T>(file: string): T | null {
   }
 }
 
+export interface RunStoreOptions {
+  /** Where this workspace's run worktrees are made. */
+  worktreeDir: string;
+  /** A folder outside the workspace, see the note at the top of this file. */
+  stateDir: string;
+}
+
 export class RunStore {
   private runs = new Map<string, Run>();
   private seqs = new Map<string, number>();
+  /** Records found on disk at the last load that were not read. */
+  ignored = 0;
 
-  constructor(readonly dir: string) {}
+  constructor(
+    readonly dir: string,
+    private readonly options: RunStoreOptions
+  ) {}
 
   ensureDir(): void {
     mkdirSync(this.dir, { recursive: true });
+    mkdirSync(this.options.stateDir, { recursive: true });
+  }
+
+  private marker(id: string): string {
+    return join(this.options.stateDir, `${assertRunId(id)}.run`);
   }
 
   paths(id: string): RunPaths {
@@ -107,15 +163,19 @@ export class RunStore {
       stdout: `${base}.stdout.jsonl`,
       stderr: `${base}.stderr.log`,
       events: `${base}.events.jsonl`,
-      proc: `${base}.proc.json`,
+      proc: join(this.options.stateDir, `${id}.proc.json`),
       exit: `${base}.exit.json`,
     };
   }
 
-  /** Reads every record from disk, replacing what is in memory. */
+  /**
+   * Reads every record from disk, replacing what is in memory. Only records of runs this machine
+   * created are read, and only if nothing in them points outside what a run may touch.
+   */
   load(): void {
     this.runs.clear();
     this.seqs.clear();
+    this.ignored = 0;
     let names: string[] = [];
     try {
       names = readdirSync(this.dir);
@@ -126,7 +186,12 @@ export class RunStore {
       const match = /^(.+)\.json$/.exec(name);
       if (!match || !RUN_ID_RE.test(match[1])) continue;
       const run = readJson<Run>(join(this.dir, name));
-      if (run && run.id === match[1]) this.runs.set(run.id, run);
+      if (!run || typeof run !== 'object' || run.id !== match[1]) continue;
+      if (!existsSync(this.marker(run.id)) || recordProblem(run, this.options.worktreeDir) !== null) {
+        this.ignored++;
+        continue;
+      }
+      this.runs.set(run.id, run);
     }
   }
 
@@ -147,6 +212,7 @@ export class RunStore {
 
   save(run: Run): void {
     this.ensureDir();
+    if (!this.runs.has(run.id)) writeFileSync(this.marker(run.id), '');
     writeAtomic(this.paths(run.id).record, `${JSON.stringify(run, null, 2)}\n`);
     this.runs.set(run.id, run);
   }
@@ -209,6 +275,7 @@ export class RunStore {
   }
 
   writeProc(id: string, proc: ProcInfo): void {
+    this.ensureDir();
     writeAtomic(this.paths(id).proc, JSON.stringify(proc));
   }
 
@@ -227,6 +294,7 @@ export class RunStore {
   /** Deletes the record and every file belonging to the run. */
   remove(id: string): void {
     for (const file of Object.values(this.paths(id))) rmSync(file, { force: true });
+    rmSync(this.marker(id), { force: true });
     this.runs.delete(id);
     this.seqs.delete(id);
   }

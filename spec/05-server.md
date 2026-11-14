@@ -67,8 +67,18 @@ Configuration is split by whether it can run a command.
 | `.sakuban/runs/<id>.events.jsonl` | The parsed log | No |
 | `~/.sakuban/config.json` | The author's agent settings | No |
 | `~/.sakuban/worktrees/<workspace>/<id>/` | Run worktree | No |
+| `~/.sakuban/state/<workspace>/<id>.run` | Marks a run this machine created | No |
+| `~/.sakuban/state/<workspace>/<id>.proc.json` | The process behind a run in progress | No |
 
 `.sakuban/` contains its own ignore file so nothing in it is ever staged. Chapters are written through a temporary file, so a reader never sees half a chapter.
+
+### Records are not trusted because they are there <!-- section:id="record-trust" status="done" -->
+
+`.sakuban/` is inside the workspace, and a workspace can be somebody else's repository. A run record names a worktree, a branch and commits, and the server acts on them, so a record that arrived with a repository must never be acted on.
+
+A record is read only if this machine created the run, which Sakuban notes in the author's own folder where a repository cannot write, and only if its worktree and branch are the ones made for that run. Anything else in `.sakuban/runs/` is ignored and reported once in the server's output. The process id of a run in progress is kept in the author's folder for the same reason.
+
+The note is kept per workspace folder. Moving the workspace, or pointing Sakuban at another settings folder, leaves earlier runs out of the ledger; their branches remain in the repository.
 
 ## API <!-- section:id="api" status="done" -->
 

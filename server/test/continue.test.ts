@@ -63,6 +63,25 @@ describe('Claude Code runs', () => {
 });
 
 describe('continuing a run', () => {
+  it('makes one continuation when asked twice at once, and reads it back after a restart', async () => {
+    const { ws, engine } = await setup();
+    const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: 'haiku' }] });
+    await done(engine, run.id);
+    ws.write('spec/01-intro.md', INTRO.replace('Build a feature.', 'Build a feature that also logs.'));
+
+    const results = await Promise.allSettled([engine.cont(run.id), engine.cont(run.id)]);
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
+    const continuations = engine.store.all().filter((r) => r.parentRunId === run.id);
+    expect(continuations).toHaveLength(1);
+    expect((await done(engine, continuations[0].id)).status).toBe('succeeded');
+
+    engine.close();
+    const restarted = await createRunEngine(ws.newContext(), { pollMs: 40, killGraceMs: 800 });
+    cleanups.push(() => restarted.close());
+    expect(restarted.list().map((r) => r.id).sort()).toEqual([run.id, continuations[0].id].sort());
+  });
+
   it('refuses when nothing changed and continues with the spec delta when it did', async () => {
     const { ws, engine } = await setup();
     const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: 'haiku' }] });

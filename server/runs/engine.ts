@@ -49,6 +49,7 @@ import { RunStore, assertRunId, newRunId, type ExitInfo } from './store.ts';
 
 const WRAPPER = resolve(import.meta.dirname, 'wrapper.mjs');
 const STDERR_EVENT_LIMIT = 400;
+const SESSION_ID_RE = /^[A-Za-z0-9_][\w.:-]{0,199}$/;
 
 export interface EngineOptions {
   /** How often output files are read and processes checked. */
@@ -86,10 +87,18 @@ export const isActive = (run: Pick<Run, 'status'>) => run.status === 'queued' ||
 
 // ───────────────────────────── Processes ─────────────────────────────
 
-/** Start time of a process as `ps` reports it, used to tell it apart from a later one with the same pid. */
-export function processStartTime(pid: number): string | null {
+/**
+ * Start time of a process as `ps` reports it, used to tell it apart from a later one with the same
+ * pid. `ps` words the time in the caller's language and time zone, so both are fixed: a server
+ * started from another shell must read the same text.
+ */
+export function processStartTime(pid: number, fixedWording = true): string | null {
   try {
-    const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const out = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: fixedWording ? { ...process.env, LC_ALL: 'C', LANG: 'C', TZ: 'UTC' } : process.env,
+    });
     return out.trim() || null;
   } catch {
     return null;
@@ -105,7 +114,8 @@ export function processAlive(pid: number, startTime: string | null): boolean {
   }
   if (startTime) {
     const now = processStartTime(pid);
-    if (now !== null && now !== startTime) return false;
+    // A time recorded before the wording was fixed is in that server's own language and time zone.
+    if (now !== null && now !== startTime && processStartTime(pid, false) !== startTime) return false;
   }
   return true;
 }
@@ -157,6 +167,41 @@ function splitLines(rest: Buffer, chunk: Buffer): { lines: string[]; rest: Buffe
     }
   }
   return { lines, rest: data.subarray(start), consumed: start };
+}
+
+/** Feeds `onLine` the lines of `file` up to byte `end`, a chunk at a time. Returns the bytes read. */
+function replayLines(file: string, end: number | null, onLine: (line: string) => void): number {
+  let fd: number;
+  try {
+    fd = openSync(file, 'r');
+  } catch {
+    return 0;
+  }
+  try {
+    const limit = Math.min(end ?? Infinity, fstatSync(fd).size);
+    const chunk = Buffer.alloc(1 << 20);
+    let rest: Buffer = Buffer.alloc(0);
+    let offset = 0;
+    while (offset < limit) {
+      const n = readSync(fd, chunk, 0, Math.min(chunk.length, limit - offset), offset);
+      if (n === 0) break;
+      offset += n;
+      const split = splitLines(rest, chunk.subarray(0, n));
+      for (const line of split.lines) onLine(line);
+      rest = Buffer.from(split.rest); // a copy: `chunk` is reused
+    }
+    if (rest.length > 0) onLine(rest.toString('utf8').replace(/\r$/, ''));
+    return offset;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The last few lines of a file, reading only its end. */
+function lastLines(file: string, count: number): string {
+  if (!existsSync(file)) return '';
+  const size = fstatSize(file);
+  return readFrom(file, Math.max(0, size - 8192)).toString('utf8').trim().split('\n').slice(-count).join('\n');
 }
 
 function now(): string {
@@ -255,6 +300,13 @@ export class RunEngine {
   private readonly active = new Map<string, Active>();
   private readonly starting = new Set<string>();
   private readonly cancelWhileStarting = new Set<string>();
+  /**
+   * Runs this server queued itself and whose worktree is ready. Only these are ever started, so a
+   * record on disk cannot start an agent, and a run is not started in a half-made worktree.
+   */
+  private readonly launchable = new Set<string>();
+  /** Runs with a continuation being prepared, so a second request for the same run is refused. */
+  private readonly continuing = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
   private closed = false;
@@ -266,7 +318,7 @@ export class RunEngine {
     readonly ctx: ServerContext,
     options: EngineOptions = {}
   ) {
-    this.store = new RunStore(join(ctx.dataDir, 'runs'));
+    this.store = new RunStore(join(ctx.dataDir, 'runs'), { worktreeDir: ctx.worktreeDir, stateDir: ctx.stateDir });
     this.lockPath = join(ctx.dataDir, 'server.lock');
     this.pollMs = options.pollMs ?? 300;
     this.killGraceMs = options.killGraceMs ?? 5000;
@@ -276,6 +328,9 @@ export class RunEngine {
     ensureDataDir(this.ctx);
     this.store.ensureDir();
     this.store.load();
+    if (this.store.ignored > 0) {
+      console.warn(`[sakuban] ${this.store.ignored} run record(s) in ${this.store.dir} were not made by Sakuban on this machine and are ignored.`);
+    }
     if (this.acquireLock()) await this.recover();
     this.timer = setInterval(() => void this.tick(), this.pollMs);
     this.timer.unref();
@@ -582,6 +637,7 @@ export class RunEngine {
       this.store.save(run);
       this.publish(run);
       await this.createWorktree(repo, run);
+      if (this.store.get(id)?.status === 'queued') this.launchable.add(id);
       runs.push(this.store.get(id)!);
     }
     this.pump();
@@ -620,16 +676,31 @@ export class RunEngine {
     let slots = this.ctx.config.maxParallelRuns - this.active.size - this.starting.size;
     const queued = this.store
       .list()
-      .filter((r) => r.status === 'queued' && !this.starting.has(r.id) && !this.active.has(r.id))
+      .filter((r) => r.status === 'queued' && this.launchable.has(r.id) && !this.starting.has(r.id) && !this.active.has(r.id))
       .reverse();
     for (const run of queued) {
       if (slots <= 0) break;
       slots--;
       this.starting.add(run.id);
+      this.launchable.delete(run.id);
       void this.launch(run.id)
+        .catch((error) => this.launchFailed(run.id, error))
         .catch((error) => console.error('[sakuban] run could not start:', error))
-        .finally(() => this.starting.delete(run.id));
+        .finally(() => {
+          this.starting.delete(run.id);
+          // A launch that failed gives its slot back only now, so the next run is looked for again.
+          this.pump();
+        });
     }
+  }
+
+  /** A launch that threw must not leave its run waiting for ever. */
+  private async launchFailed(id: string, error: unknown): Promise<void> {
+    console.error('[sakuban] run could not start:', error);
+    const run = this.store.get(id);
+    if (!run || run.status !== 'queued') return;
+    run.error = `The agent could not be started: ${(error as Error).message}`;
+    await this.finalizeWithoutProcess(run, 'failed', 'spawn-failed');
   }
 
   private parserKind(agentId: string): ParserKind {
@@ -901,6 +972,7 @@ export class RunEngine {
 
   /** For a run that never started a process (cancelled while queued, or failed to start). */
   private async finalizeWithoutProcess(run: Run, status: RunStatus, endReason: RunEndReason): Promise<void> {
+    this.launchable.delete(run.id);
     run.status = status;
     run.endReason = endReason;
     run.finishedAt = now();
@@ -927,10 +999,16 @@ export class RunEngine {
       if (!run) return;
       const exit = this.store.readExit(id) ?? active.exited;
 
-      if (active.parser.kind === 'opencode-json') await this.opencodeReadback(active, run);
+      // Only opencode itself keeps a session record to read back; a custom agent that merely prints
+      // the same format must not be run a second time with opencode's arguments.
+      const builtin = agentSpecs(this.ctx).find((spec) => spec.id === run.agentId)?.builtin;
+      if (builtin === 'opencode' && active.parser.kind === 'opencode-json') await this.opencodeReadback(active, run);
       // Anything the agent left running in its group (a dev server, a watcher) goes with it. Only
       // for a group known to be ours: after a restart the pid of a long-dead wrapper may be reused.
-      if (active.child || processAlive(active.pid, active.startTime)) signalGroup(active.pid, 'SIGTERM');
+      if (active.child || processAlive(active.pid, active.startTime)) {
+        signalGroup(active.pid, 'SIGTERM');
+        this.killGroupLater(active.pid);
+      }
 
       const parser = active.parser;
       run.usage = parser.usage();
@@ -969,7 +1047,7 @@ export class RunEngine {
             ? 'The agent exited without reporting a result'
             : `The agent exited with ${exit.signal ? `signal ${exit.signal}` : `code ${exit.code}`}`);
         if (exit.code !== 0 && !terminal?.message) {
-          const tail = readFrom(this.store.paths(id).stderr, 0).toString('utf8').trim().split('\n').slice(-3).join('\n');
+          const tail = lastLines(this.store.paths(id).stderr, 3);
           if (tail) error += `: ${tail}`;
         }
       }
@@ -1000,6 +1078,18 @@ export class RunEngine {
       active.resolveDone();
       this.pump();
     }
+  }
+
+  /** Kills what is still in a run's process group after the grace period: something that ignored the request to stop. */
+  private killGroupLater(pid: number): void {
+    const timer = setTimeout(() => {
+      try {
+        process.kill(-pid, 'SIGKILL'); // the group only, never the bare pid, which may belong to something else by now
+      } catch {
+        // Nothing is left in the group.
+      }
+    }, this.killGraceMs);
+    timer.unref();
   }
 
   private async opencodeReadback(active: Active, run: Run): Promise<void> {
@@ -1103,32 +1193,59 @@ export class RunEngine {
   private async recover(): Promise<void> {
     this.store.load();
     for (const run of this.store.all()) {
-      if (run.status !== 'running' || this.active.has(run.id)) continue;
-      const proc = this.store.readProc(run.id);
-      const parser = createParser(this.parserKind(run.agentId));
-      const paths = this.store.paths(run.id);
-      // Rebuild the parser's state from the output already turned into events.
-      const seen = readFrom(paths.stdout, 0).subarray(0, proc ? proc.stdoutOffset : undefined);
-      for (const line of seen.toString('utf8').split('\n')) parser.feed(line.replace(/\r$/, ''));
-      const stdoutOffset = proc ? proc.stdoutOffset : seen.length;
-      const stderrOffset = proc ? proc.stderrOffset : readFrom(paths.stderr, 0).length;
-      const started = run.startedAt ? Date.parse(run.startedAt) : Date.now();
-      const active = this.track(run.id, {
-        parser,
-        pid: proc?.pid ?? -1,
-        startTime: proc?.startTime ?? null,
-        child: null,
-        stdoutOffset,
-        stderrOffset,
-        deadline: started + this.ctx.user.runTimeoutMinutes * 60_000,
-      });
-      if (proc && processAlive(proc.pid, proc.startTime)) {
-        this.status(run.id, 'Sakuban restarted; following this run again');
-      } else {
-        await this.finalize(active);
+      if (this.active.has(run.id) || this.starting.has(run.id) || this.launchable.has(run.id)) continue;
+      try {
+        if (run.status === 'running') {
+          await this.recoverRunning(run);
+        } else if (run.status === 'queued') {
+          // Waiting when the last server stopped. It is not started now: only a run the author asks
+          // for while this server is up is ever started, never one found on disk.
+          run.error = 'Sakuban stopped before this run started. Start it again.';
+          await this.finalizeWithoutProcess(run, 'failed', 'interrupted');
+        }
+      } catch (error) {
+        // One unreadable run must not keep the server from starting.
+        console.error(`[sakuban] run ${run.id} could not be picked up:`, error);
+        this.active.delete(run.id);
+        Object.assign(run, {
+          status: 'failed' as RunStatus,
+          endReason: 'interrupted' as RunEndReason,
+          error: `This run could not be picked up after Sakuban restarted: ${(error as Error).message}`,
+          finishedAt: now(),
+        });
+        try {
+          this.store.save(run);
+        } catch {
+          // Reported above; the record stays as it was on disk.
+        }
       }
     }
     this.pump();
+  }
+
+  private async recoverRunning(run: Run): Promise<void> {
+    const proc = this.store.readProc(run.id);
+    const parser = createParser(this.parserKind(run.agentId));
+    const paths = this.store.paths(run.id);
+    // Rebuild the parser's state from the output already turned into events.
+    const seen = replayLines(paths.stdout, proc ? proc.stdoutOffset : null, (line) => parser.feed(line));
+    const stdoutOffset = proc ? proc.stdoutOffset : seen;
+    const stderrOffset = proc ? proc.stderrOffset : existsSync(paths.stderr) ? fstatSize(paths.stderr) : 0;
+    const started = run.startedAt ? Date.parse(run.startedAt) : Date.now();
+    const active = this.track(run.id, {
+      parser,
+      pid: proc?.pid ?? -1,
+      startTime: proc?.startTime ?? null,
+      child: null,
+      stdoutOffset,
+      stderrOffset,
+      deadline: started + this.ctx.user.runTimeoutMinutes * 60_000,
+    });
+    if (proc && processAlive(proc.pid, proc.startTime)) {
+      this.status(run.id, 'Sakuban restarted; following this run again');
+    } else {
+      await this.finalize(active);
+    }
   }
 
   // ── Continuing.
@@ -1136,6 +1253,17 @@ export class RunEngine {
   async cont(id: unknown): Promise<Run> {
     const repo = await this.requireRepo();
     const parent = this.store.require(id);
+    // The checks below wait on git, so two requests for one run (a double click) could both pass them.
+    if (this.continuing.has(parent.id)) throw new HttpError(409, 'This run is already being continued.');
+    this.continuing.add(parent.id);
+    try {
+      return await this.continueFrom(repo, parent);
+    } finally {
+      this.continuing.delete(parent.id);
+    }
+  }
+
+  private async continueFrom(repo: RepoInfo, parent: Run): Promise<Run> {
     if (isActive(parent)) throw new HttpError(409, 'This run is still in progress. Let it finish, or cancel it, before continuing it.');
     const child = this.store.all().find((r) => r.parentRunId === parent.id);
     if (child) throw new HttpError(409, `This run was already continued by run ${child.id}. Continue that one instead.`);
@@ -1143,6 +1271,8 @@ export class RunEngine {
       throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to continue.');
     }
     if (!parent.sessionId) throw new HttpError(409, 'The agent did not report a session for this run, so it cannot be continued.');
+    // The session id came from the agent's output and goes back onto its command line.
+    if (!SESSION_ID_RE.test(parent.sessionId)) throw new HttpError(409, 'The session this run reported cannot be resumed.');
     const agent = await getAgent(this.ctx, parent.agentId).catch(() => null);
     if (!agent) throw new HttpError(409, `${parent.agentLabel} is no longer configured.`);
     if (!agent.spec.canResume) throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be continued.`);
@@ -1170,6 +1300,8 @@ export class RunEngine {
       ...parent,
       id: runId,
       parentRunId: parent.id,
+      model: validateModel(parent.model),
+      effort: validateEffort(agent.spec, parent.effort),
       sectionRef: compiled.targetRef,
       sectionTitle: section.title,
       coveredRefs: compiled.coveredRefs,
@@ -1201,6 +1333,7 @@ export class RunEngine {
       .join(' and ');
     this.status(runId, `Continuing run ${parent.id} because ${what} changed`);
     this.publish(run);
+    this.launchable.add(runId);
     this.pump();
     return this.store.get(runId)!;
   }

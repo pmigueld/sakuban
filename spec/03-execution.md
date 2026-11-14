@@ -73,7 +73,7 @@ A run is `succeeded` when the agent exited cleanly and, where it reports one, sa
 
 Cancelling stops the agent and everything it started. A run that exceeds the time limit is stopped the same way.
 
-Agents run apart from the server. If the server stops, runs carry on; when it starts again it picks up the ones still going and finalises the ones that ended while it was away.
+Agents run apart from the server. If the server stops, runs carry on; when it starts again it picks up the ones still going and finalises the ones that ended while it was away. A run that was still waiting for a slot is not started later: it is marked as not started, to be run again. An agent is only ever started because the author asked for it while the server was up, never because of something found on disk, see [[05-server#record-trust|which records are read]].
 
 Commits Sakuban makes on a run's branch carry trailers naming the run, the section, the revision and the model, so `git log` alone can answer what produced a line.
 

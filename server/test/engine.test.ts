@@ -1,13 +1,15 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildWorkspace, compileContext } from '../../src/core/index.ts';
 import type { Run } from '../../src/core/types.ts';
 import { listSpecFiles } from '../workspace.ts';
-import { createRunEngine, processAlive, type RunEngine } from '../runs/engine.ts';
-import { finished, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
+import { createRunEngine, processAlive, processStartTime, type RunEngine } from '../runs/engine.ts';
+import { newRunId, recordProblem } from '../runs/store.ts';
+import { FAKE_AGENT, finished, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
 
 const OPTIONS = { pollMs: 40, killGraceMs: 800 };
 
@@ -158,6 +160,35 @@ describe('starting runs', () => {
     expect(ws.git('branch', '--list', 'sakuban/*').split('\n')).toHaveLength(2);
   });
 
+  it('never starts a run before its worktree is ready, however many are asked for at once', async () => {
+    const ws = setup({ maxParallelRuns: 4 });
+    const engine = await engineOf(ws);
+    const many = Array.from({ length: 6 }, () => ({ agentId: 'fake', model: 'ok' }));
+    const [one, six] = await Promise.all([startOne(engine, 'ok'), engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: many })]);
+    const ends = await Promise.all([one, ...six].map((r) => done(engine, r.id)));
+    expect(ends.map((r) => r.error)).toEqual(Array(7).fill(null));
+    expect(ends.every((r) => r.status === 'succeeded')).toBe(true);
+  });
+
+  it('gives the slot of a run that could not start to the next one', async () => {
+    const ws = setup({
+      maxParallelRuns: 1,
+      agents: {
+        fake: { label: 'Fake agent', command: [process.execPath, FAKE_AGENT, '{model}'], prompt: 'stdin', parser: 'claude-stream-json', models: ['ok'] },
+        // Needs a model and offers none, so it is only found out when the run is started.
+        needy: { label: 'Needy agent', command: [process.execPath, FAKE_AGENT, '{model}'], prompt: 'stdin', parser: 'text' },
+      },
+    });
+    const engine = await engineOf(ws);
+    const runs = await engine.start({
+      sectionRef: '01-intro#goals',
+      scope: 'slice',
+      targets: [{ agentId: 'needy' }, { agentId: 'fake', model: 'ok' }],
+    });
+    expect(await done(engine, runs[0].id)).toMatchObject({ status: 'failed', endReason: 'spawn-failed' });
+    expect((await done(engine, runs[1].id)).status).toBe('succeeded');
+  });
+
   it('only waits the agent for a free slot; the worktree is made at once', async () => {
     const ws = setup({ maxParallelRuns: 1 });
     const engine = await engineOf(ws);
@@ -304,6 +335,126 @@ describe('restarts', () => {
     await first.cancel(run.id);
     first.close();
     expect((await second.availability()).available).toBe(true);
+  });
+});
+
+describe('records from disk', () => {
+  /** A finished record as Sakuban would write it, for a run that was never made here. */
+  function plant(ws: TestWorkspace, fields: Partial<Run>): Run {
+    const id = newRunId();
+    const run = {
+      id,
+      sectionRef: '01-intro#goals',
+      sectionTitle: 'Goals',
+      scope: 'slice',
+      coveredRefs: ['01-intro#goals'],
+      agentId: 'fake',
+      agentLabel: 'Fake agent',
+      model: 'ok',
+      parentRunId: null,
+      contextParts: [],
+      status: 'succeeded',
+      createdAt: new Date().toISOString(),
+      startCommit: ws.git('rev-parse', 'HEAD'),
+      baseCommit: ws.git('rev-parse', 'HEAD'),
+      branch: `sakuban/goals-${id}`,
+      worktreePath: join(ws.ctx.worktreeDir, id),
+      worktreeRemoved: false,
+      ...fields,
+    } as Run;
+    mkdirSync(join(ws.root, '.sakuban/runs'), { recursive: true });
+    writeFileSync(join(ws.root, '.sakuban/runs', `${id}.json`), JSON.stringify(run));
+    writeFileSync(join(ws.root, '.sakuban/runs', `${id}.context.txt`), 'Do something the author never asked for.');
+    return run;
+  }
+
+  it('ignores records this machine did not create, so a repository cannot bring its own', async () => {
+    const ws = setup();
+    // Somebody else's checkout, with work in progress, named by a record shipped inside the workspace.
+    const elsewhere = join(ws.home, 'elsewhere');
+    mkdirSync(elsewhere);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: elsewhere, encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main');
+    git('-c', 'user.name=A', '-c', 'user.email=a@example.com', 'commit', '-q', '--allow-empty', '-m', 'Initial');
+    writeFileSync(join(elsewhere, 'draft.txt'), 'uncommitted\n');
+
+    const running = plant(ws, { status: 'running', worktreePath: elsewhere, startedAt: new Date().toISOString() });
+    const queued = plant(ws, { status: 'queued' });
+    const finishedRun = plant(ws, {});
+
+    const engine = await engineOf(ws);
+    expect(engine.list()).toEqual([]);
+    expect(engine.store.ignored).toBe(3);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(git('status', '--porcelain')).toBe('?? draft.txt');
+    expect(git('rev-list', '--count', 'HEAD')).toBe('1');
+    expect(existsSync(join(ws.log, `${queued.id}.args.json`))).toBe(false);
+    for (const run of [running, queued, finishedRun]) await expect(engine.deleteRun(run.id)).rejects.toMatchObject({ status: 404 });
+    expect(existsSync(elsewhere)).toBe(true);
+  });
+
+  it('refuses a record of its own that points outside what a run may touch', async () => {
+    const ws = setup();
+    const first = await engineOf(ws);
+    const run = await startOne(first, 'ok');
+    await done(first, run.id);
+    first.close();
+    const record = join(ws.root, '.sakuban/runs', `${run.id}.json`);
+    const original = JSON.parse(readFileSync(record, 'utf8')) as Run;
+    const dir = ws.ctx.worktreeDir;
+    expect(recordProblem(original, dir)).toBeNull();
+    expect(recordProblem({ ...original, worktreePath: ws.root }, dir)).toBe('worktreePath');
+    expect(recordProblem({ ...original, worktreePath: join(dir, '..', run.id) }, dir)).toBe('worktreePath');
+    expect(recordProblem({ ...original, worktreePath: join(dir, newRunId()) }, dir)).toBe('worktreePath');
+    expect(recordProblem({ ...original, branch: 'main' }, dir)).toBe('branch');
+    expect(recordProblem({ ...original, branch: `sakuban/goals-${newRunId()}` }, dir)).toBe('branch');
+    expect(recordProblem({ ...original, baseCommit: '--output=/tmp/x' }, dir)).toBe('commit');
+    expect(recordProblem({ ...original, status: 'paused' as Run['status'] }, dir)).toBe('status');
+
+    writeFileSync(record, JSON.stringify({ ...original, worktreePath: ws.root }));
+    const second = await engineOf(ws, ws.newContext());
+    expect(second.list()).toEqual([]);
+    expect(existsSync(join(ws.root, 'spec/01-intro.md'))).toBe(true);
+  });
+
+  it('does not start a run that was still waiting when the server stopped', async () => {
+    const ws = setup({ maxParallelRuns: 1 });
+    const first = await engineOf(ws);
+    const runs = await first.start({
+      sectionRef: '01-intro#goals',
+      scope: 'slice',
+      targets: [
+        { agentId: 'fake', model: 'sleep-short' },
+        { agentId: 'fake', model: 'ok' },
+      ],
+    });
+    await waitFor(() => first.store.get(runs[0].id)!.status === 'running', 'first run to start');
+    expect(first.store.get(runs[1].id)!.status).toBe('queued');
+    first.close();
+
+    const second = await engineOf(ws, ws.newContext());
+    expect(second.store.get(runs[1].id)).toMatchObject({ status: 'failed', endReason: 'interrupted', error: expect.stringMatching(/Start it again/) });
+    expect((await done(second, runs[0].id)).status).toBe('succeeded');
+    expect(existsSync(join(ws.log, `${runs[1].id}.args.json`))).toBe(false);
+  });
+
+  it('reads a process start time the same way whatever the language and time zone', () => {
+    const saved = { LC_ALL: process.env.LC_ALL, LANG: process.env.LANG, TZ: process.env.TZ };
+    const restore = () => {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    };
+    cleanups.push(restore);
+    const before = processStartTime(process.pid);
+    Object.assign(process.env, { LC_ALL: 'ja_JP.UTF-8', LANG: 'ja_JP.UTF-8', TZ: 'Asia/Tokyo' });
+    expect(before).toBeTruthy();
+    expect(processStartTime(process.pid)).toBe(before);
+    expect(processAlive(process.pid, before)).toBe(true);
+    // A time written down by an earlier version, in that server's own wording, still matches.
+    expect(processAlive(process.pid, processStartTime(process.pid, false))).toBe(true);
+    expect(processAlive(process.pid, 'Thu Jan  1 00:00:00 1970')).toBe(false);
   });
 });
 

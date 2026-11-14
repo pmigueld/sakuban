@@ -60,6 +60,11 @@ export interface ServerContext {
   dataDir: string;
   /** Absolute folder for this workspace's run worktrees. Outside the workspace on purpose. */
   worktreeDir: string;
+  /**
+   * Absolute folder, in the author's Sakuban folder, for what a workspace must not be able to
+   * supply: which runs this machine created, and the processes behind them.
+   */
+  stateDir: string;
   /** The author's Sakuban folder. */
   home: string;
   config: WorkspaceConfig;
@@ -166,6 +171,7 @@ export function createContext(rootArg: string, options: ContextOptions = {}): Se
     specPath: join(root, config.specDir),
     dataDir: join(root, '.sakuban'),
     worktreeDir: join(user.worktreeRoot ?? join(home, 'worktrees'), slug),
+    stateDir: join(home, 'state', slug),
     home,
     config,
     user,

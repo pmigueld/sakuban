@@ -62,6 +62,9 @@ export async function sectionHistory(ctx: ServerContext, refInput: unknown): Pro
   if (!repo?.head) return [working];
   const spec = specRepoPath(ctx, repo);
   const log = await git(repo.toplevel, [
+    // Without this git writes a non-ASCII file name as an escaped, quoted string.
+    '-c',
+    'core.quotePath=false',
     '--literal-pathspecs',
     'log',
     '--follow',

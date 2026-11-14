@@ -21,6 +21,14 @@ function commitAll(ws: TestWorkspace, message: string) {
 }
 
 describe('section history', () => {
+  it('finds the versions of a chapter whose file name is not plain ASCII', async () => {
+    const ws = setup({ files: { 'spec/01-ñandú.md': INTRO } });
+    ws.write('spec/01-ñandú.md', INTRO.replace('Build a feature.', 'Build a feature, v2.'));
+    commitAll(ws, 'Goals v2');
+    const versions = await sectionHistory(ws.ctx, '01-ñandú#goals');
+    expect(versions.map((v) => v.commit?.subject ?? 'working copy')).toEqual(['Goals v2', 'Initial']);
+  });
+
   it('lists the versions of one section across a chapter rename, working copy first', async () => {
     const ws = setup();
     ws.write('spec/01-intro.md', INTRO.replace('Build a feature.', 'Build a feature, v2.'));

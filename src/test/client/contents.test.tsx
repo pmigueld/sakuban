@@ -138,6 +138,23 @@ describe('Contents', () => {
     expect(itemOf(/Engine/)).toHaveFocus();
   });
 
+  it('lists every section of a chapter whose first heading is not its title', async () => {
+    const user = userEvent.setup();
+    setFiles([file('03-project.md', ['---', 'title: Project', '---', '', '## First task <!-- section:id="first" status="ready" -->', '', 'One.', '', '## Second task', '', 'Two.'].join('\n'))]);
+    render(<Contents readOnly={false} />);
+    const chapter = itemOf(/^Project/);
+    expect(within(chapter).getByText('First task')).toBeInTheDocument();
+    expect(within(chapter).getByText('Second task')).toBeInTheDocument();
+    // The chapter row is not the first section: it carries neither its status nor its selection.
+    expect(rowOf('Project').querySelector('.ui-dot')).toBeNull();
+    expect(rowOf('First task').querySelector('[data-status="ready"]')).not.toBeNull();
+
+    await user.click(rowOf('Project'));
+    expect(getState().selectedRef).toBe('03-project#first');
+    expect(rowOf('First task')).toHaveAttribute('data-selected');
+    expect(rowOf('Project')).not.toHaveAttribute('data-selected');
+  });
+
   it('asks before deleting a chapter, and does nothing when the answer is no', async () => {
     const user = userEvent.setup();
     const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
@@ -150,6 +167,22 @@ describe('Contents', () => {
     await user.click(screen.getByRole('button', { name: 'Actions for Engine' }));
     await user.click(screen.getByRole('menuitem', { name: 'Delete chapter' }));
     expect(mocks.deleteChapter).toHaveBeenCalledWith('01-engine');
+    ask.mockRestore();
+  });
+
+  it('does not delete a chapter that changed while the question was open', async () => {
+    const user = userEvent.setup();
+    // The file is written by something else while the reader is still deciding.
+    const ask = vi.spyOn(window, 'confirm').mockImplementation(() => {
+      setFiles([file('01-engine.md', `${FILES[0].content}\n\n## Important new work\n\nNot seen yet.`), FILES[1]]);
+      return true;
+    });
+    render(<Contents readOnly={false} />);
+    await user.click(screen.getByRole('button', { name: 'Actions for Engine' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete chapter' }));
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteChapter).not.toHaveBeenCalled();
+    expect(getState().notices.map((notice) => notice.text).join(' ')).toMatch(/01-engine\.md changed while the question was open/);
     ask.mockRestore();
   });
 

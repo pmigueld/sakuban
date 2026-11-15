@@ -173,6 +173,54 @@ describe('confirm', () => {
     await expect(second).resolves.toBe(false);
   });
 
+  test.each(['Cancel', 'Delete'])('gives the focus back to the button that asked, after %s', async (answer) => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button" onClick={() => void confirm({ title: 'Delete this project?', confirmLabel: 'Delete' })}>
+          Ask
+        </button>
+        <ConfirmHost />
+      </>
+    );
+    await user.click(screen.getByRole('button', { name: 'Ask' }));
+    await user.click(await screen.findByRole('button', { name: answer }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Ask' })).toHaveFocus());
+  });
+
+  test('gives the focus back after Escape', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button" onClick={() => void confirm({ title: 'Delete this project?', confirmLabel: 'Delete' })}>
+          Ask
+        </button>
+        <ConfirmHost />
+      </>
+    );
+    await user.click(screen.getByRole('button', { name: 'Ask' }));
+    await screen.findByRole('alertdialog');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Ask' })).toHaveFocus());
+  });
+
+  test('asked from a menu item, gives the focus back to the button that opened the menu', async () => {
+    const user = userEvent.setup();
+    const menu: MenuItem[] = [{ label: 'Delete chapter', onSelect: () => void confirm({ title: 'Delete this chapter?', confirmLabel: 'Delete' }) }];
+    render(
+      <>
+        <Menu label="Actions" trigger="…" items={menu} />
+        <ConfirmHost />
+      </>
+    );
+    await user.click(screen.getByRole('button', { name: 'Actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete chapter' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Actions' })).toHaveFocus());
+  });
+
   test('falls back to window.confirm without a host', async () => {
     const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
     await expect(confirm({ title: 'Discard?', body: 'Unsaved work', confirmLabel: 'Discard' })).resolves.toBe(true);

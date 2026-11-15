@@ -65,7 +65,7 @@
   --control-bg-hover: color-mix(in oklab, var(--ink) 4%, var(--raised));
   --control-bg-active: color-mix(in oklab, var(--ink) 9%, var(--raised)); /* held down, or kept pressed */
   --control-ink: var(--ink);
-  --control-border: var(--rule-strong);
+  --control-border: #858b97; /* the edge that makes a control out: 3:1 on every surface, unlike a hairline */
   --control-shadow: 0 1px 1px rgb(15 17 21 / 0.04);
   --control-shadow-active: none;
   --control-text-shadow: none;
@@ -76,7 +76,7 @@
   --primary-text-shadow: none;
   --quiet-hover: color-mix(in oklab, var(--ink) 6%, transparent); /* a borderless control under the pointer */
   --quiet-active: color-mix(in oklab, var(--ink) 11%, transparent); /* the same, pressed or chosen */
-  --well-border: var(--rule-strong);
+  --well-border: #858b97; /* likewise for a field, a checkbox, a switch */
   --well-shadow: none;
   --thumb-bg: var(--raised); /* the chosen segment, a switch's knob */
   --thumb-shadow: 0 1px 2px rgb(15 17 21 / 0.16);
@@ -121,7 +121,9 @@
   --accent-ink: #8db8ff;
   --on-accent: #0b0d12;
 
+  --control-border: #6b707c;
   --control-shadow: 0 1px 1px rgb(0 0 0 / 0.3);
+  --well-border: #6b707c;
   --primary-shadow: 0 1px 1px rgb(0 0 0 / 0.4);
   --thumb-bg: #2a2d34;
   --thumb-shadow: 0 1px 2px rgb(0 0 0 / 0.5);

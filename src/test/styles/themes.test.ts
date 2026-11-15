@@ -80,6 +80,26 @@ describe('the accent', () => {
   });
 });
 
+/** A field or a button is made out by its edge, so the edge has to show: 3:1 against what it sits on. */
+describe('the edge of a control', () => {
+  const blocks: Array<[name: string, css: string, selector: string, fallback?: string]> = [
+    ['modern light', modern, ':root'],
+    ['modern dark', modern, ':root.dark', ':root'],
+    ['retro', retro, ':root.theme-retro'],
+  ];
+  const cases = blocks.flatMap(([name, css, selector, fallback]) =>
+    ['--well-border', '--control-border'].flatMap((edge) =>
+      ['--page', '--panel', '--raised', '--chrome'].map((surface) => ({ name, css, selector, fallback, edge, surface }))
+    )
+  );
+
+  test.each(cases)('$name: $edge shows on $surface', ({ css, selector, fallback, edge, surface }) => {
+    const read = (name: string) => valueIn(css, selector, name) ?? (fallback ? valueIn(css, fallback, name) : undefined);
+    expect(read(edge), `${edge} is a plain colour`).toBeDefined();
+    expect(contrast(read(edge)!, read(surface)!)).toBeGreaterThanOrEqual(3);
+  });
+});
+
 /** Kit and feature styles read a theme; they never state a colour or a face themselves. */
 describe('component styles', () => {
   const files = ['kit', 'features']

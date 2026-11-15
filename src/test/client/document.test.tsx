@@ -181,6 +181,26 @@ describe('DocumentView controls', () => {
     expect(getState().spec.sectionByRef.has('01-engine#usage')).toBe(true);
   });
 
+  it('does not delete a section whose chapter changed while the question was open', async () => {
+    const user = userEvent.setup();
+    const grown = file('01-engine.md', `${ENGINE}\n\n### Added beneath Usage\n\nNot seen yet.\n`);
+    const asked = vi.spyOn(window, 'confirm').mockImplementation(() => {
+      setFiles([grown, ...getState().files.filter((f) => f.path !== '01-engine.md')]);
+      return true;
+    });
+    const { container } = render(<DocumentView readOnly={false} />);
+    fireEvent.click(container.querySelector('[data-ref="01-engine#usage"] .sec-title')!);
+    const section = container.querySelector('[data-ref="01-engine#usage"]') as HTMLElement;
+
+    await user.click(within(section).getByRole('button', { name: 'More actions' }));
+    await user.click(screen.getByRole('menuitem', { name: /Delete section/ }));
+
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(getState().files.find((f) => f.path === '01-engine.md')!.content).toBe(grown.content);
+    expect(getState().spec.sectionByRef.has('01-engine#usage')).toBe(true);
+    expect(getState().notices.map((notice) => notice.text).join(' ')).toMatch(/01-engine\.md changed while the question was open/);
+  });
+
   it('shows the raw-text toggle as pressed while its chapter is open as raw text', () => {
     const { container } = render(<DocumentView readOnly={false} />);
     const chapter = container.querySelector('article[data-chapter="01-engine"]') as HTMLElement;

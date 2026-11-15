@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Chapter, Section, getLineage, getSection } from '../../core';
-import { createChapter, deleteChapter, dismissLegacy, importLegacy, renameChapter, select } from '../../store/actions';
+import { askAboutChapter, createChapter, deleteChapter, dismissLegacy, importLegacy, renameChapter, select } from '../../store/actions';
 import { pendingLegacy } from '../../lib/legacy';
 import { plural } from '../../lib/format';
 import { useApp } from '../../store/store';
@@ -25,9 +25,9 @@ interface Outline {
 
 interface ChapterOutline {
   chapter: Chapter;
-  /** The section the chapter row stands for: its title section, else its first section. */
-  stand: Section | null;
-  /** The tree value of the chapter row; a chapter with no sections gets a value that is no ref. */
+  /** The opening heading that stands for the chapter, when it has one. The chapter row is that section. */
+  title: Section | null;
+  /** The tree value of the chapter row: the title section's ref, else a value that is no ref. */
   value: string;
   /** The sections under the chapter, nested as their headings are. */
   roots: Outline[];
@@ -36,10 +36,10 @@ interface ChapterOutline {
 }
 
 function outlineOf(chapter: Chapter): ChapterOutline {
-  const stand = titleSection(chapter) ?? chapter.sections[0] ?? null;
+  const title = titleSection(chapter);
   const nodes = new Map<string, Outline>();
   for (const section of chapter.sections) {
-    if (section !== stand) nodes.set(section.id, { section, children: [] });
+    if (section !== title) nodes.set(section.id, { section, children: [] });
   }
   const roots: Outline[] = [];
   for (const node of nodes.values()) {
@@ -48,7 +48,7 @@ function outlineOf(chapter: Chapter): ChapterOutline {
     else roots.push(node);
   }
   const branches = [...nodes.values()].filter((node) => node.children.length > 0).map((node) => node.section.ref);
-  return { chapter, stand, value: stand?.ref ?? `chapter:${chapter.key}`, roots, branches };
+  return { chapter, title, value: title?.ref ?? `chapter:${chapter.key}`, roots, branches };
 }
 
 type Runs = ReturnType<typeof groupRunsByRef>;
@@ -143,7 +143,10 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
           aria-label="Chapters and sections"
           value={selectedRef}
           onValueChange={(value) => {
-            if (value && getSection(spec, value)) select(value, { scroll: true });
+            // A chapter with no title section has a row of its own; choosing it goes to its first section.
+            const own = outlines.find((outline) => outline.title === null && outline.value === value);
+            const ref = own ? own.chapter.sections[0]?.ref : value;
+            if (ref && getSection(spec, ref)) select(ref, { scroll: true });
           }}
           expanded={expanded}
           onExpandedChange={(next) =>
@@ -156,12 +159,12 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
           activation="manual"
           expandOnPress={false}
         >
-          {outlines.map(({ chapter, stand, value, roots }) => {
+          {outlines.map(({ chapter, title, value, roots }) => {
             const open = !closed[chapter.key];
-            const standRuns = stand ? runsByRef.get(stand.ref) : undefined;
-            const standSelected = stand !== null && selectedRef === stand.ref;
-            const inside = selected?.chapterKey === chapter.key && !standSelected;
-            const here = !standSelected && (viewRef === stand?.ref || (!open && hereChapter === chapter.key));
+            const titleRuns = title ? runsByRef.get(title.ref) : undefined;
+            const titleSelected = title !== null && selectedRef === title.ref;
+            const inside = selected?.chapterKey === chapter.key && !titleSelected;
+            const here = !titleSelected && ((title !== null && viewRef === title.ref) || (!open && hereChapter === chapter.key));
             const isRenaming = renaming?.key === chapter.key;
             return (
               <TreeItem key={chapter.key} value={value} label={chapter.title} className="contents-chapter">
@@ -201,11 +204,11 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
                       <ChevronRight size={13} aria-hidden="true" />
                     </TreeItemIndicator>
                     <span className="min-w-0 flex-1 truncate">{chapter.title}</span>
-                    {stand?.status && <span className="ui-dot" data-status={stand.status} title={stand.status} />}
-                    {standRuns && standRuns.length > 0 && (
+                    {title?.status && <span className="ui-dot" data-status={title.status} title={title.status} />}
+                    {titleRuns && titleRuns.length > 0 && (
                       <span className="contents-count">
-                        {standRuns.some(isActive) && <span className="ui-dot" data-run="running" />}
-                        {standRuns.length}
+                        {titleRuns.some(isActive) && <span className="ui-dot" data-run="running" />}
+                        {titleRuns.length}
                       </span>
                     )}
                   </TreeItemLabel>
@@ -229,12 +232,14 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
                           danger: true,
                           separated: true,
                           onSelect: () => {
-                            void confirm({
-                              title: 'Delete this chapter?',
-                              body: `${chapter.path} is removed from disk.`,
-                              confirmLabel: 'Delete chapter',
-                              danger: true,
-                            }).then((confirmed) => {
+                            void askAboutChapter(chapter.key, () =>
+                              confirm({
+                                title: 'Delete this chapter?',
+                                body: `${chapter.path} is removed from disk.`,
+                                confirmLabel: 'Delete chapter',
+                                danger: true,
+                              })
+                            ).then((confirmed) => {
                               if (confirmed) return deleteChapter(chapter.key);
                             });
                           },

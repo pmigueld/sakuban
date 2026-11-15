@@ -653,6 +653,21 @@ export async function renameChapter(key: string, newPath: string): Promise<void>
   }
 }
 
+/**
+ * Puts a question about removing text from a chapter, and takes yes for an answer only if the
+ * chapter is still the text the reader was asked about. The question stays open as long as the
+ * reader likes, and an editor, an agent or git may write the file meanwhile: a yes must not reach
+ * text nobody was shown.
+ */
+export async function askAboutChapter(key: string, ask: () => Promise<boolean>): Promise<boolean> {
+  const shown = getState().spec.chapterByKey.get(key);
+  if (!(await ask())) return false;
+  if (!shown) return true;
+  if (getState().spec.chapterByKey.get(key)?.hash === shown.hash) return true;
+  notify('info', `${shown.path} changed while the question was open, so nothing was removed. Look at it again, and ask again if you still mean it.`);
+  return false;
+}
+
 export async function deleteChapter(key: string): Promise<void> {
   const chapter = getState().spec.chapterByKey.get(key);
   if (!chapter) return;

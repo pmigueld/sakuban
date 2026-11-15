@@ -83,6 +83,22 @@ describe('Proposals', () => {
     await waitFor(() => expect(titles(view.container)).toHaveLength(3));
   });
 
+  it('does not remove a section whose chapter changed while the question was open', async () => {
+    const grown = BASE.replace('To be dropped.', 'To be dropped.\n\n### Kept after all\n\nNot seen yet.');
+    vi.mocked(window.confirm).mockImplementation(() => {
+      setFiles([file('03-engine.md', grown)]);
+      return true;
+    });
+    const view = render(<Panel />);
+    await waitFor(() => expect(titles(view.container)).toHaveLength(3));
+    fireEvent.click(view.getByText('Remove it'));
+    await waitFor(() => expect(getState().notices.map((notice) => notice.text).join(' ')).toMatch(/03-engine\.md changed while the question was open/));
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(api.writeFile).not.toHaveBeenCalled();
+    expect(getState().files[0].content).toBe(grown);
+    expect(api.decideProposal).not.toHaveBeenCalled();
+  });
+
   it('compares with the author’s text as it is now, and offers nothing to change in reading mode', async () => {
     setFiles([file('03-engine.md', BASE.replace('A run is one model.', 'A run is one model, in one worktree.'))]);
     const view = render(<Panel readOnly />);

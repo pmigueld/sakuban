@@ -51,11 +51,21 @@
     pointer-events: none;
   }
 
+  /* Its own hover is in the list: the pointer leaves the row's label as it arrives on the button. */
   [data-slot='tree-label']:hover + .contents-actions,
+  .contents-actions:hover,
   .contents-chapter:focus-visible > .contents-actions,
   .contents-actions:focus-within {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  /* Nothing hovers on a touch screen, so there the menu is always in reach. */
+  @media (hover: none) {
+    .contents-actions {
+      opacity: 1;
+      pointer-events: auto;
+    }
   }
 
   .contents-menu {

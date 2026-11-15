@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Check, Undo2, X } from 'lucide-react';
 import { Proposal, ProposalFile, ProposalKind, Run, chapterKeyOf, listProposals } from '../../core';
 import { api } from '../../api/client';
-import { acceptProposal, decideProposal, select } from '../../store/actions';
+import { acceptProposal, askAboutChapter, decideProposal, select } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { plural } from '../../lib/format';
 import { Button } from '../../ui/Button';
@@ -34,12 +34,14 @@ function ProposalCard({ run, proposal, readOnly }: { run: Run; proposal: Proposa
   const accept = async () => {
     if (
       destructive &&
-      !(await confirm({
-        title: `${KIND[proposal.kind]}: “${proposal.title}”`,
-        body: `The text is removed from ${proposal.path}.`,
-        confirmLabel: ACCEPT[proposal.kind],
-        danger: true,
-      }))
+      !(await askAboutChapter(chapterKey, () =>
+        confirm({
+          title: `${KIND[proposal.kind]}: “${proposal.title}”`,
+          body: `The text is removed from ${proposal.path}.`,
+          confirmLabel: ACCEPT[proposal.kind],
+          danger: true,
+        })
+      ))
     )
       return;
     setBusy(true);

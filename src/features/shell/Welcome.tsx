@@ -23,7 +23,7 @@ export function Welcome({ state }: { state: DesktopState }) {
 
   return (
     <div className="welcome grid h-full place-items-center overflow-auto px-6 py-10">
-      <div className="w-full max-w-md text-center">
+      <div className="app-note w-full max-w-md text-center">
         <Seal className="welcome-seal mx-auto" />
         <h1 className="welcome-title mt-5 text-2xl font-semibold text-ink">Sakuban</h1>
         <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">

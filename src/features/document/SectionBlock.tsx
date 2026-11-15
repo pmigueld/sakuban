@@ -4,6 +4,7 @@ import { Chapter, SECTION_STATUSES, Section, sectionSource } from '../../core';
 import {
   addSection,
   addSectionAbove,
+  askAboutChapter,
   openMargin,
   removeSection,
   reorderSection,
@@ -47,12 +48,14 @@ export function isInteractive(target: EventTarget | null): boolean {
 /** Asks before removing a section and everything beneath it; nothing is removed when the answer is no. */
 async function confirmRemoveSection(section: Section): Promise<void> {
   const beneath = section.childIds.length > 0 ? ' and everything beneath it' : '';
-  const confirmed = await confirm({
-    title: 'Delete this section?',
-    body: `This removes "${section.title}"${beneath} from ${section.chapterKey}.md.`,
-    confirmLabel: 'Delete section',
-    danger: true,
-  });
+  const confirmed = await askAboutChapter(section.chapterKey, () =>
+    confirm({
+      title: 'Delete this section?',
+      body: `This removes "${section.title}"${beneath} from ${section.chapterKey}.md.`,
+      confirmLabel: 'Delete section',
+      danger: true,
+    })
+  );
   if (confirmed) await removeSection(section.ref);
 }
 

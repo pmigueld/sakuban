@@ -1,4 +1,4 @@
-import { type JSX, type ReactNode, useEffect, useSyncExternalStore } from 'react';
+import { type JSX, type ReactNode, useEffect } from 'react';
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -6,6 +6,7 @@ import {
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogTitle,
+  createConfirm,
 } from '@ui-sdk/react/alert-dialog';
 
 export interface ConfirmOptions {
@@ -16,37 +17,24 @@ export interface ConfirmOptions {
   danger?: boolean;
 }
 
-interface Request {
-  id: number;
-  options: ConfirmOptions;
-  resolve: (confirmed: boolean) => void;
+interface Question extends ConfirmOptions {
+  /** Where the focus goes back to once the question is answered. */
+  from: Element | null;
 }
 
-// Requests wait in arrival order; ConfirmHost shows the first and replaces the array on every change.
-let requests: Request[] = [];
-let nextId = 1;
+// UI SDK's own queue: questions wait their turn, and one dialog shows the first.
+const ask = createConfirm<Question>();
 let mountedHosts = 0;
-const listeners = new Set<() => void>();
+let answering: Element | null = null;
 
-function emit() {
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-const readRequests = () => requests;
-
-function settle(id: number, confirmed: boolean) {
-  const request = requests.find((item) => item.id === id);
-  if (!request) return;
-  requests = requests.filter((item) => item !== request);
-  emit();
-  request.resolve(confirmed);
+/**
+ * Where to put the focus back. A question is often asked from a menu item, which is gone by the time
+ * the answer comes; the button that opened its menu is still there.
+ */
+function returnTarget(): Element | null {
+  const active = document.activeElement;
+  const opener = active?.closest('[role="menu"]')?.getAttribute('aria-labelledby');
+  return (opener ? document.getElementById(opener) : null) ?? active;
 }
 
 /** Asks a question over the page and resolves with the answer. Without a ConfirmHost it uses window.confirm. */
@@ -55,10 +43,7 @@ export function confirm(options: ConfirmOptions): Promise<boolean> {
     const text = typeof options.body === 'string' ? `\n\n${options.body}` : '';
     return Promise.resolve(window.confirm(options.title + text));
   }
-  return new Promise((resolve) => {
-    requests = [...requests, { id: nextId++, options, resolve }];
-    emit();
-  });
+  return ask({ ...options, from: returnTarget() });
 }
 
 /** Renders the questions asked with confirm(). Mount it once, near the app root. */
@@ -70,32 +55,31 @@ export function ConfirmHost(): JSX.Element {
     };
   }, []);
 
-  const queue = useSyncExternalStore(subscribe, readRequests, readRequests);
-  const current = queue[0];
-  const options = current?.options;
-
   return (
-    // Keyed by request so each question opens fresh and takes focus.
-    <AlertDialog
-      key={current?.id ?? 'idle'}
-      open={current !== undefined}
-      onOpenChange={(open, details) => {
-        if (!open && current) settle(current.id, details.returnValue === 'confirm');
-      }}
-    >
+    <AlertDialog controller={ask.controller}>
       <AlertDialogBackdrop />
-      {options && (
-        <AlertDialogContent className="on-page">
-          <AlertDialogTitle>{options.title}</AlertDialogTitle>
-          {options.body !== undefined && <AlertDialogDescription>{options.body}</AlertDialogDescription>}
-          <div data-slot="confirm-actions">
-            <AlertDialogClose value="cancel">{options.cancelLabel ?? 'Cancel'}</AlertDialogClose>
-            <AlertDialogClose value="confirm" data-variant={options.danger ? 'danger' : 'primary'}>
-              {options.confirmLabel}
-            </AlertDialogClose>
-          </div>
-        </AlertDialogContent>
-      )}
+      <AlertDialogContent<Question>
+        className="on-page"
+        finalFocus={() => (answering?.isConnected ? (answering as HTMLElement) : null)}
+      >
+        {(state) => {
+          const question = state.payload;
+          if (!question) return null;
+          answering = question.from;
+          return (
+            <>
+              <AlertDialogTitle>{question.title}</AlertDialogTitle>
+              {question.body !== undefined && <AlertDialogDescription>{question.body}</AlertDialogDescription>}
+              <div data-slot="confirm-actions">
+                <AlertDialogClose value="cancel">{question.cancelLabel ?? 'Cancel'}</AlertDialogClose>
+                <AlertDialogClose value="confirm" data-variant={question.danger ? 'danger' : 'primary'}>
+                  {question.confirmLabel}
+                </AlertDialogClose>
+              </div>
+            </>
+          );
+        }}
+      </AlertDialogContent>
     </AlertDialog>
   );
 }

@@ -66,6 +66,7 @@ describe('component styles', () => {
     '--segmented-control-indicator-left',
     '--segmented-control-indicator-width',
     '--segmented-control-indicator-height',
+    '--meter-value',
   ];
   const known = new Set([...contract, ...FROM_BASE, ...FROM_UI_SDK]);
 

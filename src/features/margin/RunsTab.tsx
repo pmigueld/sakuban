@@ -5,6 +5,12 @@ import { openRun, setScope, setView, startRuns, toggleCompare } from '../../stor
 import { useApp } from '../../store/store';
 import { formatAgo, formatDuration, formatTokens, plural } from '../../lib/format';
 import { isActive, runDurationMs, runLabel, staleness, sumTokens } from '../../lib/runs';
+import { Button } from '../../ui/Button';
+import { Checkbox } from '../../ui/Checkbox';
+import { Input } from '../../ui/Input';
+import { Segmented } from '../../ui/Segmented';
+import { Select } from '../../ui/Select';
+import { ToggleChip } from '../../ui/Toggle';
 import { RunStatusBadge, TokenLine, costLabel } from '../runs/RunBits';
 
 const STORAGE_KEY = 'sakuban_run_targets';
@@ -61,28 +67,24 @@ function AgentModels({ agent, choice, onChange }: { agent: AgentInfo; choice: Ch
         <span className="text-[12.5px] font-semibold text-ink">{agent.label}</span>
         <span className="num text-[10.5px] text-ink-3">{agent.available ? agent.version : (agent.reason ?? 'not installed')}</span>
         {agent.available && agent.efforts.length > 0 && (
-          <label className="ml-auto flex items-center gap-1 text-[11px] text-ink-3">
-            Effort
-            <select
-              className="rounded border border-rule-strong bg-raised px-1 py-0.5 text-[11px] text-ink"
-              value={choice.efforts[agent.id] ?? ''}
-              onChange={(event) => onChange({ ...choice, efforts: { ...choice.efforts, [agent.id]: event.target.value } })}
-            >
-              <option value="">default</option>
-              {agent.efforts.map((effort) => (
-                <option key={effort} value={effort}>
-                  {effort}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="ml-auto flex items-center gap-1.5 text-[11px] text-ink-3">
+            <span>Effort</span>
+            <Select
+              size="sm"
+              label={`${agent.label} effort`}
+              value={choice.efforts[agent.id] || 'default'}
+              onValueChange={(next) => onChange({ ...choice, efforts: { ...choice.efforts, [agent.id]: next === 'default' ? '' : next } })}
+              options={[{ value: 'default', label: 'default' }, ...agent.efforts.map((effort) => ({ value: effort, label: effort }))]}
+            />
+          </div>
         )}
       </div>
       {agent.available && (
         <>
           {many && (
-            <input
-              className="field mt-1.5 !h-7 !text-[12px]"
+            <Input
+              size="sm"
+              className="mt-1.5"
               placeholder={`Filter ${models.length} models`}
               aria-label={`Filter ${agent.label} models`}
               value={filter}
@@ -91,9 +93,9 @@ function AgentModels({ agent, choice, onChange }: { agent: AgentInfo; choice: Ch
           )}
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {shown.map((model) => (
-              <button key={model.id} type="button" className="toggle-chip" aria-pressed={isPicked(model.id)} title={model.id} onClick={() => toggle(model.id)}>
+              <ToggleChip key={model.id} pressed={isPicked(model.id)} onPressedChange={() => toggle(model.id)} title={model.id}>
                 {model.label}
-              </button>
+              </ToggleChip>
             ))}
             {many && shown.length === 0 && <span className="text-[11.5px] text-ink-3">Type to find a model.</span>}
           </div>
@@ -104,16 +106,18 @@ function AgentModels({ agent, choice, onChange }: { agent: AgentInfo; choice: Ch
               addTyped();
             }}
           >
-            <input
-              className="field !h-7 font-mono !text-[11.5px]"
+            <Input
+              size="sm"
+              mono
+              className="min-w-0 flex-1"
               placeholder="Another model id"
               aria-label={`Another ${agent.label} model id`}
               value={typed}
               onChange={(event) => setTyped(event.target.value)}
             />
-            <button type="submit" className="btn btn-sm" disabled={!typed.trim()}>
+            <Button type="submit" size="sm" disabled={!typed.trim()}>
               Add
-            </button>
+            </Button>
           </form>
         </>
       )}
@@ -155,16 +159,17 @@ function Launcher({ section }: { section: Section }) {
   };
 
   return (
-    <div className="card p-3">
+    <div className="ui-card p-3">
       <div className="flex items-center justify-between gap-2">
-        <div className="seg" role="group" aria-label="Scope">
-          <button type="button" aria-pressed={scope === 'slice'} onClick={() => setScope('slice')}>
-            Slice
-          </button>
-          <button type="button" aria-pressed={scope === 'chain'} onClick={() => setScope('chain')}>
-            Chain
-          </button>
-        </div>
+        <Segmented
+          label="Scope"
+          value={scope}
+          onValueChange={(next) => setScope(next)}
+          options={[
+            { value: 'slice', label: 'Slice' },
+            { value: 'chain', label: 'Chain' },
+          ]}
+        />
         {context && (
           <span className="num text-[11.5px] text-ink-3" title={`${context.chars.toLocaleString('en-US')} characters of context will be sent`}>
             ≈{formatTokens(context.tokensEstimate)} tokens of context
@@ -182,9 +187,7 @@ function Launcher({ section }: { section: Section }) {
       </p>
 
       {!available.available ? (
-        <p className="mt-3 rounded-md bg-code px-2.5 py-2 text-[12.5px] leading-snug text-ink-2">
-          {available.reason ?? 'Runs are not available in this workspace.'}
-        </p>
+        <p className="run-note mt-3 text-[12.5px] leading-snug text-ink-2">{available.reason ?? 'Runs are not available in this workspace.'}</p>
       ) : agents.length === 0 ? (
         <p className="mt-3 text-[12.5px] text-ink-3">Looking for agents…</p>
       ) : (
@@ -199,10 +202,10 @@ function Launcher({ section }: { section: Section }) {
               No agent is installed on this machine. Sakuban drives command-line agents such as Claude Code or opencode.
             </p>
           )}
-          <button type="button" className="btn btn-primary mt-3 w-full" disabled={targets.length === 0 || starting} onClick={() => void run()}>
+          <Button variant="primary" className="mt-3 w-full" disabled={targets.length === 0 || starting} onClick={() => void run()}>
             <Play size={13} />
             {starting ? 'Starting…' : targets.length === 0 ? 'Choose a model to run' : `Run on ${plural(targets.length, 'model')}`}
-          </button>
+          </Button>
         </>
       )}
     </div>
@@ -217,14 +220,9 @@ function RunRow({ run, ticked, covering }: { run: Run; ticked: boolean; covering
   return (
     <div className="run-row" data-ticked={ticked}>
       <div className="flex items-start gap-2">
-        <input
-          type="checkbox"
-          className="mt-1 accent-[var(--accent)]"
-          checked={ticked}
-          aria-label={`Compare ${runLabel(run)}`}
-          title="Tick two or more runs to compare them"
-          onChange={() => toggleCompare(run.id)}
-        />
+        <Checkbox checked={ticked} onCheckedChange={() => toggleCompare(run.id)} className="mt-1 shrink-0">
+          <span className="sr-only">Compare {runLabel(run)}</span>
+        </Checkbox>
         <button type="button" className="min-w-0 flex-1 text-left" onClick={() => openRun(run.id)}>
           <div className="flex items-baseline justify-between gap-2">
             <span className="truncate text-[13px] font-semibold text-ink">{runLabel(run)}</span>
@@ -278,11 +276,11 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
 
       <div>
         <div className="mb-2 flex items-center justify-between">
-          <span className="label">{direct.length === 0 ? 'No runs yet' : plural(direct.length, 'run')}</span>
+          <span className="ui-label">{direct.length === 0 ? 'No runs yet' : plural(direct.length, 'run')}</span>
           {compareIds.length >= 2 && (
-            <button type="button" className="btn btn-sm" onClick={() => setView('compare')}>
+            <Button size="sm" onClick={() => setView('compare')}>
               <Columns3 size={13} /> Compare {compareIds.length}
-            </button>
+            </Button>
           )}
         </div>
         {direct.length === 0 ? (
@@ -306,7 +304,7 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
 
       {covering.length > 0 && (
         <div>
-          <div className="label mb-2">Covered by chains above</div>
+          <div className="ui-label mb-2">Covered by chains above</div>
           <div className="space-y-2">
             {covering.map((run) => (
               <RunRow key={run.id} run={run} ticked={compareIds.includes(run.id)} covering={spec.sectionByRef.get(run.sectionRef)?.title ?? run.sectionTitle} />

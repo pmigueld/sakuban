@@ -5,6 +5,8 @@ import { api } from '../../api/client';
 import { acceptProposal, decideProposal, select } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { plural } from '../../lib/format';
+import { Button } from '../../ui/Button';
+import { confirm } from '../../ui/confirm';
 import { TextDiff } from '../runs/DiffView';
 
 const KIND: Record<ProposalKind, string> = {
@@ -30,14 +32,23 @@ function ProposalCard({ run, proposal, readOnly }: { run: Run; proposal: Proposa
   const destructive = proposal.kind === 'remove' || proposal.kind === 'remove-chapter';
 
   const accept = async () => {
-    if (destructive && !window.confirm(`${KIND[proposal.kind]}: “${proposal.title}”. The text is removed from ${proposal.path}. Continue?`)) return;
+    if (
+      destructive &&
+      !(await confirm({
+        title: `${KIND[proposal.kind]}: “${proposal.title}”`,
+        body: `The text is removed from ${proposal.path}.`,
+        confirmLabel: ACCEPT[proposal.kind],
+        danger: true,
+      }))
+    )
+      return;
     setBusy(true);
     await acceptProposal(run.id, proposal);
     setBusy(false);
   };
 
   return (
-    <article className="card p-2.5" data-proposal={proposal.key}>
+    <article className="ui-card p-2.5" data-proposal={proposal.key}>
       <header className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           {ref ? (
@@ -62,12 +73,12 @@ function ProposalCard({ run, proposal, readOnly }: { run: Run; proposal: Proposa
       </div>
       {!readOnly && (
         <div className="mt-2 flex gap-1.5">
-          <button type="button" className={`btn btn-sm ${destructive ? '' : 'btn-primary'}`} disabled={busy} onClick={() => void accept()}>
+          <Button variant="primary" size="sm" disabled={busy} onClick={() => void accept()}>
             <Check size={12} /> {ACCEPT[proposal.kind]}
-          </button>
-          <button type="button" className="btn btn-sm" disabled={busy} title="Leave your text as it is and take this off the list" onClick={() => void decideProposal(run.id, proposal.key, 'declined')}>
+          </Button>
+          <Button size="sm" disabled={busy} title="Leave your text as it is and take this off the list" onClick={() => void decideProposal(run.id, proposal.key, 'declined')}>
             <X size={12} /> Decline
-          </button>
+          </Button>
         </div>
       )}
     </article>
@@ -130,16 +141,16 @@ export function Proposals({ run, readOnly }: { run: Run; readOnly: boolean }) {
         <ProposalCard key={proposal.key} run={run} proposal={proposal} readOnly={readOnly} />
       ))}
       {set.beyond.length > 0 && (
-        <p className="rounded-md bg-code px-2.5 py-2 text-[12px] leading-snug text-ink-2">
+        <p className="run-note text-[12px] leading-snug text-ink-2">
           Some changes cannot be taken a section at a time: front matter or opening text, sections that were moved, or a chapter you no longer have.
           The file diff below shows them in <span className="num">{set.beyond.join(', ')}</span>.
         </p>
       )}
       {declined.length > 0 && (
         <div>
-          <button type="button" className="btn btn-quiet btn-sm -ml-1.5" aria-expanded={showDeclined} onClick={() => setShowDeclined((v) => !v)}>
+          <Button variant="quiet" size="sm" className="-ml-1.5" aria-expanded={showDeclined} onClick={() => setShowDeclined((v) => !v)}>
             {plural(declined.length, 'proposal')} declined
-          </button>
+          </Button>
           {showDeclined &&
             declined.map((proposal) => (
               <div key={proposal.key} className="flex items-center justify-between gap-2 py-0.5 text-[12px] text-ink-2">
@@ -147,9 +158,9 @@ export function Proposals({ run, readOnly }: { run: Run; readOnly: boolean }) {
                   {proposal.title} <span className="text-ink-3">· {KIND[proposal.kind].toLowerCase()}</span>
                 </span>
                 {!readOnly && (
-                  <button type="button" className="btn btn-quiet btn-sm shrink-0" onClick={() => void decideProposal(run.id, proposal.key, null)}>
+                  <Button variant="quiet" size="sm" className="shrink-0" onClick={() => void decideProposal(run.id, proposal.key, null)}>
                     <Undo2 size={12} /> Reconsider
-                  </button>
+                  </Button>
                 )}
               </div>
             ))}

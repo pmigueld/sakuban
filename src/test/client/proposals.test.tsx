@@ -53,7 +53,7 @@ describe('Proposals', () => {
     const card = (key: string) => view.container.querySelector<HTMLElement>(`[data-proposal="${key}"]`)!;
     expect(card('03-engine.md#runs').querySelector('ins')!.textContent).toContain('implementing');
 
-    fireEvent.click(card('03-engine.md#runs').querySelector('.btn-primary')!);
+    fireEvent.click(card('03-engine.md#runs').querySelector('[data-variant="primary"]')!);
     await waitFor(() => expect(titles(view.container)).toEqual(['03-engine.md#limits', '03-engine.md#old-idea']));
     // Only that section changed in the author's chapter.
     expect(getState().files[0].content).toBe(BASE.replace('A run is one model.', 'A run is one model implementing one slice.'));
@@ -61,7 +61,7 @@ describe('Proposals', () => {
     expect(api.decideProposal).toHaveBeenCalledWith(RUN.id, '03-engine.md#runs', 'accepted');
 
     // An addition lands where the run had it; a removal asks first.
-    fireEvent.click(card('03-engine.md#limits').querySelector('.btn-primary')!);
+    fireEvent.click(card('03-engine.md#limits').querySelector('[data-variant="primary"]')!);
     await waitFor(() => expect(titles(view.container)).toEqual(['03-engine.md#old-idea']));
     fireEvent.click(view.getByText('Remove it'));
     await waitFor(() => expect(titles(view.container)).toEqual([]));

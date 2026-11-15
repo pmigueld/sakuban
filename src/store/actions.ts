@@ -276,7 +276,7 @@ type Edit = (chapter: Chapter) => string | null;
  * at once. If the file changed on disk in the meantime, the edit is tried again on the newer text;
  * when it no longer applies (`edit` returns null) nothing is overwritten and the author is told.
  */
-async function editChapter(key: string, edit: Edit, stale: string): Promise<boolean> {
+async function writeChapterEdit(key: string, edit: Edit, stale: string): Promise<boolean> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const chapter = getState().spec.chapterByKey.get(key);
     if (!chapter) return false;
@@ -306,6 +306,25 @@ async function editChapter(key: string, edit: Edit, stale: string): Promise<bool
   }
   notify('error', 'The chapter kept changing on disk while saving. Nothing was overwritten; try again in a moment.');
   return false;
+}
+
+/** The last edit queued per chapter, so a newer one can wait for it to settle. */
+const chapterQueues = new Map<string, Promise<unknown>>();
+
+/**
+ * Applies an edit to a chapter, one edit at a time per chapter: two edits started close together are
+ * both in flight, the second based on local text the server may not have, and the 409 that follows
+ * tells the author the file kept changing on its own. Queued, the second edit runs on the first's text.
+ */
+function editChapter(key: string, edit: Edit, stale: string): Promise<boolean> {
+  const previous = chapterQueues.get(key) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(() => writeChapterEdit(key, edit, stale));
+  const tail = next.catch(() => undefined);
+  chapterQueues.set(key, tail);
+  void tail.then(() => {
+    if (chapterQueues.get(key) === tail) chapterQueues.delete(key);
+  });
+  return next;
 }
 
 /** An edit that targets one section, found again by id on whatever version of the chapter it is applied to. */

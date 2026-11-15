@@ -1,9 +1,11 @@
+import { randomBytes } from 'node:crypto';
 import { watch, type FSWatcher } from 'node:fs';
 import { chmod, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative, sep } from 'node:path';
 import { hashText } from '../src/core/hash.ts';
 import type { GitState, SpecFileData } from '../src/core/types.ts';
 import { HttpError, type ServerContext } from './context.ts';
+import { serial } from './serial.ts';
 
 /**
  * Validates a chapter path from a request and returns it normalised.
@@ -61,7 +63,8 @@ async function writeAtomic(target: string, content: string): Promise<void> {
     (info) => info.mode & 0o777,
     () => null
   );
-  const temp = join(dirname(target), `.${process.pid}-${Date.now()}.sakuban-tmp`);
+  // The random part keeps two writes that start in the same millisecond in one folder apart.
+  const temp = join(dirname(target), `.${process.pid}-${Date.now()}-${randomBytes(6).toString('hex')}.sakuban-tmp`);
   try {
     await writeFile(temp, content, 'utf8');
     if (mode !== null) await chmod(temp, mode);
@@ -254,4 +257,13 @@ export async function watchSpec(
       watcher?.close();
     },
   };
+}
+
+/**
+ * Runs one change to the specification folder at a time. A write checks the file's hash and then
+ * replaces it; without this, two requests could both pass the check and the second would overwrite
+ * the first without ever seeing it.
+ */
+export function specChange<T>(ctx: ServerContext, task: () => Promise<T>): Promise<T> {
+  return serial(`spec:${ctx.specPath}`, task);
 }

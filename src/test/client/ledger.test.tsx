@@ -155,7 +155,7 @@ describe('LedgerView', () => {
 
   it('opens a run when its row is clicked', async () => {
     const user = userEvent.setup();
-    const view = render(<LedgerView />);
+    render(<LedgerView />);
     await user.click(rowOf('r2'));
     expect(getState().openRunId).toBe('r2');
     expect(getState().view).toBe('document');

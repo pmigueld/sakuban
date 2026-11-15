@@ -1,0 +1,611 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createActor, fromCallback, fromPromise } from 'xstate';
+import type { AgentInfo, Run, ServerEvent, SpecFileData, WorkspaceSnapshot } from '../../core';
+import { emptyUsage, hashText } from '../../core';
+import { sessionMachine } from '../../store/sessionMachine';
+import type { SessionEvent } from '../../store/sessionMachine';
+
+const mocks = vi.hoisted(() => ({
+  workspace: vi.fn(),
+  runs: vi.fn(),
+  agents: vi.fn(),
+  subscribe: vi.fn(),
+}));
+
+// The machine tests below never reach the api client; the store tests in this file do.
+vi.mock('../../api/client', async (original) => {
+  const real = await original<typeof import('../../api/client')>();
+  return {
+    ...real,
+    api: { ...real.api, workspace: mocks.workspace, runs: mocks.runs, agents: mocks.agents },
+    subscribeToServer: mocks.subscribe,
+  };
+});
+
+import { ApiError } from '../../api/client';
+import { connect, loadWorkspace, resetSession } from '../../store/actions';
+import { getState, resetState } from '../../store/store';
+
+const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
+
+const SNAPSHOT: WorkspaceSnapshot = {
+  name: 'sakuban',
+  root: '/ws',
+  specDir: 'spec',
+  git: null,
+  files: [file('01-engine.md', '# Engine\n\nIntro.\n\n## Runs\n\nA run uses a worktree.')],
+  runs: { available: true, reason: null },
+};
+
+const AGENT: AgentInfo = {
+  id: 'claude',
+  label: 'Claude Code',
+  available: true,
+  version: '2.1.322',
+  reason: null,
+  models: [{ id: 'fable', label: 'Fable' }],
+  efforts: [],
+  defaultModel: null,
+};
+
+function makeRun(overrides: Partial<Run> = {}): Run {
+  return {
+    id: 'r1',
+    sectionRef: '01-engine#runs',
+    sectionTitle: 'Runs',
+    scope: 'slice',
+    coveredRefs: ['01-engine#runs'],
+    agentId: 'claude',
+    agentLabel: 'Claude Code',
+    agentVersion: null,
+    model: null,
+    resolvedModel: null,
+    effort: null,
+    command: [],
+    sessionId: null,
+    parentRunId: null,
+    revision: 'rev',
+    contextChars: 0,
+    contextTokensEstimate: 0,
+    contextParts: [],
+    status: 'running',
+    endReason: null,
+    createdAt: '2026-11-15T00:00:00.000Z',
+    startedAt: null,
+    finishedAt: null,
+    startCommit: null,
+    startBranch: null,
+    baseCommit: null,
+    branch: null,
+    worktreePath: null,
+    worktreeRemoved: false,
+    usage: emptyUsage(),
+    outcome: null,
+    verdict: null,
+    error: null,
+    exitCode: null,
+    ...overrides,
+  };
+}
+
+/** Lets every promise callback and the machine's own microsteps run. */
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+/**
+ * The machine with hand-driven requests: each fetch leaves a deferred the test answers, and the
+ * stream hands back a way to send events as the server would.
+ */
+function harness() {
+  const snapshots: Deferred<WorkspaceSnapshot>[] = [];
+  const runs: Deferred<Run[]>[] = [];
+  const agents: Deferred<AgentInfo[]>[] = [];
+  const stops: Array<ReturnType<typeof vi.fn>> = [];
+  let push: ((event: SessionEvent) => void) | null = null;
+
+  const actions = {
+    applyEvent: vi.fn(),
+    applySnapshot: vi.fn(),
+    applyRuns: vi.fn(),
+    applyAgents: vi.fn(),
+    showOpening: vi.fn(),
+    showFailed: vi.fn(),
+    showConnected: vi.fn(),
+  };
+
+  const logic = sessionMachine.provide({
+    actors: {
+      stream: fromCallback<SessionEvent>(({ sendBack }) => {
+        push = sendBack;
+        const stop = vi.fn();
+        stops.push(stop);
+        return stop;
+      }),
+      fetchSnapshot: fromPromise<WorkspaceSnapshot>(() => {
+        const request = deferred<WorkspaceSnapshot>();
+        snapshots.push(request);
+        return request.promise;
+      }),
+      fetchRuns: fromPromise<Run[]>(() => {
+        const request = deferred<Run[]>();
+        runs.push(request);
+        return request.promise;
+      }),
+      fetchAgents: fromPromise<AgentInfo[]>(() => {
+        const request = deferred<AgentInfo[]>();
+        agents.push(request);
+        return request.promise;
+      }),
+    },
+    actions,
+  });
+
+  const actor = createActor(logic).start();
+  const deliver = (event: SessionEvent): void => {
+    if (!push) throw new Error('The stream is not connected');
+    push(event);
+  };
+  return { actor, actions, snapshots, runs, agents, stops, deliver };
+}
+
+type Harness = ReturnType<typeof harness>;
+
+const stateOf = (h: Harness) => h.actor.getSnapshot().value;
+
+/** The last answer given, which is the one the request under way is waiting for. */
+const last = <T>(items: T[]): T => items[items.length - 1];
+
+/** Answers the request under way: the snapshot, then the runs and the agents. */
+async function answerLoad(h: Harness, snapshot: WorkspaceSnapshot = SNAPSHOT): Promise<void> {
+  last(h.snapshots).resolve(snapshot);
+  await tick();
+  last(h.runs).resolve([makeRun()]);
+  last(h.agents).resolve([AGENT]);
+  await tick();
+}
+
+async function openWorkspace(h: Harness): Promise<void> {
+  h.actor.send({ type: 'LOAD' });
+  await answerLoad(h);
+}
+
+describe('session machine', () => {
+  it('opens the workspace: one snapshot, then runs and agents, then settles', async () => {
+    const h = harness();
+    h.actor.send({ type: 'LOAD' });
+
+    expect(h.actions.showOpening).toHaveBeenCalledTimes(1);
+    expect(h.snapshots).toHaveLength(1);
+    expect(h.runs).toHaveLength(0);
+    expect(stateOf(h)).toEqual({ stream: 'off', workspace: 'opening' });
+
+    h.snapshots[0].resolve(SNAPSHOT);
+    await tick();
+
+    expect(h.actions.applySnapshot).toHaveBeenCalledTimes(1);
+    expect(h.actions.applySnapshot.mock.calls[0][1]).toEqual({ snapshot: SNAPSHOT, replay: [], first: true });
+    expect(stateOf(h)).toEqual({ stream: 'off', workspace: { ready: { syncing: { runs: 'pending', agents: 'pending' } } } });
+    expect(h.runs).toHaveLength(1);
+    expect(h.agents).toHaveLength(1);
+
+    // The runs are applied as soon as they arrive: the agents can take seconds while the server probes the tools.
+    h.runs[0].resolve([makeRun({ id: 'r1' })]);
+    await tick();
+    expect(h.actions.applyRuns).toHaveBeenCalledTimes(1);
+    expect(h.actions.applyRuns.mock.calls[0][1]).toEqual({ runs: [makeRun({ id: 'r1' })], replay: [] });
+    expect(h.actions.applyAgents).not.toHaveBeenCalled();
+    expect(stateOf(h)).toEqual({ stream: 'off', workspace: { ready: { syncing: { runs: 'done', agents: 'pending' } } } });
+
+    h.agents[0].resolve([AGENT]);
+    await tick();
+    expect(h.actions.applyAgents).toHaveBeenCalledWith(expect.anything(), { agents: [AGENT] });
+    expect(stateOf(h)).toEqual({ stream: 'off', workspace: { ready: 'settled' } });
+  });
+
+  it('shows a failed first load, and reads again on LOAD or when the stream comes up', async () => {
+    const h = harness();
+    const failure = new Error('The Sakuban server is not reachable');
+    h.actor.send({ type: 'LOAD' });
+    h.snapshots[0].reject(failure);
+    await tick();
+
+    expect(stateOf(h)).toEqual({ stream: 'off', workspace: 'failed' });
+    expect(h.actions.showFailed).toHaveBeenCalledWith(expect.anything(), { error: failure });
+    // Nothing is under way on the error page, so events are applied but not kept: the next read is newer than them.
+    expect(h.actor.getSnapshot().context.replay).toBeNull();
+    h.actor.send({ type: 'SERVER_EVENT', event: { type: 'hello' } });
+    expect(h.actor.getSnapshot().context.replay).toBeNull();
+
+    h.actor.send({ type: 'LOAD' });
+    expect(h.actions.showOpening).toHaveBeenCalledTimes(2);
+    expect(h.snapshots).toHaveLength(2);
+
+    h.snapshots[1].reject(failure);
+    await tick();
+    expect(stateOf(h)).toEqual({ stream: 'off', workspace: 'failed' });
+
+    // The server is reachable again, so there is no reason to wait to be asked.
+    h.actor.send({ type: 'CONNECT' });
+    h.deliver({ type: 'STREAM_UP' });
+    expect(h.actions.showOpening).toHaveBeenCalledTimes(3);
+    expect(h.snapshots).toHaveLength(3);
+    expect(stateOf(h)).toEqual({ stream: { on: 'up' }, workspace: 'opening' });
+  });
+
+  it('records the events of a request and hands them back on top of its answer', async () => {
+    const h = harness();
+    h.actor.send({ type: 'CONNECT' });
+    h.actor.send({ type: 'LOAD' });
+
+    const duringSnapshot = { type: 'git', git: null } as ServerEvent;
+    const alsoDuringSnapshot = { type: 'run', run: makeRun({ id: 'r1' }) } as ServerEvent;
+    h.deliver({ type: 'SERVER_EVENT', event: duringSnapshot });
+    h.deliver({ type: 'SERVER_EVENT', event: alsoDuringSnapshot });
+    // Each is applied at once, so the screen follows the stream while the request is out.
+    expect(h.actions.applyEvent).toHaveBeenCalledTimes(2);
+    expect(h.actions.applyEvent.mock.calls[1][1]).toEqual({ event: alsoDuringSnapshot });
+
+    h.snapshots[0].resolve(SNAPSHOT);
+    await tick();
+    expect(h.actions.applySnapshot.mock.calls[0][1]).toEqual({
+      snapshot: SNAPSHOT,
+      replay: [duringSnapshot, alsoDuringSnapshot],
+      first: true,
+    });
+
+    const duringRuns = { type: 'run', run: makeRun({ id: 'r2' }) } as ServerEvent;
+    h.deliver({ type: 'SERVER_EVENT', event: duringRuns });
+    h.runs[0].resolve([makeRun({ id: 'r1' })]);
+    await tick();
+    expect(h.actions.applyRuns.mock.calls[0][1]).toEqual({
+      runs: [makeRun({ id: 'r1' })],
+      replay: [duringSnapshot, alsoDuringSnapshot, duringRuns],
+    });
+
+    h.agents[0].resolve([AGENT]);
+    await tick();
+    expect(h.actions.applyRuns).toHaveBeenCalledTimes(1);
+    // Settled: an event now has no answer left to be applied on top of.
+    expect(h.actor.getSnapshot().context.replay).toBeNull();
+    h.deliver({ type: 'SERVER_EVENT', event: { type: 'hello' } });
+    expect(h.actions.applyEvent).toHaveBeenCalledTimes(4);
+    expect(h.actor.getSnapshot().context.replay).toBeNull();
+  });
+
+  it('reads once more after a load asked for during a load, and no more', async () => {
+    const h = harness();
+    h.actor.send({ type: 'LOAD' });
+    h.actor.send({ type: 'LOAD' });
+    h.actor.send({ type: 'LOAD' });
+
+    expect(h.snapshots).toHaveLength(1);
+    expect(h.actions.showOpening).toHaveBeenCalledTimes(1);
+
+    await answerLoad(h);
+    expect(h.snapshots).toHaveLength(2);
+
+    await answerLoad(h);
+    expect(h.snapshots).toHaveLength(2);
+    expect(stateOf(h)).toEqual({ stream: 'off', workspace: { ready: 'settled' } });
+  });
+
+  it('reports the stream up once, and only a drop makes the state news', () => {
+    const h = harness();
+    h.actor.send({ type: 'CONNECT' });
+    h.deliver({ type: 'STREAM_UP' });
+    expect(h.actions.showConnected).toHaveBeenCalledTimes(1);
+    expect(h.actions.showConnected).toHaveBeenLastCalledWith(expect.anything(), { connected: true });
+    // Following the stream for the first time is no reason to read the workspace again.
+    expect(h.snapshots).toHaveLength(0);
+
+    // The browser reports every failed reconnect attempt, not just the drop.
+    h.deliver({ type: 'STREAM_DOWN' });
+    h.deliver({ type: 'STREAM_DOWN' });
+    expect(h.actions.showConnected).toHaveBeenCalledTimes(2);
+    expect(h.actions.showConnected).toHaveBeenLastCalledWith(expect.anything(), { connected: false });
+  });
+
+  it('reads the workspace again when the stream comes back after a drop', async () => {
+    const h = harness();
+    await openWorkspace(h);
+    expect(h.snapshots).toHaveLength(1);
+
+    h.actor.send({ type: 'CONNECT' });
+    h.deliver({ type: 'STREAM_UP' });
+    expect(h.snapshots).toHaveLength(1);
+
+    h.deliver({ type: 'STREAM_DOWN' });
+    expect(stateOf(h)).toEqual({ stream: { on: 'down' }, workspace: { ready: 'settled' } });
+    h.deliver({ type: 'STREAM_UP' });
+    await tick();
+
+    expect(h.snapshots).toHaveLength(2);
+    h.snapshots[1].resolve(SNAPSHOT);
+    await tick();
+    expect(h.actions.applySnapshot.mock.calls[1][1]).toEqual({ snapshot: SNAPSHOT, replay: [], first: false });
+  });
+
+  it('reads once more when the stream drops and returns during a read', async () => {
+    const h = harness();
+    await openWorkspace(h);
+    h.actor.send({ type: 'CONNECT' });
+    h.deliver({ type: 'STREAM_UP' });
+
+    h.actor.send({ type: 'LOAD' });
+    expect(h.snapshots).toHaveLength(2);
+    h.deliver({ type: 'STREAM_DOWN' });
+    h.deliver({ type: 'STREAM_UP' });
+
+    await answerLoad(h);
+    expect(h.snapshots).toHaveLength(3);
+
+    await answerLoad(h);
+    expect(h.snapshots).toHaveLength(3);
+    expect(stateOf(h)).toEqual({ stream: { on: 'up' }, workspace: { ready: 'settled' } });
+  });
+
+  it('starts both reads again when the runs are asked for during a read', async () => {
+    const h = harness();
+    h.actor.send({ type: 'LOAD' });
+    h.snapshots[0].resolve(SNAPSHOT);
+    await tick();
+    expect(h.runs).toHaveLength(1);
+    expect(h.agents).toHaveLength(1);
+
+    h.actor.send({ type: 'SYNC_RUNS' });
+    expect(h.runs).toHaveLength(2);
+    expect(h.agents).toHaveLength(2);
+    expect(stateOf(h)).toEqual({ stream: 'off', workspace: { ready: { syncing: { runs: 'pending', agents: 'pending' } } } });
+
+    // The reads the first sync started are gone: their answers must not land on the newer read.
+    h.runs[0].resolve([makeRun({ id: 'old' })]);
+    h.agents[0].resolve([]);
+    await tick();
+    expect(h.actions.applyRuns).not.toHaveBeenCalled();
+    expect(h.actions.applyAgents).not.toHaveBeenCalled();
+
+    h.runs[1].resolve([makeRun({ id: 'new' })]);
+    h.agents[1].resolve([AGENT]);
+    await tick();
+    expect(h.actions.applyRuns).toHaveBeenCalledTimes(1);
+    expect(h.actions.applyRuns.mock.calls[0][1]).toEqual({ runs: [makeRun({ id: 'new' })], replay: [] });
+    expect(stateOf(h)).toEqual({ stream: 'off', workspace: { ready: 'settled' } });
+  });
+
+  it('reads only the runs and the agents on SYNC_RUNS, and keeps the list when runs fail', async () => {
+    const h = harness();
+    await openWorkspace(h);
+
+    h.actor.send({ type: 'SYNC_RUNS' });
+    expect(h.snapshots).toHaveLength(1);
+    expect(h.runs).toHaveLength(2);
+    expect(h.agents).toHaveLength(2);
+
+    h.runs[1].reject(new ApiError(500, 'The runs could not be read', null));
+    await tick();
+    expect(h.actions.applyRuns).toHaveBeenCalledTimes(1);
+
+    h.agents[1].resolve([AGENT]);
+    await tick();
+    expect(stateOf(h)).toEqual({ stream: 'off', workspace: { ready: 'settled' } });
+  });
+
+  it('keeps the page as it is when a later snapshot fails', async () => {
+    const h = harness();
+    await openWorkspace(h);
+    const openings = h.actions.showOpening.mock.calls.length;
+
+    h.actor.send({ type: 'LOAD' });
+    h.snapshots[1].reject(new Error('The Sakuban server is not reachable'));
+    await tick();
+
+    expect(stateOf(h)).toEqual({ stream: 'off', workspace: { ready: 'settled' } });
+    expect(h.actions.showFailed).not.toHaveBeenCalled();
+    expect(h.actions.showOpening).toHaveBeenCalledTimes(openings);
+  });
+
+  it('applies every server event exactly once, whatever the state', async () => {
+    const reached = {
+      idle: { workspace: 'idle' },
+      opening: { workspace: 'opening' },
+      failed: { workspace: 'failed' },
+      syncing: { workspace: { ready: { syncing: { runs: 'pending', agents: 'pending' } } } },
+      settled: { workspace: { ready: 'settled' } },
+      refreshing: { workspace: { ready: 'refreshing' } },
+    } as const;
+    const reachStream = (h: Harness, where: 'off' | 'connecting' | 'up' | 'down'): void => {
+      if (where === 'off') return;
+      h.actor.send({ type: 'CONNECT' });
+      if (where === 'connecting') return;
+      h.deliver({ type: 'STREAM_UP' });
+      if (where === 'up') return;
+      h.deliver({ type: 'STREAM_DOWN' });
+    };
+    const reachWorkspace = async (h: Harness, where: 'idle' | 'opening' | 'failed' | 'syncing' | 'settled' | 'refreshing'): Promise<void> => {
+      if (where === 'idle') return;
+      h.actor.send({ type: 'LOAD' });
+      if (where === 'opening') return;
+      if (where === 'failed') {
+        h.snapshots[0].reject(new Error('The Sakuban server is not reachable'));
+        await tick();
+        return;
+      }
+      h.snapshots[0].resolve(SNAPSHOT);
+      await tick();
+      if (where === 'syncing') return;
+      h.runs[0].resolve([makeRun()]);
+      h.agents[0].resolve([AGENT]);
+      await tick();
+      if (where === 'refreshing') h.actor.send({ type: 'LOAD' });
+    };
+
+    const workspaceStates = ['idle', 'opening', 'failed', 'syncing', 'settled', 'refreshing'] as const;
+    const streamStates = ['off', 'connecting', 'up', 'down'] as const;
+    for (const stream of streamStates) {
+      for (const where of workspaceStates) {
+        const h = harness();
+        reachStream(h, stream);
+        await reachWorkspace(h, where);
+        // The state reached is the one the row claims, or the matrix proves nothing.
+        expect(h.actor.getSnapshot().matches(reached[where]), `${stream} / ${where}`).toBe(true);
+        h.actions.applyEvent.mockClear();
+
+        const event = { type: 'run', run: makeRun({ id: `${stream}-${where}` }) } as ServerEvent;
+        // Sent straight in: with the stream off nothing could deliver it, and the handler must apply it either way.
+        h.actor.send({ type: 'SERVER_EVENT', event });
+
+        const at = `${stream} / ${where}`;
+        expect(h.actions.applyEvent.mock.calls, at).toHaveLength(1);
+        expect(h.actions.applyEvent.mock.calls[0][1], at).toEqual({ event });
+      }
+    }
+  });
+
+  it('stops the stream on DISCONNECT and starts a new one on CONNECT', () => {
+    const h = harness();
+    h.actor.send({ type: 'CONNECT' });
+    expect(h.stops).toHaveLength(1);
+    h.deliver({ type: 'STREAM_UP' });
+    expect(h.actions.showConnected).toHaveBeenLastCalledWith(expect.anything(), { connected: true });
+
+    h.actor.send({ type: 'DISCONNECT' });
+    expect(h.stops[0]).toHaveBeenCalledTimes(1);
+    expect(h.actions.showConnected).toHaveBeenLastCalledWith(expect.anything(), { connected: false });
+    expect(stateOf(h)).toEqual({ stream: 'off', workspace: 'idle' });
+
+    h.actor.send({ type: 'CONNECT' });
+    expect(h.stops).toHaveLength(2);
+    h.deliver({ type: 'STREAM_UP' });
+    expect(h.actions.showConnected).toHaveBeenLastCalledWith(expect.anything(), { connected: true });
+  });
+});
+
+describe('the session the store keeps', () => {
+  let streamEvent: ((event: ServerEvent) => void) | null = null;
+  let streamStatus: ((connected: boolean) => void) | null = null;
+  const unsubscribe = vi.fn();
+
+  beforeEach(() => {
+    resetSession();
+    vi.resetAllMocks();
+    resetState();
+    streamEvent = null;
+    streamStatus = null;
+    mocks.subscribe.mockImplementation((onEvent: (event: ServerEvent) => void, onStatus: (connected: boolean) => void) => {
+      streamEvent = onEvent;
+      streamStatus = onStatus;
+      return unsubscribe;
+    });
+  });
+
+  it('opens the workspace and follows the stream, as the app does', async () => {
+    mocks.workspace.mockResolvedValueOnce(SNAPSHOT);
+    mocks.runs.mockResolvedValueOnce([makeRun({ id: 'r1' })]);
+    mocks.agents.mockResolvedValueOnce([AGENT]);
+
+    const opening = loadWorkspace();
+    const close = connect();
+    await opening;
+
+    expect(getState().phase).toBe('ready');
+    expect(getState().info).toEqual({ name: 'sakuban', root: '/ws', specDir: 'spec' });
+    expect(getState().files.map((f) => f.path)).toEqual(['01-engine.md']);
+    expect(getState().spec.chapters.map((c) => c.key)).toEqual(['01-engine']);
+    expect(getState().runs.map((r) => r.id)).toEqual(['r1']);
+    expect(getState().agents).toEqual([AGENT]);
+    expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+
+    streamStatus!(true);
+    expect(getState().connected).toBe(true);
+
+    close();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a run event that arrived while the runs list was on its way', async () => {
+    const answer = deferred<Run[]>();
+    mocks.workspace.mockResolvedValueOnce(SNAPSHOT);
+    mocks.runs.mockReturnValueOnce(answer.promise);
+    mocks.agents.mockResolvedValueOnce([]);
+
+    const opening = loadWorkspace();
+    connect();
+    await tick();
+
+    const finished = makeRun({ id: 'R', status: 'succeeded', endReason: 'completed' });
+    streamEvent!({ type: 'run', run: finished });
+    expect(getState().runs.find((r) => r.id === 'R')?.status).toBe('succeeded');
+
+    // The list was asked for before the run finished, so it still says running.
+    answer.resolve([makeRun({ id: 'R', status: 'running' })]);
+    await opening;
+    expect(getState().runs.find((r) => r.id === 'R')?.status).toBe('succeeded');
+  });
+
+  it('keeps a files event that arrived while the snapshot was on its way', async () => {
+    const answer = deferred<WorkspaceSnapshot>();
+    mocks.workspace.mockReturnValueOnce(answer.promise);
+    mocks.runs.mockResolvedValueOnce([]);
+    mocks.agents.mockResolvedValueOnce([]);
+
+    const opening = loadWorkspace();
+    connect();
+    await tick();
+
+    const newer = '# Engine\n\nNewer text.\n';
+    streamEvent!({ type: 'files', changed: [file('01-engine.md', newer)], removed: [], git: null });
+    answer.resolve(SNAPSHOT);
+    await opening;
+
+    expect(getState().files).toHaveLength(1);
+    expect(getState().files[0].content).toBe(newer);
+  });
+
+  it('shows why the workspace could not be opened, and shows it opening on a retry', async () => {
+    mocks.workspace.mockRejectedValueOnce(new ApiError(0, 'The Sakuban server is not reachable', null));
+    await loadWorkspace();
+    expect(getState().phase).toBe('error');
+    expect(getState().error).toBe('The Sakuban server is not reachable');
+
+    mocks.workspace.mockResolvedValueOnce(SNAPSHOT);
+    mocks.runs.mockResolvedValueOnce([]);
+    mocks.agents.mockResolvedValueOnce([]);
+    const retry = loadWorkspace();
+    expect(getState().phase).toBe('loading');
+    expect(getState().error).toBeNull();
+    await retry;
+    expect(getState().phase).toBe('ready');
+  });
+
+  it('leaves the runs on screen when a refresh cannot read them', async () => {
+    mocks.workspace.mockResolvedValueOnce(SNAPSHOT);
+    mocks.runs.mockResolvedValueOnce([makeRun({ id: 'R' })]);
+    mocks.agents.mockResolvedValueOnce([]);
+    await loadWorkspace();
+    const runs = getState().runs;
+    expect(runs.map((r) => r.id)).toEqual(['R']);
+
+    mocks.workspace.mockResolvedValueOnce(SNAPSHOT);
+    mocks.runs.mockRejectedValueOnce(new ApiError(500, 'The runs could not be read', null));
+    mocks.agents.mockResolvedValueOnce([]);
+    await loadWorkspace();
+
+    expect(getState().runs).toBe(runs);
+    expect(getState().phase).toBe('ready');
+  });
+});

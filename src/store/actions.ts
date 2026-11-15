@@ -1,3 +1,5 @@
+import { createActor, fromCallback, fromPromise, waitFor } from 'xstate';
+import type { ActorRefFrom } from 'xstate';
 import { ApiError, api, subscribeToServer } from '../api/client';
 import {
   Chapter,
@@ -33,6 +35,7 @@ import {
 } from '../core';
 import { LEGACY_HANDLED_KEY, legacyToMarkdown, pendingLegacy } from '../lib/legacy';
 import { columnNeighbor } from '../lib/columns';
+import { sessionMachine } from './sessionMachine';
 import { AppState, Layout, MarginTab, View, getState, setFiles, setState } from './store';
 
 // ───────────────────────────── Notices ─────────────────────────────
@@ -118,41 +121,99 @@ function forgetRun(id: string): void {
   });
 }
 
-async function loadRunsAndAgents(): Promise<void> {
-  const [runs, agents] = await Promise.all([api.runs().catch(() => []), api.agents().catch(() => [])]);
-  setState({ runs, agents });
+/** The machine behind this section, wired to the store and to the api client. */
+const sessionLogic = sessionMachine.provide({
+  actors: {
+    stream: fromCallback(({ sendBack }) =>
+      subscribeToServer(
+        (event) => sendBack({ type: 'SERVER_EVENT', event }),
+        (up) => sendBack({ type: up ? 'STREAM_UP' : 'STREAM_DOWN' })
+      )
+    ),
+    fetchSnapshot: fromPromise(() => api.workspace()),
+    fetchRuns: fromPromise(() => api.runs()),
+    fetchAgents: fromPromise(() => api.agents()),
+  },
+  actions: {
+    applyEvent: (_args, { event }) => handleServerEvent(event),
+    applySnapshot: (_args, { snapshot, replay, first }) => {
+      const paths = new Set(snapshot.files.map((f) => f.path));
+      // Every path the store has and the snapshot does not is a deletion as far as this answer knows.
+      applyFiles(snapshot.files, getState().files.map((f) => f.path).filter((path) => !paths.has(path)));
+      setState({
+        phase: 'ready',
+        error: null,
+        info: { name: snapshot.name, root: snapshot.root, specDir: snapshot.specDir },
+        git: snapshot.git,
+        runsAvailable: snapshot.runs,
+      });
+      // The answer may be older than what arrived while it was asked for: those events go on top of it.
+      for (const event of replay) if (event.type === 'files' || event.type === 'git') handleServerEvent(event);
+      if (first) restoreFromHash();
+    },
+    applyRuns: (_args, { runs, replay }) => {
+      setState((s) => ({
+        runs,
+        openRunId: runs.some((r) => r.id === s.openRunId) ? s.openRunId : null,
+        compareIds: s.compareIds.filter((id) => runs.some((r) => r.id === id)),
+      }));
+      for (const event of replay) {
+        if (event.type === 'run' || event.type === 'run-removed' || event.type === 'run-event') handleServerEvent(event);
+      }
+    },
+    applyAgents: (_args, { agents }) => setState({ agents }),
+    showOpening: () => setState({ phase: 'loading', error: null }),
+    showFailed: (_args, { error }) =>
+      setState({ phase: 'error', error: error instanceof Error ? error.message : 'Could not load the workspace' }),
+    showConnected: (_args, { connected }) => setState({ connected }),
+  },
+});
+
+type SessionActor = ActorRefFrom<typeof sessionLogic>;
+
+let sessionActor: SessionActor | null = null;
+
+function session(): SessionActor {
+  sessionActor ??= createActor(sessionLogic).start();
+  return sessionActor;
 }
 
-export async function loadWorkspace(): Promise<void> {
-  try {
-    const snapshot = await api.workspace();
-    setFiles(snapshot.files);
-    const first = getState().phase !== 'ready';
-    setState({
-      phase: 'ready',
-      error: null,
-      info: { name: snapshot.name, root: snapshot.root, specDir: snapshot.specDir },
-      git: snapshot.git,
-      runsAvailable: snapshot.runs,
-    });
-    await loadRunsAndAgents();
-    if (first) restoreFromHash();
-  } catch (error) {
-    if (getState().phase !== 'ready') {
-      setState({ phase: 'error', error: error instanceof Error ? error.message : 'Could not load the workspace' });
-    }
-  }
+/** Test helper: forget the running session, as if the page had just been opened. */
+export function resetSession(): void {
+  sessionActor?.stop();
+  sessionActor = null;
 }
 
-/** Opens the live stream. After any reconnect the workspace is reloaded: anything may have changed while it was down. */
+/** Resolves once the workspace is open or has failed to open. Waiting is all the caller does, so a rejection is swallowed. */
+function whenSettled(actor: SessionActor): Promise<void> {
+  return waitFor(
+    actor,
+    (snapshot) => snapshot.matches({ workspace: 'failed' }) || snapshot.matches({ workspace: { ready: 'settled' } })
+  ).then(
+    () => undefined,
+    () => undefined
+  );
+}
+
+/** Re-reads the runs and agents, leaving the rest of the page alone. */
+function loadRunsAndAgents(): Promise<void> {
+  const actor = session();
+  actor.send({ type: 'SYNC_RUNS' });
+  return whenSettled(actor);
+}
+
+/** Opens the workspace, or re-reads the snapshot when it is already open. Resolves when there is something to look at. */
+export function loadWorkspace(): Promise<void> {
+  const actor = session();
+  actor.send({ type: 'LOAD' });
+  return whenSettled(actor);
+}
+
+/** Opens the live stream. After a reconnect the workspace is read again: anything may have changed while it was down. */
 export function connect(): () => void {
-  let everConnected = false;
-  return subscribeToServer(handleServerEvent, (connected) => {
-    const wasConnected = getState().connected;
-    setState({ connected });
-    if (connected && !wasConnected && everConnected) void loadWorkspace();
-    if (connected) everConnected = true;
-  });
+  const actor = session();
+  actor.send({ type: 'CONNECT' });
+  return () => actor.send({ type: 'DISCONNECT' });
 }
 
 // ───────────────────────────── Selection and navigation ─────────────────────────────

@@ -150,9 +150,13 @@ export function loadUserConfig(home: string): UserConfig {
   return { agents, worktreeRoot, runTimeoutMinutes };
 }
 
-function realOrSame(path: string): string {
+/**
+ * Where a path really is: links followed, and spelled the way the disk spells it. On a file system
+ * that ignores case, `SPEC` and `spec` are one folder and must compare as one.
+ */
+function physical(path: string): string {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     return path;
   }
@@ -174,6 +178,16 @@ function holdsMarkdown(folder: string): boolean {
   return markdownIn(folder, true);
 }
 
+/** The folders above `folder`, nearest first, up to and including the root of the repository it is in. Empty when it is in none. */
+function upToRepository(folder: string): string[] {
+  const above: string[] = [];
+  for (let current = dirname(folder); ; current = dirname(current)) {
+    above.push(current);
+    if (existsSync(join(current, '.git'))) return above;
+    if (dirname(current) === current) return [];
+  }
+}
+
 /**
  * The workspace a folder belongs to: nearly always the folder itself.
  *
@@ -187,6 +201,9 @@ function holdsMarkdown(folder: string): boolean {
  * folder as its specification folder. A folder above counts when its `sakuban.config.json` says
  * so, looking no higher than the repository the folder is in, or when it is the folder directly
  * above and the specification folder has the usual name.
+ *
+ * "Above" is where the folder really is, not how its path was written: a link in the path must not
+ * lead out of the repository the folder is in and into another one.
  */
 export function workspaceFor(folderArg: string): string {
   const folder = resolve(folderArg);
@@ -198,10 +215,10 @@ export function workspaceFor(folderArg: string): string {
   }
   if (existsSync(join(folder, own.specDir)) || existsSync(join(folder, '.git')) || !holdsMarkdown(folder)) return folder;
 
-  const target = realOrSame(folder);
+  const target = physical(folder);
   const names = (above: string): boolean => {
     try {
-      return realOrSame(join(above, loadWorkspaceConfig(above).specDir)) === target;
+      return physical(join(above, loadWorkspaceConfig(above).specDir)) === target;
     } catch {
       return false; // that folder's settings are broken, so it names nothing
     }
@@ -209,29 +226,13 @@ export function workspaceFor(folderArg: string): string {
 
   // A project that says where its specification is. A project ends at its repository; without
   // one, only the folder directly above is asked.
-  const parent = dirname(folder);
-  const upToRepository = insideRepository(parent);
-  let above = parent;
-  for (let steps = 0; steps < 8; steps++) {
+  const parent = dirname(target);
+  const candidates = upToRepository(target);
+  for (const above of candidates.length > 0 ? candidates : [parent]) {
     if (existsSync(join(above, 'sakuban.config.json')) && names(above)) return above;
-    const next = dirname(above);
-    if (!upToRepository || existsSync(join(above, '.git')) || next === above) break;
-    above = next;
   }
   // Otherwise the usual layout: a folder named `spec` directly inside its project.
   return names(parent) ? parent : folder;
-}
-
-/** Whether a folder is inside a git repository, by looking for one above it. */
-function insideRepository(folder: string): boolean {
-  let current = folder;
-  for (let steps = 0; steps < 32; steps++) {
-    if (existsSync(join(current, '.git'))) return true;
-    const parent = dirname(current);
-    if (parent === current) return false;
-    current = parent;
-  }
-  return false;
 }
 
 export interface ContextOptions {

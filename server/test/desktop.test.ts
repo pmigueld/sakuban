@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -176,9 +176,11 @@ describe.skipIf(skip)('the compiled desktop helper', () => {
     cleanups.push(ws.cleanup);
     const helper = await start({ ...ws, root: join(ws.root, 'spec') });
 
-    expect(helper.ready.root).toBe(ws.root);
+    // A project that is stepped up to is named by where it really is.
+    const project = realpathSync.native(ws.root);
+    expect(helper.ready.root).toBe(project);
     const workspace = await helper.call('GET', '/api/workspace');
-    expect(workspace.data.root).toBe(ws.root);
+    expect(workspace.data.root).toBe(project);
     expect(workspace.data.files.map((file: { path: string }) => file.path).sort()).toEqual(['01-intro.md', '02-other.md']);
     expect(workspace.data.runs).toEqual({ available: true, reason: null });
   }, 30_000);

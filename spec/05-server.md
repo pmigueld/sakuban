@@ -12,7 +12,7 @@ The server is started in, or pointed at, a workspace directory. It serves the in
 
 A workspace that is not a git repository still opens and can be edited; history and runs are unavailable and the interface says why.
 
-Pointed at a specification folder instead of the project that holds it, Sakuban opens the project. Looking for a specification inside the specification folder would show an empty document while the chapters sit right there, and what the author means is plain. This is done only when the folder has no specification folder of its own, is not the root of a repository, has markdown in it, and is named as the specification folder by a folder above it: by that folder's `sakuban.config.json`, looking no higher than the repository, or by being called `spec` directly inside it. Sakuban says which folder it opened.
+Pointed at a specification folder instead of the project that holds it, Sakuban opens the project. Looking for a specification inside the specification folder would show an empty document while the chapters sit right there, and what the author means is plain. This is done only when the folder has no specification folder of its own, is not the root of a repository, has markdown in it, and is named as the specification folder by a folder above it: by that folder's `sakuban.config.json`, looking no higher than the repository, or by being called `spec` directly inside it. What counts is where the folder really is on disk: a link somewhere in the path to it does not lead into another project, and a name typed in different capitals is the same folder where the disk treats it as the same. Sakuban says which folder it opened.
 
 ### Who may call it <!-- section:id="access" status="done" -->
 

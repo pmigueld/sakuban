@@ -4,7 +4,7 @@ title: Local Server
 
 # Local Server <!-- section:id="server" status="done" -->
 
-Sakuban runs as a small server on the author's machine. It is the only part that touches the file system, git and agent processes; the interface is a browser client of it. The exact request and response shapes are the TypeScript types in `src/core/types.ts`, which both sides import.
+Sakuban runs as a small server on the author's machine. It is the only part that touches the file system, git and agent processes; the interface is a client of it, in a browser or in the window of the [[06-desktop|desktop app]]. The exact request and response shapes are the TypeScript types in `src/core/types.ts`, which both sides import.
 
 ## Process <!-- section:id="process" status="done" -->
 
@@ -12,11 +12,15 @@ The server is started in, or pointed at, a workspace directory. It serves the in
 
 A workspace that is not a git repository still opens and can be edited; history and runs are unavailable and the interface says why.
 
+Pointed at a specification folder instead of the project that holds it, Sakuban opens the project. Looking for a specification inside the specification folder would show an empty document while the chapters sit right there, and what the author means is plain. This is done only when the folder has no specification folder of its own, is not the root of a repository, has markdown in it, and is named as the specification folder by a folder above it: by that folder's `sakuban.config.json`, looking no higher than the repository, or by being called `spec` directly inside it. What counts is where the folder really is on disk: a link somewhere in the path to it does not lead into another project, and a name typed in different capitals is the same folder where the disk treats it as the same. Sakuban says which folder it opened.
+
 ### Who may call it <!-- section:id="access" status="done" -->
 
 The server can write files and start processes, so it answers only its own page. It listens on the loopback interface only. It refuses any request whose `Host` is not a loopback name, which stops another site reaching it through a rebound domain name, and any request carrying an `Origin` that is not its own. Requests that change anything must be JSON, which a form on another site cannot send.
 
 This is a boundary against other web pages, not against the machine: any program running as the author can call the API, just as it can run the same commands directly.
+
+The desktop app goes further and opens no port at all: its server listens on a socket file only the author's account can reach, and answers only requests that carry a secret made up for that launch. See [[06-desktop#desktop-access|Who may reach the helper]].
 
 Paths in requests are relative to the specification folder, must end in `.md`, may not name hidden files, and may not leave the folder even through a symlink. Git and agents are always started with argument lists, never through a shell.
 
@@ -66,6 +70,7 @@ Configuration is split by whether it can run a command.
 | `.sakuban/runs/<id>.stdout.jsonl` | The agent's output, exactly as written | No |
 | `.sakuban/runs/<id>.events.jsonl` | The parsed log | No |
 | `~/.sakuban/config.json` | The author's agent settings | No |
+| `~/.sakuban/desktop.json` | Folders opened recently in the desktop app | No |
 | `~/.sakuban/worktrees/<workspace>/<id>/` | Run worktree | No |
 | `~/.sakuban/state/<workspace>/<id>.run` | Marks a run this machine created | No |
 | `~/.sakuban/state/<workspace>/<id>.proc.json` | The process behind a run in progress | No |

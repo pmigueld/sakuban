@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ColumnsView } from './features/columns/ColumnsView';
 import { CompareView } from './features/compare/CompareView';
 import { Contents } from './features/contents/Contents';
@@ -8,9 +8,11 @@ import { Margin } from './features/margin/Margin';
 import { QuickSwitcher } from './features/shell/QuickSwitcher';
 import { Toasts } from './features/shell/Toasts';
 import { TopBar } from './features/shell/TopBar';
+import { Welcome } from './features/shell/Welcome';
+import { desktop, isDesktop, type DesktopState } from './desktop/bridge';
 import { useKeyboard } from './features/shell/useKeyboard';
 import { usePreferences } from './features/theme';
-import { cancelEditing, connect, loadWorkspace } from './store/actions';
+import { cancelEditing, connect, loadWorkspace, notify } from './store/actions';
 import { useApp } from './store/store';
 
 export default function App() {
@@ -22,10 +24,34 @@ export default function App() {
   const contentsOpen = useApp((s) => s.contentsOpen);
   const marginOpen = useApp((s) => s.marginOpen);
 
+  // In the desktop app the shell decides what is open; a browser page always has its server's workspace.
+  const inDesktop = isDesktop();
+  const [desk, setDesk] = useState<DesktopState | null>(null);
+
   useEffect(() => {
-    void loadWorkspace();
-    return connect();
-  }, []);
+    if (!inDesktop) {
+      void loadWorkspace();
+      return connect();
+    }
+    let gone = false;
+    let disconnect: (() => void) | null = null;
+    desktop
+      .state()
+      .catch((error: unknown): DesktopState => ({ workspace: null, recent: [], session: 0, note: null, error: typeof error === 'string' ? error : 'The desktop app did not answer' }))
+      .then((state) => {
+        if (gone) return;
+        setDesk(state);
+        if (state.note) notify('info', state.note);
+        if (state.workspace) {
+          void loadWorkspace();
+          disconnect = connect();
+        }
+      });
+    return () => {
+      gone = true;
+      disconnect?.();
+    };
+  }, [inDesktop]);
 
   useEffect(() => {
     document.documentElement.dataset.accent = activeHighlightStyle;
@@ -36,6 +62,15 @@ export default function App() {
   }, [readOnly]);
 
   useKeyboard(readOnly);
+
+  if (inDesktop && desk && !desk.workspace) {
+    return (
+      <div className="h-dvh overflow-hidden bg-page">
+        <Welcome state={desk} />
+        <Toasts />
+      </div>
+    );
+  }
 
   return (
     <div className="app">
@@ -69,9 +104,16 @@ export default function App() {
             <div className="max-w-md">
               <p className="font-serif text-xl font-semibold text-ink">The workspace could not be opened</p>
               <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">{error}</p>
-              <button type="button" className="btn mt-4" onClick={() => void loadWorkspace()}>
-                Try again
-              </button>
+              <div className="mt-4 flex justify-center gap-2">
+                <button type="button" className="btn" onClick={() => void loadWorkspace()}>
+                  Try again
+                </button>
+                {inDesktop && (
+                  <button type="button" className="btn" onClick={() => void desktop.openFolder().catch(() => undefined)}>
+                    Open another folder…
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>

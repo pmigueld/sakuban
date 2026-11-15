@@ -4,7 +4,7 @@
  */
 import { compileContext } from '../src/core/context.ts';
 import { buildWorkspace } from '../src/core/workspace.ts';
-import { createContext } from './context.ts';
+import { createContext, workspaceFor } from './context.ts';
 import { listSpecFiles } from './workspace.ts';
 
 function option(args: string[], name: string): string | undefined {
@@ -18,7 +18,7 @@ async function main(): Promise<void> {
   const scope = args.includes('--chain') ? 'chain' : 'slice';
   const ref = args.find((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--root');
 
-  const ctx = createContext(root);
+  const ctx = createContext(workspaceFor(root));
   const spec = buildWorkspace(await listSpecFiles(ctx));
   if (spec.sections.length === 0) {
     throw new Error(`No specification found in ${ctx.specPath}`);

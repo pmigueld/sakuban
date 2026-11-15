@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
+import { ACCENT_OPTIONS } from '../../features/theme/themeConstants';
 
 const styles = join(import.meta.dirname, '../../styles');
 const read = (path: string) => readFileSync(join(styles, path), 'utf8');
@@ -39,6 +40,43 @@ describe('themes', () => {
   test('dark modern only changes names the theme already has', () => {
     const extra = [...declared(modern, ':root.dark')].filter((name) => !contract.has(name));
     expect(extra).toEqual([]);
+  });
+});
+
+/** Relative luminance and contrast of two hex colours, after WCAG 2. */
+function luminance(hex: string): number {
+  const channel = (at: number) => {
+    const value = parseInt(hex.slice(at, at + 2), 16) / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+}
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+/** The value a block gives a name, as written. */
+function valueIn(css: string, selector: string, name: string): string | undefined {
+  const at = css.indexOf(`${selector} {`);
+  if (at === -1) return undefined;
+  const block = css.slice(at, css.indexOf('}', at));
+  return new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`).exec(block)?.[1];
+}
+
+describe('the accent', () => {
+  const light = (id: string) => (id === 'blue' ? valueIn(modern, ':root', '--accent') : valueIn(modern, `[data-accent='${id}']`, '--accent'));
+  const dark = (id: string) =>
+    id === 'blue' ? valueIn(modern, ':root.dark', '--accent') : valueIn(modern, `.dark[data-accent='${id}']`, '--accent');
+
+  test.each(ACCENT_OPTIONS)('$id is drawn in the menu in the colour the theme uses', ({ id, swatch }) => {
+    expect(light(id)).toBe(swatch);
+  });
+
+  test.each(ACCENT_OPTIONS)('$id carries its label at 4.5:1, light and dark', ({ id }) => {
+    expect(contrast(light(id)!, valueIn(modern, ':root', '--on-accent')!)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(dark(id)!, valueIn(modern, ':root.dark', '--on-accent')!)).toBeGreaterThanOrEqual(4.5);
+    // Retro reads the light accent and sets its own label colour.
+    expect(contrast(light(id)!, valueIn(retro, ':root.theme-retro', '--on-accent')!)).toBeGreaterThanOrEqual(4.5);
   });
 });
 

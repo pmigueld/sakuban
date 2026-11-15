@@ -130,10 +130,11 @@
   --scrim: rgb(0 0 0 / 0.55);
 }
 
-/* The accent is the reader's choice and independent of the theme. */
-[data-accent='emerald'] { --accent: #0f8a5f; --accent-ink: #0b6e4b; }
+/* The accent is the reader's choice and independent of the theme. Each is dark enough, or in dark
+   mode light enough, to carry `--on-accent` text at 4.5:1. */
+[data-accent='emerald'] { --accent: #0d7f57; --accent-ink: #0b6e4b; }
 [data-accent='violet'] { --accent: #7048e8; --accent-ink: #5a36c9; }
-[data-accent='amber'] { --accent: #b8640a; --accent-ink: #8f4c05; }
+[data-accent='amber'] { --accent: #a95c08; --accent-ink: #8f4c05; }
 .dark[data-accent='emerald'] { --accent: #4fd1a1; --accent-ink: #74dcb6; }
 .dark[data-accent='violet'] { --accent: #a78bfa; --accent-ink: #bda8fc; }
 .dark[data-accent='amber'] { --accent: #e6a23c; --accent-ink: #f0b860; }

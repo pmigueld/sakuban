@@ -21,9 +21,9 @@ export const MODE_OPTIONS: ModeOption[] = [
 
 export const ACCENT_OPTIONS: AccentOption[] = [
   { id: 'blue', name: 'Blue', swatch: '#2563eb' },
-  { id: 'emerald', name: 'Emerald', swatch: '#0f8a5f' },
+  { id: 'emerald', name: 'Emerald', swatch: '#0d7f57' },
   { id: 'violet', name: 'Violet', swatch: '#7048e8' },
-  { id: 'amber', name: 'Amber', swatch: '#b8640a' },
+  { id: 'amber', name: 'Amber', swatch: '#a95c08' },
 ];
 
 /** Each theme's --chrome value, used for the browser's theme-color. */

@@ -46,7 +46,7 @@ Beside each heading the document shows only two small things: the section's stat
 
 ### Editing in place <!-- section:id="editing-in-place" status="done" -->
 
-Pressing Enter on the selected section, or double-clicking it, replaces its rendered text with an editor holding its markdown source: the heading line and its own body. Cmd or Ctrl + Enter saves; Escape discards. Leaving the editor by selecting another section saves the draft rather than losing it. Typing `[[` offers sections to link to.
+Pressing Enter on the selected section, or double-clicking it, replaces its rendered text with an editor holding its markdown source: the heading line and its own body. Cmd or Ctrl + Enter saves; Escape discards. Leaving the editor by selecting another section saves the draft rather than losing it. Typing `[[` offers sections to link to. While a save is under way the text cannot be changed and saving again does nothing, so a draft is written once.
 
 A chapter can also be opened as raw text and edited whole.
 
@@ -115,6 +115,16 @@ Each run column shows the model, status, duration, cost, the four token counts w
 The ledger view replaces the document with a table of every run in the workspace: section, model, status and verdict, when, duration, the four token counts, cost, lines changed, revision and branch. It totals the token counts and cost, can be filtered by status and by chapter, and each row opens its run.
 
 Beneath the table, the worktrees currently on disk are listed with their branches and the runs they belong to.
+
+## Staying in step <!-- section:id="in-step" status="done" -->
+
+The page follows the server's [[05-server#api-events|event stream]], so a change made on disk by an editor, an agent or git appears without reloading.
+
+- When the stream is interrupted the header says so. When it returns the page reads the workspace again, because changes may have been missed.
+- Events that arrive while the page is reading the workspace or the list of runs are applied again on top of the answer. An answer is a picture of one moment; whichever is newer, the answer or an event, the page ends up showing the newest. A run that finishes at that moment is never left looking as if it were still running.
+- If the workspace cannot be read when the page opens, the page says why, and tries again by itself as soon as the server can be reached.
+- Edits to one chapter are written one at a time, each starting from the text the one before it left, so edits made in quick succession never collide with each other.
+- What is read for one panel (a diff, a log, a section's history) belongs to what it was read for: selecting something else never shows the previous thing's data, or its error.
 
 ## Keyboard <!-- section:id="keyboard" status="done" -->
 

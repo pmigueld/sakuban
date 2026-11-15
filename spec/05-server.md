@@ -70,7 +70,7 @@ Configuration is split by whether it can run a command.
 | `~/.sakuban/state/<workspace>/<id>.run` | Marks a run this machine created | No |
 | `~/.sakuban/state/<workspace>/<id>.proc.json` | The process behind a run in progress | No |
 
-`.sakuban/` contains its own ignore file so nothing in it is ever staged. Chapters are written through a temporary file, so a reader never sees half a chapter.
+`.sakuban/` contains its own ignore file so nothing in it is ever staged. Chapters are written through a temporary file, so a reader never sees half a chapter. Changes to the specification folder made through the server take turns: a write is accepted only if the chapter is still what the author saw, and no other change can come between that check and the write.
 
 ### Records are not trusted because they are there <!-- section:id="record-trust" status="done" -->
 

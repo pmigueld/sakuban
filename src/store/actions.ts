@@ -1,3 +1,5 @@
+import { createActor, fromCallback, fromPromise, waitFor } from 'xstate';
+import type { ActorRefFrom } from 'xstate';
 import { ApiError, api, subscribeToServer } from '../api/client';
 import {
   Chapter,
@@ -37,6 +39,7 @@ import {
 } from '../core';
 import { LEGACY_HANDLED_KEY, legacyToMarkdown, pendingLegacy } from '../lib/legacy';
 import { columnNeighbor } from '../lib/columns';
+import { sessionMachine } from './sessionMachine';
 import { AppState, Layout, MarginTab, View, getState, setFiles, setState } from './store';
 
 // ───────────────────────────── Notices ─────────────────────────────
@@ -122,41 +125,120 @@ function forgetRun(id: string): void {
   });
 }
 
-async function loadRunsAndAgents(): Promise<void> {
-  const [runs, agents] = await Promise.all([api.runs().catch(() => []), api.agents().catch(() => [])]);
-  setState({ runs, agents });
+/** The machine behind this section, wired to the store and to the api client. */
+const sessionLogic = sessionMachine.provide({
+  actors: {
+    stream: fromCallback(({ sendBack }) =>
+      subscribeToServer(
+        (event) => sendBack({ type: 'SERVER_EVENT', event }),
+        (up) => sendBack({ type: up ? 'STREAM_UP' : 'STREAM_DOWN' })
+      )
+    ),
+    fetchSnapshot: fromPromise(() => api.workspace()),
+    fetchRuns: fromPromise(() => api.runs()),
+    fetchAgents: fromPromise(() => api.agents()),
+  },
+  actions: {
+    applyEvent: (_args, { event }) => handleServerEvent(event),
+    applySnapshot: (_args, { snapshot, replay, first }) => {
+      // The answer is a picture of the moment it was asked for. What the stream has sent since is
+      // laid over it first, so that the store changes once, to the newest state. Applying the
+      // answer and then the events would take away a chapter that arrived meanwhile and put it
+      // back, and in between close the editor and drop the selection the author has in it.
+      const files = new Map(snapshot.files.map((f) => [f.path, f]));
+      let git = snapshot.git;
+      for (const event of replay) {
+        if (event.type === 'files') {
+          for (const path of event.removed) files.delete(path);
+          for (const changed of event.changed) files.set(changed.path, changed);
+          git = event.git;
+        } else if (event.type === 'git') {
+          git = event.git;
+        }
+      }
+      // A chapter the store has and the newest state does not is gone from the workspace.
+      applyFiles([...files.values()], getState().files.map((f) => f.path).filter((path) => !files.has(path)));
+      setState({
+        phase: 'ready',
+        error: null,
+        info: { name: snapshot.name, root: snapshot.root, specDir: snapshot.specDir },
+        git,
+        runsAvailable: snapshot.runs,
+      });
+      if (first) restoreFromHash();
+    },
+    applyRuns: (_args, { runs, replay }) => {
+      setState({ runs });
+      for (const event of replay) {
+        if (event.type === 'run' || event.type === 'run-removed' || event.type === 'run-event') handleServerEvent(event);
+      }
+      // Only now is the list complete: a run started while it was on its way is back in it, and
+      // must not have been closed or dropped from a comparison in between.
+      setState((s) => {
+        const known = new Set(s.runs.map((r) => r.id));
+        return {
+          openRunId: s.openRunId !== null && known.has(s.openRunId) ? s.openRunId : null,
+          compareIds: s.compareIds.every((id) => known.has(id)) ? s.compareIds : s.compareIds.filter((id) => known.has(id)),
+        };
+      });
+    },
+    applyAgents: (_args, { agents }) => setState({ agents }),
+    showOpening: () => setState({ phase: 'loading', error: null }),
+    showFailed: (_args, { error }) =>
+      setState({ phase: 'error', error: error instanceof Error ? error.message : 'Could not load the workspace' }),
+    showConnected: (_args, { connected }) => setState({ connected }),
+  },
+});
+
+type SessionActor = ActorRefFrom<typeof sessionLogic>;
+
+let sessionActor: SessionActor | null = null;
+
+function session(): SessionActor {
+  sessionActor ??= createActor(sessionLogic).start();
+  return sessionActor;
 }
 
-export async function loadWorkspace(): Promise<void> {
-  try {
-    const snapshot = await api.workspace();
-    setFiles(snapshot.files);
-    const first = getState().phase !== 'ready';
-    setState({
-      phase: 'ready',
-      error: null,
-      info: { name: snapshot.name, root: snapshot.root, specDir: snapshot.specDir },
-      git: snapshot.git,
-      runsAvailable: snapshot.runs,
-    });
-    await loadRunsAndAgents();
-    if (first) restoreFromHash();
-  } catch (error) {
-    if (getState().phase !== 'ready') {
-      setState({ phase: 'error', error: error instanceof Error ? error.message : 'Could not load the workspace' });
-    }
-  }
+/** Test helper: forget the running session, as if the page had just been opened. */
+export function resetSession(): void {
+  sessionActor?.stop();
+  sessionActor = null;
 }
 
-/** Opens the live stream. After any reconnect the workspace is reloaded: anything may have changed while it was down. */
+/**
+ * Resolves once nothing is being read: the workspace is open, has failed to open, or was never
+ * asked for. Waiting is all the caller does, so a rejection (the session was stopped) is swallowed.
+ */
+function whenSettled(actor: SessionActor): Promise<void> {
+  return waitFor(
+    actor,
+    (snapshot) =>
+      snapshot.matches({ workspace: 'idle' }) || snapshot.matches({ workspace: 'failed' }) || snapshot.matches({ workspace: { ready: 'settled' } })
+  ).then(
+    () => undefined,
+    () => undefined
+  );
+}
+
+/** Re-reads the runs and agents, leaving the rest of the page alone. */
+function loadRunsAndAgents(): Promise<void> {
+  const actor = session();
+  actor.send({ type: 'SYNC_RUNS' });
+  return whenSettled(actor);
+}
+
+/** Opens the workspace, or re-reads the snapshot when it is already open. Resolves when there is something to look at. */
+export function loadWorkspace(): Promise<void> {
+  const actor = session();
+  actor.send({ type: 'LOAD' });
+  return whenSettled(actor);
+}
+
+/** Opens the live stream. After a reconnect the workspace is read again: anything may have changed while it was down. */
 export function connect(): () => void {
-  let everConnected = false;
-  return subscribeToServer(handleServerEvent, (connected) => {
-    const wasConnected = getState().connected;
-    setState({ connected });
-    if (connected && !wasConnected && everConnected) void loadWorkspace();
-    if (connected) everConnected = true;
-  });
+  const actor = session();
+  actor.send({ type: 'CONNECT' });
+  return () => actor.send({ type: 'DISCONNECT' });
 }
 
 // ───────────────────────────── Selection and navigation ─────────────────────────────
@@ -280,7 +362,7 @@ type Edit = (chapter: Chapter) => string | null;
  * at once. If the file changed on disk in the meantime, the edit is tried again on the newer text;
  * when it no longer applies (`edit` returns null) nothing is overwritten and the author is told.
  */
-async function editChapter(key: string, edit: Edit, stale: string): Promise<boolean> {
+async function writeChapterEdit(key: string, edit: Edit, stale: string): Promise<boolean> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const chapter = getState().spec.chapterByKey.get(key);
     if (!chapter) return false;
@@ -312,6 +394,27 @@ async function editChapter(key: string, edit: Edit, stale: string): Promise<bool
   return false;
 }
 
+/** The last edit queued per chapter, so a newer one can wait for it to settle. */
+const chapterQueues = new Map<string, Promise<unknown>>();
+
+/**
+ * Applies an edit to a chapter and writes it, one edit at a time per chapter. Two edits started close
+ * together (Alt+Down held down, a status change right after a save) would otherwise both be in
+ * flight, the second based on text the server does not have yet: the server would refuse it, and the
+ * author would be told the file kept changing when nobody else had touched it. Taking turns, each
+ * edit is applied to the text the one before it left.
+ */
+function editChapter(key: string, edit: Edit, stale: string): Promise<boolean> {
+  const previous = chapterQueues.get(key) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(() => writeChapterEdit(key, edit, stale));
+  const tail = next.catch(() => undefined);
+  chapterQueues.set(key, tail);
+  void tail.then(() => {
+    if (chapterQueues.get(key) === tail) chapterQueues.delete(key);
+  });
+  return next;
+}
+
 /** An edit that targets one section, found again by id on whatever version of the chapter it is applied to. */
 function onSection(ref: string, apply: (chapter: Chapter, section: Section) => string | null): [key: string, edit: Edit] | null {
   const { chapterKey, sectionId } = splitRef(ref);
@@ -341,12 +444,6 @@ export function cancelEditing(): void {
  * Returns false when the edit did not land, so the editor can stay open with the draft.
  */
 export async function saveSectionSource(ref: string, baseSource: string, source: string): Promise<boolean> {
-  const target = onSection(ref, (chapter, section) => {
-    if (sectionSource(chapter, section) !== baseSource) return null;
-    return replaceSectionSource(chapter, section, source);
-  });
-  if (!target) return false;
-
   const firstLine = source.split(/\r?\n/).find((line) => line.trim() !== '');
   if (firstLine === undefined) {
     notify('error', 'A section needs its heading. To remove the section, use Delete.');
@@ -357,20 +454,25 @@ export async function saveSectionSource(ref: string, baseSource: string, source:
     return false;
   }
 
-  // Refuse an edit that would swallow the sections after it, e.g. an unclosed code fence.
-  const chapter = getState().spec.chapterByKey.get(target[0]);
-  const section = chapter && sectionInChapter(chapter, splitRef(ref).sectionId ?? '');
-  if (chapter && section) {
-    const after = parseChapter({ path: chapter.path, content: replaceSectionSource(chapter, section, source) });
-    const damaged = structuralDamage(chapter, after, section.id);
-    if (damaged.length > 0) {
-      const names = damaged.slice(0, 3).join(', ') + (damaged.length > 3 ? ` and ${damaged.length - 3} more` : '');
-      notify('error', `This edit would swallow the sections after it (${names}). Check for a code fence or comment that is not closed.`);
-      return false;
-    }
-  }
+  // Sections this edit would swallow, e.g. through a code fence that is not closed. It is looked
+  // for where the edit is applied, on the text actually being written: edits take turns, and one
+  // ahead of this may have added a section after it since the save was asked for.
+  let swallowed: string[] = [];
+  const target = onSection(ref, (chapter, section) => {
+    if (sectionSource(chapter, section) !== baseSource) return null;
+    const content = replaceSectionSource(chapter, section, source);
+    swallowed = structuralDamage(chapter, parseChapter({ path: chapter.path, content }), section.id);
+    // A refused edit hands the chapter back unchanged, which the write counts as done.
+    return swallowed.length > 0 ? chapter.content : content;
+  });
+  if (!target) return false;
 
   const ok = await editChapter(target[0], target[1], 'This section changed on disk while you were editing. Your draft is still in the editor; copy it, cancel, and edit again.');
+  if (swallowed.length > 0) {
+    const names = swallowed.slice(0, 3).join(', ') + (swallowed.length > 3 ? ` and ${swallowed.length - 3} more` : '');
+    notify('error', `This edit would swallow the sections after it (${names}). Check for a code fence or comment that is not closed.`);
+    return false;
+  }
   if (ok && getState().editingRef === ref) setState({ editingRef: null });
   return ok;
 }

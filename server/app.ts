@@ -11,6 +11,7 @@ import {
   writeSpecFile,
   type SpecWatcher,
 } from './workspace.ts';
+import { specChange } from './workspace.ts';
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -129,6 +130,9 @@ export async function createApp(ctx: ServerContext, modules: RouteModule[] = [],
 
   const watcher = await watchSpec(ctx, () => getGitState(ctx));
 
+  // Changes to the specification folder take turns, see `specChange`.
+  const change = (handler: Handler) => route((req, res) => specChange(ctx, async () => handler(req, res)));
+
   app.get(
     '/api/workspace',
     route(async (): Promise<WorkspaceSnapshot> => {
@@ -140,7 +144,7 @@ export async function createApp(ctx: ServerContext, modules: RouteModule[] = [],
 
   app.put(
     '/api/files',
-    route(async (req) => {
+    change(async (req) => {
       const { path, content, baseHash } = req.body ?? {};
       const file = await writeSpecFile(ctx, path, content, baseHash ?? null);
       await watcher.flush();
@@ -150,7 +154,7 @@ export async function createApp(ctx: ServerContext, modules: RouteModule[] = [],
 
   app.post(
     '/api/files/rename',
-    route(async (req) => {
+    change(async (req) => {
       const { from, to } = req.body ?? {};
       const result = await renameChapter(ctx, from, to);
       await ctx.onChapterRenamed(String(from), result.file.path);
@@ -161,7 +165,7 @@ export async function createApp(ctx: ServerContext, modules: RouteModule[] = [],
 
   app.delete(
     '/api/files',
-    route(async (req) => {
+    change(async (req) => {
       const { path, baseHash } = req.body ?? {};
       await deleteSpecFile(ctx, path, baseHash);
       await watcher.flush();

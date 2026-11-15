@@ -1,4 +1,4 @@
-import { setup, assign } from 'xstate';
+import { setup, assign, fromCallback } from 'xstate';
 import { CanvasTheme, EffectiveTheme, ActiveHighlightStyle } from './types';
 import { THEME_META_COLORS } from './themeConstants';
 
@@ -16,50 +16,60 @@ export type PreferencesEvent =
   | { type: 'SET_READ_ONLY'; readOnly: boolean }
   | { type: 'TOGGLE_READ_ONLY' };
 
-function readInitialPreferences(): PreferencesContext {
-  let canvasTheme: CanvasTheme = 'system';
-  let activeHighlightStyle: ActiveHighlightStyle = 'blue';
-  let readOnly = false;
+const THEME_KEY = 'sakuban_canvas_theme';
+const HIGHLIGHT_KEY = 'sakuban_active_highlight_style';
+const READ_ONLY_KEY = 'sakuban_read_only';
 
-  if (typeof window !== 'undefined') {
-    const savedTheme = localStorage.getItem('sakuban_canvas_theme') as CanvasTheme | null;
-    if (
-      savedTheme === 'ocean' ||
-      savedTheme === 'dark' ||
-      savedTheme === 'paper' ||
-      savedTheme === 'solarized-dark' ||
-      savedTheme === 'solarized-light' ||
-      savedTheme === 'system'
-    ) {
-      canvasTheme = savedTheme;
-    }
+const CANVAS_THEMES: CanvasTheme[] = [
+  'system',
+  'paper',
+  'ocean',
+  'dark',
+  'solarized-dark',
+  'solarized-light',
+];
 
-    const savedHighlight = localStorage.getItem('sakuban_active_highlight_style') as ActiveHighlightStyle | null;
-    if (
-      savedHighlight === 'blue' ||
-      savedHighlight === 'emerald' ||
-      savedHighlight === 'violet' ||
-      savedHighlight === 'amber'
-    ) {
-      activeHighlightStyle = savedHighlight;
-    }
+const HIGHLIGHT_STYLES: ActiveHighlightStyle[] = ['blue', 'emerald', 'violet', 'amber'];
 
-    const savedReadOnly = localStorage.getItem('sakuban_read_only');
-    if (savedReadOnly === 'true') {
-      readOnly = true;
-    }
+const SYSTEM_THEME_QUERY = '(prefers-color-scheme: dark)';
+
+/** Storage can be missing or refuse access (private browsing, disabled storage, quota). */
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
   }
+}
 
-  const systemIsDark =
-    typeof window !== 'undefined'
-      ? window.matchMedia('(prefers-color-scheme: dark)').matches
-      : false;
+/** A write that fails leaves the preference in memory: it lasts for this page only. */
+function writeStored(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Nothing to do; the machine still holds the choice.
+  }
+}
+
+/** A browser or test without matchMedia counts as "not dark". */
+function systemPrefersDark(): boolean {
+  try {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia(SYSTEM_THEME_QUERY).matches;
+  } catch {
+    return false;
+  }
+}
+
+function readInitialPreferences(): PreferencesContext {
+  const storedTheme = readStored(THEME_KEY);
+  const storedHighlight = readStored(HIGHLIGHT_KEY);
 
   return {
-    canvasTheme,
-    systemIsDark,
-    activeHighlightStyle,
-    readOnly,
+    canvasTheme: CANVAS_THEMES.find((theme) => theme === storedTheme) ?? 'system',
+    systemIsDark: systemPrefersDark(),
+    activeHighlightStyle: HIGHLIGHT_STYLES.find((style) => style === storedHighlight) ?? 'blue',
+    readOnly: readStored(READ_ONLY_KEY) === 'true',
   };
 }
 
@@ -103,37 +113,69 @@ export function applyThemeToDOM(effectiveTheme: EffectiveTheme): void {
   }
 }
 
+/**
+ * The OS dark-mode listener lives in the machine, so the machine alone knows
+ * when the system theme changes; nothing outside it has to wire this up.
+ */
+const systemTheme = fromCallback(({ sendBack }) => {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+
+  let media: MediaQueryList;
+  try {
+    media = window.matchMedia(SYSTEM_THEME_QUERY);
+  } catch {
+    return;
+  }
+  if (typeof media.addEventListener !== 'function') return;
+
+  const onChange = (event: MediaQueryListEvent) => {
+    const changed: PreferencesEvent = { type: 'SYSTEM_DARK_CHANGED', isDark: event.matches };
+    sendBack(changed);
+  };
+  media.addEventListener('change', onChange);
+
+  return () => media.removeEventListener('change', onChange);
+});
+
 export const preferencesMachine = setup({
   types: {
     context: {} as PreferencesContext,
     events: {} as PreferencesEvent,
   },
+  actors: {
+    systemTheme,
+  },
   actions: {
-    syncDOMAndStorage: ({ context }) => {
-      const effective = computeEffectiveTheme(context.canvasTheme, context.systemIsDark);
-      applyThemeToDOM(effective);
-
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('sakuban_canvas_theme', context.canvasTheme);
-        localStorage.setItem('sakuban_active_highlight_style', context.activeHighlightStyle);
-        localStorage.setItem('sakuban_read_only', String(context.readOnly));
-      }
+    applyTheme: ({ context }) => {
+      applyThemeToDOM(computeEffectiveTheme(context.canvasTheme, context.systemIsDark));
+    },
+    persistTheme: ({ context }) => {
+      writeStored(THEME_KEY, context.canvasTheme);
+    },
+    persistHighlightStyle: ({ context }) => {
+      writeStored(HIGHLIGHT_KEY, context.activeHighlightStyle);
+    },
+    persistReadOnly: ({ context }) => {
+      writeStored(READ_ONLY_KEY, String(context.readOnly));
     },
   },
 }).createMachine({
   id: 'preferences',
   initial: 'active',
   context: () => readInitialPreferences(),
-  entry: ['syncDOMAndStorage'],
+  // Paint the stored preferences once; what was just read needs no writing back.
+  entry: ['applyTheme'],
   states: {
     active: {
+      invoke: { src: 'systemTheme' },
       on: {
         SET_THEME: {
           actions: [
             assign({
               canvasTheme: ({ event }) => event.theme,
             }),
-            'syncDOMAndStorage',
+            'applyTheme',
+            'persistTheme',
           ],
         },
         SYSTEM_DARK_CHANGED: {
@@ -141,7 +183,7 @@ export const preferencesMachine = setup({
             assign({
               systemIsDark: ({ event }) => event.isDark,
             }),
-            'syncDOMAndStorage',
+            'applyTheme',
           ],
         },
         SET_HIGHLIGHT_STYLE: {
@@ -149,7 +191,7 @@ export const preferencesMachine = setup({
             assign({
               activeHighlightStyle: ({ event }) => event.style,
             }),
-            'syncDOMAndStorage',
+            'persistHighlightStyle',
           ],
         },
         SET_READ_ONLY: {
@@ -157,7 +199,7 @@ export const preferencesMachine = setup({
             assign({
               readOnly: ({ event }) => event.readOnly,
             }),
-            'syncDOMAndStorage',
+            'persistReadOnly',
           ],
         },
         TOGGLE_READ_ONLY: {
@@ -165,7 +207,7 @@ export const preferencesMachine = setup({
             assign({
               readOnly: ({ context }) => !context.readOnly,
             }),
-            'syncDOMAndStorage',
+            'persistReadOnly',
           ],
         },
       },

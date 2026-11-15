@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useMachine } from '@xstate/react';
+import { fromPromise } from 'xstate';
 import { Section } from '../../core';
 import { cancelEditing, ensureMarker, saveRawChapter, saveSectionSource, openRawChapter } from '../../store/actions';
 import { useApp } from '../../store/store';
+import { EditorContext, draftToKeep, editorMachine } from './editorMachine';
 
 /** Grows a textarea to fit its text, so the editor never scrolls inside the page. */
 function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, value: string): void {
@@ -57,18 +60,23 @@ interface SectionEditorProps {
  * discards, and leaving for another section saves, so a draft is never lost by clicking away.
  */
 export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditorProps) {
-  const base = useRef(initial).current;
-  const [value, setValue] = useState(initial);
+  const [snapshot, send, actorRef] = useMachine(
+    editorMachine.provide({
+      actors: {
+        save: fromPromise<boolean, EditorContext>(({ input }) => saveSectionSource(sectionRef, input.base, input.draft)),
+      },
+      actions: { discard: () => cancelEditing() },
+    }),
+    { input: { initial } }
+  );
+  const { draft } = snapshot.context;
+  const saving = snapshot.matches('saving');
   const [caret, setCaret] = useState(initial.length);
-  const [saving, setSaving] = useState(false);
   const [picked, setPicked] = useState(0);
   const [linksOff, setLinksOff] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const latest = useRef(value);
-  const settled = useRef(false);
   const sections = useApp((s) => s.spec.sections);
-  latest.current = value;
-  useAutoGrow(textarea, value);
+  useAutoGrow(textarea, draft);
 
   useEffect(() => {
     const el = textarea.current;
@@ -80,38 +88,29 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
     else el.setSelectionRange(initial.length, initial.length);
   }, [initial]);
 
-  // Leaving the editor any other way than Save or Escape keeps the draft by saving it.
+  // Leaving the editor any other way than Save or Discard keeps the draft by saving it. `useMachine`
+  // stops its actor before this cleanup runs, so read the last snapshot instead of sending an event.
   useEffect(
     () => () => {
-      if (!settled.current && latest.current !== base) void saveSectionSource(sectionRef, base, latest.current);
+      const last = actorRef.getSnapshot();
+      const keep = draftToKeep(last);
+      if (keep !== null) void saveSectionSource(sectionRef, last.context.base, keep);
     },
-    [sectionRef, base]
+    [sectionRef, actorRef]
   );
 
-  const query = linksOff ? null : linkQueryAt(value, caret);
+  // Nothing can be inserted into a draft that is on its way, so the link picker is not offered then.
+  const query = linksOff || saving ? null : linkQueryAt(draft, caret);
   const matches = useMemo(() => (query ? matchSections(sections, query.text) : []), [sections, query?.text]);
   const choosing = query !== null && matches.length > 0;
-
-  const save = async () => {
-    setSaving(true);
-    settled.current = true;
-    const ok = await saveSectionSource(sectionRef, base, value);
-    if (!ok) settled.current = false;
-    setSaving(false);
-  };
-
-  const cancel = () => {
-    settled.current = true;
-    cancelEditing();
-  };
 
   const insertLink = (section: Section) => {
     if (!query) return;
     const target = section.chapterKey === chapterKey ? `#${section.id}` : section.ref;
     const link = `[[${target}|${section.title.replace(/[|\]]/g, '')}]]`;
-    const next = value.slice(0, query.start) + link + value.slice(caret);
+    const next = draft.slice(0, query.start) + link + draft.slice(caret);
     const position = query.start + link.length;
-    setValue(next);
+    send({ type: 'CHANGE', draft: next });
     setCaret(position);
     setPicked(0);
     requestAnimationFrame(() => textarea.current?.setSelectionRange(position, position));
@@ -124,11 +123,12 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
       <textarea
         ref={textarea}
         className="editor"
-        value={value}
+        value={draft}
+        readOnly={saving}
         spellCheck
         aria-label="Section source"
         onChange={(event) => {
-          setValue(event.target.value);
+          send({ type: 'CHANGE', draft: event.target.value });
           setCaret(event.target.selectionStart);
           setLinksOff(false);
           setPicked(0);
@@ -154,10 +154,10 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
           }
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
-            void save();
+            send({ type: 'SAVE' });
           } else if (event.key === 'Escape') {
             event.preventDefault();
-            cancel();
+            send({ type: 'DISCARD' });
           }
         }}
       />
@@ -183,10 +183,10 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
         </div>
       )}
       <div className="mb-3 flex items-center gap-2 text-[12px] text-ink-3">
-        <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => void save()}>
+        <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => send({ type: 'SAVE' })}>
           {saving ? 'Saving…' : 'Save'}
         </button>
-        <button type="button" className="btn btn-quiet btn-sm" onClick={cancel}>
+        <button type="button" className="btn btn-quiet btn-sm" onClick={() => send({ type: 'DISCARD' })}>
           Discard
         </button>
         <span className="ml-auto hidden sm:inline">
@@ -200,45 +200,49 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
 
 /** Edits a whole chapter as raw text, frontmatter and markers included. */
 export function RawChapterEditor({ chapterKey, initial, baseHash }: { chapterKey: string; initial: string; baseHash: string }) {
-  const [value, setValue] = useState(initial);
-  const [saving, setSaving] = useState(false);
+  const [snapshot, send] = useMachine(
+    editorMachine.provide({
+      actors: {
+        save: fromPromise<boolean, EditorContext>(({ input }) => saveRawChapter(chapterKey, baseHash, input.draft)),
+      },
+      actions: { discard: () => openRawChapter(null) },
+    }),
+    { input: { initial } }
+  );
+  const { draft } = snapshot.context;
+  const saving = snapshot.matches('saving');
   const textarea = useRef<HTMLTextAreaElement>(null);
-  useAutoGrow(textarea, value);
+  useAutoGrow(textarea, draft);
 
   useEffect(() => {
     textarea.current?.focus({ preventScroll: true });
   }, []);
-
-  const save = async () => {
-    setSaving(true);
-    await saveRawChapter(chapterKey, baseHash, value);
-    setSaving(false);
-  };
 
   return (
     <div className="px-14 pb-4">
       <textarea
         ref={textarea}
         className="editor"
-        value={value}
+        value={draft}
+        readOnly={saving}
         spellCheck={false}
         aria-label="Chapter source"
-        onChange={(event) => setValue(event.target.value)}
+        onChange={(event) => send({ type: 'CHANGE', draft: event.target.value })}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
-            void save();
+            send({ type: 'SAVE' });
           } else if (event.key === 'Escape') {
             event.preventDefault();
-            openRawChapter(null);
+            send({ type: 'DISCARD' });
           }
         }}
       />
       <div className="flex items-center gap-2 text-[12px] text-ink-3">
-        <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => void save()}>
+        <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => send({ type: 'SAVE' })}>
           {saving ? 'Saving…' : 'Save chapter'}
         </button>
-        <button type="button" className="btn btn-quiet btn-sm" onClick={() => openRawChapter(null)}>
+        <button type="button" className="btn btn-quiet btn-sm" onClick={() => send({ type: 'DISCARD' })}>
           Discard
         </button>
         <span className="ml-auto">The whole file, exactly as it is on disk.</span>

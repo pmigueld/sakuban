@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { Commit, GitState } from '../src/core/types.ts';
 import type { ServerContext } from './context.ts';
+import { serial } from './serial.ts';
 
 export interface GitResult {
   stdout: string;
@@ -120,21 +121,12 @@ export async function gitRetry(cwd: string, args: string[], input?: string | Git
   }
 }
 
-const repoQueues = new Map<string, Promise<unknown>>();
-
 /**
  * Serialises Sakuban's own git writes per repository (keyed by the shared git directory), so two
  * runs starting at once never race each other for `index.lock`, `config.lock` or a ref lock.
  */
 export function withRepoLock<T>(key: string, task: () => Promise<T>): Promise<T> {
-  const previous = repoQueues.get(key) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(task);
-  const tail = next.catch(() => undefined);
-  repoQueues.set(key, tail);
-  void tail.then(() => {
-    if (repoQueues.get(key) === tail) repoQueues.delete(key);
-  });
-  return next;
+  return serial(`repo:${key}`, task);
 }
 
 export type RepoOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert';

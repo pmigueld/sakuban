@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Eye, EyeOff, GitCommitHorizontal } from 'lucide-react';
-import { Commit, ContextRole, Section, SectionVersion, compileContext, resolveLink, sectionSource, shortRevision } from '../../core';
+import { ContextRole, Section, compileContext, resolveLink, sectionSource, shortRevision } from '../../core';
 import { api } from '../../api/client';
 import { checkpoint, select, setScope, toggleContextHighlight } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatAgo, formatTokens, plural } from '../../lib/format';
+import { useResource } from '../../lib/useResource';
 import { TextDiff } from '../runs/DiffView';
 import { CopyButton } from '../runs/RunBits';
 
@@ -138,91 +139,62 @@ function Checkpoint({ dirty }: { dirty: string[] }) {
 
 /** Every commit that touched the chapter, whichever section it changed. */
 function ChapterCommits({ path, head }: { path: string; head: string | null }) {
-  const [commits, setCommits] = useState<Commit[] | null>(null);
   const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    api
-      .history(path)
-      .then((result) => !cancelled && setCommits(result))
-      .catch(() => !cancelled && setCommits([]));
-    return () => {
-      cancelled = true;
-    };
-  }, [open, path, head]);
-
   return (
     <div>
       <button type="button" className="btn btn-quiet btn-sm -ml-1.5" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? 'Hide' : 'Show'} every commit to {path}
       </button>
-      {open && commits === null && <p className="mt-1 text-[12.5px] text-ink-3">Reading commits…</p>}
-      {open && commits !== null && commits.length === 0 && <p className="mt-1 text-[12.5px] text-ink-3">This chapter has not been committed yet.</p>}
-      {open &&
-        commits?.map((commit) => (
-          <div key={commit.sha} className="flex items-baseline gap-2 border-b border-rule py-1.5 text-[12.5px] last:border-b-0">
-            <span className="num shrink-0 text-[11px] text-ink-3">{commit.shortSha}</span>
-            <span className="min-w-0 flex-1 truncate text-ink" title={commit.subject}>
-              {commit.subject}
-            </span>
-            <span className="shrink-0 text-[11.5px] text-ink-3" title={commit.author}>
-              {formatAgo(commit.date)}
-            </span>
-          </div>
-        ))}
+      {open && <ChapterCommitList path={path} head={head} />}
     </div>
   );
 }
 
-/** How the selected section's text has changed, commit by commit. */
-export function HistoryTab({ section }: { section: Section }) {
-  const git = useApp((s) => s.git);
-  const chapter = useApp((s) => s.spec.chapterByKey.get(section.chapterKey));
-  const source = chapter ? sectionSource(chapter, section) : '';
-  const [versions, setVersions] = useState<SectionVersion[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+/** The commits themselves, read only while the list is open. */
+function ChapterCommitList({ path, head }: { path: string; head: string | null }) {
+  const commits = useResource(path, () => api.history(path), head);
+  if (commits.status === 'failed' && commits.data === undefined) return <p className="mt-1 text-[12.5px] text-bad">{commits.error}</p>;
+  if (commits.data === undefined) return <p className="mt-1 text-[12.5px] text-ink-3">Reading commits…</p>;
+  if (commits.data.length === 0) return <p className="mt-1 text-[12.5px] text-ink-3">This chapter has not been committed yet.</p>;
+  return (
+    <>
+      {commits.data.map((commit) => (
+        <div key={commit.sha} className="flex items-baseline gap-2 border-b border-rule py-1.5 text-[12.5px] last:border-b-0">
+          <span className="num shrink-0 text-[11px] text-ink-3">{commit.shortSha}</span>
+          <span className="min-w-0 flex-1 truncate text-ink" title={commit.subject}>
+            {commit.subject}
+          </span>
+          <span className="shrink-0 text-[11.5px] text-ink-3" title={commit.author}>
+            {formatAgo(commit.date)}
+          </span>
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** The selected section's versions, newest first. Reads its own section only, so nothing of another one can stay on screen. */
+function SectionVersions({ sectionRef, head, source }: { sectionRef: string; head: string | null; source: string }) {
+  const versions = useResource(sectionRef, () => api.sectionHistory(sectionRef), `${head}\n${source}`);
+  const [shown, setShown] = useState(versions.data);
   const [open, setOpen] = useState(0);
-  const head = git?.head ?? null;
-  const isRepo = git !== null;
 
-  useEffect(() => {
-    if (!isRepo) return;
-    let cancelled = false;
-    setError(null);
-    api
-      .sectionHistory(section.ref)
-      .then((result) => {
-        if (cancelled) return;
-        setVersions(result);
-        setOpen(0);
-      })
-      .catch((e: Error) => !cancelled && setError(e.message));
-    return () => {
-      cancelled = true;
-    };
-  }, [section.ref, head, source, isRepo]);
-
-  if (!git) {
-    return (
-      <p className="p-3 text-[12.5px] leading-relaxed text-ink-2">
-        This workspace is not a git repository, so there is no history to show. Run <code className="rounded bg-code px-1">git init</code> in it to
-        keep history and to start runs.
-      </p>
-    );
+  // A new answer opens its first version again. Doing it during the render, rather than in an effect
+  // after it, keeps the previous answer's open row from appearing under the new one for a frame.
+  if (shown !== versions.data) {
+    setShown(versions.data);
+    setOpen(0);
   }
 
   return (
-    <div className="space-y-3 p-3">
-      {git.dirtySpecFiles.length > 0 && <Checkpoint dirty={git.dirtySpecFiles} />}
-      {error && <p className="text-[12.5px] text-bad">{error}</p>}
-      {!error && versions === null && <p className="text-[12.5px] text-ink-3">Reading history…</p>}
-      {versions !== null && versions.length === 0 && (
+    <>
+      {versions.status === 'failed' && <p className="text-[12.5px] text-bad">{versions.error}</p>}
+      {versions.data === undefined && versions.status !== 'failed' && <p className="text-[12.5px] text-ink-3">Reading history…</p>}
+      {versions.data?.length === 0 && (
         <p className="text-[12.5px] leading-relaxed text-ink-3">This section has no history yet. It appears here once the specification is committed.</p>
       )}
-      {versions?.map((version, index) => {
-        const previous = versions[index + 1];
+      {versions.data?.map((version, index, all) => {
+        const previous = all[index + 1];
         const expanded = open === index;
         return (
           <div key={version.commit?.sha ?? 'working'} className="card overflow-hidden">
@@ -252,6 +224,30 @@ export function HistoryTab({ section }: { section: Section }) {
           </div>
         );
       })}
+    </>
+  );
+}
+
+/** How the selected section's text has changed, commit by commit. */
+export function HistoryTab({ section }: { section: Section }) {
+  const git = useApp((s) => s.git);
+  const chapter = useApp((s) => s.spec.chapterByKey.get(section.chapterKey));
+  const source = chapter ? sectionSource(chapter, section) : '';
+  const head = git?.head ?? null;
+
+  if (!git) {
+    return (
+      <p className="p-3 text-[12.5px] leading-relaxed text-ink-2">
+        This workspace is not a git repository, so there is no history to show. Run <code className="rounded bg-code px-1">git init</code> in it to
+        keep history and to start runs.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-3 p-3">
+      {git.dirtySpecFiles.length > 0 && <Checkpoint dirty={git.dirtySpecFiles} />}
+      <SectionVersions sectionRef={section.ref} head={head} source={source} />
       {chapter && <ChapterCommits path={chapter.path} head={head} />}
     </div>
   );

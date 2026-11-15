@@ -110,6 +110,22 @@ describe('run routes', () => {
     expect(run.contextParts.find((p) => p.role === 'lineage')!.ref).toBe('part/01-introduction#intro');
   });
 
+  it('lets one request change a chapter at a time', async () => {
+    const ws = makeWorkspace();
+    cleanups.push(ws.cleanup);
+    const base = await serve(ws);
+
+    const contents = Array.from({ length: 5 }, (_, i) => `# Attempt ${i}\n`);
+    const attempts = await Promise.all(
+      contents.map((content) => call(base, 'PUT', '/api/files', { path: '03-new.md', content, baseHash: null }))
+    );
+    expect(attempts.map((a) => a.status).sort()).toEqual([200, 409, 409, 409, 409]);
+    // The chapter is the text of the one request that got through, not a mixture of them.
+    const winner = attempts.find((a) => a.status === 200);
+    expect(contents).toContain(ws.read('spec/03-new.md'));
+    expect(ws.read('spec/03-new.md')).toBe(winner?.data.file.content);
+  });
+
   it('history routes answer', async () => {
     const ws = makeWorkspace();
     cleanups.push(ws.cleanup);

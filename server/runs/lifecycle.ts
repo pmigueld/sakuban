@@ -1,0 +1,218 @@
+/**
+ * The life of one run inside this server.
+ *
+ * A run's record says only `queued`, `running` or how it ended. In between, the engine has to know
+ * more: whether the worktree is made, whether the run has been given a slot, whether it was asked
+ * to stop, whether it is being finalised. Here that is one machine per run, so there is one place
+ * to ask where a run is, and an event that makes no sense in a phase (a cancel once the agent has
+ * exited, a second launch) is not handled there and so does nothing.
+ *
+ *   preparing → waiting → starting → running ──→ finishing → ended
+ *                                       └→ stopping ─┘
+ *
+ * The machine decides and the engine does: everything that touches a process, git or the disk is
+ * an action the engine provides.
+ */
+import { assertEvent, assign, setup, type ActorRefFrom, type SnapshotFrom } from 'xstate';
+import type { RunEndReason, RunStatus } from '../../src/core/types.ts';
+
+export type StopReason = 'cancelled' | 'timeout';
+
+/** How a run that never had a process ended. */
+export interface Unstarted {
+  status: Extract<RunStatus, 'failed' | 'cancelled'>;
+  endReason: RunEndReason;
+  error: string | null;
+}
+
+export interface LifecycleInput {
+  id: string;
+  /**
+   * Where the run is when this server takes it up: a new run has its worktree `preparing`, a
+   * continuation is `waiting` in its parent's, and after a restart a run is found `running` or
+   * already `exited`.
+   */
+  from: 'preparing' | 'waiting' | 'running' | 'exited';
+  /** Milliseconds between asking the agent to stop and killing it. */
+  killGraceMs: number;
+}
+
+export interface LifecycleContext {
+  id: string;
+  from: LifecycleInput['from'];
+  killGraceMs: number;
+  /** Why the agent was asked to stop. Set once: a cancel does not relabel a timeout. */
+  stopReason: StopReason | null;
+  /** A cancel that arrived while the run could not be stopped yet. */
+  cancelRequested: boolean;
+  /** Set when the run ended without an agent ever running. */
+  unstarted: Unstarted | null;
+}
+
+export type LifecycleEvent =
+  /** The worktree is made. */
+  | { type: 'READY' }
+  /** A slot is free: start the agent. */
+  | { type: 'LAUNCH' }
+  /** The agent's process is running. */
+  | { type: 'STARTED' }
+  /** The run could not be prepared or started. */
+  | { type: 'FAILED'; error: string; endReason?: RunEndReason }
+  | { type: 'CANCEL' }
+  /** The run has taken longer than it may. */
+  | { type: 'TIMEOUT' }
+  /** The agent's process is gone. */
+  | { type: 'EXITED' }
+  /** The record holds how the run ended. */
+  | { type: 'FINISHED' };
+
+const CANCELLED: Unstarted = { status: 'cancelled', endReason: 'cancelled', error: null };
+
+export const runLifecycle = setup({
+  types: {
+    context: {} as LifecycleContext,
+    events: {} as LifecycleEvent,
+    input: {} as LifecycleInput,
+  },
+  actions: {
+    /** Starts the agent; answers with STARTED or FAILED. */
+    launch: () => {},
+    /** Writes into the run's log why it is being stopped. */
+    announceStop: () => {},
+    /** Asks the agent and everything it started to stop. */
+    signalStop: () => {},
+    /** Kills what is still running after the grace period. */
+    kill: () => {},
+    /** Makes the record final, with or without a process to clean up after; answers with FINISHED. */
+    finish: () => {},
+    failed: assign({
+      unstarted: ({ event }): Unstarted => {
+        assertEvent(event, 'FAILED');
+        return { status: 'failed', endReason: event.endReason ?? 'spawn-failed', error: event.error };
+      },
+    }),
+    cancelled: assign({ unstarted: CANCELLED }),
+    rememberCancel: assign({ cancelRequested: true }),
+    stopFor: assign({ stopReason: (_, params: { reason: StopReason }) => params.reason }),
+  },
+  guards: {
+    cancelRequested: ({ context }) => context.cancelRequested,
+    from: ({ context }, params: { phase: LifecycleInput['from'] }) => context.from === params.phase,
+  },
+  delays: {
+    killGrace: ({ context }) => context.killGraceMs,
+  },
+}).createMachine({
+  id: 'run',
+  context: ({ input }) => ({
+    id: input.id,
+    from: input.from,
+    killGraceMs: input.killGraceMs,
+    stopReason: null,
+    cancelRequested: false,
+    unstarted: null,
+  }),
+  initial: 'taken',
+  states: {
+    // Only passed through: sends the run to the phase this server found it in.
+    taken: {
+      always: [
+        { guard: { type: 'from', params: { phase: 'waiting' } }, target: 'waiting' },
+        { guard: { type: 'from', params: { phase: 'running' } }, target: 'running' },
+        { guard: { type: 'from', params: { phase: 'exited' } }, target: 'finishing' },
+        { target: 'preparing' },
+      ],
+    },
+
+    // The record is written and the worktree is being made. A cancel waits for that to settle, so
+    // a run never ends (and so can never be deleted) while git is still creating its worktree.
+    preparing: {
+      on: {
+        READY: [{ guard: 'cancelRequested', target: 'finishing', actions: 'cancelled' }, { target: 'waiting' }],
+        FAILED: { target: 'finishing', actions: 'failed' },
+        CANCEL: { actions: 'rememberCancel' },
+      },
+    },
+
+    // Ready to start, waiting for one of the slots.
+    waiting: {
+      on: {
+        LAUNCH: 'starting',
+        FAILED: { target: 'finishing', actions: 'failed' },
+        CANCEL: { target: 'finishing', actions: 'cancelled' },
+      },
+    },
+
+    // The agent is being started. There is no process to stop yet, so a cancel is kept for the
+    // moment there is one.
+    starting: {
+      entry: 'launch',
+      on: {
+        STARTED: [
+          { guard: 'cancelRequested', target: 'stopping', actions: { type: 'stopFor', params: { reason: 'cancelled' } } },
+          { target: 'running' },
+        ],
+        FAILED: { target: 'finishing', actions: 'failed' },
+        CANCEL: { actions: 'rememberCancel' },
+      },
+    },
+
+    running: {
+      on: {
+        CANCEL: { target: 'stopping', actions: { type: 'stopFor', params: { reason: 'cancelled' } } },
+        TIMEOUT: { target: 'stopping', actions: { type: 'stopFor', params: { reason: 'timeout' } } },
+        EXITED: 'finishing',
+      },
+    },
+
+    // Asked to stop. What ignores the request is killed after the grace period.
+    stopping: {
+      entry: ['announceStop', 'signalStop'],
+      after: {
+        killGrace: { actions: 'kill' },
+      },
+      on: {
+        EXITED: 'finishing',
+      },
+    },
+
+    // The engine is writing down how the run ended. Nothing can change that now: a cancel that
+    // arrives here does not turn a run that finished by itself into a cancelled one.
+    finishing: {
+      entry: 'finish',
+      on: {
+        FINISHED: 'ended',
+      },
+    },
+
+    ended: { type: 'final' },
+  },
+});
+
+export type Lifecycle = ActorRefFrom<typeof runLifecycle>;
+export type LifecycleSnapshot = SnapshotFrom<typeof runLifecycle>;
+
+/** Whether the run has an agent process whose output is being read. */
+export function isFollowed(snapshot: LifecycleSnapshot): boolean {
+  return snapshot.matches('running') || snapshot.matches('stopping');
+}
+
+/**
+ * Whether the run counts against the limit on runs in progress: from the moment it is handed a
+ * slot until it has been finalised. A run that ends without ever starting never held one.
+ */
+export function holdsSlot(snapshot: LifecycleSnapshot): boolean {
+  return snapshot.matches('starting') || isFollowed(snapshot) || (snapshot.matches('finishing') && snapshot.context.unstarted === null);
+}
+
+/** Timers that never keep the server alive by themselves, as a pending kill must not. */
+export const quietClock = {
+  setTimeout(fn: (...args: unknown[]) => void, ms: number): NodeJS.Timeout {
+    const timer = setTimeout(fn, ms);
+    timer.unref();
+    return timer;
+  },
+  clearTimeout(timer: NodeJS.Timeout): void {
+    clearTimeout(timer);
+  },
+};

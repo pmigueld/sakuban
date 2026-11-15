@@ -1,22 +1,12 @@
-import { useEffect } from 'react';
 import { useMachine } from '@xstate/react';
 import { preferencesMachine, computeEffectiveTheme } from './preferencesMachine';
 import { CanvasTheme, ActiveHighlightStyle, EffectiveTheme } from './types';
 
 export function usePreferences() {
+  // The machine owns storage, the DOM theme and the OS dark-mode listener;
+  // this hook only projects its context and forwards the user's choices.
   const [state, send] = useMachine(preferencesMachine);
   const { canvasTheme, systemIsDark, activeHighlightStyle, readOnly } = state.context;
-
-  // Listen to OS dark mode changes
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const listener = (e: MediaQueryListEvent) => {
-      send({ type: 'SYSTEM_DARK_CHANGED', isDark: e.matches });
-    };
-    media.addEventListener('change', listener);
-    return () => media.removeEventListener('change', listener);
-  }, [send]);
 
   const effectiveTheme: EffectiveTheme = computeEffectiveTheme(canvasTheme, systemIsDark);
 

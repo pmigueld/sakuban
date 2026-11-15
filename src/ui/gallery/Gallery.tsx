@@ -3,6 +3,8 @@ import { ACCENT_OPTIONS, MODE_OPTIONS, THEME_OPTIONS, usePreferences } from '../
 import { Segmented } from '../Segmented';
 import { ActionsGallery } from './ActionsGallery';
 import { FormsGallery } from './FormsGallery';
+import { OverlaysGallery } from './OverlaysGallery';
+import { StructureGallery } from './StructureGallery';
 
 function Surface({ name, className, children }: { name: string; className: string; children: ReactNode }) {
   return (
@@ -29,9 +31,12 @@ export function Gallery() {
       <Surface name="On the page" className="is-page">
         <ActionsGallery />
         <FormsGallery />
+        <OverlaysGallery />
+        <StructureGallery />
       </Surface>
       <Surface name="On the header" className="is-chrome on-chrome">
         <ActionsGallery />
+        <OverlaysGallery />
       </Surface>
       <Surface name="On the margin" className="is-panel">
         <ActionsGallery />

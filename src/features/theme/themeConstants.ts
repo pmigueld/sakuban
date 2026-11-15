@@ -1,4 +1,5 @@
-import { CanvasTheme, EffectiveTheme, ThemeOption } from './types';
+import type { BuiltInThemeId } from '../../core/theme';
+import { ThemeOption } from './types';
 
 export const THEME_OPTIONS: ThemeOption[] = [
   {
@@ -51,7 +52,7 @@ export const THEME_OPTIONS: ThemeOption[] = [
   },
 ];
 
-export const THEME_NAMES: Record<CanvasTheme, string> = {
+export const THEME_NAMES: Record<'system' | BuiltInThemeId, string> = {
   ocean: 'Ocean',
   paper: 'Paper',
   dark: 'Dark Studio',
@@ -60,7 +61,7 @@ export const THEME_NAMES: Record<CanvasTheme, string> = {
   system: 'Auto',
 };
 
-export const THEME_META_COLORS: Record<EffectiveTheme, string> = {
+export const THEME_META_COLORS: Record<BuiltInThemeId, string> = {
   ocean: '#125d91',
   paper: '#f8f6f0',
   dark: '#09090b',

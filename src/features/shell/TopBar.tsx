@@ -6,8 +6,10 @@ import { isActive } from '../../lib/runs';
 import { plural } from '../../lib/format';
 import { THEME_OPTIONS } from '../theme/themeConstants';
 import { Seal } from './Seal';
+import { textOnAccent, type PublishedTheme } from '../../core/theme';
 import type { ActiveHighlightStyle, CanvasTheme } from '../theme/types';
 
+/** The first is the accent the theme comes with: blue for the built-in themes, its own for a published one. */
 const ACCENTS: Array<{ id: ActiveHighlightStyle; name: string; swatch: string }> = [
   { id: 'blue', name: 'Blue', swatch: '#2563eb' },
   { id: 'emerald', name: 'Emerald', swatch: '#0f8a5f' },
@@ -18,11 +20,15 @@ const ACCENTS: Array<{ id: ActiveHighlightStyle; name: string; swatch: string }>
 interface AppearanceProps {
   theme: CanvasTheme;
   accent: ActiveHighlightStyle;
+  /** Themes published outside the page, listed after the built-in ones. */
+  published: PublishedTheme[];
+  /** The accent of the published theme being worn, or null when the theme is a built-in one. */
+  themeAccent: string | null;
   onTheme: (theme: CanvasTheme) => void;
   onAccent: (accent: ActiveHighlightStyle) => void;
 }
 
-function AppearanceMenu({ theme, accent, onTheme, onAccent }: AppearanceProps) {
+function AppearanceMenu({ theme, accent, published, themeAccent, onTheme, onAccent }: AppearanceProps) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
@@ -48,7 +54,7 @@ function AppearanceMenu({ theme, accent, onTheme, onAccent }: AppearanceProps) {
         <Palette size={15} />
       </button>
       {open && (
-        <div className="popover right-0 top-full mt-1 w-64 p-2">
+        <div className="popover right-0 top-full mt-1 max-h-[80vh] w-64 overflow-y-auto p-2">
           <div className="label px-1.5 pb-1 !text-ink-3">Theme</div>
           {THEME_OPTIONS.map((option) => (
             <button key={option.id} type="button" className="menu-item" onClick={() => onTheme(option.id)}>
@@ -61,22 +67,42 @@ function AppearanceMenu({ theme, accent, onTheme, onAccent }: AppearanceProps) {
               {theme === option.id && <Check size={14} className="text-accent-ink" />}
             </button>
           ))}
+          {published.length > 0 && (
+            <div className="label px-1.5 pb-1 pt-2.5 !text-ink-3" title="Themes written to the themes folder with `sakuban theme set`">
+              Published
+            </div>
+          )}
+          {published.map((option) => (
+            <button key={option.id} type="button" className="menu-item" onClick={() => onTheme(option.id)}>
+              <span className="flex gap-0.5">
+                {[option.colors.page, option.colors.chrome, option.colors.accent].map((color, index) => (
+                  <span key={index} className="h-3.5 w-2.5 first:rounded-l-sm last:rounded-r-sm" style={{ background: color }} />
+                ))}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{option.name}</span>
+              {theme === option.id && <Check size={14} className="text-accent-ink" />}
+            </button>
+          ))}
           <div className="label px-1.5 pb-1.5 pt-2.5 !text-ink-3">Accent</div>
           <div className="flex gap-2 px-1.5 pb-1">
-            {ACCENTS.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                title={option.name}
-                aria-label={`${option.name} accent`}
-                aria-pressed={accent === option.id}
-                className="grid h-6 w-6 place-items-center rounded-full text-white"
-                style={{ background: option.swatch }}
-                onClick={() => onAccent(option.id)}
-              >
-                {accent === option.id && <Check size={13} />}
-              </button>
-            ))}
+            {ACCENTS.map((option) => {
+              const own = option.id === 'blue' && themeAccent !== null;
+              const name = own ? 'The theme’s own' : option.name;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  title={name}
+                  aria-label={`${name} accent`}
+                  aria-pressed={accent === option.id}
+                  className="grid h-6 w-6 place-items-center rounded-full"
+                  style={own ? { background: themeAccent, color: textOnAccent(themeAccent) } : { background: option.swatch, color: '#fff' }}
+                  onClick={() => onAccent(option.id)}
+                >
+                  {accent === option.id && <Check size={13} />}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

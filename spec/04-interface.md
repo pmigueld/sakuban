@@ -148,3 +148,13 @@ The page follows the server's [[05-server#api-events|event stream]], so a change
 ## Appearance <!-- section:id="appearance" status="done" -->
 
 Themes are paper, dark, solarized light, solarized dark and ocean, plus one that follows the system. Each theme is a set of colour values for the same components; no component has theme-specific markup. The accent colour is a separate choice. The document face is a serif, the interface a sans, and code and figures a monospace with tabular numerals.
+
+### Published themes <!-- section:id="published-themes" status="done" -->
+
+The Appearance menu also lists the themes [[05-server#themes|published in the author's Sakuban folder]], under their own heading, each with its page, header and accent colours. A published theme is worn the way a built-in one is: it gives values to the same colour roles and nothing else. It is painted as the built-in paper or dark theme, whichever its appearance is, with its own colours over it, so the colours it does not set are those of a complete theme.
+
+The first accent on offer is the one the theme comes with: blue for the built-in themes, a published theme's own while it is worn. Choosing another accent replaces it, as it does for a built-in theme. The text on a button filled with the accent is white or near-black, whichever reads better on it.
+
+A theme can be chosen from outside the interface, by the author or by an agent working for them in another program. The page asks the server for the published themes and for that choice when it connects, after every reconnect, and whenever its window comes back to the front; nothing is pushed to it and nothing watches the folder. It takes an outside choice up once and says so in a notice that names the theme and where to change it back. From then on the reader's own choice in the menu stands, until something outside chooses again. A theme the reader is wearing that is no longer published gives way to the one that follows the system.
+
+The page remembers the colours of the published theme it wears, so the next start paints them before the server has answered, and so does the desktop app's welcome page, which has no server behind it. What it remembers is checked again before it is used.

@@ -11,12 +11,14 @@ import { TopBar } from './features/shell/TopBar';
 import { Welcome } from './features/shell/Welcome';
 import { desktop, isDesktop, type DesktopState } from './desktop/bridge';
 import { useKeyboard } from './features/shell/useKeyboard';
-import { usePreferences } from './features/theme';
+import { usePreferences, usePublishedThemes } from './features/theme';
 import { cancelEditing, connect, loadWorkspace, notify } from './store/actions';
 import { useApp } from './store/store';
 
 export default function App() {
-  const { canvasTheme, activeHighlightStyle, readOnly, setTheme, setActiveHighlightStyle, toggleReadOnly } = usePreferences();
+  const { canvasTheme, effectiveTheme, activeHighlightStyle, readOnly, published, takenUp, loadThemes, setTheme, setActiveHighlightStyle, toggleReadOnly } =
+    usePreferences();
+  const connected = useApp((s) => s.connected);
   const phase = useApp((s) => s.phase);
   const error = useApp((s) => s.error);
   const view = useApp((s) => s.view);
@@ -53,9 +55,12 @@ export default function App() {
     };
   }, [inDesktop]);
 
+  usePublishedThemes(connected, loadThemes);
+
+  // A look that changed without the reader touching the menu is always announced, with the way back.
   useEffect(() => {
-    document.documentElement.dataset.accent = activeHighlightStyle;
-  }, [activeHighlightStyle]);
+    if (takenUp) notify('info', `The theme was set to "${takenUp.name}" from outside Sakuban. Appearance, in the header, changes it back.`);
+  }, [takenUp]);
 
   useEffect(() => {
     if (readOnly) cancelEditing();
@@ -79,6 +84,8 @@ export default function App() {
         onToggleReadOnly={toggleReadOnly}
         theme={canvasTheme}
         accent={activeHighlightStyle}
+        published={published}
+        themeAccent={typeof effectiveTheme === 'string' ? null : effectiveTheme.colors.accent}
         onTheme={setTheme}
         onAccent={setActiveHighlightStyle}
       />

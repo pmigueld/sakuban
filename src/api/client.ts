@@ -131,6 +131,9 @@ export const api = {
   sectionHistory: (ref: string) => request<SectionVersion[]>('GET', `/api/history/section${q({ ref })}`),
   checkpoint: (message: string) => request<{ commit: Commit; git: GitState | null }>('POST', '/api/checkpoint', { message }),
   worktrees: () => request<WorktreeInfo[]>('GET', '/api/git/worktrees'),
+
+  /** Untyped on purpose: what comes back is checked with `parseThemesSnapshot` before any of it is used. */
+  themes: () => request<unknown>('GET', '/api/themes'),
 };
 
 /** Opens the server event stream. It reconnects on its own; `onStatus` reports each change. */

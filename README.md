@@ -69,6 +69,19 @@ node bin/sakuban.mjs context 03-execution#lifecycle       # the context a model 
 node bin/sakuban.mjs context 03-execution#runs --chain    # a section and everything beneath it
 ```
 
+## Themes an agent can set
+
+Beyond the built-in themes, Sakuban wears any theme published in `~/.sakuban/themes/`. Ask an agent on this machine (in Claude Code, Codex or any other harness) to "give Sakuban a Tokyo Night theme" and tell it to run `sakuban theme guide`.
+
+```sh
+node bin/sakuban.mjs theme guide                  # the format, the colour roles and the limits
+node bin/sakuban.mjs theme check nightfall.json   # is it accepted, and how readable is it
+node bin/sakuban.mjs theme set nightfall.json     # publish it and switch Sakuban to it
+node bin/sakuban.mjs theme set system             # back to following the system
+```
+
+Sakuban takes the theme up the next time its window is opened or brought to the front, and says that it did. A theme is colours only: it cannot carry CSS, fonts or images, its text has to stay readable, and the colours for succeeded, warning and failed are not its to change. See [`spec/05-server.md`](spec/05-server.md) for the format and the reasons. The desktop app shows published themes too, but does not install the `sakuban` command; run it from a checkout.
+
 ## Develop
 
 ```sh

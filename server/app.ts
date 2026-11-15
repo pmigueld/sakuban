@@ -1,8 +1,10 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
+import type { ThemesSnapshot } from '../src/core/theme.ts';
 import type { ServerEvent, WorkspaceSnapshot } from '../src/core/types.ts';
 import { HttpError, type ServerContext } from './context.ts';
 import { getGitState } from './git.ts';
+import { readThemesSnapshot } from './themes.ts';
 import {
   deleteSpecFile,
   listSpecFiles,
@@ -171,6 +173,12 @@ export async function createApp(ctx: ServerContext, modules: RouteModule[] = [],
       await watcher.flush();
       return { ok: true };
     })
+  );
+
+  // Read-only on purpose: themes are published with `sakuban theme`, never by the page that wears them.
+  app.get(
+    '/api/themes',
+    route(async (): Promise<ThemesSnapshot> => readThemesSnapshot(ctx.home))
   );
 
   app.get('/api/events', (req, res) => {

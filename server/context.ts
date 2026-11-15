@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { hashText } from '../src/core/hash.ts';
 import type { ServerEvent } from '../src/core/types.ts';
 
@@ -148,6 +148,90 @@ export function loadUserConfig(home: string): UserConfig {
       ? input.runTimeoutMinutes
       : defaults.runTimeoutMinutes;
   return { agents, worktreeRoot, runTimeoutMinutes };
+}
+
+function realOrSame(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/** Whether a folder has markdown in it, directly or one folder down: what a specification folder looks like. */
+function holdsMarkdown(folder: string): boolean {
+  const markdownIn = (dir: string, deeper: boolean): boolean => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    const visible = entries.filter((entry) => !entry.name.startsWith('.')).slice(0, 500);
+    if (visible.some((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.md'))) return true;
+    return deeper && visible.some((entry) => entry.isDirectory() && markdownIn(join(dir, entry.name), false));
+  };
+  return markdownIn(folder, true);
+}
+
+/**
+ * The workspace a folder belongs to: nearly always the folder itself.
+ *
+ * The one exception is the author pointing Sakuban at a specification folder instead of the
+ * project that holds it. Sakuban would look for a specification folder inside it, find none and
+ * show an empty document while the chapters sit right there. What the author means is plain, so
+ * the project is the workspace.
+ *
+ * This is only done when all of it holds: the folder has no specification folder of its own, it
+ * is not the root of a repository, it has markdown in it, and a folder above it names exactly this
+ * folder as its specification folder. A folder above counts when its `sakuban.config.json` says
+ * so, looking no higher than the repository the folder is in, or when it is the folder directly
+ * above and the specification folder has the usual name.
+ */
+export function workspaceFor(folderArg: string): string {
+  const folder = resolve(folderArg);
+  let own: WorkspaceConfig;
+  try {
+    own = loadWorkspaceConfig(folder);
+  } catch {
+    return folder; // its settings are broken: opening it says so
+  }
+  if (existsSync(join(folder, own.specDir)) || existsSync(join(folder, '.git')) || !holdsMarkdown(folder)) return folder;
+
+  const target = realOrSame(folder);
+  const names = (above: string): boolean => {
+    try {
+      return realOrSame(join(above, loadWorkspaceConfig(above).specDir)) === target;
+    } catch {
+      return false; // that folder's settings are broken, so it names nothing
+    }
+  };
+
+  // A project that says where its specification is. A project ends at its repository; without
+  // one, only the folder directly above is asked.
+  const parent = dirname(folder);
+  const upToRepository = insideRepository(parent);
+  let above = parent;
+  for (let steps = 0; steps < 8; steps++) {
+    if (existsSync(join(above, 'sakuban.config.json')) && names(above)) return above;
+    const next = dirname(above);
+    if (!upToRepository || existsSync(join(above, '.git')) || next === above) break;
+    above = next;
+  }
+  // Otherwise the usual layout: a folder named `spec` directly inside its project.
+  return names(parent) ? parent : folder;
+}
+
+/** Whether a folder is inside a git repository, by looking for one above it. */
+function insideRepository(folder: string): boolean {
+  let current = folder;
+  for (let steps = 0; steps < 32; steps++) {
+    if (existsSync(join(current, '.git'))) return true;
+    const parent = dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
+  return false;
 }
 
 export interface ContextOptions {

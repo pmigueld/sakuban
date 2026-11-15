@@ -28,6 +28,8 @@ export interface DesktopState {
   recent: RecentFolder[];
   /** Why the last attempt to open a folder failed, if it did. */
   error: string | null;
+  /** Something to tell the author about what was opened, such as that it is not the folder they chose. */
+  note: string | null;
   /**
    * Names what was open when this page loaded. It goes back with every request, so that a request
    * made while another folder is being opened is refused and never lands in that folder.

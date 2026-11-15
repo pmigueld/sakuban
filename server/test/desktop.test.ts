@@ -171,6 +171,18 @@ describe.skipIf(skip)('the compiled desktop helper', () => {
     expect(existsSync(helper.socket)).toBe(false);
   }, 30_000);
 
+  it('opens the project when it is pointed at the project’s specification folder', async () => {
+    const ws = makeWorkspace();
+    cleanups.push(ws.cleanup);
+    const helper = await start({ ...ws, root: join(ws.root, 'spec') });
+
+    expect(helper.ready.root).toBe(ws.root);
+    const workspace = await helper.call('GET', '/api/workspace');
+    expect(workspace.data.root).toBe(ws.root);
+    expect(workspace.data.files.map((file: { path: string }) => file.path).sort()).toEqual(['01-intro.md', '02-other.md']);
+    expect(workspace.data.runs).toEqual({ available: true, reason: null });
+  }, 30_000);
+
   it('refuses to start without a proper secret', async () => {
     const ws = makeWorkspace();
     cleanups.push(ws.cleanup);

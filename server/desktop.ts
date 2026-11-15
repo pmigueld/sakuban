@@ -23,7 +23,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { createApp, errorHandler, type RouteModule } from './app.ts';
-import { createContext } from './context.ts';
+import { createContext, workspaceFor } from './context.ts';
 import { register as history } from './history.ts';
 import { engineFor, registerRuns } from './runs/routes.ts';
 import { runWrapper } from './runs/wrapper-core.mjs';
@@ -132,7 +132,8 @@ async function serve(args: string[]): Promise<void> {
   if (secret.length < SECRET_MIN_LENGTH) throw new Error('The secret on standard input is too short');
   process.stdin.resume(); // keep reading, so the end of the stream is seen when it comes
 
-  const ctx = createContext(root);
+  // A specification folder opens the project it belongs to, see `workspaceFor`.
+  const ctx = createContext(workspaceFor(root));
   const runs: RouteModule = async (app, context) => {
     await registerRuns(app, context, { wrapper: wrapperCommand() });
   };

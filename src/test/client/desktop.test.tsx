@@ -25,7 +25,7 @@ import { Welcome } from '../../features/shell/Welcome';
 const inShell = () => Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
 const inBrowser = () => delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
 
-const stateOf = (session: number) => ({ workspace: { name: 'demo', root: '/work/demo' }, recent: [], error: null, session });
+const stateOf = (session: number) => ({ workspace: { name: 'demo', root: '/work/demo' }, recent: [], error: null, note: null, session });
 
 /**
  * A page that has just loaded: the bridge and the API client with nothing remembered. A page learns
@@ -186,7 +186,7 @@ describe('the welcome page', () => {
     shell.invoke.mockResolvedValue(true);
     render(
       <Welcome
-        state={{ workspace: null, error: null, session: 1, recent: [{ name: 'alpha', path: '/work/alpha' }, { name: 'beta', path: '/work/beta' }] }}
+        state={{ workspace: null, error: null, note: null, session: 1, recent: [{ name: 'alpha', path: '/work/alpha' }, { name: 'beta', path: '/work/beta' }] }}
       />
     );
     await userEvent.click(screen.getByRole('button', { name: /open a folder/i }));
@@ -197,7 +197,7 @@ describe('the welcome page', () => {
   });
 
   it('says why a folder could not be opened', async () => {
-    render(<Welcome state={{ workspace: null, recent: [], session: 1, error: '/gone could not be found' }} />);
+    render(<Welcome state={{ workspace: null, recent: [], note: null, session: 1, error: '/gone could not be found' }} />);
     expect(screen.getByRole('alert').textContent).toContain('/gone could not be found');
 
     shell.invoke.mockRejectedValue('That folder is not a folder');

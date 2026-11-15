@@ -12,7 +12,7 @@ import { Welcome } from './features/shell/Welcome';
 import { desktop, isDesktop, type DesktopState } from './desktop/bridge';
 import { useKeyboard } from './features/shell/useKeyboard';
 import { usePreferences } from './features/theme';
-import { cancelEditing, connect, loadWorkspace } from './store/actions';
+import { cancelEditing, connect, loadWorkspace, notify } from './store/actions';
 import { useApp } from './store/store';
 
 export default function App() {
@@ -37,10 +37,11 @@ export default function App() {
     let disconnect: (() => void) | null = null;
     desktop
       .state()
-      .catch((error: unknown): DesktopState => ({ workspace: null, recent: [], session: 0, error: typeof error === 'string' ? error : 'The desktop app did not answer' }))
+      .catch((error: unknown): DesktopState => ({ workspace: null, recent: [], session: 0, note: null, error: typeof error === 'string' ? error : 'The desktop app did not answer' }))
       .then((state) => {
         if (gone) return;
         setDesk(state);
+        if (state.note) notify('info', state.note);
         if (state.workspace) {
           void loadWorkspace();
           disconnect = connect();

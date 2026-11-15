@@ -12,6 +12,8 @@ The server is started in, or pointed at, a workspace directory. It serves the in
 
 A workspace that is not a git repository still opens and can be edited; history and runs are unavailable and the interface says why.
 
+Pointed at a specification folder instead of the project that holds it, Sakuban opens the project. Looking for a specification inside the specification folder would show an empty document while the chapters sit right there, and what the author means is plain. This is done only when the folder has no specification folder of its own, is not the root of a repository, has markdown in it, and is named as the specification folder by a folder above it: by that folder's `sakuban.config.json`, looking no higher than the repository, or by being called `spec` directly inside it. Sakuban says which folder it opened.
+
 ### Who may call it <!-- section:id="access" status="done" -->
 
 The server can write files and start processes, so it answers only its own page. It listens on the loopback interface only. It refuses any request whose `Host` is not a loopback name, which stops another site reaching it through a rebound domain name, and any request carrying an `Origin` that is not its own. Requests that change anything must be JSON, which a form on another site cannot send.

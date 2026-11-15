@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createApp, errorHandler, type RouteModule } from './app.ts';
-import { createContext } from './context.ts';
+import { createContext, workspaceFor } from './context.ts';
 
 /** Where Sakuban itself is installed. Not the same as the workspace being specified. */
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -32,7 +32,8 @@ async function main(): Promise<void> {
   const root = option('--root') ?? positional ?? process.env.SAKUBAN_ROOT ?? process.cwd();
   const port = Number(option('--port') ?? process.env.SAKUBAN_PORT ?? process.env.PORT ?? 3000);
 
-  const ctx = createContext(root);
+  // A specification folder opens the project it belongs to, see `workspaceFor`.
+  const ctx = createContext(workspaceFor(root));
   const { app, close } = await createApp(ctx, await loadModules());
   const server = createServer(app);
 
@@ -72,7 +73,9 @@ async function main(): Promise<void> {
   app.use(errorHandler);
 
   server.listen(port, '127.0.0.1', () => {
-    console.log(`\n  策 Sakuban  http://localhost:${port}\n  workspace   ${ctx.root}\n  spec        ${ctx.specDir}/\n`);
+    const given = resolve(root);
+    const stepped = given !== ctx.root ? `\n              (${given} is its specification folder)` : '';
+    console.log(`\n  策 Sakuban  http://localhost:${port}\n  workspace   ${ctx.root}${stepped}\n  spec        ${ctx.specDir}/\n`);
   });
 
   const shutdown = () => {

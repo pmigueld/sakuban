@@ -50,6 +50,8 @@ pub struct DesktopState {
     recent: Vec<Recent>,
     /// Why the last attempt to open a workspace failed, if it did.
     error: Option<String>,
+    /// Something the author should know about what was opened, such as that it is not the folder they chose.
+    note: Option<String>,
     /// Names what is open right now. The page sends it back with every request, see `Desk::link`.
     session: u64,
 }
@@ -77,6 +79,7 @@ struct Inner {
     helper: Option<Helper>,
     workspace: Option<Workspace>,
     error: Option<String>,
+    note: Option<String>,
     restarts: Vec<Instant>,
     /// Whether anything has been opened, or tried, since the app started.
     asked: bool,
@@ -186,6 +189,7 @@ impl Desk {
             old.stop().await;
         }
         inner.workspace = None;
+        inner.note = None;
         inner.restarts.clear();
 
         let started = async {
@@ -205,10 +209,17 @@ impl Desk {
             Ok((root, helper, ready)) => {
                 self.supervise(&helper);
                 inner.helper = Some(helper);
+                // The helper opens the project a specification folder belongs to. What it opened is
+                // what is shown, remembered and restarted, and the author is told when it differs.
+                let opened = PathBuf::from(&ready.root);
+                if opened != root {
+                    let chosen = root.file_name().map_or_else(|| root.to_string_lossy().into_owned(), |name| name.to_string_lossy().into_owned());
+                    inner.note = Some(format!("Opened {}: the folder you chose, {chosen}, is its specification folder.", ready.name));
+                }
                 inner.workspace = Some(Workspace { name: ready.name, root: ready.root });
                 inner.error = None;
                 drop(inner);
-                remember(&self.home, &root);
+                remember(&self.home, &opened, &root);
                 Ok(())
             }
             Err(error) => {
@@ -352,11 +363,13 @@ fn write_recent(home: &Path, recent: &[String]) {
     }
 }
 
-/// Puts `root` first in the list of recently opened folders.
-fn remember(home: &Path, root: &Path) {
+/// Puts `root` first in the list of recently opened folders. `chosen` is the folder the author
+/// picked; when that was a specification folder inside `root`, it is not kept as an entry of its own.
+fn remember(home: &Path, root: &Path, chosen: &Path) {
     let root = root.to_string_lossy().into_owned();
+    let chosen = chosen.to_string_lossy().into_owned();
     let mut recent = read_recent(home);
-    recent.retain(|path| *path != root);
+    recent.retain(|path| *path != root && *path != chosen);
     recent.insert(0, root);
     recent.truncate(MAX_RECENT);
     write_recent(home, &recent);
@@ -373,7 +386,13 @@ pub async fn desktop_state(desk: State<'_, Arc<Desk>>) -> Result<DesktopState, S
     if crate::debugging() {
         eprintln!("[sakuban] the page asked what is open: {}", inner.workspace.as_ref().map_or("nothing", |open| open.root.as_str()));
     }
-    Ok(DesktopState { workspace: inner.workspace.clone(), recent: desk.offer_to_page(inner.session), error: inner.error.clone(), session: inner.session })
+    Ok(DesktopState {
+        workspace: inner.workspace.clone(),
+        recent: desk.offer_to_page(inner.session),
+        error: inner.error.clone(),
+        note: inner.note.clone(),
+        session: inner.session,
+    })
 }
 
 /// Opens a folder and shows it, or shows why it could not be opened.
@@ -426,12 +445,13 @@ mod tests {
     #[test]
     fn remembers_folders_most_recent_first_without_repeats() {
         let home = temp_home("recent");
-        remember(&home, Path::new("/a"));
-        remember(&home, Path::new("/b"));
-        remember(&home, Path::new("/a"));
+        let remember = |path: &str| remember(&home, Path::new(path), Path::new(path));
+        remember("/a");
+        remember("/b");
+        remember("/a");
         assert_eq!(read_recent(&home), vec!["/a", "/b"]);
         for n in 0..20 {
-            remember(&home, Path::new(&format!("/many/{n}")));
+            remember(&format!("/many/{n}"));
         }
         let recent = read_recent(&home);
         assert_eq!(recent.len(), MAX_RECENT);
@@ -440,11 +460,23 @@ mod tests {
     }
 
     #[test]
+    fn a_specification_folder_is_remembered_as_its_project() {
+        let home = temp_home("project");
+        // Opened before the project was recognised: the specification folder is in the list by itself.
+        remember(&home, Path::new("/work/demo/spec"), Path::new("/work/demo/spec"));
+        remember(&home, Path::new("/work/other"), Path::new("/work/other"));
+        // The same folder is chosen again, and this time the project is what was opened.
+        remember(&home, Path::new("/work/demo"), Path::new("/work/demo/spec"));
+        assert_eq!(read_recent(&home), vec!["/work/demo", "/work/other"]);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn a_damaged_list_reads_as_empty() {
         let home = temp_home("damaged");
         std::fs::write(desktop_file(&home), "{ not json").unwrap();
         assert!(read_recent(&home).is_empty());
-        remember(&home, Path::new("/a"));
+        remember(&home, Path::new("/a"), Path::new("/a"));
         assert_eq!(read_recent(&home), vec!["/a"]);
         std::fs::remove_dir_all(&home).unwrap();
     }
@@ -456,7 +488,7 @@ mod tests {
             std::fs::create_dir_all(home.join(name)).unwrap();
         }
         for name in ["c", "b", "a"] {
-            remember(&home, &home.join(name));
+            remember(&home, &home.join(name), &home.join(name));
         }
         let desk = Desk::new(PathBuf::from("/nonexistent/helper"), home.clone());
         let names = |list: Vec<Recent>| list.into_iter().map(|recent| recent.name).collect::<Vec<_>>();
@@ -502,8 +534,8 @@ mod tests {
         let home = temp_home("offered");
         let here = home.join("project");
         std::fs::create_dir_all(&here).unwrap();
-        remember(&home, Path::new("/no/such/folder"));
-        remember(&home, &here);
+        remember(&home, Path::new("/no/such/folder"), Path::new("/no/such/folder"));
+        remember(&home, &here, &here);
         let desk = Desk::new(PathBuf::from("/nonexistent/helper"), home.clone());
         let recent = desk.recent();
         assert_eq!(recent.len(), 1);

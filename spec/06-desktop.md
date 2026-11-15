@@ -76,6 +76,8 @@ One workspace is open at a time, in one window. The author opens a folder from t
 
 Opening a folder starts a helper for it and stops the helper of the folder that was open; runs in that folder carry on, see [[#desktop-lifetime]]. The interface is then loaded afresh: it keeps nothing from one workspace to the next.
 
+Choosing a project's specification folder opens the project, as in [[05-server#process|Process]], and the app says that it did. The project, not the folder chosen, is what is remembered.
+
 If a folder cannot be opened, nothing is open and the welcome page says why. The folders opened recently are kept in `desktop.json` in the author's Sakuban folder; folders that no longer exist are not offered.
 
 ## Environment <!-- section:id="desktop-environment" status="done" -->

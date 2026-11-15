@@ -1,2 +1,38 @@
+/* The margin: its frame and the row buttons its tabs share. Tabs themselves are styled by the kit. */
+
 @layer components {
+  .margin {
+    width: 392px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--surface-panel);
+    border-left: 1px solid var(--rule);
+  }
+
+  .margin-title {
+    font-family: var(--font-display);
+  }
+
+  /* A full-width row that opens something: a section, a link, a context part. */
+  .margin-row {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    width: 100%;
+    padding: 0.4rem 0.65rem;
+    border-radius: 5px;
+    color: var(--ink);
+    font-size: 12.5px;
+    text-align: left;
+  }
+
+  .margin-row:hover:not(:disabled) {
+    background: var(--quiet-hover);
+  }
+
+  .margin-row:disabled {
+    opacity: 0.5;
+  }
 }

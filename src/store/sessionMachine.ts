@@ -167,6 +167,10 @@ export const sessionMachine = setup({
           states: {
             syncing: {
               type: 'parallel',
+              // The runs are asked for now, so their answer knows everything the stream sent before:
+              // only events from here on go on top of it. An older one laid over the answer would
+              // undo it, and if the stream has dropped since, nothing would set that right.
+              entry: 'beginSync',
               onDone: 'settled',
               on: {
                 LOAD: 'refreshing',
@@ -216,7 +220,7 @@ export const sessionMachine = setup({
               always: { guard: 'needsRefresh', target: 'refreshing' },
               on: {
                 LOAD: 'refreshing',
-                SYNC_RUNS: { target: 'syncing', actions: 'beginSync' },
+                SYNC_RUNS: 'syncing',
               },
             },
             // A later snapshot: the page stays as it is until the answer arrives.

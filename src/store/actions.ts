@@ -137,18 +137,30 @@ const sessionLogic = sessionMachine.provide({
   actions: {
     applyEvent: (_args, { event }) => handleServerEvent(event),
     applySnapshot: (_args, { snapshot, replay, first }) => {
-      const paths = new Set(snapshot.files.map((f) => f.path));
-      // A chapter the store has and the snapshot does not is gone from the workspace.
-      applyFiles(snapshot.files, getState().files.map((f) => f.path).filter((path) => !paths.has(path)));
+      // The answer is a picture of the moment it was asked for. What the stream has sent since is
+      // laid over it first, so that the store changes once, to the newest state. Applying the
+      // answer and then the events would take away a chapter that arrived meanwhile and put it
+      // back, and in between close the editor and drop the selection the author has in it.
+      const files = new Map(snapshot.files.map((f) => [f.path, f]));
+      let git = snapshot.git;
+      for (const event of replay) {
+        if (event.type === 'files') {
+          for (const path of event.removed) files.delete(path);
+          for (const changed of event.changed) files.set(changed.path, changed);
+          git = event.git;
+        } else if (event.type === 'git') {
+          git = event.git;
+        }
+      }
+      // A chapter the store has and the newest state does not is gone from the workspace.
+      applyFiles([...files.values()], getState().files.map((f) => f.path).filter((path) => !files.has(path)));
       setState({
         phase: 'ready',
         error: null,
         info: { name: snapshot.name, root: snapshot.root, specDir: snapshot.specDir },
-        git: snapshot.git,
+        git,
         runsAvailable: snapshot.runs,
       });
-      // The answer may be older than what arrived while it was asked for: those events go on top of it.
-      for (const event of replay) if (event.type === 'files' || event.type === 'git') handleServerEvent(event);
       if (first) restoreFromHash();
     },
     applyRuns: (_args, { runs, replay }) => {
@@ -428,12 +440,6 @@ export function cancelEditing(): void {
  * Returns false when the edit did not land, so the editor can stay open with the draft.
  */
 export async function saveSectionSource(ref: string, baseSource: string, source: string): Promise<boolean> {
-  const target = onSection(ref, (chapter, section) => {
-    if (sectionSource(chapter, section) !== baseSource) return null;
-    return replaceSectionSource(chapter, section, source);
-  });
-  if (!target) return false;
-
   const firstLine = source.split(/\r?\n/).find((line) => line.trim() !== '');
   if (firstLine === undefined) {
     notify('error', 'A section needs its heading. To remove the section, use Delete.');
@@ -444,20 +450,25 @@ export async function saveSectionSource(ref: string, baseSource: string, source:
     return false;
   }
 
-  // Refuse an edit that would swallow the sections after it, e.g. an unclosed code fence.
-  const chapter = getState().spec.chapterByKey.get(target[0]);
-  const section = chapter && sectionInChapter(chapter, splitRef(ref).sectionId ?? '');
-  if (chapter && section) {
-    const after = parseChapter({ path: chapter.path, content: replaceSectionSource(chapter, section, source) });
-    const damaged = structuralDamage(chapter, after, section.id);
-    if (damaged.length > 0) {
-      const names = damaged.slice(0, 3).join(', ') + (damaged.length > 3 ? ` and ${damaged.length - 3} more` : '');
-      notify('error', `This edit would swallow the sections after it (${names}). Check for a code fence or comment that is not closed.`);
-      return false;
-    }
-  }
+  // Sections this edit would swallow, e.g. through a code fence that is not closed. It is looked
+  // for where the edit is applied, on the text actually being written: edits take turns, and one
+  // ahead of this may have added a section after it since the save was asked for.
+  let swallowed: string[] = [];
+  const target = onSection(ref, (chapter, section) => {
+    if (sectionSource(chapter, section) !== baseSource) return null;
+    const content = replaceSectionSource(chapter, section, source);
+    swallowed = structuralDamage(chapter, parseChapter({ path: chapter.path, content }), section.id);
+    // A refused edit hands the chapter back unchanged, which the write counts as done.
+    return swallowed.length > 0 ? chapter.content : content;
+  });
+  if (!target) return false;
 
   const ok = await editChapter(target[0], target[1], 'This section changed on disk while you were editing. Your draft is still in the editor; copy it, cancel, and edit again.');
+  if (swallowed.length > 0) {
+    const names = swallowed.slice(0, 3).join(', ') + (swallowed.length > 3 ? ` and ${swallowed.length - 3} more` : '');
+    notify('error', `This edit would swallow the sections after it (${names}). Check for a code fence or comment that is not closed.`);
+    return false;
+  }
   if (ok && getState().editingRef === ref) setState({ editingRef: null });
   return ok;
 }

@@ -99,7 +99,8 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
     [sectionRef, actorRef]
   );
 
-  const query = linksOff ? null : linkQueryAt(draft, caret);
+  // Nothing can be inserted into a draft that is on its way, so the link picker is not offered then.
+  const query = linksOff || saving ? null : linkQueryAt(draft, caret);
   const matches = useMemo(() => (query ? matchSections(sections, query.text) : []), [sections, query?.text]);
   const choosing = query !== null && matches.length > 0;
 

@@ -268,13 +268,15 @@ describe('session machine', () => {
       first: true,
     });
 
+    // The runs are asked for only now, so their answer already knows what the stream sent before:
+    // only what arrives from here on goes on top of it.
     const duringRuns = { type: 'run', run: makeRun({ id: 'r2' }) } as ServerEvent;
     h.deliver({ type: 'SERVER_EVENT', event: duringRuns });
     h.runs[0].resolve([makeRun({ id: 'r1' })]);
     await tick();
     expect(h.actions.applyRuns.mock.calls[0][1]).toEqual({
       runs: [makeRun({ id: 'r1' })],
-      replay: [duringSnapshot, alsoDuringSnapshot, duringRuns],
+      replay: [duringRuns],
     });
 
     h.agents[0].resolve([AGENT]);
@@ -577,6 +579,63 @@ describe('the session the store keeps', () => {
     answer.resolve([makeRun({ id: 'R', status: 'running' })]);
     await opening;
     expect(getState().runs.find((r) => r.id === 'R')?.status).toBe('succeeded');
+  });
+
+  it('does not lay an event from before the runs were asked for over their answer', async () => {
+    const answer = deferred<WorkspaceSnapshot>();
+    mocks.workspace.mockReturnValueOnce(answer.promise);
+    mocks.runs.mockResolvedValueOnce([makeRun({ id: 'R', status: 'succeeded', endReason: 'completed' })]);
+    mocks.agents.mockResolvedValueOnce([]);
+
+    const opening = loadWorkspace();
+    connect();
+    await tick();
+    streamStatus!(true);
+    streamEvent!({ type: 'run', run: makeRun({ id: 'R', status: 'running' }) });
+    // The stream drops, so the event that the run finished never arrives.
+    streamStatus!(false);
+
+    // The runs are asked for after the snapshot is in, and by then the run has finished.
+    answer.resolve(SNAPSHOT);
+    await opening;
+    expect(getState().runs.find((r) => r.id === 'R')?.status).toBe('succeeded');
+  });
+
+  it('keeps a selection and an editor on what arrived while the snapshot was on its way', async () => {
+    mocks.workspace.mockResolvedValueOnce(SNAPSHOT);
+    mocks.runs.mockResolvedValue([]);
+    mocks.agents.mockResolvedValue([]);
+    await loadWorkspace();
+    connect();
+
+    const answer = deferred<WorkspaceSnapshot>();
+    mocks.workspace.mockReturnValueOnce(answer.promise);
+    const refreshing = loadWorkspace();
+    await tick();
+
+    // A chapter appears and the author starts working in it while the older answer is still on its way.
+    const added = file('02-new.md', '# New\n\nJust written.\n\n## Part\n\nMore.');
+    streamEvent!({ type: 'files', changed: [added], removed: [], git: null });
+    setState({ selectedRef: '02-new#part', editingRef: '02-new#part', rawChapterKey: '02-new' });
+
+    answer.resolve(SNAPSHOT);
+    await refreshing;
+    expect(getState().spec.chapterByKey.has('02-new')).toBe(true);
+    expect(getState()).toMatchObject({ selectedRef: '02-new#part', editingRef: '02-new#part', rawChapterKey: '02-new' });
+  });
+
+  it('drops a chapter that is in neither the snapshot nor the events, and what was selected in it', async () => {
+    const stale = file('09-gone.md', '# Gone\n\nDeleted while the page was not listening.');
+    mocks.workspace.mockResolvedValueOnce({ ...SNAPSHOT, files: [...SNAPSHOT.files, stale] });
+    mocks.runs.mockResolvedValue([]);
+    mocks.agents.mockResolvedValue([]);
+    await loadWorkspace();
+    setState({ selectedRef: '09-gone#gone', rawChapterKey: '09-gone' });
+
+    mocks.workspace.mockResolvedValueOnce(SNAPSHOT);
+    await loadWorkspace();
+    expect(getState().spec.chapterByKey.has('09-gone')).toBe(false);
+    expect(getState()).toMatchObject({ selectedRef: null, rawChapterKey: null });
   });
 
   it('keeps a run open that was started while the runs list was on its way', async () => {

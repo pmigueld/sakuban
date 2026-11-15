@@ -1,0 +1,153 @@
+/* From before the rebuild on UI SDK: runs: cards, figures, logs and diffs. Rewritten into ../features or ../kit as that
+   screen is rebuilt; nothing new goes here. */
+
+.card {
+  border-radius: 9px;
+  border: 1px solid var(--rule);
+  background: var(--raised);
+}
+
+.run-row {
+  display: block;
+  width: 100%;
+  padding: 0.6rem 0.7rem;
+  border-radius: 9px;
+  border: 1px solid var(--rule);
+  background: var(--raised);
+  text-align: left;
+  transition: border-color 0.12s;
+}
+
+.run-row:hover {
+  border-color: var(--rule-strong);
+}
+
+.run-row[data-ticked='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.figure dt {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.figure dd {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.figure dd.is-unknown {
+  color: var(--ink-3);
+}
+
+/* One-hue magnitude bar: square at the baseline, rounded at the data end. */
+.meter {
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+  overflow: hidden;
+}
+
+.meter > span {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--viz);
+}
+
+.mono-block {
+  margin: 0;
+  padding: 0.75rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid var(--rule);
+  background: var(--code-bg);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.log-line {
+  display: grid;
+  grid-template-columns: 4.6rem minmax(0, 1fr);
+  gap: 0.5rem;
+  padding: 0.2rem 0;
+  border-bottom: 1px solid color-mix(in oklab, var(--rule) 60%, transparent);
+}
+
+.log-kind {
+  color: var(--ink-3);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding-top: 0.15rem;
+}
+
+.log-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+}
+
+.log-line[data-kind='text'] .log-text { color: var(--ink); font-family: var(--font-sans); font-size: 12.5px; }
+.log-line[data-kind='error'] .log-text,
+.log-line[data-kind='stderr'] .log-text,
+.log-line[data-error='true'] .log-text { color: var(--bad); }
+
+.diff {
+  border-radius: 8px;
+  border: 1px solid var(--rule);
+  background: var(--raised);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-x: auto;
+}
+
+.diff-file {
+  position: sticky;
+  left: 0;
+  padding: 0.35rem 0.7rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--code-bg);
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.diff-line {
+  display: block;
+  min-width: max-content;
+  padding: 0 0.7rem;
+  white-space: pre;
+  color: var(--ink-2);
+}
+
+.diff-line[data-kind='add'] { background: color-mix(in oklab, var(--ok) 13%, transparent); color: var(--ink); }
+.diff-line[data-kind='del'] { background: color-mix(in oklab, var(--bad) 12%, transparent); color: var(--ink); }
+.diff-line[data-kind='hunk'] { color: var(--info); background: color-mix(in oklab, var(--info) 8%, transparent); }
+.diff-line[data-kind='meta'] { color: var(--ink-3); }
+
+.wdiff ins { background: color-mix(in oklab, var(--ok) 20%, transparent); text-decoration: none; border-radius: 2px; }
+.wdiff del { background: color-mix(in oklab, var(--bad) 18%, transparent); color: var(--ink-3); border-radius: 2px; }

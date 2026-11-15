@@ -1,0 +1,315 @@
+/* From before the rebuild on UI SDK: the columns view. Rewritten into ../features or ../kit as that
+   screen is rebuilt; nothing new goes here. */
+
+/* After Gingko Writer.
+   One column per depth, columns edge to edge, sibling cards stacked with a hairline between
+   them. Light carries the structure: the selected card and what lies beneath it are solid, its
+   ancestors and siblings half lit, everything else recedes into the desk. */
+
+.gcanvas-frame {
+  /* A third of the canvas, so the parent, the selection and its subsections fit side by side. */
+  --gcol-w: clamp(16rem, 33.333%, 24rem);
+  --cv: color-mix(in oklab, var(--desk) 84%, var(--ink));
+  --gc-lit: var(--raised);
+  --gc-mid: color-mix(in oklab, var(--gc-lit) 52%, var(--cv));
+  --gc-dim: color-mix(in oklab, var(--gc-lit) 26%, var(--cv));
+  --gc-ink-dim: color-mix(in oklab, var(--ink) 66%, var(--gc-dim));
+  --gc-on-cv: color-mix(in oklab, var(--ink) 72%, var(--cv));
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.dark .gcanvas-frame {
+  --cv: var(--desk);
+  --gc-lit: color-mix(in oklab, var(--raised) 86%, var(--ink));
+  --gc-on-cv: var(--ink-3);
+}
+
+/* Gingko's own blue desk. */
+.theme-ocean .gcanvas-frame {
+  --cv: var(--desk);
+  --gc-dim: color-mix(in oklab, var(--gc-lit) 30%, var(--cv));
+  --gc-ink-dim: color-mix(in oklab, var(--ink) 86%, var(--gc-dim));
+  --gc-on-cv: rgb(255 255 255 / 0.8);
+}
+
+.gcanvas {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--cv);
+}
+
+/* Room either side so the first and last columns can be brought to the middle as well. */
+.gcanvas::before,
+.gcanvas::after {
+  content: '';
+  flex: 0 0 calc(50% - var(--gcol-w) / 2);
+}
+
+.gcol {
+  position: relative;
+  flex: 0 0 var(--gcol-w);
+  width: var(--gcol-w);
+  height: 100%;
+  padding-block: 46vh;
+  overflow-y: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+
+.gcol::-webkit-scrollbar {
+  display: none;
+}
+
+.ggroup {
+  margin-bottom: 8px;
+}
+
+.ggroup-label {
+  padding: 0 0 4px 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  color: var(--gc-on-cv);
+}
+
+.gcard {
+  position: relative;
+  margin-top: 1px;
+  padding: 0.7rem 1.05rem 0.8rem;
+  background: var(--gc-dim);
+  color: var(--gc-ink-dim);
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, box-shadow 0.14s;
+}
+
+.ggroup > .gcard:first-of-type {
+  margin-top: 0;
+  border-top-left-radius: 5px;
+  border-top-right-radius: 5px;
+}
+
+.ggroup > .gcard:last-child {
+  border-bottom-left-radius: 5px;
+  border-bottom-right-radius: 5px;
+}
+
+.gcard[data-light='near'],
+.gcard[data-light='lineage'] {
+  background: var(--gc-mid);
+  color: var(--ink);
+}
+
+.gcard[data-light='within'] {
+  background: var(--gc-lit);
+  color: var(--ink);
+}
+
+.gcard[data-light='selected'] {
+  z-index: 2;
+  background: var(--gc-lit);
+  color: var(--ink);
+  box-shadow: inset 3px 0 0 var(--accent), 0 8px 22px -8px rgb(0 0 0 / 0.35);
+  cursor: default;
+}
+
+.gcard[data-light='far']:hover {
+  background: var(--gc-mid);
+  color: var(--ink);
+}
+
+.gcard[data-light='near']:hover,
+.gcard[data-light='lineage']:hover {
+  background: color-mix(in oklab, var(--gc-lit) 84%, var(--cv));
+}
+
+.gcard-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.gcard-title {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-serif);
+  font-size: 0.98rem;
+  font-weight: 650;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.gcard-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+  min-height: 1.25rem;
+}
+
+.gcard-runs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: inherit;
+  opacity: 0.75;
+}
+
+.gcard-runs:hover {
+  background: color-mix(in oklab, var(--ink) 9%, transparent);
+  opacity: 1;
+}
+
+.gcard-actions {
+  display: inline-flex;
+  margin: -3px -6px -3px 0;
+}
+
+.gcard-actions .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.gcard .prose.prose-card {
+  margin-top: 0.3rem;
+  font-family: var(--font-sans);
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: inherit;
+}
+
+.gcard .prose.prose-card code {
+  background: color-mix(in oklab, currentColor 9%, transparent);
+  color: inherit;
+}
+
+.gcard .prose.prose-card pre {
+  background: color-mix(in oklab, currentColor 6%, transparent);
+  border-color: color-mix(in oklab, currentColor 14%, transparent);
+}
+
+.gcard .editor {
+  margin: 0 0 0.5rem;
+  font-size: 12.5px;
+}
+
+/* The two places a new card can go: below this one, or beneath it in the next column. */
+.gcard-add {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+  transition: transform 0.12s;
+}
+
+.dark .gcard-add {
+  color: #0b0d12;
+}
+
+.gcard-add.is-above {
+  left: 50%;
+  top: -10px;
+  margin-left: -10px;
+}
+
+.gcard-add.is-below {
+  left: 50%;
+  bottom: -10px;
+  margin-left: -10px;
+}
+
+/* A chapter's opening text: a card without a heading, and not something to select. */
+.gcard.gpreamble {
+  cursor: default;
+  font-style: italic;
+}
+
+.gadd-first {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 0 3px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--gc-on-cv);
+  opacity: 0.8;
+}
+
+.gadd-first:hover {
+  opacity: 1;
+  background: color-mix(in oklab, var(--gc-on-cv) 12%, transparent);
+}
+
+/* Each column scrolls on its own and clips at its edge, so this one sits just inside the card. */
+.gcard-add.is-child {
+  right: 5px;
+  top: 50%;
+  margin-top: -10px;
+}
+
+.gcard-add:hover {
+  transform: scale(1.15);
+}
+
+.gcard-add:active {
+  transform: scale(0.94);
+}
+
+.gtrail {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  max-width: calc(100% - 20px);
+  padding: 2px 4px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--raised) 90%, transparent);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.22);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  backdrop-filter: blur(6px);
+}
+
+.gtrail-item {
+  max-width: 13rem;
+  padding: 2px 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gtrail-item:hover {
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+
+.gtrail-item[aria-current='true'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gcard,
+  .gcard-add {
+    transition: none;
+  }
+}

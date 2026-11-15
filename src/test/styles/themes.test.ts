@@ -62,6 +62,10 @@ describe('component styles', () => {
     '--transform-origin',
     '--arrow-offset',
     '--dialog-stack',
+    '--segmented-control-indicator-top',
+    '--segmented-control-indicator-left',
+    '--segmented-control-indicator-width',
+    '--segmented-control-indicator-height',
   ];
   const known = new Set([...contract, ...FROM_BASE, ...FROM_UI_SDK]);
 

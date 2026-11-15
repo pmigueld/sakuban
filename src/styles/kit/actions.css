@@ -86,9 +86,250 @@
     color: var(--ink);
   }
 
+  /* A square, icon-only button: the quiet look at 28px, or 24px when small. */
+  [data-slot='button'][data-icon] {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+
+  [data-slot='button'][data-icon][data-size='sm'] {
+    width: 24px;
+    height: 24px;
+  }
+
+  /* A small pill for the header's status buttons. */
+  [data-slot='button'][data-variant='chip'] {
+    gap: 0.35rem;
+    height: 22px;
+    padding: 0 0.5rem;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-2);
+    font-size: 11.5px;
+    text-shadow: none;
+  }
+
+  [data-slot='button'][data-variant='chip']:hover:not([data-disabled], :disabled) {
+    background: var(--quiet-hover);
+  }
+
+  [data-slot='toggle'][data-variant='chip'] {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 24px;
+    padding: 0 0.55rem;
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-pill);
+    background: var(--control-bg);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  [data-slot='toggle'][data-variant='chip']:hover:not([data-pressed], [data-disabled], :disabled) {
+    background: var(--control-bg-hover);
+    color: var(--ink);
+  }
+
+  [data-slot='toggle'][data-variant='chip'][data-pressed] {
+    border-color: var(--accent);
+    background: var(--accent-wash);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+
+  [data-slot='toggle'][data-variant='chip']:is([data-disabled], :disabled) {
+    opacity: 0.5;
+  }
+
+  /* The track, with one chosen segment drawn by the indicator behind the text. */
+  [data-slot='segmented-control'] {
+    position: relative;
+    display: inline-flex;
+    isolation: isolate;
+    padding: 2px;
+    border-radius: var(--radius-control);
+    background: var(--surface-track);
+    box-shadow: var(--well-shadow);
+  }
+
+  [data-slot='segmented-control-indicator'] {
+    position: absolute;
+    z-index: -1;
+    top: var(--segmented-control-indicator-top);
+    left: var(--segmented-control-indicator-left);
+    width: var(--segmented-control-indicator-width);
+    height: var(--segmented-control-indicator-height);
+    border-radius: calc(var(--radius-control) - 2px);
+    background: var(--thumb-bg);
+    box-shadow: var(--thumb-shadow);
+  }
+
+  [data-slot='segmented-control-item'] {
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 0.6rem;
+    border: 0;
+    border-radius: calc(var(--radius-control) - 2px);
+    background: transparent;
+    color: var(--ink-2);
+    font-family: var(--font-ui);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  [data-slot='segmented-control-item'][data-checked] {
+    color: var(--ink);
+  }
+
+  [data-slot='segmented-control-item']:hover:not([data-checked], [data-disabled]) {
+    color: var(--ink);
+  }
+
+  [data-slot='segmented-control'][data-size='sm'] [data-slot='segmented-control-item'] {
+    height: 20px;
+    padding: 0 0.45rem;
+    font-size: 11.5px;
+  }
+
+  [data-slot='segmented-control-item']:is([data-disabled]) {
+    opacity: 0.5;
+  }
+
+  /* A tooltip is page material, set in the inverse of the page. */
+  [data-slot='tooltip-content'] {
+    z-index: 60;
+    max-width: 240px;
+    padding: 3px 7px;
+    border-radius: var(--radius-control);
+    background: var(--ink);
+    box-shadow: var(--pop-shadow);
+    color: var(--page);
+    font-size: 11.5px;
+    line-height: 1.4;
+    transform-origin: var(--transform-origin);
+  }
+
+  /* The toolbar is only a row: its items keep their own faces. */
+  [data-slot='toolbar'] {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  [data-slot='toolbar'][data-orientation='vertical'] {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  [data-slot='separator'],
+  [data-slot='toolbar-separator'] {
+    flex-shrink: 0;
+    background: var(--rule);
+  }
+
+  [data-slot='separator'][data-orientation='horizontal'],
+  [data-slot='toolbar-separator'][data-orientation='horizontal'] {
+    height: 1px;
+    width: 100%;
+  }
+
+  [data-slot='separator'][data-orientation='vertical'],
+  [data-slot='toolbar-separator'][data-orientation='vertical'] {
+    align-self: stretch;
+    width: 1px;
+    margin: 0 4px;
+  }
+
+  /* Plain labels, keycaps and status dots, for places that are not controls. */
+  .ui-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 22px;
+    padding: 0 0.5rem;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-pill);
+    color: var(--ink-2);
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+
+  .ui-kbd {
+    display: inline-block;
+    min-width: 1.4em;
+    padding: 0 0.3em;
+    border: 1px solid var(--control-border);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    background: var(--control-bg);
+    box-shadow: var(--control-shadow);
+    color: var(--ink-2);
+    font-family: var(--font-code);
+    font-size: 10.5px;
+    line-height: 1.5;
+    text-align: center;
+  }
+
+  .ui-label {
+    color: var(--ink-3);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+  }
+
+  .ui-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+    border-radius: var(--radius-pill);
+    background: var(--ink-3);
+  }
+
+  .ui-dot[data-status='draft'] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+  .ui-dot[data-status='ready'] { background: var(--info); }
+  .ui-dot[data-status='in-progress'] { background: var(--warn); }
+  .ui-dot[data-status='done'] { background: var(--ok); }
+  .ui-dot[data-status='blocked'] { background: var(--bad); }
+
+  .ui-dot[data-run='queued'] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+  .ui-dot[data-run='running'] { background: var(--accent); }
+  .ui-dot[data-run='succeeded'] { background: var(--ok); }
+  .ui-dot[data-run='failed'] { background: var(--bad); }
+  .ui-dot[data-run='cancelled'] { background: var(--ink-3); }
+
+  @keyframes ui-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.35; transform: scale(0.8); }
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     [data-slot='button'] {
       transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
+    }
+
+    [data-slot='tooltip-content'] {
+      transition: opacity 0.12s, transform 0.12s;
+    }
+
+    [data-slot='tooltip-content']:is([data-starting-style], [data-ending-style]) {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+
+    .ui-dot[data-run='running'] {
+      animation: ui-pulse 1.4s ease-in-out infinite;
     }
   }
 }

@@ -97,9 +97,9 @@ A published theme is a JSON file in `themes/` in the author's Sakuban folder. It
   "appearance": "dark",
   "colors": {
     "desk": "#16161e", "page": "#1a1b26", "panel": "#16161e", "raised": "#24283b", "code-bg": "#1f2335",
-    "ink": "#c0caf5", "ink-2": "#a9b1d6", "ink-3": "#565f89",
+    "ink": "#c0caf5", "ink-2": "#a9b1d6", "ink-3": "#7982a9",
     "rule": "#292e42", "rule-strong": "#3b4261",
-    "chrome": "#16161e", "chrome-ink": "#c0caf5", "chrome-ink-2": "#a9b1d6", "chrome-ink-3": "#565f89", "chrome-rule": "#101014",
+    "chrome": "#16161e", "chrome-ink": "#c0caf5", "chrome-ink-2": "#a9b1d6", "chrome-ink-3": "#7982a9", "chrome-rule": "#101014",
     "accent": "#7aa2f7", "accent-ink": "#7dcfff"
   }
 }
@@ -113,12 +113,14 @@ The page that wears a theme can start agents and adopt their code, and a theme f
 
 - It carries colours and nothing else. There is no CSS, font, shadow or image in a theme. A file with any field besides `name`, `appearance` and `colors`, or with a colour for anything that is not a role, is refused whole rather than read in part.
 - A colour is `#rgb` or `#rrggbb`. No other form is accepted, so a value cannot carry a second declaration, a variable or an address to fetch. It is set as one custom property, never written into a stylesheet.
-- Text keeps a minimum contrast on every surface it is drawn on: 4.5:1 for body text, header text and links, 3:1 for secondary text and for the accent against the surfaces it marks, 2:1 for the faintest labels. A theme below any of them is refused, so a theme cannot make text vanish into what is behind it. What is measured is each colour against each surface; the washes and dimmed cards the interface blends from them lie between two colours that both passed.
-- The colours that mean succeeded, warning, failed and information are not part of a theme. A published theme has those of the built-in paper or dark theme and must leave them readable at 3:1 on its page, panels, cards and header, so a failure cannot be made to look like a success or to disappear.
+- Text keeps a minimum contrast wherever the interface can draw it. On the surfaces a theme names, that is 4.5:1 for body text, header text and links, 3:1 for secondary text and for the accent where it marks something, and 2.5:1 for the faintest labels. The interface also blends surfaces of its own from a theme's colours: the wash under a removed word in a diff, a hovered row, the cards of the Columns view. Those are worked out exactly as the stylesheet works them out, and on each of them body text is held to 3:1 and everything else to 2:1. Every text colour is measured on every surface, not only where it happens to be drawn today, and so is each accent the reader can choose in place of the theme's own. A theme below any minimum is refused, so no choice of colours makes text vanish into what is behind it. Text the reader has selected is held to 1.5:1 while it is selected. A test holds this picture of the stylesheet to the stylesheet: a blend added there fails until it is measured here.
+- The colours that mean succeeded, warning, failed and information are not part of a theme. A published theme has those of the built-in paper or dark theme and is held to the same minimums for them, so a failure cannot be made to look like a success or to disappear.
 - `appearance` has to be the true one: `light` when the page is lighter than its text.
 - A name is at most 48 characters, with no control or invisible characters, and is only ever shown as text.
 
-The folder is read as untrusted input: at most 32 files, each a regular file of at most 16 KB, never through a link and never waiting on a pipe. The server runs the checks before it serves a file, and the page runs them again on what the server sent and on what it remembered from last time. A file that fails is not served. Why it failed is told by `sakuban theme show`, never to the page, since a file in the folder need not be a theme at all.
+The folder is read as untrusted input. `themes` has to be a real folder inside the author's Sakuban folder, not a link to another one. At most 32 files in it are read, each a regular file of at most 16 KB, never through a link and never waiting on a pipe, and listing stops after 1,024 entries. Publishing holds to the same: nothing is written through a link, whether the link is the folder or the file. A folder swapped for a link between two looks is caught by looking again rather than prevented, which matters only against a program that can already write wherever the author can.
+
+The server runs the checks before it serves a file, and the page runs them again on what the server sent and on what it remembered from last time. A file that fails is not served. Why it failed is told by `sakuban theme show`, never to the page, since a file in the folder need not be a theme at all.
 
 These limits are about what a theme can do, not about who may write one. A run's agent runs as the author and could write the folder; `sakuban theme` refuses to change anything from inside a run, which stops an agent doing so by mistake and not one that means to. Keeping a run out of the author's folder is what the container in [[03-execution#later|Later]] is for.
 
@@ -134,7 +136,9 @@ sakuban theme clear                          forget the choice; windows keep wha
 
 The command works on the author's folder directly and does not need Sakuban to be running. `set` writes the choice to `appearance.json` with a mark that is new every time, which is how a page tells a choice it has not acted on from one it has. A published file is written from the checked theme, not from the text that was handed in, beside its destination and then renamed into place.
 
-Whoever writes a theme from outside cannot see it, an agent least of all, so `check` and `set` report the contrast of every pairing of text and surface, and `guide` says everything else there is to know.
+Whoever writes a theme from outside cannot see it, an agent least of all, so `check` and `set` report the contrast figures, and `guide` says everything else there is to know.
+
+The command does what it was asked or nothing. An option it does not know, a value that is missing or an argument too many is an error before anything is written, so a request that was meant as a trial run cannot change the theme. Nothing it prints carries a control sequence to a terminal: the names of files and its own arguments are not its to trust.
 
 ## API <!-- section:id="api" status="done" -->
 

@@ -59,7 +59,13 @@ export default function App() {
 
   // A look that changed without the reader touching the menu is always announced, with the way back.
   useEffect(() => {
-    if (takenUp) notify('info', `The theme was set to "${takenUp.name}" from outside Sakuban. Appearance, in the header, changes it back.`);
+    if (!takenUp) return;
+    const said = {
+      chosen: `The theme was set to "${takenUp.name}" from outside Sakuban. Appearance, in the header, changes it back.`,
+      changed: `The colours of "${takenUp.name}", the theme in use, were changed from outside Sakuban. Appearance, in the header, picks another.`,
+      removed: `"${takenUp.name}", the theme in use, is no longer published. Sakuban is following the system theme.`,
+    };
+    notify('info', said[takenUp.reason]);
   }, [takenUp]);
 
   useEffect(() => {

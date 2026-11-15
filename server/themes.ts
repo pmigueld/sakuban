@@ -17,6 +17,7 @@ import {
   MAX_PUBLISHED_THEMES,
   SYSTEM_THEME,
   checkThemeFile,
+  plainText,
   isBuiltInThemeId,
   isPublishableThemeId,
   parseThemeSelection,
@@ -116,9 +117,40 @@ function listThemeFiles(dir: string): { names: string[]; cut: boolean } | null {
   return { names: names.sort(), cut };
 }
 
+const NOT_A_FOLDER = 'It is a link, or not a folder. The themes folder has to be a real folder inside the Sakuban folder: a link is not followed.';
+
+/**
+ * Which folder `themes` is, or why it cannot be used. It has to be a real folder: a link there
+ * would send every read and every write to wherever it points, under names of the linker's choosing.
+ * The answer names the folder by what it is on disk, so a later look can tell whether it is still
+ * the same one. Node cannot open a file relative to a folder it already holds, so a folder swapped
+ * for a link between two looks is caught by looking again, not prevented.
+ */
+function themesFolder(home: string): { state: 'missing' | 'not-a-folder' } | { state: 'folder'; identity: string } {
+  try {
+    const info = lstatSync(themesDir(home));
+    return info.isDirectory() ? { state: 'folder', identity: `${info.dev}:${info.ino}` } : { state: 'not-a-folder' };
+  } catch (error) {
+    return { state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'not-a-folder' };
+  }
+}
+
+/** True while `themes` is still the folder `identity` names. */
+function sameFolder(home: string, identity: string): boolean {
+  const now = themesFolder(home);
+  return now.state === 'folder' && now.identity === identity;
+}
+
+/** A filename as it can be shown: it is whatever someone put in the folder. */
+const shown = (name: string): string => plainText(name).slice(0, 80);
+
 /** Every usable theme in the folder, in name order. A missing folder is an empty one. */
 export function readPublishedThemes(home: string): ThemeFolder {
   const dir = themesDir(home);
+  const folder = themesFolder(home);
+  if (folder.state !== 'folder') {
+    return { themes: [], refused: folder.state === 'missing' ? [] : [{ file: 'themes', errors: [NOT_A_FOLDER] }] };
+  }
   const listing = listThemeFiles(dir);
   if (listing === null) return { themes: [], refused: [] };
   const { names } = listing;
@@ -129,31 +161,33 @@ export function readPublishedThemes(home: string): ThemeFolder {
   for (const name of names.slice(0, MAX_PUBLISHED_THEMES)) {
     const id = name.slice(0, -SUFFIX.length);
     if (!isPublishableThemeId(id)) {
-      refused.push({ file: name, errors: ['The filename is not a usable theme id: lower-case letters, digits and hyphens, and not the name of a built-in theme.'] });
+      refused.push({ file: shown(name), errors: ['The filename is not a usable theme id: lower-case letters, digits and hyphens, and not the name of a built-in theme.'] });
       continue;
     }
     const text = readSmallFile(join(dir, name), MAX_THEME_FILE_BYTES);
     if (text === null) {
-      refused.push({ file: name, errors: [`Not a readable text file of at most ${MAX_THEME_FILE_BYTES} bytes. Links are not followed.`] });
+      refused.push({ file: shown(name), errors: [`Not a readable text file of at most ${MAX_THEME_FILE_BYTES} bytes. Links are not followed.`] });
       continue;
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
     } catch {
-      refused.push({ file: name, errors: ['Not valid JSON.'] });
+      refused.push({ file: shown(name), errors: ['Not valid JSON.'] });
       continue;
     }
     const check = checkThemeFile(parsed);
     if (check.theme) themes.push({ id, ...check.theme });
-    else refused.push({ file: name, errors: check.errors });
+    else refused.push({ file: shown(name), errors: check.errors });
   }
   if (names.length > MAX_PUBLISHED_THEMES) {
     refused.push({ file: `${names.length - MAX_PUBLISHED_THEMES} more`, errors: [`Only the first ${MAX_PUBLISHED_THEMES} files in the folder are read.`] });
   }
   if (listing.cut) {
-    refused.push({ file: dir, errors: [`The folder holds more than ${MAX_FOLDER_ENTRIES} entries. Only the first ${MAX_FOLDER_ENTRIES} the system listed were looked at.`] });
+    refused.push({ file: 'themes', errors: [`The folder holds more than ${MAX_FOLDER_ENTRIES} entries. Only the first ${MAX_FOLDER_ENTRIES} the system listed were looked at.`] });
   }
+  // Every file was opened by its path through the folder. If the folder was swapped while that went on, none of it counts.
+  if (!sameFolder(home, folder.identity)) return { themes: [], refused: [{ file: 'themes', errors: ['The folder was replaced while it was being read.'] }] };
   return { themes, refused };
 }
 
@@ -176,12 +210,16 @@ export function readThemesSnapshot(home: string): ThemesSnapshot {
 /** Something the command was asked to do and will not. The message is for the person or agent asking. */
 export class ThemeError extends Error {}
 
-/** Writes beside the destination and renames into place, so a reader never sees half a file. */
-function writeAtomically(path: string, text: string): void {
+/**
+ * Writes beside the destination and renames into place, so a reader never sees half a file.
+ * `beforeRename` may throw to call the write off once the staging file exists.
+ */
+function writeAtomically(path: string, text: string, beforeRename: () => void = () => {}): void {
   const staging = `${path}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
   try {
     // Exclusive: a name someone left a link at is never written through.
     writeFileSync(staging, text, { flag: 'wx', mode: 0o644 });
+    beforeRename();
     renameSync(staging, path);
   } catch (error) {
     rmSync(staging, { force: true });
@@ -199,14 +237,27 @@ export function publishTheme(home: string, id: string, theme: ThemeFile): string
   if (Buffer.byteLength(text) > MAX_THEME_FILE_BYTES) throw new ThemeError('The theme is too large to publish.');
 
   const dir = themesDir(home);
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(home, { recursive: true });
+  try {
+    // Not recursive, and not through a link: a link already at this name makes this fail, and is then refused below.
+    mkdirSync(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new ThemeError(`${dir} could not be created.`);
+  }
+  const folder = themesFolder(home);
+  if (folder.state !== 'folder') throw new ThemeError(`${dir} cannot be published to. ${NOT_A_FOLDER}`);
+
   const listing = listThemeFiles(dir);
   if (listing === null) throw new ThemeError(`${dir} cannot be read.`);
   if (!listing.names.includes(`${id}${SUFFIX}`) && (listing.cut || listing.names.length >= MAX_PUBLISHED_THEMES)) {
     throw new ThemeError(`${dir} already holds ${listing.cut ? 'too many files' : `${listing.names.length} theme files`} and only ${MAX_PUBLISHED_THEMES} are read. Remove one first.`);
   }
   const path = themePath(home, id);
-  writeAtomically(path, text);
+  // Looked at again on both sides of the write: a folder swapped for a link in between is not written into knowingly.
+  writeAtomically(path, text, () => {
+    if (!sameFolder(home, folder.identity)) throw new ThemeError(`${dir} was replaced while the theme was being written. Nothing was published.`);
+  });
+  if (!sameFolder(home, folder.identity)) throw new ThemeError(`${dir} was replaced while the theme was being written. The theme was not chosen.`);
   return path;
 }
 

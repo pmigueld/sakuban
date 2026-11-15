@@ -80,7 +80,7 @@ node bin/sakuban.mjs theme set nightfall.json     # publish it and switch Sakuba
 node bin/sakuban.mjs theme set system             # back to following the system
 ```
 
-Sakuban takes the theme up the next time its window is opened or brought to the front, and says that it did. A theme is colours only: it cannot carry CSS, fonts or images, its text has to stay readable, and the colours for succeeded, warning and failed are not its to change. See [`spec/05-server.md`](spec/05-server.md) for the format and the reasons. The desktop app shows published themes too, but does not install the `sakuban` command; run it from a checkout.
+Sakuban takes the theme up the next time its window is opened or brought to the front, and says that it did. A theme is colours only: it cannot carry CSS, fonts or images, its text is held to a minimum contrast on every surface Sakuban draws it on, and the colours for succeeded, warning and failed are not its to change. See [`spec/05-server.md`](spec/05-server.md) for the format and the reasons. The desktop app shows published themes too, but does not install the `sakuban` command; run it from a checkout.
 
 ## Develop
 

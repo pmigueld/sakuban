@@ -6,6 +6,7 @@ import {
   canonicalHexColor,
   isBuiltInThemeId,
   parsePublishedTheme,
+  serializeThemeFile,
   textOnAccent,
   type BuiltInThemeId,
   type PublishedTheme,
@@ -14,10 +15,14 @@ import {
 import { CanvasTheme, EffectiveTheme, ActiveHighlightStyle } from './types';
 import { THEME_META_COLORS, THEME_OPTIONS } from './themeConstants';
 
-/** A theme taken up because it was chosen outside the page, so the reader can be told. */
+/**
+ * A change to what the page looks like that the reader did not make in the menu, so that they can
+ * be told: a theme chosen outside the page, the colours of the theme in use changed under its
+ * name, or the theme in use no longer published.
+ */
 export interface TakenUpTheme {
   name: string;
-  generation: string;
+  reason: 'chosen' | 'changed' | 'removed';
 }
 
 export interface PreferencesContext {
@@ -189,23 +194,37 @@ export function applyThemeToDOM(effectiveTheme: EffectiveTheme, accent: ActiveHi
  * theme the reader was wearing that is no longer in it is dropped. A choice made outside the page
  * is taken up once, the first time its mark is seen and its theme can be found; after that the
  * reader's own choice stands until something outside chooses again.
+ *
+ * Whenever this changes what the reader sees, `takenUp` says how, including when the colours of
+ * the theme in use were replaced under the same name without anything being chosen.
  */
 export function takeUpThemes(
-  current: Pick<PreferencesContext, 'canvasTheme' | 'appliedGeneration'>,
+  current: Pick<PreferencesContext, 'canvasTheme' | 'appliedGeneration' | 'published'>,
   snapshot: ThemesSnapshot
 ): Pick<PreferencesContext, 'canvasTheme' | 'published' | 'appliedGeneration' | 'takenUp'> {
   const published = snapshot.themes;
   const known = (id: string) => id === SYSTEM_THEME || isBuiltInThemeId(id) || published.some((theme) => theme.id === id);
+  const worn = current.published.find((theme) => theme.id === current.canvasTheme) ?? null;
 
-  let canvasTheme = known(current.canvasTheme) ? current.canvasTheme : SYSTEM_THEME;
+  let canvasTheme = current.canvasTheme;
   let appliedGeneration = current.appliedGeneration;
   let takenUp: TakenUpTheme | null = null;
 
+  if (!known(canvasTheme)) {
+    takenUp = { name: worn?.name ?? canvasTheme, reason: 'removed' };
+    canvasTheme = SYSTEM_THEME;
+  }
+
   const { selection } = snapshot;
   if (selection && selection.generation !== appliedGeneration && known(selection.theme)) {
-    if (selection.theme !== canvasTheme) takenUp = { name: themeDisplayName(selection.theme, published), generation: selection.generation };
+    if (selection.theme !== canvasTheme) takenUp = { name: themeDisplayName(selection.theme, published), reason: 'chosen' };
     canvasTheme = selection.theme;
     appliedGeneration = selection.generation;
+  }
+
+  const now = published.find((theme) => theme.id === canvasTheme) ?? null;
+  if (takenUp === null && worn && now && worn.id === now.id && serializeThemeFile(worn) !== serializeThemeFile(now)) {
+    takenUp = { name: now.name, reason: 'changed' };
   }
   return { canvasTheme, published, appliedGeneration, takenUp };
 }

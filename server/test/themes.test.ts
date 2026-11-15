@@ -140,6 +140,33 @@ describe('reading the themes folder', () => {
     expect(() => publishTheme(home, 'one-more', THEME_TEMPLATES.dark)).toThrow(/too many files/);
   });
 
+  it('does not read through a themes folder that is a link', () => {
+    const elsewhere = join(base, 'elsewhere');
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, 'nightfall.json'), DARK);
+    rmSync(themesDir(home), { recursive: true });
+    symlinkSync(elsewhere, themesDir(home));
+    const folder = readPublishedThemes(home);
+    expect(folder.themes).toEqual([]);
+    expect(folder.refused).toEqual([{ file: 'themes', errors: [expect.stringContaining('a link is not followed')] }]);
+    expect(readThemesSnapshot(home).themes).toEqual([]);
+
+    // Nor one that is not a folder at all.
+    rmSync(themesDir(home));
+    writeFileSync(themesDir(home), 'not a folder');
+    expect(readPublishedThemes(home).themes).toEqual([]);
+    expect(readPublishedThemes(home).refused).toHaveLength(1);
+  });
+
+  it('shows a filename as plain text, whatever is in it', () => {
+    const escape = String.fromCodePoint(0x1b);
+    put(`${escape}[2J${escape}[Hlooks-fine.json`, DARK);
+    put(`bell${String.fromCodePoint(0x7)}.json`, '{');
+    const folder = readPublishedThemes(home);
+    expect(folder.refused.map((item) => item.file).sort()).toEqual(['?[2J?[Hlooks-fine.json', 'bell?.json']);
+    expect(JSON.stringify(folder)).not.toContain(escape);
+  });
+
   it('reads the outside choice, and nothing that is not one', () => {
     expect(readThemeSelection(home)).toBeNull();
     writeFileSync(selectionPath(home), JSON.stringify({ theme: 'nightfall', generation: 'g-1' }));
@@ -186,6 +213,32 @@ describe('publishing and choosing', () => {
     publishTheme(home, 'nightfall', THEME_TEMPLATES.dark);
     expect(readFileSync(outside, 'utf8')).toBe('untouched');
     expect(readPublishedThemes(home).themes.map((item) => item.id)).toEqual(['nightfall']);
+  });
+
+  it('does not publish through a themes folder that is a link', () => {
+    // Found in review: with `themes` linked to another folder, publishing overwrote a file there.
+    const elsewhere = join(base, 'elsewhere');
+    mkdirSync(elsewhere);
+    writeFileSync(join(elsewhere, 'victim.json'), 'not a theme, and not ours');
+    rmSync(themesDir(home), { recursive: true });
+    symlinkSync(elsewhere, themesDir(home));
+
+    expect(() => publishTheme(home, 'victim', THEME_TEMPLATES.dark)).toThrow(/a link is not followed/);
+    expect(() => publishTheme(home, 'fresh', THEME_TEMPLATES.dark)).toThrow(ThemeError);
+    expect(readFileSync(join(elsewhere, 'victim.json'), 'utf8')).toBe('not a theme, and not ours');
+    expect(readdirSync(elsewhere)).toEqual(['victim.json']);
+
+    writeFileSync(join(base, 'palette.json'), DARK);
+    const result = theme(['set', 'palette.json', '--id', 'victim']);
+    expect(result.code).toBe(1);
+    expect(readFileSync(join(elsewhere, 'victim.json'), 'utf8')).toBe('not a theme, and not ours');
+    expect(readThemeSelection(home)).toBeNull();
+
+    // A link that points nowhere is refused as well, not created through.
+    rmSync(themesDir(home));
+    symlinkSync(join(base, 'nowhere'), themesDir(home));
+    expect(() => publishTheme(home, 'fresh', THEME_TEMPLATES.dark)).toThrow(ThemeError);
+    expect(existsSync(join(base, 'nowhere'))).toBe(false);
   });
 
   it('will not add a theme to a full folder, but will replace one in it', () => {
@@ -290,14 +343,17 @@ describe('sakuban theme', () => {
     const ok = theme(['check', 'nightfall.json']);
     expect(ok.code).toBe(0);
     expect(ok.out).toContain('is accepted as "Dark" (dark)');
-    expect(ok.out).toContain('ink on page');
+    expect(ok.out).toContain('Contrast on the surfaces the theme names');
+    expect(ok.out).toMatch(/ink\s+\[4\.5\]\s+14\.66/);
+    expect(ok.out).toMatch(/all \d+ pairings meet their minimum\. Closest: \S/);
     expect(readdirSync(themesDir(home))).toEqual([]);
 
     writeFileSync(join(base, 'bad.json'), DARK.replace('"#e8e6e1"', '"#131518"'));
     const refused = theme(['check', 'bad.json']);
     expect(refused.code).toBe(1);
     expect(refused.err).toContain('ink on page has a contrast of 1.00:1');
-    expect(refused.err).toContain('REFUSED');
+    expect(refused.err).toMatch(/ink\s+\[4\.5\]\s+1\.00!/);
+    expect(refused.err).toContain('pairings are below their minimum');
 
     expect(theme(['check', 'missing.json']).code).toBe(1);
     expect(theme(['check']).code).toBe(1);
@@ -374,6 +430,46 @@ describe('sakuban theme', () => {
     expect(theme(['clear']).out).toContain('Cleared');
     expect(readThemeSelection(home)).toBeNull();
     expect(theme(['clear']).out).toContain('No theme was chosen here');
+  });
+
+  it('refuses what it does not understand before it changes anything', () => {
+    // Found in review: `set dark --dry-run` chose dark, and `set file --id` with no value published under the filename.
+    writeFileSync(join(base, 'palette.json'), DARK);
+    selectTheme(home, 'ocean');
+    const before = readThemeSelection(home);
+    for (const args of [
+      ['set', 'dark', '--dry-run'],
+      ['set', '--dry-run', 'dark'],
+      ['set', 'palette.json', '--id'],
+      ['set', 'palette.json', '--id', '--force'],
+      ['set', 'palette.json', '--id', 'one', '--id', 'two'],
+      ['set', 'palette.json', 'paper'],
+      ['set', 'dark', 'paper'],
+      ['set', 'palette.json', '-n'],
+      ['clear', 'everything'],
+      ['clear', '--all'],
+      ['check', 'palette.json', 'other.json'],
+      ['check', 'palette.json', '--id', 'x'],
+      ['show', '--json'],
+      ['guide', 'me'],
+    ]) {
+      const result = theme(args);
+      expect(result.code, args.join(' ')).toBe(1);
+      expect(result.out, args.join(' ')).toBe('');
+    }
+    expect(readdirSync(themesDir(home))).toEqual([]);
+    expect(readThemeSelection(home)).toEqual(before);
+  });
+
+  it('prints nothing that could steer a terminal', () => {
+    const escape = String.fromCodePoint(0x1b);
+    put(`${escape}[2J${escape}[Hlooks-fine.json`, DARK);
+    const shown = theme(['show']);
+    expect(shown.out).toContain('?[2J?[Hlooks-fine.json');
+    for (const result of [shown, theme(['set', `${escape}]0;title${String.fromCodePoint(0x7)}`]), theme(['check', `${escape}[31mred.json`]), theme([`${escape}[5mblink`])]) {
+      expect(result.out + result.err).not.toContain(escape);
+      expect(result.out + result.err).not.toContain(String.fromCodePoint(0x7));
+    }
   });
 
   it('changes nothing from inside a Sakuban run', () => {

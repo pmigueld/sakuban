@@ -39,7 +39,7 @@ describe('taking up a theme chosen outside the page', () => {
     actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([NIGHTFALL], { theme: 'nightfall', generation: 'g1' }) });
     const { context } = actor.getSnapshot();
     expect(context.canvasTheme).toBe('nightfall');
-    expect(context.takenUp).toEqual({ name: 'Nightfall', generation: 'g1' });
+    expect(context.takenUp).toEqual({ name: 'Nightfall', reason: 'chosen' });
     expect(localStorage.getItem('sakuban_canvas_theme')).toBe('nightfall');
     expect(localStorage.getItem('sakuban_theme_generation')).toBe('g1');
     expect(JSON.parse(localStorage.getItem('sakuban_theme_cache')!)).toEqual(NIGHTFALL);
@@ -155,9 +155,82 @@ describe('taking up a theme chosen outside the page', () => {
   });
 
   it('is a pure decision that can be checked on its own', () => {
-    const next = takeUpThemes({ canvasTheme: 'gone', appliedGeneration: 'g0' }, snapshot([DAYBREAK], { theme: 'daybreak', generation: 'g1' }));
-    expect(next).toEqual({ canvasTheme: 'daybreak', published: [DAYBREAK], appliedGeneration: 'g1', takenUp: { name: 'Daybreak', generation: 'g1' } });
-    expect(takeUpThemes({ canvasTheme: 'paper', appliedGeneration: 'g1' }, snapshot([DAYBREAK], { theme: 'daybreak', generation: 'g1' })).canvasTheme).toBe('paper');
+    const next = takeUpThemes({ canvasTheme: 'paper', appliedGeneration: 'g0', published: [] }, snapshot([DAYBREAK], { theme: 'daybreak', generation: 'g1' }));
+    expect(next).toEqual({ canvasTheme: 'daybreak', published: [DAYBREAK], appliedGeneration: 'g1', takenUp: { name: 'Daybreak', reason: 'chosen' } });
+    expect(takeUpThemes({ canvasTheme: 'paper', appliedGeneration: 'g1', published: [] }, snapshot([DAYBREAK], { theme: 'daybreak', generation: 'g1' })).canvasTheme).toBe('paper');
+  });
+});
+
+describe('a look that changes without anything being chosen', () => {
+  const REPAINTED: PublishedTheme = { ...NIGHTFALL, colors: { ...NIGHTFALL.colors, page: '#1e1e2e' } };
+
+  it('says so when the colours of the theme in use are replaced under its name', () => {
+    // Found in review: the page repainted without a word, since no new choice had been made.
+    const actor = start();
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([NIGHTFALL]) });
+    actor.send({ type: 'SET_THEME', theme: 'nightfall' });
+    expect(actor.getSnapshot().context.takenUp).toBeNull();
+
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([REPAINTED]) });
+    expect(root().style.getPropertyValue('--page')).toBe('#1e1e2e');
+    expect(actor.getSnapshot().context.takenUp).toEqual({ name: 'Nightfall', reason: 'changed' });
+    actor.stop();
+  });
+
+  it('says so once: the same list again is not news', () => {
+    const actor = start();
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([NIGHTFALL]) });
+    actor.send({ type: 'SET_THEME', theme: 'nightfall' });
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([REPAINTED]) });
+    const said = actor.getSnapshot().context.takenUp;
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([REPAINTED]) });
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([REPAINTED, DAYBREAK]) });
+    // The very same notice, so nothing is announced twice.
+    expect(actor.getSnapshot().context.takenUp).toBe(said);
+    actor.stop();
+  });
+
+  it('says nothing when a theme the reader is not wearing changes', () => {
+    const actor = start();
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([NIGHTFALL, DAYBREAK]) });
+    actor.send({ type: 'SET_THEME', theme: 'daybreak' });
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([REPAINTED, DAYBREAK]) });
+    expect(actor.getSnapshot().context.takenUp).toBeNull();
+    actor.stop();
+  });
+
+  it('says so when the colours changed while Sakuban was closed', () => {
+    localStorage.setItem('sakuban_canvas_theme', 'nightfall');
+    localStorage.setItem('sakuban_theme_cache', JSON.stringify(NIGHTFALL));
+    const actor = start();
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([REPAINTED]) });
+    expect(actor.getSnapshot().context.takenUp).toEqual({ name: 'Nightfall', reason: 'changed' });
+    actor.stop();
+
+    // And nothing when they did not.
+    const again = start();
+    again.send({ type: 'THEMES_LOADED', snapshot: snapshot([REPAINTED]) });
+    expect(again.getSnapshot().context.takenUp).toBeNull();
+    again.stop();
+  });
+
+  it('says so when the theme in use is no longer published', () => {
+    const actor = start();
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([NIGHTFALL]) });
+    actor.send({ type: 'SET_THEME', theme: 'nightfall' });
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([]) });
+    expect(actor.getSnapshot().context.canvasTheme).toBe('system');
+    expect(actor.getSnapshot().context.takenUp).toEqual({ name: 'Nightfall', reason: 'removed' });
+    actor.stop();
+  });
+
+  it('a new outside choice is the news, not what it replaced', () => {
+    const actor = start();
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([NIGHTFALL]) });
+    actor.send({ type: 'SET_THEME', theme: 'nightfall' });
+    actor.send({ type: 'THEMES_LOADED', snapshot: snapshot([DAYBREAK], { theme: 'daybreak', generation: 'g1' }) });
+    expect(actor.getSnapshot().context.takenUp).toEqual({ name: 'Daybreak', reason: 'chosen' });
+    actor.stop();
   });
 });
 

@@ -4,7 +4,13 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   BUILT_IN_THEME_IDS,
+  CONTRAST_MINIMUMS,
   MAX_PUBLISHED_THEMES,
+  PAGE_SURFACES,
+  PAINTED_BLENDS,
+  PAINTED_WASHES,
+  READER_ACCENTS,
+  SELECTION_MINIMUM,
   STATUS_COLORS,
   STATUS_ROLES,
   THEME_ROLES,
@@ -16,7 +22,9 @@ import {
   isPublishableThemeId,
   isSelectableThemeId,
   measureContrast,
+  paintedColors,
   parsePublishedTheme,
+  plainText,
   parseThemeSelection,
   parseThemesSnapshot,
   serializeThemeFile,
@@ -87,10 +95,10 @@ describe('a theme file that is accepted', () => {
   });
 
   it('warns about text that is accepted but faint', () => {
-    // 2.45:1 on the page: above the minimum of 2 for the faintest text, below 3.
-    const check = checkThemeFile(withColors({ 'ink-3': '#5b5b5b' }));
+    // The built-in paper theme itself: the faintest text on its header is just under 3:1.
+    const check = checkThemeFile(file('light'));
     expect(check.theme).not.toBeNull();
-    expect(check.warnings.some((warning) => warning.startsWith('ink-3 on page'))).toBe(true);
+    expect(check.warnings).toEqual(['chrome-ink-3 on chrome has a contrast of 2.96:1. It is accepted, but faint.']);
   });
 
   it('describes every role', () => {
@@ -336,26 +344,26 @@ describe('what the stylesheet and the rules agree on', () => {
     }
   });
 
-  it('every built-in theme meets the minimums asked of a published one, but for ocean and its blue desk', () => {
+  it('says which built-in themes a published theme could not copy, and why', () => {
     const dark = new Set(['dark', 'solarized-dark']);
     expect(Object.keys(css).sort()).toEqual([...BUILT_IN_THEME_IDS].sort());
-    for (const id of BUILT_IN_THEME_IDS) {
+    /** The texts that fall short when a built-in theme is held to the rules for a published one. */
+    const short = (id: (typeof BUILT_IN_THEME_IDS)[number]): string[] => {
       const colors = Object.fromEntries(THEME_ROLES.map((role) => [role, css[id][role]]));
       // Ocean's header border is translucent, which a published theme cannot be.
       if (id === 'ocean') colors['chrome-rule'] = '#2b6690';
       const theme: ThemeFile = { name: id, appearance: dark.has(id) ? 'dark' : 'light', colors: colors as ThemeFile['colors'] };
-      const refused = checkThemeFile(JSON.parse(serializeThemeFile(theme))).errors;
-      if (id === 'ocean') {
-        // Dark blue around a white page: the one built-in theme a published theme could not copy.
-        expect(refused.some((error) => error.startsWith('ink on desk'))).toBe(true);
-        expect(refused.filter((error) => / on (page|panel|raised|code-bg) /.test(error))).toEqual([]);
-      } else if (dark.has(id) || id === 'paper') {
-        expect(refused, id).toEqual([]);
-      } else {
-        // Solarized light keeps its own status colours, so only its theme colours are held to the rules.
-        expect(refused.filter((error) => !/^(ok|warn|bad|info) on /.test(error) && !error.includes('are not part of a theme')), id).toEqual([]);
-      }
-    }
+      const findings = measureContrast(theme.appearance, theme.colors).filter((finding) => finding.verdict === 'refused');
+      return [...new Set(findings.map((finding) => finding.text))].sort();
+    };
+    // Paper and dark are the templates: anything they could not do, nobody could.
+    expect(short('paper')).toEqual([]);
+    expect(short('dark')).toEqual([]);
+    // Solarized keeps its faintest text fainter than a published theme may.
+    expect(short('solarized-dark')).toEqual(['ink-3']);
+    expect(short('solarized-light')).toEqual(['chrome-ink-3', 'ink-3']);
+    // Ocean is dark blue around a white page, with rules of its own in the stylesheet for it.
+    expect(short('ocean')).toEqual(expect.arrayContaining(['ink', 'a Columns label', 'accent', 'warn']));
   });
 });
 
@@ -423,5 +431,220 @@ describe('ids, the outside choice and what the server sends', () => {
 
     const many = Array.from({ length: MAX_PUBLISHED_THEMES + 10 }, (_unused, index) => ({ ...good, id: `theme-${index}` }));
     expect(parseThemesSnapshot({ themes: many }).themes).toHaveLength(MAX_PUBLISHED_THEMES);
+  });
+});
+
+describe('text on the surfaces the stylesheet blends', () => {
+  const stylesheet = readFileSync(join(import.meta.dirname, '../../index.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const D = THEME_TEMPLATES.dark.colors;
+
+  it('refuses a theme that hides the removed words of a diff', () => {
+    // Found in review: accepted when text was only measured on the surfaces a theme names.
+    const colors = { ...D, ink: '#ffffff', 'ink-2': '#757575', 'ink-3': '#8b7775', 'code-bg': '#757575' };
+    // The removed-text wash over this code background is exactly the colour of the faint text.
+    expect(paintedColors('dark', colors)['code-bg under a removed-text wash']).toBe('#8b7775');
+    const check = checkThemeFile({ name: 'Hidden deletions', appearance: 'dark', colors });
+    expect(check.theme).toBeNull();
+    expect(check.errors.some((error) => error.startsWith('ink-2 on code-bg has a contrast of 1.00:1'))).toBe(true);
+    expect(check.errors.some((error) => error.startsWith('ink-3 is too faint on') && error.includes('code-bg under a removed-text wash: 1.00:1'))).toBe(true);
+  });
+
+  it('refuses a theme that passes on every surface it names and fails on one that is blended', () => {
+    // 3.0:1 or better on every named surface, and 1.95:1 on a lit card of the Columns view under a hover wash.
+    const check = checkThemeFile({ name: 'Faint on cards', appearance: 'dark', colors: { ...D, 'ink-3': '#707070' } });
+    expect(check.theme).toBeNull();
+    expect(check.errors).toHaveLength(1);
+    expect(check.errors[0]).toMatch(/^ink-3 is too faint on 3 blended surfaces \(diff highlights, the selection, hover, Columns cards\)\./);
+    expect(check.contrast.some((finding) => finding.on === 'a lit Columns card under a hover wash' && finding.text === 'ink-3' && finding.verdict === 'refused')).toBe(true);
+    expect(check.contrast.filter((finding) => finding.verdict === 'refused').every((finding) => finding.blended)).toBe(true);
+  });
+
+  it('refuses a theme that hides the chapter labels of the Columns view', () => {
+    const check = checkThemeFile({ name: 'Hidden labels', appearance: 'dark', colors: { ...D, ink: '#ffffff', desk: '#757575', 'ink-3': '#757575' } });
+    expect(check.theme).toBeNull();
+    expect(check.errors.some((error) => error.startsWith('ink-3 on desk has a contrast of 1.00:1'))).toBe(true);
+    expect(check.errors.some((error) => error.startsWith('a Columns label is too faint'))).toBe(true);
+  });
+
+  it('measures every text colour of the page on every surface of the page', () => {
+    for (const appearance of ['light', 'dark'] as const) {
+      const findings = measureContrast(appearance, THEME_TEMPLATES[appearance].colors);
+      for (const text of ['ink', 'ink-2', 'ink-3', 'accent-ink', ...STATUS_ROLES]) {
+        for (const surface of PAGE_SURFACES) {
+          expect(findings.filter((finding) => finding.text === text && finding.on === surface && !finding.blended), `${text} on ${surface}`).toHaveLength(1);
+          for (const wash of ['a hover wash', 'an added-text wash', 'a removed-text wash', 'a diff-heading wash', 'the selection']) {
+            expect(findings.some((finding) => finding.text === text && finding.on === `${surface} under ${wash}` && finding.blended), `${text} on ${surface} under ${wash}`).toBe(true);
+          }
+        }
+        for (const card of ['a lit Columns card', 'a near Columns card', 'a hovered Columns card', 'a far Columns card', 'the Columns trail', 'the accent wash']) {
+          expect(findings.some((finding) => finding.text === text && finding.on === card)).toBe(true);
+        }
+      }
+      for (const text of ['chrome-ink', 'chrome-ink-2', 'chrome-ink-3', 'ink-3', 'accent', ...STATUS_ROLES]) {
+        expect(findings.some((finding) => finding.text === text && finding.on === 'chrome')).toBe(true);
+      }
+    }
+  });
+
+  it('lets nothing fall below 2:1 anywhere but under the reader\'s own selection', () => {
+    for (const tier of Object.values(CONTRAST_MINIMUMS)) {
+      expect(tier.plain).toBeGreaterThanOrEqual(2.5);
+      expect(tier.blended).toBeGreaterThanOrEqual(2);
+    }
+    expect(SELECTION_MINIMUM).toBeGreaterThanOrEqual(1.5);
+    for (const appearance of ['light', 'dark'] as const) {
+      for (const finding of measureContrast(appearance, THEME_TEMPLATES[appearance].colors)) {
+        expect(finding.min, `${finding.text} on ${finding.on}`).toBeGreaterThanOrEqual(finding.on.includes('under the selection') ? SELECTION_MINIMUM : 2);
+      }
+    }
+  });
+
+  it('refuses a theme whose text is the colour of any surface it can be drawn on', () => {
+    // The attack in general: take a sound theme, work out a surface it paints, and give a text colour that surface's colour.
+    for (const appearance of ['light', 'dark'] as const) {
+      const sound = THEME_TEMPLATES[appearance].colors;
+      const painted = paintedColors(appearance, sound);
+      const pageSurfaces = Object.keys(painted).filter((name) => /^(page|panel|raised|code-bg|desk)( under|$)|Columns card|Columns trail|accent wash$/.test(name));
+      for (const surface of pageSurfaces) {
+        for (const text of ['ink', 'ink-2', 'ink-3', 'accent-ink'] as const) {
+          const check = checkThemeFile({ name: 'x', appearance, colors: { ...sound, [text]: painted[surface] } });
+          expect(check.theme, `${appearance}: ${text} the colour of ${surface}`).toBeNull();
+        }
+      }
+      for (const surface of ['chrome', 'chrome under a pressed wash']) {
+        for (const text of ['chrome-ink', 'chrome-ink-2', 'chrome-ink-3', 'ink-3'] as const) {
+          expect(checkThemeFile({ name: 'x', appearance, colors: { ...sound, [text]: painted[surface] } }).theme, `${appearance}: ${text} the colour of ${surface}`).toBeNull();
+        }
+      }
+    }
+  });
+
+  it('accepts well-known palettes once their faintest text is strong enough', () => {
+    const tokyo = { desk: '#16161e', page: '#1a1b26', panel: '#16161e', raised: '#24283b', 'code-bg': '#1f2335', ink: '#c0caf5', 'ink-2': '#a9b1d6', 'ink-3': '#565f89', rule: '#292e42', 'rule-strong': '#3b4261', chrome: '#16161e', 'chrome-ink': '#c0caf5', 'chrome-ink-2': '#a9b1d6', 'chrome-ink-3': '#565f89', 'chrome-rule': '#101014', accent: '#7aa2f7', 'accent-ink': '#7dcfff' };
+    // As the palette ships, its comment colour is too faint for labels: 2.35:1 on a card.
+    const asShipped = checkThemeFile({ name: 'Tokyo Night', appearance: 'dark', colors: tokyo });
+    expect(asShipped.theme).toBeNull();
+    expect(asShipped.errors.every((error) => error.startsWith('ink-3') || error.startsWith('chrome-ink-3'))).toBe(true);
+    expect(checkThemeFile({ name: 'Tokyo Night', appearance: 'dark', colors: { ...tokyo, 'ink-3': '#7982a9', 'chrome-ink-3': '#7982a9' } }).errors).toEqual([]);
+  });
+
+  it('the theme the specification shows is one that is accepted', () => {
+    const spec = readFileSync(join(import.meta.dirname, '../../../spec/05-server.md'), 'utf8');
+    const example = /```json\n(\{\n  "name": "Nightfall"[\s\S]*?\n\})\n```/.exec(spec);
+    expect(example).not.toBeNull();
+    expect(checkThemeFile(JSON.parse(example![1])).errors).toEqual([]);
+  });
+
+  // The rules above are only as good as their picture of the stylesheet. These hold the two together.
+  const blends = (() => {
+    const found: Array<{ property: string; first: string; share: number; second: string }> = [];
+    for (const declaration of stylesheet.matchAll(/([a-z-]+)\s*:\s*([^;{}]*color-mix\([^;{}]*)/g)) {
+      for (const mixed of declaration[2].matchAll(/color-mix\(in oklab, (var\(--[a-z0-9-]+\)|currentColor|#[0-9a-fA-F]+) (\d+)%, (var\(--[a-z0-9-]+\)|transparent)\)/g)) {
+        found.push({ property: declaration[1], first: mixed[1], share: Number(mixed[2]) / 100, second: mixed[3] });
+      }
+    }
+    return found;
+  })();
+  const isSurface = (property: string) => property === 'background' || property === 'background-color' || property.startsWith('--');
+
+  it('finds the blends of the stylesheet at all', () => {
+    expect(blends.length).toBeGreaterThan(30);
+    expect(stylesheet.match(/color-mix\(/g)).toHaveLength(blends.length);
+    expect(blends.every((blend) => blend.share > 0 && blend.share < 1)).toBe(true);
+  });
+
+  it('knows every wash the stylesheet lays under text, at its strongest', () => {
+    /** Washes that are not surfaces for text, and why. */
+    const notUnderText: Record<string, string> = {
+      '#000 32%': 'the scrim behind a dialog: the dialog is drawn over it',
+      'var(--accent) 42%': 'a three-pixel rule in the margin of a section',
+      'var(--gc-on-cv) 12%': 'a Columns label hovered: a wash of its own colour',
+      'var(--raised) 90%': 'the Columns trail, worked out as a surface of its own',
+    };
+    const strongest: Record<string, number> = {};
+    for (const blend of blends.filter((item) => item.second === 'transparent' && isSurface(item.property))) {
+      const key = `${blend.first} ${Math.round(blend.share * 100)}%`;
+      if (key in notUnderText) continue;
+      // A wash of the text's own colour is the hover wash under another name.
+      const colour = blend.first === 'currentColor' ? 'ink' : /^var\(--([a-z-]+)\)$/.exec(blend.first)?.[1];
+      expect(colour !== undefined && colour in PAINTED_WASHES, `a wash of ${blend.first} is not accounted for in src/core/theme.ts`).toBe(true);
+      strongest[colour!] = Math.max(strongest[colour!] ?? 0, blend.share);
+    }
+    // Not weaker than the stylesheet, and not stronger either: the figure in the rules is the real one.
+    expect(strongest).toEqual({ ...PAINTED_WASHES });
+    expect(blends.some((blend) => blend.first === 'var(--raised)' && blend.second === 'transparent' && blend.share === PAINTED_BLENDS.trail)).toBe(true);
+  });
+
+  it('knows every surface and text the stylesheet blends from two colours', () => {
+    const known: Record<string, number> = {
+      'var(--accent) var(--page)': PAINTED_BLENDS.accentWash,
+      'var(--accent) var(--ink)': PAINTED_BLENDS.accentHover,
+      'var(--desk) var(--ink)': PAINTED_BLENDS.canvas,
+      'var(--raised) var(--ink)': PAINTED_BLENDS.litCard,
+      'var(--ink) var(--cv)': PAINTED_BLENDS.canvasLabel,
+    };
+    /** Blends with more than one strength: each strength is a surface of its own. */
+    const several: Record<string, number[]> = {
+      // The second of each pair belongs to the built-in ocean theme alone, which a published theme never wears.
+      'var(--gc-lit) var(--cv)': [PAINTED_BLENDS.nearCard, PAINTED_BLENDS.farCard, PAINTED_BLENDS.hoveredCard, 0.3],
+      'var(--ink) var(--gc-dim)': [PAINTED_BLENDS.farCardText, 0.86],
+    };
+    const seen = new Set<string>();
+    for (const blend of blends.filter((item) => item.second !== 'transparent' && isSurface(item.property))) {
+      const key = `${blend.first} ${blend.second}`;
+      seen.add(key);
+      if (key in several) expect(several[key], `${key} at ${blend.share}`).toContain(blend.share);
+      else expect(known[key], `a blend of ${key} is not accounted for in src/core/theme.ts`).toBe(blend.share);
+    }
+    expect([...seen].sort()).toEqual([...Object.keys(known), ...Object.keys(several)].sort());
+  });
+
+  it('finds no component blending a role colour for itself', () => {
+    const roles = 'desk|page|panel|raised|ink|ink-2|ink-3|rule|rule-strong|accent|accent-ink|accent-wash|chrome|chrome-ink|chrome-ink-2|chrome-ink-3|chrome-rule|code|ok|warn|bad|info|viz';
+    const modifier = new RegExp(`\\b(?:text|bg|border|ring|outline|decoration|fill|stroke|from|via|to)-(?:${roles})/\\d`);
+    const components = import.meta.glob('../../**/*.tsx', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const sources = Object.entries(components).filter(([path]) => !path.includes('/test/'));
+    expect(sources.length).toBeGreaterThan(15);
+    for (const [path, source] of sources) expect(modifier.test(source), `${path} blends a role colour with an opacity modifier`).toBe(false);
+  });
+});
+
+describe('the accents a reader can choose', () => {
+  it('are the ones the stylesheet sets', () => {
+    const css = readFileSync(join(import.meta.dirname, '../../index.css'), 'utf8');
+    for (const appearance of ['light', 'dark'] as const) {
+      for (const [name, pair] of Object.entries(READER_ACCENTS[appearance])) {
+        const rule = `${appearance === 'dark' ? '.dark' : ''}[data-accent='${name}'] { --accent: ${pair.accent}; --accent-ink: ${pair.ink}; }`;
+        expect(css, rule).toContain(`\n${rule}`);
+      }
+    }
+    expect(css.match(/\[data-accent='[a-z]+'\] \{/g)).toHaveLength(6);
+  });
+
+  it('are held to the same minimums as the accent a theme comes with', () => {
+    // Sound with its own accent, but its page is a green that the reader's emerald links vanish into.
+    const colors = { ...THEME_TEMPLATES.light.colors };
+    const findings = measureContrast('light', colors);
+    for (const name of ['emerald', 'violet', 'amber']) {
+      for (const surface of PAGE_SURFACES) {
+        expect(findings.some((finding) => finding.text === `accent-ink (the reader's ${name} accent)` && finding.on === surface && finding.min === CONTRAST_MINIMUMS.link.plain)).toBe(true);
+        expect(findings.some((finding) => finding.text === `accent (the reader's ${name} accent)` && finding.on === surface)).toBe(true);
+      }
+    }
+    // Sound with the accent it comes with; its header is too dark for the reader's emerald or amber to show on.
+    const check = checkThemeFile({ name: 'x', appearance: 'light', colors: { ...colors, chrome: '#d0d0d0', 'chrome-ink-3': '#4a4a4a', 'ink-3': '#5a5a5a' } });
+    expect(check.theme).toBeNull();
+    expect(check.errors).toEqual([
+      "accent (the reader's emerald accent) on chrome has a contrast of 2.82:1 and needs at least 3:1.",
+      "accent (the reader's amber accent) on chrome has a contrast of 2.79:1 and needs at least 3:1.",
+    ]);
+  });
+});
+
+describe('text that is printed', () => {
+  it('loses every control and invisible character but the line break', () => {
+    const escape = String.fromCodePoint(0x1b);
+    expect(plainText(`a${escape}[2J${escape}[Hb\nc\td${String.fromCodePoint(0x202e)}e${String.fromCodePoint(0x7)}`)).toBe('a?[2J?[Hb\nc?d?e?');
+    expect(plainText('plain text, with punctuation: é 策盤')).toBe('plain text, with punctuation: é 策盤');
   });
 });

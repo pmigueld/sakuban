@@ -138,7 +138,7 @@ const sessionLogic = sessionMachine.provide({
     applyEvent: (_args, { event }) => handleServerEvent(event),
     applySnapshot: (_args, { snapshot, replay, first }) => {
       const paths = new Set(snapshot.files.map((f) => f.path));
-      // Every path the store has and the snapshot does not is a deletion as far as this answer knows.
+      // A chapter the store has and the snapshot does not is gone from the workspace.
       applyFiles(snapshot.files, getState().files.map((f) => f.path).filter((path) => !paths.has(path)));
       setState({
         phase: 'ready',
@@ -152,14 +152,19 @@ const sessionLogic = sessionMachine.provide({
       if (first) restoreFromHash();
     },
     applyRuns: (_args, { runs, replay }) => {
-      setState((s) => ({
-        runs,
-        openRunId: runs.some((r) => r.id === s.openRunId) ? s.openRunId : null,
-        compareIds: s.compareIds.filter((id) => runs.some((r) => r.id === id)),
-      }));
+      setState({ runs });
       for (const event of replay) {
         if (event.type === 'run' || event.type === 'run-removed' || event.type === 'run-event') handleServerEvent(event);
       }
+      // Only now is the list complete: a run started while it was on its way is back in it, and
+      // must not have been closed or dropped from a comparison in between.
+      setState((s) => {
+        const known = new Set(s.runs.map((r) => r.id));
+        return {
+          openRunId: s.openRunId !== null && known.has(s.openRunId) ? s.openRunId : null,
+          compareIds: s.compareIds.every((id) => known.has(id)) ? s.compareIds : s.compareIds.filter((id) => known.has(id)),
+        };
+      });
     },
     applyAgents: (_args, { agents }) => setState({ agents }),
     showOpening: () => setState({ phase: 'loading', error: null }),
@@ -184,11 +189,15 @@ export function resetSession(): void {
   sessionActor = null;
 }
 
-/** Resolves once the workspace is open or has failed to open. Waiting is all the caller does, so a rejection is swallowed. */
+/**
+ * Resolves once nothing is being read: the workspace is open, has failed to open, or was never
+ * asked for. Waiting is all the caller does, so a rejection (the session was stopped) is swallowed.
+ */
 function whenSettled(actor: SessionActor): Promise<void> {
   return waitFor(
     actor,
-    (snapshot) => snapshot.matches({ workspace: 'failed' }) || snapshot.matches({ workspace: { ready: 'settled' } })
+    (snapshot) =>
+      snapshot.matches({ workspace: 'idle' }) || snapshot.matches({ workspace: 'failed' }) || snapshot.matches({ workspace: { ready: 'settled' } })
   ).then(
     () => undefined,
     () => undefined

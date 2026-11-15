@@ -24,7 +24,7 @@ vi.mock('../../api/client', async (original) => {
 
 import { ApiError } from '../../api/client';
 import { connect, loadWorkspace, resetSession } from '../../store/actions';
-import { getState, resetState } from '../../store/store';
+import { getState, resetState, setState } from '../../store/store';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
@@ -340,6 +340,28 @@ describe('session machine', () => {
     expect(h.actions.applySnapshot.mock.calls[1][1]).toEqual({ snapshot: SNAPSHOT, replay: [], first: false });
   });
 
+  it('reads the workspace again when the stream was closed and opened again, but not when it had never come up', async () => {
+    const h = harness();
+    await openWorkspace(h);
+
+    // Closed before it ever came up: nothing was being received, so nothing was missed.
+    h.actor.send({ type: 'CONNECT' });
+    h.actor.send({ type: 'DISCONNECT' });
+    h.actor.send({ type: 'CONNECT' });
+    h.deliver({ type: 'STREAM_UP' });
+    await tick();
+    expect(h.snapshots).toHaveLength(1);
+
+    // Closed while it was up: whatever the server sent until it is up again is missed.
+    h.actor.send({ type: 'DISCONNECT' });
+    expect(h.actions.showConnected).toHaveBeenLastCalledWith(expect.anything(), { connected: false });
+    h.actor.send({ type: 'CONNECT' });
+    expect(h.snapshots).toHaveLength(1);
+    h.deliver({ type: 'STREAM_UP' });
+    await tick();
+    expect(h.snapshots).toHaveLength(2);
+  });
+
   it('reads once more when the stream drops and returns during a read', async () => {
     const h = harness();
     await openWorkspace(h);
@@ -555,6 +577,44 @@ describe('the session the store keeps', () => {
     answer.resolve([makeRun({ id: 'R', status: 'running' })]);
     await opening;
     expect(getState().runs.find((r) => r.id === 'R')?.status).toBe('succeeded');
+  });
+
+  it('keeps a run open that was started while the runs list was on its way', async () => {
+    const answer = deferred<Run[]>();
+    mocks.workspace.mockResolvedValueOnce(SNAPSHOT);
+    mocks.runs.mockReturnValueOnce(answer.promise);
+    mocks.agents.mockResolvedValueOnce([]);
+
+    const opening = loadWorkspace();
+    connect();
+    await tick();
+
+    // The author continues a run: the answer to that request adds the new run and opens it, and
+    // the server announces it on the stream.
+    const started = makeRun({ id: 'NEW', status: 'queued' });
+    setState((s) => ({ runs: [started, ...s.runs], openRunId: 'NEW', compareIds: ['NEW', 'GONE'] }));
+    streamEvent!({ type: 'run', run: started });
+
+    // The list was asked for before that run existed.
+    answer.resolve([makeRun({ id: 'OLD', status: 'succeeded' })]);
+    await opening;
+    expect(getState().runs.map((r) => r.id).sort()).toEqual(['NEW', 'OLD']);
+    expect(getState().openRunId).toBe('NEW');
+    // A run that is in neither the list nor the events really is gone.
+    expect(getState().compareIds).toEqual(['NEW']);
+  });
+
+  it('closes a run that is no longer in the list', async () => {
+    mocks.workspace.mockResolvedValue(SNAPSHOT);
+    mocks.runs.mockResolvedValueOnce([makeRun({ id: 'r1' })]);
+    mocks.agents.mockResolvedValue([]);
+    await loadWorkspace();
+    setState({ openRunId: 'r1' });
+
+    mocks.runs.mockResolvedValueOnce([]);
+    await loadWorkspace();
+    expect(getState().runs).toEqual([]);
+    expect(getState().openRunId).toBeNull();
   });
 
   it('keeps a files event that arrived while the snapshot was on its way', async () => {

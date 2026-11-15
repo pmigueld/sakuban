@@ -20,7 +20,7 @@ export interface SessionContext {
   /** Events seen since the request now under way was sent, to be applied again on top of its answer. null while nothing is under way. */
   replay: ServerEvent[] | null;
   streamUp: boolean;
-  /** The stream dropped after it had been up, so events may have been missed since the last snapshot. */
+  /** The stream stopped after it had been up, so events may have been missed since the last snapshot. */
   missedEvents: boolean;
   /** A load was asked for while one was under way. */
   loadAgain: boolean;
@@ -108,10 +108,12 @@ export const sessionMachine = setup({
             connecting: {
               on: { STREAM_UP: 'up' },
             },
+            // However the stream stops being up, by a drop or by being closed, what the server
+            // sends from then on is missed.
             up: {
               entry: ['streamUp', { type: 'showConnected', params: { connected: true } }],
-              exit: ['streamDown', { type: 'showConnected', params: { connected: false } }],
-              on: { STREAM_DOWN: { target: 'down', actions: 'missedEvent' } },
+              exit: ['streamDown', 'missedEvent', { type: 'showConnected', params: { connected: false } }],
+              on: { STREAM_DOWN: 'down' },
             },
             // The browser reports every failed reconnect attempt, so only the first drop is news.
             down: {

@@ -20,6 +20,25 @@ function isTyping(target: EventTarget | null): boolean {
   return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable;
 }
 
+// Controls that take the keys themselves: arrows move inside them, letters search them, Escape
+// closes them. A shortcut pressed there is meant for the control, not for the document.
+const OWNS_ITS_KEYS = [
+  '[role="menu"]',
+  '[role="menubar"]',
+  '[role="listbox"]',
+  '[role="combobox"]',
+  '[role="tablist"]',
+  '[role="tree"]',
+  '[role="radiogroup"]',
+  '[role="toolbar"]',
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+].join(', ');
+
+function ownsItsKeys(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(OWNS_ITS_KEYS) !== null;
+}
+
 /**
  * Document-wide shortcuts. Arrow keys walk the tree the way Gingko does: up and down through the
  * document, left to the parent, right into the first subsection.
@@ -36,7 +55,8 @@ export function useKeyboard(readOnly: boolean): void {
       }
 
       const state = getState();
-      if (state.switcherOpen || isTyping(event.target)) return;
+      // A key a control has already used (preventDefault) is spent as well.
+      if (state.switcherOpen || event.defaultPrevented || isTyping(event.target) || ownsItsKeys(event.target)) return;
       // Alt with an arrow moves the selected section among its siblings, as it does in Gingko.
       if (event.altKey) {
         if (!mod && !readOnly && state.view === 'document' && state.selectedRef && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
@@ -46,7 +66,7 @@ export function useKeyboard(readOnly: boolean): void {
         return;
       }
       // A focused button or link keeps its own Enter and Space.
-      const onControl = event.target instanceof HTMLElement && event.target.closest('button, a, [role="menu"]') !== null;
+      const onControl = event.target instanceof HTMLElement && event.target.closest('button, a') !== null;
 
       if (event.key === 'Escape') {
         if (state.openRunId) openRun(null);

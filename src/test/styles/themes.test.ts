@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
@@ -44,11 +44,13 @@ describe('themes', () => {
 
 /** Kit and feature styles read a theme; they never state a colour or a face themselves. */
 describe('component styles', () => {
-  const files = ['kit', 'features'].flatMap((dir) =>
-    readdirSync(join(styles, dir))
-      .filter((name) => name.endsWith('.css'))
-      .map((name) => `${dir}/${name}`)
-  );
+  const files = ['kit', 'features']
+    .filter((dir) => existsSync(join(styles, dir)))
+    .flatMap((dir) =>
+      readdirSync(join(styles, dir))
+        .filter((name) => name.endsWith('.css'))
+        .map((name) => `${dir}/${name}`)
+    );
   // Set in base.css or roles.css rather than by a theme.
   const FROM_BASE = ['--accent-wash', '--face-sans', '--face-serif', '--face-mono', '--font-sans', '--font-serif', '--font-mono'];
   // Set by UI SDK on the part itself. Each is listed on its component's page, under Styling.

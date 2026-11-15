@@ -1,2 +1,305 @@
+/* After Gingko Writer: one column per depth, columns edge to edge, sibling cards stacked with a hairline
+   between them. Light carries the structure: the selected card and what lies beneath it are solid, its
+   ancestors and siblings half lit, everything else recedes into the desk. */
+
 @layer components {
+  .gcanvas-frame {
+    /* A third of the canvas, so the parent, the selection and its subsections fit side by side. */
+    --gcol-w: clamp(16rem, 33.333%, 24rem);
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .gcanvas {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    background: var(--surface-desk);
+  }
+
+  /* Room either side so the first and last columns can be brought to the middle as well. */
+  .gcanvas::before,
+  .gcanvas::after {
+    content: '';
+    flex: 0 0 calc(50% - var(--gcol-w) / 2);
+  }
+
+  .gcol {
+    position: relative;
+    flex: 0 0 var(--gcol-w);
+    width: var(--gcol-w);
+    height: 100%;
+    padding-block: 46vh;
+    overflow-y: auto;
+    scrollbar-width: none;
+    overscroll-behavior: contain;
+  }
+
+  .gcol::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ggroup {
+    margin-bottom: 8px;
+  }
+
+  .ggroup-label {
+    padding: 0 0 4px 3px;
+    font-family: var(--font-code);
+    font-size: 10.5px;
+    letter-spacing: 0.03em;
+    color: var(--desk-ink);
+  }
+
+  .gcard {
+    position: relative;
+    margin-top: 1px;
+    padding: 0.7rem 1.05rem 0.8rem;
+    background: var(--surface-card-far);
+    color: var(--card-ink-far);
+    box-shadow: var(--card-shadow);
+    cursor: pointer;
+  }
+
+  .ggroup > .gcard:first-of-type {
+    margin-top: 0;
+    border-top-left-radius: var(--radius-card);
+    border-top-right-radius: var(--radius-card);
+  }
+
+  .ggroup > .gcard:last-child {
+    border-bottom-left-radius: var(--radius-card);
+    border-bottom-right-radius: var(--radius-card);
+  }
+
+  .gcard[data-light='near'],
+  .gcard[data-light='lineage'] {
+    background: var(--surface-card-near);
+    color: var(--ink);
+  }
+
+  .gcard[data-light='within'] {
+    background: var(--surface-card);
+    color: var(--ink);
+  }
+
+  .gcard[data-light='selected'] {
+    z-index: 2;
+    background: var(--surface-card);
+    color: var(--ink);
+    box-shadow: var(--card-shadow-selected);
+    cursor: default;
+  }
+
+  .gcard[data-light='selected']::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 3px;
+    background: var(--accent);
+  }
+
+  .gcard[data-light='far']:hover {
+    background: var(--surface-card-near);
+    color: var(--ink);
+  }
+
+  .gcard[data-light='near']:hover,
+  .gcard[data-light='lineage']:hover {
+    background: var(--surface-card);
+  }
+
+  .gcard-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .gcard-title {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-display);
+    font-size: 0.98rem;
+    font-weight: 650;
+    line-height: 1.3;
+    text-wrap: balance;
+  }
+
+  .gcard-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-shrink: 0;
+    min-height: 1.25rem;
+  }
+
+  .gcard-runs {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0 0.3rem;
+    border-radius: var(--radius-pill);
+    font-family: var(--font-code);
+    font-size: 10.5px;
+    color: inherit;
+    opacity: 0.75;
+  }
+
+  .gcard-runs:hover {
+    background: var(--quiet-hover);
+    opacity: 1;
+  }
+
+  .gcard-actions {
+    display: inline-flex;
+    margin: -3px -6px -3px 0;
+  }
+
+  .gcard-actions [data-slot='menu-trigger'] {
+    width: 24px;
+    height: 24px;
+  }
+
+  .gcard .prose.prose-card {
+    margin-top: 0.3rem;
+    font-family: var(--font-ui);
+    font-size: 0.82rem;
+    line-height: 1.55;
+    color: inherit;
+  }
+
+  .gcard .prose.prose-card code {
+    background: color-mix(in oklab, currentColor 9%, transparent);
+    color: inherit;
+  }
+
+  .gcard .prose.prose-card pre {
+    background: color-mix(in oklab, currentColor 6%, transparent);
+    border-color: color-mix(in oklab, currentColor 14%, transparent);
+  }
+
+  .gcard .editor {
+    margin: 0 0 0.5rem;
+    font-size: 12.5px;
+  }
+
+  /* The three places a new card can go: above this one, below it, or beneath it in the next column.
+     Each column scrolls on its own and clips at its edge, so the child button sits just inside the card. */
+  [data-slot='button'].gcard-add {
+    position: absolute;
+    z-index: 3;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border-radius: var(--radius-pill);
+  }
+
+  [data-slot='button'].gcard-add.is-above {
+    left: 50%;
+    top: -10px;
+    margin-left: -10px;
+  }
+
+  [data-slot='button'].gcard-add.is-below {
+    left: 50%;
+    bottom: -10px;
+    margin-left: -10px;
+  }
+
+  [data-slot='button'].gcard-add.is-child {
+    right: 5px;
+    top: 50%;
+    margin-top: -10px;
+  }
+
+  /* A chapter's opening text: a card without a heading, and not something to select. */
+  .gcard.gpreamble {
+    cursor: default;
+    font-style: italic;
+  }
+
+  .gadd-first {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 2px 0 0 3px;
+    padding: 3px 8px;
+    border-radius: var(--radius-control);
+    background: transparent;
+    font-size: 11.5px;
+    color: var(--desk-ink);
+    opacity: 0.8;
+  }
+
+  .gadd-first:hover {
+    opacity: 1;
+    background: color-mix(in oklab, var(--desk-ink) 12%, transparent);
+  }
+
+  .gtrail {
+    position: absolute;
+    left: 10px;
+    top: 10px;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    max-width: calc(100% - 20px);
+    padding: 2px 4px;
+    border: 1px solid var(--pop-border);
+    border-radius: var(--radius-pill);
+    background: var(--surface-pop);
+    box-shadow: var(--pop-shadow);
+    color: var(--ink-2);
+    font-size: 11.5px;
+  }
+
+  .gtrail-item {
+    max-width: 13rem;
+    padding: 2px 6px;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .gtrail-item:hover {
+    background: var(--quiet-hover);
+    color: var(--ink);
+  }
+
+  .gtrail-item[aria-current='true'] {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .gcard {
+      transition:
+        background 0.14s,
+        color 0.14s,
+        box-shadow 0.14s;
+    }
+
+    [data-slot='button'].gcard-add {
+      transition: transform 0.12s;
+    }
+
+    [data-slot='button'].gcard-add:hover {
+      transform: scale(1.15);
+    }
+
+    [data-slot='button'].gcard-add:active {
+      transform: scale(0.94);
+    }
+  }
 }

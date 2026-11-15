@@ -1,10 +1,20 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { SpecFileData, buildWorkspace, hashText } from '../../core';
 import { ColumnsView } from '../../features/columns/ColumnsView';
 import { alignmentTargets, buildColumns, cardLights, columnNeighbor } from '../../lib/columns';
 import { moveInColumn, setLayout } from '../../store/actions';
 import { getState, resetState, setFiles, setState } from '../../store/store';
+
+// Keep the real client; only the write is under the test's control, as in chapterQueue.test.ts.
+vi.mock('../../api/client', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../api/client')>();
+  return { ...original, api: { ...original.api, writeFile: vi.fn() } };
+});
+
+import { api } from '../../api/client';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
@@ -94,6 +104,7 @@ describe('ColumnsView', () => {
   beforeEach(() => {
     resetState({ phase: 'ready', layout: 'columns', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
     setFiles(FILES);
+    vi.mocked(api.writeFile).mockClear();
   });
   afterEach(cleanup);
 
@@ -178,5 +189,68 @@ describe('ColumnsView', () => {
     moveInColumn('down');
     expect(getState().selectedRef).toBe('02-interface#margin');
     expect(getState().layout).toBe('columns');
+  });
+
+  it('draws the groups of chapters without sections, each offering its first section', () => {
+    setFiles([file('01-empty.md', ''), file('02-words.md', 'Just text.')]);
+    const view = render(<ColumnsView readOnly={false} />);
+    expect(view.queryByText(/no sections to lay out/)).toBeNull();
+    expect([...view.container.querySelectorAll('.ggroup-label')].map((label) => label.textContent)).toEqual(['01-empty.md', '02-words.md']);
+    expect(view.getAllByText('Add a section')).toHaveLength(2);
+    expect(view.container.querySelector('.gcard-add')).toBeNull();
+  });
+
+  it('offers the selected card its controls by name, and none of them when reading', () => {
+    setState({ selectedRef: '01-engine#runs' });
+    const names = ['Run this section', 'Edit this section', 'More actions', 'Add a section above', 'Add a section below', 'Add a subsection'];
+    const editing = render(<ColumnsView readOnly={false} />);
+    const card = editing.container.querySelector<HTMLElement>('[data-ref="01-engine#runs"]')!;
+    for (const name of names) expect(within(card).getByRole('button', { name })).toBeInTheDocument();
+    editing.unmount();
+
+    const reading = render(<ColumnsView readOnly />);
+    for (const name of names) expect(reading.queryByRole('button', { name })).toBeNull();
+  });
+
+  it('adds a section below the selected card when its button is pressed', async () => {
+    vi.mocked(api.writeFile).mockImplementation(async (body) => ({
+      file: { path: body.path, content: body.content, hash: hashText(body.content), mtimeMs: 0 },
+    }));
+    setState({ selectedRef: '01-engine#runs' });
+    const view = render(<ColumnsView readOnly={false} />);
+    fireEvent.click(view.getByRole('button', { name: 'Add a section below' }));
+    await waitFor(() => expect(getState().spec.chapterByKey.get('01-engine')?.sections.map((s) => s.title)).toContain('New section'));
+    expect(api.writeFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists the section actions under More actions', async () => {
+    const user = userEvent.setup();
+    setState({ selectedRef: '01-engine#runs' });
+    const view = render(<ColumnsView readOnly={false} />);
+    await user.click(view.getByRole('button', { name: 'More actions' }));
+    const menu = view.getByRole('menu');
+    for (const label of ['Add section above', 'Add section below', 'Add subsection', 'Move up', 'Move down', 'Promote', 'Demote', 'Mark ready']) {
+      expect(within(menu).getByRole('menuitem', { name: new RegExp(`^${label}`) })).toBeInTheDocument();
+    }
+  });
+
+  it('keeps the selection when a control on the selected card is pressed', () => {
+    setState({ selectedRef: '01-engine#runs' });
+    const view = render(<ColumnsView readOnly={false} />);
+    fireEvent.click(view.getByRole('button', { name: 'Run this section' }));
+    expect(getState().selectedRef).toBe('01-engine#runs');
+    expect(light(view.container, '01-engine#runs')).toBe('selected');
+  });
+
+  it('names the path to the selection in the trail, and selects an item when pressed', () => {
+    setState({ selectedRef: '01-engine#lifecycle' });
+    const view = render(<ColumnsView readOnly={false} />);
+    const trail = view.getByRole('navigation', { name: 'Path to the selected section' });
+    expect(within(trail).getAllByRole('button').map((item) => item.textContent)).toEqual(['Engine', 'Runs', 'Lifecycle']);
+
+    fireEvent.click(within(trail).getByRole('button', { name: 'Runs' }));
+    expect(getState().selectedRef).toBe('01-engine#runs');
+    expect(within(trail).getAllByRole('button').map((item) => item.textContent)).toEqual(['Engine', 'Runs']);
+    expect(within(trail).getByRole('button', { name: 'Runs' })).toHaveAttribute('aria-current', 'true');
   });
 });

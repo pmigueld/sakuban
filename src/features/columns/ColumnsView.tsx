@@ -5,10 +5,12 @@ import { addFirstSection, addSection, addSectionAbove, openMargin, openRawChapte
 import { useApp } from '../../store/store';
 import { CardLight, alignmentTargets, buildColumns, cardLights } from '../../lib/columns';
 import { groupRunsByRef, isActive } from '../../lib/runs';
+import { Button, IconButton } from '../../ui/Button';
+import { Menu } from '../../ui/Menu';
+import { Tooltip } from '../../ui/Tooltip';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { isInteractive, sectionMenu } from '../document/SectionBlock';
 import { SectionEditor } from '../document/SectionEditor';
-import { Menu } from '../shell/Menu';
 
 function cardDomId(ref: string): string {
   return `card:${ref}`;
@@ -56,7 +58,7 @@ const Card = memo(function Card({ section, chapter, light, editing, readOnly, ru
               <InlineMarkdown text={section.title} chapterKey={chapter.key} />
             </h3>
             <span className="gcard-meta">
-              {section.status && <span className="dot" data-status={section.status} title={`Status: ${section.status}`} />}
+              {section.status && <span className="ui-dot" data-status={section.status} title={`Status: ${section.status}`} />}
               {runCount > 0 && (
                 <button
                   type="button"
@@ -67,18 +69,18 @@ const Card = memo(function Card({ section, chapter, light, editing, readOnly, ru
                     openMargin('runs');
                   }}
                 >
-                  {runActive && <span className="dot" data-run="running" />}
+                  {runActive && <span className="ui-dot" data-run="running" />}
                   {runCount}
                 </button>
               )}
               {selected && !readOnly && (
                 <span className="gcard-actions">
-                  <button type="button" className="icon-btn" title="Run this section (R)" aria-label="Run this section" onClick={() => openMargin('runs')}>
+                  <IconButton size="sm" label="Run this section" tooltip="Run this section (R)" onClick={() => openMargin('runs')}>
                     <Play size={13} />
-                  </button>
-                  <button type="button" className="icon-btn" title="Edit (Enter)" aria-label="Edit this section" onClick={() => startEditing(section.ref)}>
+                  </IconButton>
+                  <IconButton size="sm" label="Edit this section" tooltip="Edit (Enter)" onClick={() => startEditing(section.ref)}>
                     <Pencil size={13} />
-                  </button>
+                  </IconButton>
                   <Menu label="More actions" trigger={<MoreHorizontal size={14} />} items={sectionMenu(section)} />
                 </span>
               )}
@@ -87,33 +89,21 @@ const Card = memo(function Card({ section, chapter, light, editing, readOnly, ru
           <Markdown text={section.body} chapterKey={chapter.key} className="prose prose-card" />
           {selected && !readOnly && (
             <>
-              <button
-                type="button"
-                className="gcard-add is-above"
-                title="Add a section above (Cmd/Ctrl + Shift + Enter)"
-                aria-label="Add a section above"
-                onClick={() => void addSectionAbove(section.ref)}
-              >
-                <Plus size={12} />
-              </button>
-              <button
-                type="button"
-                className="gcard-add is-below"
-                title="Add a section below (Cmd/Ctrl + Enter)"
-                aria-label="Add a section below"
-                onClick={() => void addSection(section.ref, false)}
-              >
-                <Plus size={12} />
-              </button>
-              <button
-                type="button"
-                className="gcard-add is-child"
-                title="Add a subsection (Cmd/Ctrl + Right)"
-                aria-label="Add a subsection"
-                onClick={() => void addSection(section.ref, true)}
-              >
-                <Plus size={12} />
-              </button>
+              <Tooltip content="Add a section above (Cmd/Ctrl + Shift + Enter)" side="top">
+                <Button variant="primary" className="gcard-add is-above" aria-label="Add a section above" onClick={() => void addSectionAbove(section.ref)}>
+                  <Plus size={12} />
+                </Button>
+              </Tooltip>
+              <Tooltip content="Add a section below (Cmd/Ctrl + Enter)" side="bottom">
+                <Button variant="primary" className="gcard-add is-below" aria-label="Add a section below" onClick={() => void addSection(section.ref, false)}>
+                  <Plus size={12} />
+                </Button>
+              </Tooltip>
+              <Tooltip content="Add a subsection (Cmd/Ctrl + Right)" side="right">
+                <Button variant="primary" className="gcard-add is-child" aria-label="Add a subsection" onClick={() => void addSection(section.ref, true)}>
+                  <Plus size={12} />
+                </Button>
+              </Tooltip>
             </>
           )}
         </>
@@ -200,25 +190,10 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
     };
   }, []);
 
-  if (spec.sections.length === 0) {
-    return (
-      <div className="gcanvas grid place-items-center">
-        <div className="max-w-sm px-6 text-center text-[13.5px] leading-relaxed text-ink-2">
-          There are no sections to lay out yet.
-          <div className="mt-3">
-            <button type="button" className="btn" onClick={() => setLayout('page')}>
-              Start in the document view
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="gcanvas-frame">
       {trail.length > 0 && (
-        <nav className="gtrail" aria-label="Path to the selected section">
+        <nav className="gtrail on-page" aria-label="Path to the selected section">
           {trail.map((section, index) => (
             <span key={section.ref} className="inline-flex min-w-0 items-center">
               {index > 0 && <ChevronRight size={11} className="shrink-0 opacity-60" />}

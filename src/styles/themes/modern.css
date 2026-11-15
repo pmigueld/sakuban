@@ -47,6 +47,9 @@
   --surface-panel: var(--panel); /* the margin */
   --surface-page: var(--page);
   --surface-card: var(--raised);
+  --surface-card-near: color-mix(in oklab, var(--raised) 62%, var(--desk)); /* a card half lit: beside or above the selection */
+  --surface-card-far: color-mix(in oklab, var(--raised) 30%, var(--desk)); /* a card the selection has nothing to do with */
+  --card-ink-far: var(--ink-2); /* text on a far card */
   --surface-pop: var(--raised); /* menus, popovers, dialogs, toasts */
   --surface-well: var(--raised); /* fields and anything text is typed or sunk into */
   --surface-track: color-mix(in oklab, var(--ink) 7%, transparent); /* behind segments, meters, switches */

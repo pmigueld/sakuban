@@ -56,6 +56,9 @@
   --surface-panel: var(--grain-paper), linear-gradient(180deg, #efe5cc 0%, #e6dabd 100%);
   --surface-page: var(--grain-paper), linear-gradient(180deg, #fdf9ec 0%, #f9f3e0 100%);
   --surface-card: var(--grain-paper), linear-gradient(180deg, #fffdf4 0%, #fbf5e2 100%);
+  --surface-card-near: var(--grain-paper), linear-gradient(180deg, #f3e9cf 0%, #ebdfc1 100%);
+  --surface-card-far: var(--grain-paper), linear-gradient(180deg, #d9c9a5 0%, #cfbe98 100%);
+  --card-ink-far: #453a2a;
   --surface-pop: linear-gradient(180deg, #fffef9 0%, #f4eedc 100%);
   --surface-well: linear-gradient(180deg, #f6f0de 0%, #fffdf6 5px);
   --surface-track: linear-gradient(180deg, rgb(0 0 0 / 0.2) 0%, rgb(0 0 0 / 0.1) 100%);

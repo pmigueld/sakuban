@@ -234,6 +234,16 @@
     text-align: center;
   }
 
+  /* It is a live region, so it stays in the page while there are results; it only takes no room. */
+  [data-variant='palette'] [data-slot='command-empty']:empty {
+    padding: 0;
+  }
+
+  /* The palette is its input: the dialog's own edge shows where the focus is. */
+  [data-variant='palette'] [data-slot='command-input']:focus-visible {
+    outline: none;
+  }
+
   [data-variant='palette'] [data-slot='command-list'] {
     max-height: 50vh;
     padding: 6px;

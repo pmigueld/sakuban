@@ -1,10 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, GitBranch, Palette, PanelLeft, PanelRight, Search, WifiOff } from 'lucide-react';
+import {
+  Menu,
+  MenuContent,
+  MenuGroupLabel,
+  MenuItemIndicator,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from '@ui-sdk/react/menu';
 import { openMargin, setLayout, setSwitcherOpen, setView, toggleContents, toggleMargin } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { isActive } from '../../lib/runs';
 import { plural } from '../../lib/format';
 import { ACCENT_OPTIONS, MODE_OPTIONS, THEME_OPTIONS } from '../theme/themeConstants';
+import { Button, IconButton } from '../../ui/Button';
+import { Segmented, type SegmentedOption } from '../../ui/Segmented';
 import { Seal } from './Seal';
 import type { Accent, Mode, Theme } from '../theme/types';
 
@@ -17,72 +28,56 @@ interface AppearanceProps {
   onAccent: (accent: Accent) => void;
 }
 
+/** Stays open while the reader tries options, so each change can be seen before the menu is closed. */
 function AppearanceMenu({ theme, mode, accent, onTheme, onMode, onAccent }: AppearanceProps) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointer);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointer);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
   return (
-    <div ref={root} className="relative">
-      <button type="button" className="icon-btn" title="Appearance" aria-label="Appearance" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <Menu>
+      <MenuTrigger aria-label="Appearance" title="Appearance" data-variant="icon">
         <Palette size={15} />
-      </button>
-      {open && (
-        <div className="popover right-0 top-full mt-1 w-64 p-2">
-          <div className="label px-1.5 pb-1 !text-ink-3">Theme</div>
+      </MenuTrigger>
+      <MenuContent className="on-page" align="end" sideOffset={4}>
+        <MenuRadioGroup name="theme" value={theme} onValueChange={(value) => onTheme(value)}>
+          <MenuGroupLabel>Theme</MenuGroupLabel>
           {THEME_OPTIONS.map((option) => (
-            <button key={option.id} type="button" className="menu-item" onClick={() => onTheme(option.id)}>
-              <span className="flex-1">{option.name}</span>
-              {theme === option.id && <Check size={14} className="text-accent-ink" />}
-            </button>
+            <MenuRadioItem key={option.id} value={option.id}>
+              <MenuItemIndicator keepMounted>
+                <Check size={14} />
+              </MenuItemIndicator>
+              {option.name}
+            </MenuRadioItem>
           ))}
-          {theme === 'modern' && (
-            <>
-              <div className="label px-1.5 pb-1.5 pt-2.5 !text-ink-3">Mode</div>
-              <div className="seg px-1.5 pb-1" role="group" aria-label="Mode">
-                {MODE_OPTIONS.map((option) => (
-                  <button key={option.id} type="button" aria-pressed={mode === option.id} onClick={() => onMode(option.id)}>
-                    {option.name}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-          <div className="label px-1.5 pb-1.5 pt-2.5 !text-ink-3">Accent</div>
-          <div className="flex gap-2 px-1.5 pb-1">
-            {ACCENT_OPTIONS.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                title={option.name}
-                aria-label={`${option.name} accent`}
-                aria-pressed={accent === option.id}
-                className="grid h-6 w-6 place-items-center rounded-full text-white"
-                style={{ background: option.swatch }}
-                onClick={() => onAccent(option.id)}
-              >
-                {accent === option.id && <Check size={13} />}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
+        </MenuRadioGroup>
+        {theme === 'modern' && (
+          <>
+            <MenuSeparator />
+            <MenuRadioGroup name="mode" value={mode} onValueChange={(value) => onMode(value)}>
+              <MenuGroupLabel>Mode</MenuGroupLabel>
+              {MODE_OPTIONS.map((option) => (
+                <MenuRadioItem key={option.id} value={option.id}>
+                  <MenuItemIndicator keepMounted>
+                    <Check size={14} />
+                  </MenuItemIndicator>
+                  {option.name}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </>
+        )}
+        <MenuSeparator />
+        <MenuRadioGroup name="accent" value={accent} onValueChange={(value) => onAccent(value)}>
+          <MenuGroupLabel>Accent</MenuGroupLabel>
+          {ACCENT_OPTIONS.map((option) => (
+            <MenuRadioItem key={option.id} value={option.id}>
+              <MenuItemIndicator keepMounted>
+                <Check size={14} />
+              </MenuItemIndicator>
+              <span className="accent-swatch" style={{ background: option.swatch }} aria-hidden="true" />
+              {option.name}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
   );
 }
 
@@ -90,6 +85,14 @@ interface TopBarProps extends AppearanceProps {
   readOnly: boolean;
   onToggleReadOnly: () => void;
 }
+
+type ViewChoice = 'columns' | 'page' | 'ledger';
+
+const VIEW_OPTIONS: SegmentedOption<ViewChoice>[] = [
+  { value: 'columns', label: 'Columns', title: 'The same sections as a tree of cards in columns' },
+  { value: 'page', label: 'Document', title: 'One flowing page' },
+  { value: 'ledger', label: 'Ledger' },
+];
 
 /** The thin header: where you are, what git and the agents are doing, and the few global switches. */
 export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProps) {
@@ -105,59 +108,48 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
   const active = runs.filter(isActive).length;
   const dirty = git?.dirtySpecFiles.length ?? 0;
 
+  const chooseView = (next: ViewChoice) => {
+    if (next === 'ledger') setView('ledger');
+    else setLayout(next);
+  };
+
   return (
     <header className="topbar on-chrome">
-      <button
-        type="button"
-        className="icon-btn"
-        title="Contents ( [ )"
-        aria-label="Toggle the contents column"
-        aria-pressed={contentsOpen}
-        onClick={toggleContents}
-      >
+      <IconButton label="Toggle the contents column" tooltip="Contents ( [ )" pressed={contentsOpen} onClick={toggleContents}>
         <PanelLeft size={15} />
-      </button>
+      </IconButton>
       <Seal />
       <div className="flex min-w-0 items-baseline gap-2">
         <span className="font-semibold tracking-tight" title="Just according to keikaku. (Translator’s note: keikaku means plan.)">
           Sakuban
         </span>
-        {info && <span className="truncate text-chrome-ink-3">{info.name}</span>}
+        {info && <span className="truncate text-ink-3">{info.name}</span>}
       </div>
 
-      <div className="seg ml-3" role="group" aria-label="View">
-        <button type="button" aria-pressed={view !== 'ledger' && layout === 'page'} title="One flowing page" onClick={() => setLayout('page')}>
-          Document
-        </button>
-        <button
-          type="button"
-          aria-pressed={view !== 'ledger' && layout === 'columns'}
-          title="The same sections as a tree of cards in columns"
-          onClick={() => setLayout('columns')}
-        >
-          Columns
-        </button>
-        <button type="button" aria-pressed={view === 'ledger'} onClick={() => setView('ledger')}>
-          Ledger
-        </button>
-      </div>
+      <Segmented<ViewChoice>
+        label="View"
+        className="ml-3"
+        value={view === 'ledger' ? 'ledger' : layout}
+        onValueChange={chooseView}
+        options={VIEW_OPTIONS}
+      />
 
       <div className="ml-auto flex items-center gap-2">
         {phase === 'ready' && !connected && (
-          <span className="chip !border-transparent text-warn" title="The connection to the Sakuban server dropped. Reconnecting.">
+          <span className="ui-chip border-transparent text-warn" title="The connection to the Sakuban server dropped. Reconnecting.">
             <WifiOff size={12} /> Reconnecting
           </span>
         )}
         {active > 0 && (
-          <button type="button" className="chip" title="Open the ledger" onClick={() => setView('ledger')}>
-            <span className="dot" data-run="running" />
+          <Button variant="chip" title="Open the ledger" onClick={() => setView('ledger')}>
+            <span className="ui-dot" data-run="running" />
             {plural(active, 'run')} in progress
-          </button>
+          </Button>
         )}
         {git && (
-          <button
-            type="button"
-            className="chip max-w-[16rem]"
+          <Button
+            variant="chip"
+            className="max-w-[16rem]"
             title={
               dirty > 0
                 ? `${plural(dirty, 'chapter')} with uncommitted changes. Open History to make a checkpoint.`
@@ -168,34 +160,30 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
             <GitBranch size={12} />
             <span className="truncate">{git.branch ?? git.head?.slice(0, 7) ?? 'no commits'}</span>
             {dirty > 0 && <span className="num text-warn">+{dirty}</span>}
-          </button>
+          </Button>
         )}
-        <button type="button" className="chip" title="Find a chapter or section" onClick={() => setSwitcherOpen(true)}>
+        <Button variant="chip" title="Find a chapter or section" onClick={() => setSwitcherOpen(true)}>
           <Search size={12} />
           <span className="hidden md:inline">Find</span>
           <span className="num text-[10.5px] opacity-70">⌘K</span>
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
-          title={readOnly ? 'Reading mode is on: the document cannot be changed' : 'Reading mode'}
-          aria-label="Reading mode"
-          aria-pressed={readOnly}
+        </Button>
+        <IconButton
+          label="Reading mode"
+          tooltip={readOnly ? 'Reading mode is on: the document cannot be changed' : 'Reading mode'}
+          pressed={readOnly}
           onClick={onToggleReadOnly}
         >
           <BookOpen size={15} />
-        </button>
+        </IconButton>
         <AppearanceMenu {...appearance} />
-        <button
-          type="button"
-          className="icon-btn"
-          title="Margin ( ] )"
-          aria-label="Toggle the margin column"
-          aria-pressed={marginOpen && view === 'document'}
+        <IconButton
+          label="Toggle the margin column"
+          tooltip="Margin ( ] )"
+          pressed={marginOpen && view === 'document'}
           onClick={() => (view === 'document' ? toggleMargin() : openMargin())}
         >
           <PanelRight size={15} />
-        </button>
+        </IconButton>
       </div>
     </header>
   );

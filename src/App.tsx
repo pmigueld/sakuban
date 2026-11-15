@@ -14,6 +14,8 @@ import { useKeyboard } from './features/shell/useKeyboard';
 import { usePreferences } from './features/theme';
 import { cancelEditing, connect, loadWorkspace, notify } from './store/actions';
 import { useApp } from './store/store';
+import { Button } from './ui/Button';
+import { ConfirmHost } from './ui/confirm';
 
 export default function App() {
   const { theme, mode, accent, readOnly, setTheme, setMode, setAccent, toggleReadOnly } = usePreferences();
@@ -21,6 +23,7 @@ export default function App() {
   const error = useApp((s) => s.error);
   const view = useApp((s) => s.view);
   const layout = useApp((s) => s.layout);
+  const spec = useApp((s) => s.spec);
   const contentsOpen = useApp((s) => s.contentsOpen);
   const marginOpen = useApp((s) => s.marginOpen);
 
@@ -61,9 +64,10 @@ export default function App() {
 
   if (inDesktop && desk && !desk.workspace) {
     return (
-      <div className="h-dvh overflow-hidden bg-page">
+      <div className="app-state h-dvh overflow-hidden">
         <Welcome state={desk} />
         <Toasts />
+        <ConfirmHost />
       </div>
     );
   }
@@ -89,13 +93,14 @@ export default function App() {
             <CompareView />
           ) : (
             <>
-              {layout === 'columns' ? <ColumnsView readOnly={readOnly} /> : <DocumentView readOnly={readOnly} />}
+              {/* A specification with no chapters has nothing to lay out in columns; the document view invites the first one. */}
+              {layout === 'columns' && spec.chapters.length > 0 ? <ColumnsView readOnly={readOnly} /> : <DocumentView readOnly={readOnly} />}
               {marginOpen && <Margin readOnly={readOnly} />}
             </>
           )}
         </div>
       ) : (
-        <div className="grid place-items-center bg-page px-6 text-center">
+        <div className="app-state grid place-items-center px-6 text-center">
           {phase === 'loading' ? (
             <p className="text-[13.5px] text-ink-3">Opening the workspace…</p>
           ) : (
@@ -103,14 +108,8 @@ export default function App() {
               <p className="font-serif text-xl font-semibold text-ink">The workspace could not be opened</p>
               <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">{error}</p>
               <div className="mt-4 flex justify-center gap-2">
-                <button type="button" className="btn" onClick={() => void loadWorkspace()}>
-                  Try again
-                </button>
-                {inDesktop && (
-                  <button type="button" className="btn" onClick={() => void desktop.openFolder().catch(() => undefined)}>
-                    Open another folder…
-                  </button>
-                )}
+                <Button onClick={() => void loadWorkspace()}>Try again</Button>
+                {inDesktop && <Button onClick={() => void desktop.openFolder().catch(() => undefined)}>Open another folder…</Button>}
               </div>
             </div>
           )}
@@ -118,6 +117,7 @@ export default function App() {
       )}
       <QuickSwitcher />
       <Toasts />
+      <ConfirmHost />
     </div>
   );
 }

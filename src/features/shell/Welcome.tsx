@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { FolderOpen } from 'lucide-react';
 import { desktop, type DesktopState } from '../../desktop/bridge';
+import { Button } from '../../ui/Button';
 import { Seal } from './Seal';
 
 /**
@@ -21,17 +22,17 @@ export function Welcome({ state }: { state: DesktopState }) {
   const problem = failure ?? state.error;
 
   return (
-    <div className="grid h-full place-items-center overflow-auto px-6 py-10">
+    <div className="welcome grid h-full place-items-center overflow-auto px-6 py-10">
       <div className="w-full max-w-md text-center">
-        <Seal className="mx-auto !h-14 !w-14" />
-        <h1 className="mt-5 font-serif text-2xl font-semibold text-ink">Sakuban</h1>
+        <Seal className="welcome-seal mx-auto" />
+        <h1 className="welcome-title mt-5 text-2xl font-semibold text-ink">Sakuban</h1>
         <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">
           Open a project folder. Its specification is the markdown in its <code>spec/</code> folder; Sakuban offers to start
           one if there is none.
         </p>
-        <button type="button" className="btn btn-primary mt-5" disabled={busy} onClick={() => open(desktop.openFolder)}>
+        <Button variant="primary" className="mt-5" disabled={busy} onClick={() => open(desktop.openFolder)}>
           <FolderOpen size={15} /> Open a folder…
-        </button>
+        </Button>
         {problem && (
           <p role="alert" className="mt-4 text-[13px] leading-relaxed text-warn">
             {problem}
@@ -39,12 +40,12 @@ export function Welcome({ state }: { state: DesktopState }) {
         )}
         {state.recent.length > 0 && (
           <div className="mt-8 text-left">
-            <div className="label px-1.5 pb-1 !text-ink-3">Recent</div>
+            <div className="ui-label px-1.5 pb-1">Recent</div>
             {state.recent.map((folder, index) => (
               <button
                 key={folder.path}
                 type="button"
-                className="menu-item"
+                className="welcome-folder"
                 disabled={busy}
                 title={folder.path}
                 onClick={() => open(() => desktop.openRecent(index))}

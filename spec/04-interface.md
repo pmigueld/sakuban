@@ -160,7 +160,7 @@ The accent colour is a separate choice and applies to both. The document face is
 
 A theme is a set of values for one list of names: colours, the surfaces things are made of (a colour, or layers of gradient and texture), the shape of a control, and how deep things sit. Every component reads those names and states no colour, face or shadow of its own, so no component has markup or rules for a particular theme. What a list of values cannot say, such as a folder tab, a theme adds as a reshaping of an existing component.
 
-Every theme gives a value to every name, and a check fails the build when one does not, or when a component states a colour itself. Textures are drawn in the stylesheet, so no theme fetches an image.
+Every theme gives a value to every name, and a test fails when one does not, or when a component states a colour itself. Textures are drawn in the stylesheet, so no theme fetches an image.
 
 ### Controls <!-- section:id="controls" status="done" -->
 

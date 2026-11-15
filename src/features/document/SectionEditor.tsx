@@ -4,6 +4,7 @@ import { fromPromise } from 'xstate';
 import { Section } from '../../core';
 import { cancelEditing, ensureMarker, saveRawChapter, saveSectionSource, openRawChapter } from '../../store/actions';
 import { useApp } from '../../store/store';
+import { Button } from '../../ui/Button';
 import { EditorContext, draftToKeep, editorMachine } from './editorMachine';
 
 /** Grows a textarea to fit its text, so the editor never scrolls inside the page. */
@@ -162,7 +163,7 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
         }}
       />
       {choosing && (
-        <div className="popover left-0 -mt-1 w-[26rem] max-w-full p-1" role="listbox" aria-label="Link to a section">
+        <div className="doc-links on-page" role="listbox" aria-label="Link to a section">
           {matches.map((section, index) => (
             <button
               key={section.ref}
@@ -170,7 +171,7 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
               role="option"
               aria-selected={index === picked}
               data-active={index === picked}
-              className="menu-item"
+              className="doc-link-option"
               onMouseDown={(event) => {
                 event.preventDefault();
                 insertLink(section);
@@ -183,15 +184,15 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
         </div>
       )}
       <div className="mb-3 flex items-center gap-2 text-[12px] text-ink-3">
-        <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => send({ type: 'SAVE' })}>
+        <Button variant="primary" size="sm" disabled={saving} onClick={() => send({ type: 'SAVE' })}>
           {saving ? 'Saving…' : 'Save'}
-        </button>
-        <button type="button" className="btn btn-quiet btn-sm" onClick={() => send({ type: 'DISCARD' })}>
+        </Button>
+        <Button variant="quiet" size="sm" onClick={() => send({ type: 'DISCARD' })}>
           Discard
-        </button>
+        </Button>
         <span className="ml-auto hidden sm:inline">
-          <span className="kbd">⌘</span> <span className="kbd">Enter</span> save · <span className="kbd">Esc</span> discard ·{' '}
-          <span className="kbd">[[</span> link
+          <span className="ui-kbd">⌘</span> <span className="ui-kbd">Enter</span> save · <span className="ui-kbd">Esc</span> discard ·{' '}
+          <span className="ui-kbd">[[</span> link
         </span>
       </div>
     </div>
@@ -239,12 +240,12 @@ export function RawChapterEditor({ chapterKey, initial, baseHash }: { chapterKey
         }}
       />
       <div className="flex items-center gap-2 text-[12px] text-ink-3">
-        <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => send({ type: 'SAVE' })}>
+        <Button variant="primary" size="sm" disabled={saving} onClick={() => send({ type: 'SAVE' })}>
           {saving ? 'Saving…' : 'Save chapter'}
-        </button>
-        <button type="button" className="btn btn-quiet btn-sm" onClick={() => send({ type: 'DISCARD' })}>
+        </Button>
+        <Button variant="quiet" size="sm" onClick={() => send({ type: 'DISCARD' })}>
           Discard
-        </button>
+        </Button>
         <span className="ml-auto">The whole file, exactly as it is on disk.</span>
       </div>
     </div>

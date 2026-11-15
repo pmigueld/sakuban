@@ -1,69 +1,34 @@
-import { CanvasTheme, EffectiveTheme, ThemeOption } from './types';
+import { AccentOption, ModeOption, ThemeOption } from './types';
 
 export const THEME_OPTIONS: ThemeOption[] = [
   {
-    id: 'system',
-    name: 'System Auto',
-    category: 'adaptive',
-    tag: 'Adaptive',
-    desc: 'Matches browser and OS dark or light mode dynamically',
-    swatches: ['#09090b', '#f8f6f0', '#b58900', '#2563eb'],
+    id: 'modern',
+    name: 'Modern',
+    desc: 'Quiet neutral surfaces and hairlines, in light or dark',
   },
   {
-    id: 'dark',
-    name: 'Dark Studio',
-    category: 'dark',
-    tag: 'Zinc Dark',
-    desc: 'Minimal deep zinc contrast engineered for night writing',
-    swatches: ['#09090b', '#18181b', '#27272a', '#f59e0b'],
-  },
-  {
-    id: 'solarized-dark',
-    name: 'Solarized Dark',
-    category: 'dark',
-    tag: 'Ethan Schoonover',
-    desc: 'Base03 teal-dark canvas with base02 cards & cyan accents',
-    swatches: ['#002b36', '#073642', '#839496', '#2aa198'],
-  },
-  {
-    id: 'solarized-light',
-    name: 'Solarized Light',
-    category: 'light',
-    tag: 'Ethan Schoonover',
-    desc: 'Base3 warm cream canvas with base2 cards & blue accents',
-    swatches: ['#fdf6e3', '#eee8d5', '#657b83', '#268bd2'],
-  },
-  {
-    id: 'paper',
-    name: 'Warm Paper',
-    category: 'light',
-    tag: 'Outliner Classic',
-    desc: 'Tactile cream outliner canvas with subtle warm tones',
-    swatches: ['#f8f6f0', '#ffffff', '#e7e5e4', '#d97706'],
-  },
-  {
-    id: 'ocean',
-    name: 'Gingko Ocean',
-    category: 'light',
-    tag: 'Gingko Classic',
-    desc: 'Classic deep blue canvas with luminous white cards',
-    swatches: ['#1b74b3', '#ffffff', '#125d91', '#f59e0b'],
+    id: 'retro',
+    name: 'Retro',
+    desc: 'A walnut desk, index cards and buttons you can press',
   },
 ];
 
-export const THEME_NAMES: Record<CanvasTheme, string> = {
-  ocean: 'Ocean',
-  paper: 'Paper',
-  dark: 'Dark Studio',
-  'solarized-dark': 'Solarized Dark',
-  'solarized-light': 'Solarized Light',
-  system: 'Auto',
-};
+export const MODE_OPTIONS: ModeOption[] = [
+  { id: 'system', name: 'Auto' },
+  { id: 'light', name: 'Light' },
+  { id: 'dark', name: 'Dark' },
+];
 
-export const THEME_META_COLORS: Record<EffectiveTheme, string> = {
-  ocean: '#125d91',
-  paper: '#f8f6f0',
-  dark: '#09090b',
-  'solarized-dark': '#002b36',
-  'solarized-light': '#fdf6e3',
-};
+export const ACCENT_OPTIONS: AccentOption[] = [
+  { id: 'blue', name: 'Blue', swatch: '#2563eb' },
+  { id: 'emerald', name: 'Emerald', swatch: '#0f8a5f' },
+  { id: 'violet', name: 'Violet', swatch: '#7048e8' },
+  { id: 'amber', name: 'Amber', swatch: '#b8640a' },
+];
+
+/** Each theme's --chrome value, used for the browser's theme-color. */
+export const THEME_META_COLORS = {
+  'modern-light': '#fbfbfc',
+  'modern-dark': '#0d0e11',
+  retro: '#cfd2d7',
+} as const;

@@ -4,25 +4,20 @@ import { openMargin, setLayout, setSwitcherOpen, setView, toggleContents, toggle
 import { useApp } from '../../store/store';
 import { isActive } from '../../lib/runs';
 import { plural } from '../../lib/format';
-import { THEME_OPTIONS } from '../theme/themeConstants';
+import { ACCENT_OPTIONS, MODE_OPTIONS, THEME_OPTIONS } from '../theme/themeConstants';
 import { Seal } from './Seal';
-import type { ActiveHighlightStyle, CanvasTheme } from '../theme/types';
-
-const ACCENTS: Array<{ id: ActiveHighlightStyle; name: string; swatch: string }> = [
-  { id: 'blue', name: 'Blue', swatch: '#2563eb' },
-  { id: 'emerald', name: 'Emerald', swatch: '#0f8a5f' },
-  { id: 'violet', name: 'Violet', swatch: '#7048e8' },
-  { id: 'amber', name: 'Amber', swatch: '#b8640a' },
-];
+import type { Accent, Mode, Theme } from '../theme/types';
 
 interface AppearanceProps {
-  theme: CanvasTheme;
-  accent: ActiveHighlightStyle;
-  onTheme: (theme: CanvasTheme) => void;
-  onAccent: (accent: ActiveHighlightStyle) => void;
+  theme: Theme;
+  mode: Mode;
+  accent: Accent;
+  onTheme: (theme: Theme) => void;
+  onMode: (mode: Mode) => void;
+  onAccent: (accent: Accent) => void;
 }
 
-function AppearanceMenu({ theme, accent, onTheme, onAccent }: AppearanceProps) {
+function AppearanceMenu({ theme, mode, accent, onTheme, onMode, onAccent }: AppearanceProps) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
@@ -52,18 +47,25 @@ function AppearanceMenu({ theme, accent, onTheme, onAccent }: AppearanceProps) {
           <div className="label px-1.5 pb-1 !text-ink-3">Theme</div>
           {THEME_OPTIONS.map((option) => (
             <button key={option.id} type="button" className="menu-item" onClick={() => onTheme(option.id)}>
-              <span className="flex gap-0.5">
-                {option.swatches.slice(0, 3).map((color) => (
-                  <span key={color} className="h-3.5 w-2.5 first:rounded-l-sm last:rounded-r-sm" style={{ background: color }} />
-                ))}
-              </span>
               <span className="flex-1">{option.name}</span>
               {theme === option.id && <Check size={14} className="text-accent-ink" />}
             </button>
           ))}
+          {theme === 'modern' && (
+            <>
+              <div className="label px-1.5 pb-1.5 pt-2.5 !text-ink-3">Mode</div>
+              <div className="seg px-1.5 pb-1" role="group" aria-label="Mode">
+                {MODE_OPTIONS.map((option) => (
+                  <button key={option.id} type="button" aria-pressed={mode === option.id} onClick={() => onMode(option.id)}>
+                    {option.name}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
           <div className="label px-1.5 pb-1.5 pt-2.5 !text-ink-3">Accent</div>
           <div className="flex gap-2 px-1.5 pb-1">
-            {ACCENTS.map((option) => (
+            {ACCENT_OPTIONS.map((option) => (
               <button
                 key={option.id}
                 type="button"

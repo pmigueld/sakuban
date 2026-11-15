@@ -1,9 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createActor } from 'xstate';
-import {
-  preferencesMachine,
-  computeEffectiveTheme,
-} from '../../features/theme/preferencesMachine';
+import { preferencesMachine, isDark } from '../../features/theme/preferencesMachine';
 
 type ChangeListener = (event: MediaQueryListEvent) => void;
 
@@ -49,62 +46,323 @@ function installMatchMedia() {
 
 let fakeMatchMedia: ReturnType<typeof installMatchMedia> | null = null;
 
+function rootClasses(): string[] {
+  return Array.from(document.documentElement.classList).sort();
+}
+
+function themeColor(): string {
+  return document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.content ?? '';
+}
+
 describe('Preferences Machine & Theme Engine', () => {
   beforeEach(() => {
     localStorage.clear();
+    const meta = document.createElement('meta');
+    meta.name = 'theme-color';
+    meta.content = '#000000';
+    document.head.append(meta);
   });
 
   afterEach(() => {
     fakeMatchMedia?.restore();
     fakeMatchMedia = null;
     vi.restoreAllMocks();
-    document.documentElement.className = '';
+    const root = document.documentElement;
+    root.className = '';
+    root.removeAttribute('data-accent');
+    root.style.colorScheme = '';
+    document.querySelector('meta[name="theme-color"]')?.remove();
   });
 
-  it('computes effective theme correctly based on system dark mode', () => {
-    // When canvasTheme is 'system'
-    expect(computeEffectiveTheme('system', false)).toBe('paper');
-    expect(computeEffectiveTheme('system', true)).toBe('dark');
+  it('is dark only for modern in dark mode, or modern in auto mode while the system is dark', () => {
+    expect(isDark('modern', 'light', true)).toBe(false);
+    expect(isDark('modern', 'dark', false)).toBe(true);
+    expect(isDark('modern', 'system', true)).toBe(true);
+    expect(isDark('modern', 'system', false)).toBe(false);
 
-    // Explicit themes override system dark mode
-    expect(computeEffectiveTheme('ocean', false)).toBe('ocean');
-    expect(computeEffectiveTheme('ocean', true)).toBe('ocean');
-    expect(computeEffectiveTheme('solarized-dark', false)).toBe('solarized-dark');
-    expect(computeEffectiveTheme('solarized-light', true)).toBe('solarized-light');
-    expect(computeEffectiveTheme('dark', false)).toBe('dark');
-    expect(computeEffectiveTheme('paper', true)).toBe('paper');
+    // Retro is a light desk whatever the system or the mode says.
+    expect(isDark('retro', 'dark', true)).toBe(false);
+    expect(isDark('retro', 'system', true)).toBe(false);
   });
 
-  it('initializes with default preferences and transitions theme on SET_THEME', () => {
+  it('starts on modern, auto, blue and not read-only when nothing is stored', () => {
     const actor = createActor(preferencesMachine).start();
+    const { context } = actor.getSnapshot();
 
-    expect(actor.getSnapshot().context.canvasTheme).toBe('system');
-
-    actor.send({ type: 'SET_THEME', theme: 'solarized-dark' });
-    expect(actor.getSnapshot().context.canvasTheme).toBe('solarized-dark');
-    expect(localStorage.getItem('sakuban_canvas_theme')).toBe('solarized-dark');
-
-    actor.send({ type: 'SET_THEME', theme: 'solarized-light' });
-    expect(actor.getSnapshot().context.canvasTheme).toBe('solarized-light');
-    expect(localStorage.getItem('sakuban_canvas_theme')).toBe('solarized-light');
+    expect(context).toMatchObject({ theme: 'modern', mode: 'system', accent: 'blue', readOnly: false });
 
     actor.stop();
   });
 
-  it('updates active highlight style and persists', () => {
+  it('updates the theme on SET_THEME and persists it', () => {
     const actor = createActor(preferencesMachine).start();
 
-    actor.send({ type: 'SET_HIGHLIGHT_STYLE', style: 'emerald' });
-    expect(actor.getSnapshot().context.activeHighlightStyle).toBe('emerald');
+    actor.send({ type: 'SET_THEME', theme: 'retro' });
+    expect(actor.getSnapshot().context.theme).toBe('retro');
+    expect(localStorage.getItem('sakuban_theme')).toBe('retro');
+    expect(rootClasses()).toEqual(['theme-retro']);
+
+    actor.send({ type: 'SET_THEME', theme: 'modern' });
+    expect(actor.getSnapshot().context.theme).toBe('modern');
+    expect(localStorage.getItem('sakuban_theme')).toBe('modern');
+    expect(rootClasses()).toEqual(['theme-modern']);
+
+    actor.stop();
+  });
+
+  it('updates the mode on SET_MODE and persists it', () => {
+    const actor = createActor(preferencesMachine).start();
+
+    actor.send({ type: 'SET_MODE', mode: 'dark' });
+    expect(actor.getSnapshot().context.mode).toBe('dark');
+    expect(localStorage.getItem('sakuban_mode')).toBe('dark');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    actor.send({ type: 'SET_MODE', mode: 'light' });
+    expect(actor.getSnapshot().context.mode).toBe('light');
+    expect(localStorage.getItem('sakuban_mode')).toBe('light');
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+
+    actor.stop();
+  });
+
+  it('updates the accent on SET_ACCENT, persists it and sets data-accent', () => {
+    const actor = createActor(preferencesMachine).start();
+
+    actor.send({ type: 'SET_ACCENT', accent: 'emerald' });
+    expect(actor.getSnapshot().context.accent).toBe('emerald');
     expect(localStorage.getItem('sakuban_active_highlight_style')).toBe('emerald');
+    expect(document.documentElement.dataset.accent).toBe('emerald');
 
-    actor.send({ type: 'SET_HIGHLIGHT_STYLE', style: 'violet' });
-    expect(actor.getSnapshot().context.activeHighlightStyle).toBe('violet');
+    actor.send({ type: 'SET_ACCENT', accent: 'violet' });
+    expect(actor.getSnapshot().context.accent).toBe('violet');
+    expect(document.documentElement.dataset.accent).toBe('violet');
 
     actor.stop();
   });
 
-  it('toggles readOnly mode and persists to localStorage', () => {
+  it('paints modern light: theme class, light scheme, accent and the light theme-color', () => {
+    const actor = createActor(preferencesMachine).start();
+
+    actor.send({ type: 'SET_ACCENT', accent: 'amber' });
+    actor.send({ type: 'SET_MODE', mode: 'light' });
+
+    const root = document.documentElement;
+    expect(rootClasses()).toEqual(['theme-modern']);
+    expect(root.style.colorScheme).toBe('light');
+    expect(root.dataset.accent).toBe('amber');
+    expect(themeColor()).toBe('#fbfbfc');
+
+    actor.stop();
+  });
+
+  it('paints modern dark: dark class, dark scheme and the dark theme-color', () => {
+    const actor = createActor(preferencesMachine).start();
+
+    actor.send({ type: 'SET_MODE', mode: 'dark' });
+
+    const root = document.documentElement;
+    expect(rootClasses()).toEqual(['dark', 'theme-modern']);
+    expect(root.style.colorScheme).toBe('dark');
+    expect(root.dataset.accent).toBe('blue');
+    expect(themeColor()).toBe('#0d0e11');
+
+    actor.stop();
+  });
+
+  it('paints retro as a light desk with its own theme-color', () => {
+    const actor = createActor(preferencesMachine).start();
+
+    actor.send({ type: 'SET_THEME', theme: 'retro' });
+
+    const root = document.documentElement;
+    expect(rootClasses()).toEqual(['theme-retro']);
+    expect(root.style.colorScheme).toBe('light');
+    expect(root.dataset.accent).toBe('blue');
+    expect(themeColor()).toBe('#cfd2d7');
+
+    actor.stop();
+  });
+
+  it('keeps retro light when the system is dark', () => {
+    fakeMatchMedia = installMatchMedia();
+    const actor = createActor(preferencesMachine).start();
+
+    actor.send({ type: 'SET_THEME', theme: 'retro' });
+    fakeMatchMedia.fireChange(true);
+
+    expect(actor.getSnapshot().context.systemIsDark).toBe(true);
+    expect(rootClasses()).toEqual(['theme-retro']);
+    expect(document.documentElement.style.colorScheme).toBe('light');
+
+    actor.stop();
+  });
+
+  it('keeps retro light when the mode is dark', () => {
+    const actor = createActor(preferencesMachine).start();
+
+    actor.send({ type: 'SET_MODE', mode: 'dark' });
+    actor.send({ type: 'SET_THEME', theme: 'retro' });
+
+    expect(actor.getSnapshot().context.mode).toBe('dark');
+    expect(rootClasses()).toEqual(['theme-retro']);
+    expect(themeColor()).toBe('#cfd2d7');
+
+    actor.stop();
+  });
+
+  it('follows a system change in auto mode without persisting it', () => {
+    fakeMatchMedia = installMatchMedia();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+
+    const actor = createActor(preferencesMachine).start();
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+
+    fakeMatchMedia.fireChange(true);
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(themeColor()).toBe('#0d0e11');
+    expect(setItem).not.toHaveBeenCalled();
+
+    fakeMatchMedia.fireChange(false);
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+
+    actor.stop();
+  });
+
+  it('ignores a system change while the mode is pinned', () => {
+    fakeMatchMedia = installMatchMedia();
+
+    const actor = createActor(preferencesMachine).start();
+    actor.send({ type: 'SET_MODE', mode: 'light' });
+
+    fakeMatchMedia.fireChange(true);
+    expect(actor.getSnapshot().context.systemIsDark).toBe(true);
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+
+    actor.stop();
+  });
+
+  it.each([
+    ['dark', 'dark'],
+    ['solarized-dark', 'dark'],
+    ['paper', 'light'],
+    ['solarized-light', 'light'],
+    ['ocean', 'light'],
+    ['system', 'system'],
+  ])('migrates an old canvas theme of %s to modern with mode %s', (legacy, mode) => {
+    localStorage.setItem('sakuban_canvas_theme', legacy);
+
+    const actor = createActor(preferencesMachine).start();
+
+    expect(actor.getSnapshot().context).toMatchObject({ theme: 'modern', mode });
+
+    actor.stop();
+  });
+
+  it('prefers a stored mode over the old canvas theme', () => {
+    localStorage.setItem('sakuban_canvas_theme', 'paper');
+    localStorage.setItem('sakuban_mode', 'dark');
+
+    const actor = createActor(preferencesMachine).start();
+
+    expect(actor.getSnapshot().context).toMatchObject({ theme: 'modern', mode: 'dark' });
+
+    actor.stop();
+  });
+
+  it('reads the saved theme and mode without writing anything back', () => {
+    localStorage.setItem('sakuban_canvas_theme', 'solarized-dark');
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+
+    const actor = createActor(preferencesMachine).start();
+
+    expect(setItem).not.toHaveBeenCalled();
+    expect(localStorage.getItem('sakuban_canvas_theme')).toBe('solarized-dark');
+    expect(localStorage.getItem('sakuban_theme')).toBeNull();
+    expect(localStorage.getItem('sakuban_mode')).toBeNull();
+
+    actor.stop();
+  });
+
+  it('reads a saved retro theme with its saved mode', () => {
+    localStorage.setItem('sakuban_theme', 'retro');
+    localStorage.setItem('sakuban_mode', 'dark');
+    localStorage.setItem('sakuban_active_highlight_style', 'violet');
+    localStorage.setItem('sakuban_read_only', 'true');
+
+    const actor = createActor(preferencesMachine).start();
+    const { context } = actor.getSnapshot();
+
+    expect(context).toMatchObject({ theme: 'retro', mode: 'dark', accent: 'violet', readOnly: true });
+    expect(rootClasses()).toEqual(['theme-retro']);
+    expect(document.documentElement.dataset.accent).toBe('violet');
+
+    actor.stop();
+  });
+
+  it('falls back to auto mode when a saved theme has no saved mode', () => {
+    localStorage.setItem('sakuban_theme', 'modern');
+    localStorage.setItem('sakuban_canvas_theme', 'dark');
+
+    const actor = createActor(preferencesMachine).start();
+
+    expect(actor.getSnapshot().context.mode).toBe('system');
+
+    actor.stop();
+  });
+
+  it('falls back to defaults for stored values it does not know', () => {
+    localStorage.setItem('sakuban_theme', 'neon');
+    localStorage.setItem('sakuban_mode', 'sepia');
+    localStorage.setItem('sakuban_active_highlight_style', 'chartreuse');
+    localStorage.setItem('sakuban_canvas_theme', 'neon');
+
+    const actor = createActor(preferencesMachine).start();
+
+    expect(actor.getSnapshot().context).toMatchObject({ theme: 'modern', mode: 'system', accent: 'blue' });
+
+    actor.stop();
+  });
+
+  it('starts with defaults when reading storage throws', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage is blocked');
+    });
+
+    const actor = createActor(preferencesMachine).start();
+    const { context } = actor.getSnapshot();
+
+    expect(context).toMatchObject({ theme: 'modern', mode: 'system', accent: 'blue', readOnly: false });
+
+    actor.stop();
+  });
+
+  it('keeps accepting changes when writing storage throws', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota exceeded');
+    });
+
+    const actor = createActor(preferencesMachine).start();
+
+    actor.send({ type: 'SET_THEME', theme: 'retro' });
+    expect(actor.getSnapshot().context.theme).toBe('retro');
+
+    actor.send({ type: 'SET_MODE', mode: 'dark' });
+    expect(actor.getSnapshot().context.mode).toBe('dark');
+
+    actor.send({ type: 'SET_ACCENT', accent: 'emerald' });
+    expect(actor.getSnapshot().context.accent).toBe('emerald');
+
+    actor.send({ type: 'TOGGLE_READ_ONLY' });
+    expect(actor.getSnapshot().context.readOnly).toBe(true);
+
+    // A failed write must not stop the machine.
+    expect(actor.getSnapshot().status).toBe('active');
+
+    actor.stop();
+  });
+
+  it('toggles and sets readOnly and persists it', () => {
     const actor = createActor(preferencesMachine).start();
 
     expect(actor.getSnapshot().context.readOnly).toBe(false);
@@ -120,67 +378,13 @@ describe('Preferences Machine & Theme Engine', () => {
     actor.stop();
   });
 
-  it('starts with defaults when reading storage throws', () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new Error('storage is blocked');
-    });
-
-    const actor = createActor(preferencesMachine).start();
-    const { context } = actor.getSnapshot();
-
-    expect(context.canvasTheme).toBe('system');
-    expect(context.activeHighlightStyle).toBe('blue');
-    expect(context.readOnly).toBe(false);
-
-    actor.stop();
-  });
-
-  it('keeps accepting changes when writing storage throws', () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('quota exceeded');
-    });
+  it('removes the classes of the old five themes when a new one is painted', () => {
+    const root = document.documentElement;
+    root.classList.add('theme-ocean', 'theme-solarized-dark', 'dark');
 
     const actor = createActor(preferencesMachine).start();
 
-    actor.send({ type: 'SET_THEME', theme: 'ocean' });
-    expect(actor.getSnapshot().context.canvasTheme).toBe('ocean');
-
-    actor.send({ type: 'SET_HIGHLIGHT_STYLE', style: 'emerald' });
-    expect(actor.getSnapshot().context.activeHighlightStyle).toBe('emerald');
-
-    actor.send({ type: 'TOGGLE_READ_ONLY' });
-    expect(actor.getSnapshot().context.readOnly).toBe(true);
-
-    // A failed write must not stop the machine.
-    expect(actor.getSnapshot().status).toBe('active');
-
-    actor.stop();
-  });
-
-  it('reads stored preferences on start', () => {
-    localStorage.setItem('sakuban_canvas_theme', 'ocean');
-    localStorage.setItem('sakuban_active_highlight_style', 'amber');
-    localStorage.setItem('sakuban_read_only', 'true');
-
-    const actor = createActor(preferencesMachine).start();
-    const { context } = actor.getSnapshot();
-
-    expect(context.canvasTheme).toBe('ocean');
-    expect(context.activeHighlightStyle).toBe('amber');
-    expect(context.readOnly).toBe(true);
-
-    actor.stop();
-  });
-
-  it('falls back to the default for a stored value it does not know', () => {
-    localStorage.setItem('sakuban_canvas_theme', 'neon');
-    localStorage.setItem('sakuban_active_highlight_style', 'chartreuse');
-
-    const actor = createActor(preferencesMachine).start();
-    const { context } = actor.getSnapshot();
-
-    expect(context.canvasTheme).toBe('system');
-    expect(context.activeHighlightStyle).toBe('blue');
+    expect(rootClasses()).toEqual(['theme-modern']);
 
     actor.stop();
   });
@@ -192,11 +396,15 @@ describe('Preferences Machine & Theme Engine', () => {
     // Starting reads storage; it has nothing to write back.
     expect(setItem).not.toHaveBeenCalled();
 
-    actor.send({ type: 'SET_THEME', theme: 'ocean' });
-    expect(setItem.mock.calls).toEqual([['sakuban_canvas_theme', 'ocean']]);
+    actor.send({ type: 'SET_THEME', theme: 'retro' });
+    expect(setItem.mock.calls).toEqual([['sakuban_theme', 'retro']]);
 
     setItem.mockClear();
-    actor.send({ type: 'SET_HIGHLIGHT_STYLE', style: 'violet' });
+    actor.send({ type: 'SET_MODE', mode: 'dark' });
+    expect(setItem.mock.calls).toEqual([['sakuban_mode', 'dark']]);
+
+    setItem.mockClear();
+    actor.send({ type: 'SET_ACCENT', accent: 'violet' });
     expect(setItem.mock.calls).toEqual([['sakuban_active_highlight_style', 'violet']]);
 
     setItem.mockClear();
@@ -210,27 +418,12 @@ describe('Preferences Machine & Theme Engine', () => {
     actor.stop();
   });
 
-  it('applies the theme to the document', () => {
-    const actor = createActor(preferencesMachine).start();
-    const root = document.documentElement;
-
-    actor.send({ type: 'SET_THEME', theme: 'solarized-dark' });
-    expect(root.classList.contains('dark')).toBe(true);
-    expect(root.classList.contains('theme-solarized-dark')).toBe(true);
-
-    actor.send({ type: 'SET_THEME', theme: 'paper' });
-    expect(root.classList.contains('theme-paper')).toBe(true);
-    expect(root.classList.contains('dark')).toBe(false);
-
-    actor.stop();
-  });
-
   it('follows the operating system dark mode on its own', () => {
     fakeMatchMedia = installMatchMedia();
     const media = fakeMatchMedia;
 
     const actor = createActor(preferencesMachine).start();
-    expect(actor.getSnapshot().context.canvasTheme).toBe('system');
+    expect(actor.getSnapshot().context.mode).toBe('system');
     expect(actor.getSnapshot().context.systemIsDark).toBe(false);
     expect(media.addEventListener).toHaveBeenCalledTimes(1);
 
@@ -238,7 +431,7 @@ describe('Preferences Machine & Theme Engine', () => {
 
     const { context } = actor.getSnapshot();
     expect(context.systemIsDark).toBe(true);
-    expect(computeEffectiveTheme(context.canvasTheme, context.systemIsDark)).toBe('dark');
+    expect(isDark(context.theme, context.mode, context.systemIsDark)).toBe(true);
     expect(document.documentElement.classList.contains('dark')).toBe(true);
 
     actor.stop();
@@ -256,7 +449,7 @@ describe('Preferences Machine & Theme Engine', () => {
       const actor = createActor(preferencesMachine).start();
       expect(actor.getSnapshot().context.systemIsDark).toBe(false);
 
-      actor.send({ type: 'SET_THEME', theme: 'dark' });
+      actor.send({ type: 'SET_MODE', mode: 'dark' });
       expect(document.documentElement.classList.contains('dark')).toBe(true);
 
       actor.stop();

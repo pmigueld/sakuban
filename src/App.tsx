@@ -16,7 +16,7 @@ import { cancelEditing, connect, loadWorkspace, notify } from './store/actions';
 import { useApp } from './store/store';
 
 export default function App() {
-  const { canvasTheme, activeHighlightStyle, readOnly, setTheme, setActiveHighlightStyle, toggleReadOnly } = usePreferences();
+  const { theme, mode, accent, readOnly, setTheme, setMode, setAccent, toggleReadOnly } = usePreferences();
   const phase = useApp((s) => s.phase);
   const error = useApp((s) => s.error);
   const view = useApp((s) => s.view);
@@ -54,10 +54,6 @@ export default function App() {
   }, [inDesktop]);
 
   useEffect(() => {
-    document.documentElement.dataset.accent = activeHighlightStyle;
-  }, [activeHighlightStyle]);
-
-  useEffect(() => {
     if (readOnly) cancelEditing();
   }, [readOnly]);
 
@@ -77,10 +73,12 @@ export default function App() {
       <TopBar
         readOnly={readOnly}
         onToggleReadOnly={toggleReadOnly}
-        theme={canvasTheme}
-        accent={activeHighlightStyle}
+        theme={theme}
+        mode={mode}
+        accent={accent}
         onTheme={setTheme}
-        onAccent={setActiveHighlightStyle}
+        onMode={setMode}
+        onAccent={setAccent}
       />
       {phase === 'ready' ? (
         <div className="main">

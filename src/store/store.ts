@@ -76,9 +76,9 @@ function wideEnough(px: number): boolean {
 
 function readLayout(): Layout {
   try {
-    return localStorage.getItem('sakuban_layout') === 'columns' ? 'columns' : 'page';
+    return localStorage.getItem('sakuban_layout') === 'page' ? 'page' : 'columns';
   } catch {
-    return 'page';
+    return 'columns';
   }
 }
 

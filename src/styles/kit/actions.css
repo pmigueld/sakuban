@@ -1,0 +1,94 @@
+/* Things that are pressed: buttons, toggles, segments, the bar that groups them, and their tooltips.
+   Rules select UI SDK's own `data-slot` and state attributes, so a part is styled wherever it is
+   used. Every value is a theme's: see src/styles/themes/modern.css for the names. */
+
+@layer components {
+  [data-slot='button'] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    height: 30px;
+    padding: 0 0.7rem;
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-control);
+    background: var(--control-bg);
+    box-shadow: var(--control-shadow);
+    color: var(--control-ink);
+    font-size: 12.5px;
+    font-weight: 500;
+    text-shadow: var(--control-text-shadow);
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  [data-slot='button']:hover:not([data-disabled], :disabled) {
+    background: var(--control-bg-hover);
+  }
+
+  [data-slot='button']:active:not([data-disabled], :disabled),
+  [data-slot='button'][aria-pressed='true'] {
+    background: var(--control-bg-active);
+    box-shadow: var(--control-shadow-active);
+  }
+
+  [data-slot='button']:is([data-disabled], :disabled) {
+    opacity: 0.5;
+  }
+
+  [data-slot='button'][data-size='sm'] {
+    height: 24px;
+    padding: 0 0.5rem;
+    font-size: 11.5px;
+  }
+
+  [data-slot='button'][data-variant='primary'] {
+    border-color: var(--primary-border);
+    background: var(--primary-bg);
+    box-shadow: var(--primary-shadow);
+    color: var(--on-accent);
+    text-shadow: var(--primary-text-shadow);
+  }
+
+  [data-slot='button'][data-variant='primary']:hover:not([data-disabled], :disabled) {
+    background: var(--primary-bg-hover);
+  }
+
+  [data-slot='button'][data-variant='primary']:active:not([data-disabled], :disabled) {
+    box-shadow: var(--control-shadow-active);
+  }
+
+  [data-slot='button'][data-variant='danger'] {
+    color: var(--bad);
+  }
+
+  [data-slot='button'][data-variant='danger']:hover:not([data-disabled], :disabled) {
+    border-color: var(--bad);
+  }
+
+  /* No face until it is under the pointer: for actions that sit inside text or beside a heading. */
+  [data-slot='button'][data-variant='quiet'] {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-2);
+    text-shadow: none;
+  }
+
+  [data-slot='button'][data-variant='quiet']:hover:not([data-disabled], :disabled) {
+    background: var(--quiet-hover);
+    color: var(--ink);
+  }
+
+  [data-slot='button'][data-variant='quiet']:active:not([data-disabled], :disabled),
+  [data-slot='button'][data-variant='quiet'][aria-pressed='true'] {
+    background: var(--quiet-active);
+    color: var(--ink);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-slot='button'] {
+      transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
+    }
+  }
+}

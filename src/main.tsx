@@ -5,6 +5,6 @@ import '@fontsource-variable/jetbrains-mono/wght.css';
 import '@fontsource-variable/plus-jakarta-sans/wght.css';
 import '@fontsource-variable/source-serif-4/opsz.css';
 import '@fontsource-variable/source-serif-4/opsz-italic.css';
-import './index.css';
+import './styles/index.css';
 
 createRoot(document.getElementById('root')!).render(<App />);

@@ -1,0 +1,136 @@
+/* Modern: quiet neutral surfaces, hairlines instead of weight, one accent. Light and dark.
+
+   A theme is this list and nothing else for most of the interface: every rule in src/styles/kit and
+   src/styles/features reads these names and never states a colour, a face or a shadow of its own.
+   Every theme defines every name. src/test/styles/themes.test.ts holds both to it. */
+
+:root {
+  /* ── Colour roles ─────────────────────────────────────────────────────────────────────────── */
+  --desk: #f3f4f6; /* behind the page and the cards */
+  --desk-ink: #565c69; /* text set straight on the desk */
+  --page: #ffffff; /* the sheet the document is set on */
+  --panel: #f9fafb; /* the margin */
+  --raised: #ffffff; /* cards, fields, anything that sits on a surface */
+  --ink: #0f1115; /* text */
+  --ink-2: #454b58; /* secondary text */
+  --ink-3: #636a77; /* hints and labels; still 4.5:1 on every surface above */
+  --rule: #e5e7eb; /* hairlines */
+  --rule-strong: #cfd3da; /* edges of controls and stronger dividers */
+  --chrome: #fbfbfc; /* the header and the contents column */
+  --chrome-ink: #0f1115;
+  --chrome-ink-2: #454b58;
+  --chrome-ink-3: #636a77;
+  --chrome-rule: #e5e7eb;
+  --chrome-hover: rgb(15 17 21 / 0.05);
+  --chrome-active: rgb(15 17 21 / 0.09);
+  --code-bg: #f3f4f6;
+  --ok: #17753a;
+  --warn: #99580a;
+  --bad: #bf3329;
+  --info: #1c64c4;
+  --viz: #2a78d6; /* the one hue of meters and bars */
+  --accent: #2563eb;
+  --accent-ink: #1d4fc4; /* the accent as text on a surface */
+  --on-accent: #ffffff; /* text on an accent fill */
+  --focus: var(--accent); /* the focus outline */
+
+  /* ── Faces ────────────────────────────────────────────────────────────────────────────────── */
+  --font-ui: var(--face-sans); /* the interface */
+  --font-doc: var(--face-serif); /* the document */
+  --font-code: var(--face-mono); /* code and figures */
+  --font-display: var(--face-sans); /* card titles and panel headings */
+
+  /* ── Surfaces: a colour, or layers of gradient and texture. Use with `background:` ───────── */
+  --surface-desk: var(--desk);
+  --surface-chrome: var(--chrome); /* the header */
+  --surface-sidebar: var(--chrome); /* the contents column */
+  --surface-panel: var(--panel); /* the margin */
+  --surface-page: var(--page);
+  --surface-card: var(--raised);
+  --surface-pop: var(--raised); /* menus, popovers, dialogs, toasts */
+  --surface-well: var(--raised); /* fields and anything text is typed or sunk into */
+  --surface-track: color-mix(in oklab, var(--ink) 7%, transparent); /* behind segments, meters, switches */
+
+  /* ── Shape ────────────────────────────────────────────────────────────────────────────────── */
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-pop: 10px;
+  --radius-pill: 999px;
+
+  /* ── Controls ─────────────────────────────────────────────────────────────────────────────── */
+  --control-bg: var(--raised); /* the face of a button */
+  --control-bg-hover: color-mix(in oklab, var(--ink) 4%, var(--raised));
+  --control-bg-active: color-mix(in oklab, var(--ink) 9%, var(--raised)); /* held down, or kept pressed */
+  --control-ink: var(--ink);
+  --control-border: var(--rule-strong);
+  --control-shadow: 0 1px 1px rgb(15 17 21 / 0.04);
+  --control-shadow-active: none;
+  --control-text-shadow: none;
+  --primary-bg: var(--accent); /* the one button that carries the action */
+  --primary-bg-hover: color-mix(in oklab, var(--accent) 88%, var(--ink));
+  --primary-border: transparent;
+  --primary-shadow: 0 1px 1px rgb(15 17 21 / 0.1);
+  --primary-text-shadow: none;
+  --quiet-hover: color-mix(in oklab, var(--ink) 6%, transparent); /* a borderless control under the pointer */
+  --quiet-active: color-mix(in oklab, var(--ink) 11%, transparent); /* the same, pressed or chosen */
+  --well-border: var(--rule-strong);
+  --well-shadow: none;
+  --thumb-bg: var(--raised); /* the chosen segment, a switch's knob */
+  --thumb-shadow: 0 1px 2px rgb(15 17 21 / 0.16);
+
+  /* ── Depth ────────────────────────────────────────────────────────────────────────────────── */
+  --card-border: var(--rule);
+  --card-shadow: none;
+  --card-shadow-selected: 0 0 0 1px var(--accent), 0 10px 28px -14px rgb(15 17 21 / 0.35);
+  --pop-border: var(--rule);
+  --pop-shadow: 0 1px 2px rgb(15 17 21 / 0.06), 0 14px 36px -10px rgb(15 17 21 / 0.24);
+  --sheet-shadow: 0 0 0 1px var(--rule);
+  --chrome-shadow: none; /* under the header */
+  --chrome-text-shadow: none;
+  --scrim: rgb(15 17 21 / 0.38); /* over the page while a dialog is open */
+}
+
+:root.dark {
+  --desk: #0a0b0d;
+  --desk-ink: #9297a3;
+  --page: #111215;
+  --panel: #0d0e11;
+  --raised: #17191d;
+  --ink: #ececef;
+  --ink-2: #adb1bb;
+  --ink-3: #858a97;
+  --rule: #212329;
+  --rule-strong: #32353d;
+  --chrome: #0d0e11;
+  --chrome-ink: #ececef;
+  --chrome-ink-2: #adb1bb;
+  --chrome-ink-3: #858a97;
+  --chrome-rule: #212329;
+  --chrome-hover: rgb(255 255 255 / 0.06);
+  --chrome-active: rgb(255 255 255 / 0.11);
+  --code-bg: #191b20;
+  --ok: #5fc08a;
+  --warn: #e0a94d;
+  --bad: #ef7f73;
+  --info: #74acec;
+  --viz: #3987e5;
+  --accent: #6ea5ff;
+  --accent-ink: #8db8ff;
+  --on-accent: #0b0d12;
+
+  --control-shadow: 0 1px 1px rgb(0 0 0 / 0.3);
+  --primary-shadow: 0 1px 1px rgb(0 0 0 / 0.4);
+  --thumb-bg: #2a2d34;
+  --thumb-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
+  --card-shadow-selected: 0 0 0 1px var(--accent), 0 12px 32px -14px rgb(0 0 0 / 0.8);
+  --pop-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 18px 44px -10px rgb(0 0 0 / 0.75);
+  --scrim: rgb(0 0 0 / 0.55);
+}
+
+/* The accent is the reader's choice and independent of the theme. */
+[data-accent='emerald'] { --accent: #0f8a5f; --accent-ink: #0b6e4b; }
+[data-accent='violet'] { --accent: #7048e8; --accent-ink: #5a36c9; }
+[data-accent='amber'] { --accent: #b8640a; --accent-ink: #8f4c05; }
+.dark[data-accent='emerald'] { --accent: #4fd1a1; --accent-ink: #74dcb6; }
+.dark[data-accent='violet'] { --accent: #a78bfa; --accent-ink: #bda8fc; }
+.dark[data-accent='amber'] { --accent: #e6a23c; --accent-ink: #f0b860; }

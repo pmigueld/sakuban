@@ -6,11 +6,11 @@ import {
   deleteSpecFile,
   listSpecFiles,
   renameSpecFile,
-  specChange,
   watchSpec,
   writeSpecFile,
   type SpecWatcher,
 } from './workspace.ts';
+import { specChange } from './workspace.ts';
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 

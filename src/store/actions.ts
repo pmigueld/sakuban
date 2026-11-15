@@ -312,9 +312,11 @@ async function writeChapterEdit(key: string, edit: Edit, stale: string): Promise
 const chapterQueues = new Map<string, Promise<unknown>>();
 
 /**
- * Applies an edit to a chapter, one edit at a time per chapter: two edits started close together are
- * both in flight, the second based on local text the server may not have, and the 409 that follows
- * tells the author the file kept changing on its own. Queued, the second edit runs on the first's text.
+ * Applies an edit to a chapter and writes it, one edit at a time per chapter. Two edits started close
+ * together (Alt+Down held down, a status change right after a save) would otherwise both be in
+ * flight, the second based on text the server does not have yet: the server would refuse it, and the
+ * author would be told the file kept changing when nobody else had touched it. Taking turns, each
+ * edit is applied to the text the one before it left.
  */
 function editChapter(key: string, edit: Edit, stale: string): Promise<boolean> {
   const previous = chapterQueues.get(key) ?? Promise.resolve();

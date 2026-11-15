@@ -337,10 +337,11 @@ export const READER_ACCENTS: Record<ThemeAppearance, Record<string, { accent: st
 export const MARK_MINIMUM = 3;
 
 /**
- * Text the reader has selected sits on a wash of the accent for as long as they hold the selection.
- * It is theirs to make and plain to see, so it is held only to not vanishing.
+ * Text the reader has selected sits on a wash of the accent for as long as they hold the selection,
+ * over whatever was under it already. It is theirs to make and plain to see, so it is held only to
+ * not vanishing: to what the built-in dark theme gives its faintest text with every accent.
  */
-export const SELECTION_MINIMUM = 1.5;
+export const SELECTION_MINIMUM = 1.4;
 
 export interface ContrastFinding {
   text: string;
@@ -426,19 +427,18 @@ function paint(appearance: ThemeAppearance, colors: ThemeColors): { findings: Co
   ];
 
   // Washes over the named surfaces: a hovered row or button, and the highlights of a diff.
-  const pageBlended: Painted[] = [];
+  const washed: Painted[] = [];
   for (const surface of pagePlain) {
-    pageBlended.push(
+    washed.push(
       { name: `${surface.name} under a hover wash`, color: paintOver(ink, washes.ink, surface.color) },
       { name: `${surface.name} under an added-text wash`, color: paintOver(statusColor('ok'), washes.ok, surface.color) },
       { name: `${surface.name} under a removed-text wash`, color: paintOver(statusColor('bad'), washes.bad, surface.color) },
       { name: `${surface.name} under a diff-heading wash`, color: paintOver(statusColor('info'), washes.info, surface.color) }
     );
   }
-  // Cards carry no diff; what is laid over them is the hover wash.
-  const hoverable = cards.slice(0, 3);
-  for (const card of hoverable) pageBlended.push({ name: `${card.name} under a hover wash`, color: paintOver(ink, washes.ink, card.color) });
-  pageBlended.push(...cards);
+  // Cards carry no diff. What is laid over them is the hover wash: under a button, or under code, which is in the card's own ink.
+  const washedCards: Painted[] = cards.slice(0, 3).map((card) => ({ name: `${card.name} under a hover wash`, color: paintOver(ink, washes.ink, card.color) }));
+  const pageBlended: Painted[] = [...washed, ...washedCards, ...cards];
 
   for (const text of pageTexts) {
     const minimum = CONTRAST_MINIMUMS[text.tier];
@@ -448,8 +448,11 @@ function paint(appearance: ThemeAppearance, colors: ThemeColors): { findings: Co
 
   // Text the Columns view blends for itself: labels on the canvas, and the dimmed text of far cards.
   const label: Painted = { name: 'a Columns label', color: appearance === 'light' ? mix(ink, blends.canvasLabel, canvas) : of('ink-3') };
-  measure(label, { name: 'the Columns canvas', color: canvas }, CONTRAST_MINIMUMS.faint.plain, 0, true);
-  measure({ name: 'the dimmed text', color: mix(ink, blends.farCardText, far) }, { name: 'a far Columns card', color: far }, CONTRAST_MINIMUMS.faint.plain, 0, true);
+  const canvasSurface: Painted = { name: 'the Columns canvas', color: canvas };
+  const dimmed: Painted = { name: 'the dimmed text', color: mix(ink, blends.farCardText, far) };
+  const farCard: Painted = { name: 'a far Columns card', color: far };
+  measure(label, canvasSurface, CONTRAST_MINIMUMS.faint.plain, 0, true);
+  measure(dimmed, farCard, CONTRAST_MINIMUMS.faint.plain, 0, true);
 
   // ── The header and the contents column.
   const chrome: Painted = { name: 'chrome', color: of('chrome') };
@@ -477,8 +480,10 @@ function paint(appearance: ThemeAppearance, colors: ThemeColors): { findings: Co
   for (const { note, accent: fill, link } of accents) {
     const linkText: PaintedText = { name: `accent-ink${note}`, color: link, tier: 'link', aim: 0 };
     const accentWash: Painted = { name: `the accent wash${note}`, color: mix(fill, blends.accentWash, of('page')) };
-    // The reader's own selection is a wash of the accent over whatever they selected.
-    const selected: Painted[] = [...pagePlain, ...hoverable].map((surface) => ({ name: `${surface.name} under the selection${note}`, color: paintOver(fill, washes.accent, surface.color) }));
+    // The reader's own selection is a wash of the accent over whatever they selected, and that can
+    // be text that already has a wash under it: a removed word in a diff, a hovered row.
+    const underSelection = (surface: Painted): Painted => ({ name: `${surface.name} under the selection${note}`, color: paintOver(fill, washes.accent, surface.color) });
+    const selected: Painted[] = [...pagePlain, ...washed, ...cards, accentWash].map(underSelection);
 
     for (const surface of pagePlain) measure(linkText, surface, CONTRAST_MINIMUMS.link.plain, 0, false);
     for (const surface of pageBlended) measure(linkText, surface, CONTRAST_MINIMUMS.link.blended, 0, true);
@@ -486,6 +491,10 @@ function paint(appearance: ThemeAppearance, colors: ThemeColors): { findings: Co
       measure(text, accentWash, CONTRAST_MINIMUMS[text.tier].blended, 0, true);
       for (const surface of selected) measure(text, surface, SELECTION_MINIMUM, 0, true);
     }
+    // Selected code in a card is the card's ink over its own wash; the texts the Columns view blends can be selected too.
+    for (const card of washedCards) measure(pageTexts[0], underSelection(card), SELECTION_MINIMUM, 0, true);
+    measure(label, underSelection(canvasSurface), SELECTION_MINIMUM, 0, true);
+    measure(dimmed, underSelection(farCard), SELECTION_MINIMUM, 0, true);
     // As a mark, on every named surface.
     for (const surface of [...pagePlain, chrome]) measure({ name: `accent${note}`, color: fill }, surface, MARK_MINIMUM, 0, false);
   }

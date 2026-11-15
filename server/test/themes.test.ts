@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -239,6 +240,116 @@ describe('publishing and choosing', () => {
     symlinkSync(join(base, 'nowhere'), themesDir(home));
     expect(() => publishTheme(home, 'fresh', THEME_TEMPLATES.dark)).toThrow(ThemeError);
     expect(existsSync(join(base, 'nowhere'))).toBe(false);
+  });
+
+  describe('while something else rearranges the folder', () => {
+    let outside: string;
+    const held = () => join(home, 'held');
+    /** What an adversary with the author's folder can do between two of the command's steps. */
+    const swap = () => {
+      fs.renameSync(themesDir(home), held());
+      fs.symlinkSync(outside, themesDir(home));
+    };
+    const restore = () => {
+      fs.unlinkSync(themesDir(home));
+      fs.renameSync(held(), themesDir(home));
+    };
+    const original = { writeFileSync: fs.writeFileSync, renameSync: fs.renameSync, chdir: process.chdir };
+
+    beforeEach(() => {
+      outside = join(base, 'outside');
+      mkdirSync(outside);
+      writeFileSync(join(outside, 'victim.json'), 'not a theme, and not ours');
+    });
+
+    afterEach(() => {
+      fs.writeFileSync = original.writeFileSync;
+      fs.renameSync = original.renameSync;
+      process.chdir = original.chdir;
+      syncBuiltinESMExports();
+    });
+
+    it('writes into the real folder even when its name leads elsewhere at the instant of every write', () => {
+      // Found in review: with the folder swapped for a link exactly while the file was written and while it
+      // was renamed into place, and put back after each, the file landed outside and nothing noticed.
+      let swaps = 0;
+      const during = <T>(work: () => T): T => {
+        swap();
+        swaps++;
+        try {
+          return work();
+        } finally {
+          restore();
+        }
+      };
+      fs.writeFileSync = ((path: fs.PathOrFileDescriptor, ...rest: [any, any?]) =>
+        String(path).endsWith('.tmp') ? during(() => original.writeFileSync(path, ...rest)) : original.writeFileSync(path, ...rest)) as typeof fs.writeFileSync;
+      fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) =>
+        String(from).endsWith('.tmp') ? during(() => original.renameSync(from, to)) : original.renameSync(from, to)) as typeof fs.renameSync;
+      syncBuiltinESMExports();
+
+      const before = process.cwd();
+      publishTheme(home, 'victim', THEME_TEMPLATES.dark);
+      expect(swaps).toBe(2);
+      expect(readFileSync(join(outside, 'victim.json'), 'utf8')).toBe('not a theme, and not ours');
+      expect(readdirSync(outside)).toEqual(['victim.json']);
+      expect(readFileSync(themePath(home, 'victim'), 'utf8')).toBe(DARK);
+      expect(readdirSync(themesDir(home))).toEqual(['victim.json']);
+      expect(process.cwd()).toBe(before);
+    });
+
+    it('refuses when the folder is a link at the instant it is stepped into', () => {
+      process.chdir = ((directory: string) => {
+        if (directory !== 'themes') return original.chdir(directory);
+        swap();
+        try {
+          return original.chdir(directory);
+        } finally {
+          restore();
+        }
+      }) as typeof process.chdir;
+
+      const before = process.cwd();
+      expect(() => publishTheme(home, 'victim', THEME_TEMPLATES.dark)).toThrow(/was replaced while it was being opened/);
+      expect(readFileSync(join(outside, 'victim.json'), 'utf8')).toBe('not a theme, and not ours');
+      expect(readdirSync(outside)).toEqual(['victim.json']);
+      expect(readdirSync(themesDir(home))).toEqual([]);
+      expect(process.cwd()).toBe(before);
+    });
+
+    it('chooses in the real Sakuban folder even when its name leads elsewhere at the instant of the write', () => {
+      const realHome = realpathSync(home);
+      const aside = join(base, 'home-aside');
+      fs.writeFileSync = ((path: fs.PathOrFileDescriptor, ...rest: [any, any?]) => {
+        if (!String(path).endsWith('.tmp')) return original.writeFileSync(path, ...rest);
+        original.renameSync(home, aside);
+        fs.symlinkSync(outside, home);
+        try {
+          return original.writeFileSync(path, ...rest);
+        } finally {
+          fs.unlinkSync(home);
+          original.renameSync(aside, home);
+        }
+      }) as typeof fs.writeFileSync;
+      syncBuiltinESMExports();
+
+      selectTheme(home, 'ocean');
+      expect(readdirSync(outside)).toEqual(['victim.json']);
+      expect(realpathSync(home)).toBe(realHome);
+      expect(readThemeSelection(home)?.theme).toBe('ocean');
+    });
+
+    it('leaves the working directory where it was, whatever happens', () => {
+      const before = process.cwd();
+      publishTheme(home, 'nightfall', THEME_TEMPLATES.dark);
+      selectTheme(home, 'nightfall');
+      clearThemeSelection(home);
+      expect(() => publishTheme(home, 'paper', THEME_TEMPLATES.dark)).toThrow(ThemeError);
+      rmSync(themesDir(home), { recursive: true });
+      writeFileSync(themesDir(home), 'not a folder');
+      expect(() => publishTheme(home, 'nightfall', THEME_TEMPLATES.dark)).toThrow(ThemeError);
+      expect(process.cwd()).toBe(before);
+    });
   });
 
   it('will not add a theme to a full folder, but will replace one in it', () => {

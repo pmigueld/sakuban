@@ -10,7 +10,7 @@
  * its own theme files.
  */
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -41,7 +41,8 @@ export function sakubanHome(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export const themesDir = (home: string): string => join(home, 'themes');
-export const selectionPath = (home: string): string => join(home, 'appearance.json');
+const SELECTION_FILE = 'appearance.json';
+export const selectionPath = (home: string): string => join(home, SELECTION_FILE);
 export const themePath = (home: string, id: string): string => join(themesDir(home), `${id}${SUFFIX}`);
 
 /**
@@ -123,8 +124,9 @@ const NOT_A_FOLDER = 'It is a link, or not a folder. The themes folder has to be
  * Which folder `themes` is, or why it cannot be used. It has to be a real folder: a link there
  * would send every read and every write to wherever it points, under names of the linker's choosing.
  * The answer names the folder by what it is on disk, so a later look can tell whether it is still
- * the same one. Node cannot open a file relative to a folder it already holds, so a folder swapped
- * for a link between two looks is caught by looking again, not prevented.
+ * the same one. This is for reading, which goes by name and looks again afterwards: whatever is
+ * read is checked before it is used, so being led astray costs nothing. Writing does not go by name
+ * at all, see `standingIn`.
  */
 function themesFolder(home: string): { state: 'missing' | 'not-a-folder' } | { state: 'folder'; identity: string } {
   try {
@@ -211,16 +213,76 @@ export function readThemesSnapshot(home: string): ThemesSnapshot {
 export class ThemeError extends Error {}
 
 /**
- * Writes beside the destination and renames into place, so a reader never sees half a file.
- * `beforeRename` may throw to call the write off once the staging file exists.
+ * Runs `work` standing in the author's Sakuban folder, or in the `themes` folder inside it.
+ *
+ * Writing to `home/themes/x.json` by that name trusts every step of the name at the moment of the
+ * write: swap `themes` for a link at the right instant and the file lands wherever the link leads,
+ * however carefully the folder was looked at first. Node cannot open a file relative to a folder it
+ * holds, but a process's working directory is exactly that: a folder held by what it is, not by
+ * what it is called. So the process steps into the folder, makes sure the folder it is now standing
+ * in is the real folder of that name, and from then on writes by bare filename. Renaming or
+ * replacing the folder afterwards changes nothing about where those names lead.
+ *
+ * This changes the working directory of the whole process for as long as `work` runs, which is why
+ * only the command publishes and chooses, never the server. `home` itself may be a link: where
+ * the Sakuban folder is, is the author's to say.
  */
-function writeAtomically(path: string, text: string, beforeRename: () => void = () => {}): void {
-  const staging = `${path}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
+function standingIn<T>(home: string, folder: 'themes' | null, work: () => T): T {
+  let back: string | null = null;
+  try {
+    back = process.cwd();
+  } catch {
+    // The folder the command was started in is gone. There is nowhere to go back to.
+  }
+  try {
+    process.chdir(home);
+  } catch {
+    throw new ThemeError(`${home} cannot be opened.`);
+  }
+  try {
+    if (folder !== null) {
+      try {
+        // By bare name, in the folder the process is standing in. Not recursive, and never through a link.
+        mkdirSync(folder);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new ThemeError(`${join(home, folder)} could not be created.`);
+      }
+      let named;
+      try {
+        named = lstatSync(folder);
+      } catch {
+        throw new ThemeError(`${join(home, folder)} cannot be opened.`);
+      }
+      if (!named.isDirectory()) throw new ThemeError(`${join(home, folder)} cannot be published to. ${NOT_A_FOLDER}`);
+      process.chdir(folder);
+      // Stepping in follows a link if one was put there after the look above. Where the process ended up says so.
+      const here = statSync('.');
+      if (here.dev !== named.dev || here.ino !== named.ino) {
+        throw new ThemeError(`${join(home, folder)} was replaced while it was being opened. Nothing was written.`);
+      }
+    }
+    return work();
+  } finally {
+    if (back !== null) {
+      try {
+        process.chdir(back);
+      } catch {
+        // Gone in the meantime. The command is about to end anyway.
+      }
+    }
+  }
+}
+
+/**
+ * Writes a file in the folder the process is standing in, under a bare name: beside its
+ * destination first, then renamed into place, so a reader never sees half a file.
+ */
+function writeHere(name: string, text: string): void {
+  const staging = `${name}.${process.pid}-${randomBytes(4).toString('hex')}.tmp`;
   try {
     // Exclusive: a name someone left a link at is never written through.
     writeFileSync(staging, text, { flag: 'wx', mode: 0o644 });
-    beforeRename();
-    renameSync(staging, path);
+    renameSync(staging, name);
   } catch (error) {
     rmSync(staging, { force: true });
     throw error;
@@ -238,27 +300,15 @@ export function publishTheme(home: string, id: string, theme: ThemeFile): string
 
   const dir = themesDir(home);
   mkdirSync(home, { recursive: true });
-  try {
-    // Not recursive, and not through a link: a link already at this name makes this fail, and is then refused below.
-    mkdirSync(dir);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new ThemeError(`${dir} could not be created.`);
-  }
-  const folder = themesFolder(home);
-  if (folder.state !== 'folder') throw new ThemeError(`${dir} cannot be published to. ${NOT_A_FOLDER}`);
-
-  const listing = listThemeFiles(dir);
-  if (listing === null) throw new ThemeError(`${dir} cannot be read.`);
-  if (!listing.names.includes(`${id}${SUFFIX}`) && (listing.cut || listing.names.length >= MAX_PUBLISHED_THEMES)) {
-    throw new ThemeError(`${dir} already holds ${listing.cut ? 'too many files' : `${listing.names.length} theme files`} and only ${MAX_PUBLISHED_THEMES} are read. Remove one first.`);
-  }
-  const path = themePath(home, id);
-  // Looked at again on both sides of the write: a folder swapped for a link in between is not written into knowingly.
-  writeAtomically(path, text, () => {
-    if (!sameFolder(home, folder.identity)) throw new ThemeError(`${dir} was replaced while the theme was being written. Nothing was published.`);
+  standingIn(home, 'themes', () => {
+    const listing = listThemeFiles('.');
+    if (listing === null) throw new ThemeError(`${dir} cannot be read.`);
+    if (!listing.names.includes(`${id}${SUFFIX}`) && (listing.cut || listing.names.length >= MAX_PUBLISHED_THEMES)) {
+      throw new ThemeError(`${dir} already holds ${listing.cut ? 'too many files' : `${listing.names.length} theme files`} and only ${MAX_PUBLISHED_THEMES} are read. Remove one first.`);
+    }
+    writeHere(`${id}${SUFFIX}`, text);
   });
-  if (!sameFolder(home, folder.identity)) throw new ThemeError(`${dir} was replaced while the theme was being written. The theme was not chosen.`);
-  return path;
+  return themePath(home, id);
 }
 
 /** Makes `id` the theme Sakuban's windows take up. Each one takes it up once, then the reader's own choice stands. */
@@ -273,13 +323,14 @@ export function selectTheme(home: string, id: string): ThemeSelection {
   // A new mark every time, so setting the same theme again is taken up again.
   const selection: ThemeSelection = { theme: id, generation: `${Date.now().toString(36)}-${randomBytes(8).toString('hex')}` };
   mkdirSync(home, { recursive: true });
-  writeAtomically(selectionPath(home), `${JSON.stringify(selection, null, 2)}\n`);
+  standingIn(home, null, () => writeHere(SELECTION_FILE, `${JSON.stringify(selection, null, 2)}\n`));
   return selection;
 }
 
 /** Forgets the choice. Windows keep what they are showing. True when there was one to forget. */
 export function clearThemeSelection(home: string): boolean {
+  if (!existsSync(home)) return false;
   const had = readThemeSelection(home) !== null;
-  rmSync(selectionPath(home), { force: true });
+  standingIn(home, null, () => rmSync(SELECTION_FILE, { force: true }));
   return had;
 }

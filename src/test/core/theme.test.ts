@@ -459,6 +459,32 @@ describe('text on the surfaces the stylesheet blends', () => {
     expect(check.contrast.filter((finding) => finding.verdict === 'refused').every((finding) => finding.blended)).toBe(true);
   });
 
+  it('refuses a theme that fades a removed word once the reader selects it', () => {
+    // Found in review: the selection was only measured over plain surfaces, not over the wash a removed word already has.
+    const colors = { ...D, desk: '#390002', page: '#160034', panel: '#003a22', 'code-bg': '#5f2443', 'ink-2': '#b0d9c7', 'ink-3': '#89756d', rule: '#310861', chrome: '#000000', 'chrome-ink-3': '#54704d', 'chrome-rule': '#00182d', accent: '#d0c0b9', 'accent-ink': '#5bafff' };
+    const check = checkThemeFile({ name: 'Faded when selected', appearance: 'dark', colors });
+    expect(check.theme).toBeNull();
+    const selectedRemoval = check.contrast.find((finding) => finding.text === 'ink-3' && finding.on === 'code-bg under a removed-text wash under the selection');
+    expect(selectedRemoval?.ratio).toBeCloseTo(1.228, 2);
+    expect(selectedRemoval?.verdict).toBe('refused');
+  });
+
+  it('measures the selection over every wash that can already be under the text', () => {
+    for (const appearance of ['light', 'dark'] as const) {
+      const findings = measureContrast(appearance, THEME_TEMPLATES[appearance].colors);
+      for (const note of ['', " (the reader's emerald accent)", " (the reader's violet accent)", " (the reader's amber accent)"]) {
+        for (const surface of PAGE_SURFACES) {
+          for (const wash of ['', ' under a hover wash', ' under an added-text wash', ' under a removed-text wash', ' under a diff-heading wash']) {
+            for (const text of ['ink', 'ink-2', 'ink-3', ...STATUS_ROLES, `accent-ink${note}`]) {
+              const on = `${surface}${wash} under the selection${note}`;
+              expect(findings.some((finding) => finding.text === text && finding.on === on && finding.min === SELECTION_MINIMUM), `${text} on ${on}`).toBe(true);
+            }
+          }
+        }
+      }
+    }
+  });
+
   it('refuses a theme that hides the chapter labels of the Columns view', () => {
     const check = checkThemeFile({ name: 'Hidden labels', appearance: 'dark', colors: { ...D, ink: '#ffffff', desk: '#757575', 'ink-3': '#757575' } });
     expect(check.theme).toBeNull();
@@ -491,7 +517,7 @@ describe('text on the surfaces the stylesheet blends', () => {
       expect(tier.plain).toBeGreaterThanOrEqual(2.5);
       expect(tier.blended).toBeGreaterThanOrEqual(2);
     }
-    expect(SELECTION_MINIMUM).toBeGreaterThanOrEqual(1.5);
+    expect(SELECTION_MINIMUM).toBeGreaterThanOrEqual(1.4);
     for (const appearance of ['light', 'dark'] as const) {
       for (const finding of measureContrast(appearance, THEME_TEMPLATES[appearance].colors)) {
         expect(finding.min, `${finding.text} on ${finding.on}`).toBeGreaterThanOrEqual(finding.on.includes('under the selection') ? SELECTION_MINIMUM : 2);

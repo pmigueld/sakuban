@@ -12,6 +12,7 @@
 @import "./kit/overlays.css";
 @import "./kit/forms.css";
 @import "./kit/structure.css";
+@import "./kit/gallery.css";
 @import "./features/shell.css";
 @import "./features/contents.css";
 @import "./features/columns.css";

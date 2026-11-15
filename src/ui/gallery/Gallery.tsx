@@ -1,0 +1,42 @@
+import type { ReactNode } from 'react';
+import { ACCENT_OPTIONS, MODE_OPTIONS, THEME_OPTIONS, usePreferences } from '../../features/theme';
+import { Segmented } from '../Segmented';
+import { ActionsGallery } from './ActionsGallery';
+import { FormsGallery } from './FormsGallery';
+
+function Surface({ name, className, children }: { name: string; className: string; children: ReactNode }) {
+  return (
+    <section className={`gallery-surface ${className}`} aria-label={name}>
+      <h2 className="ui-label">{name}</h2>
+      {children}
+    </section>
+  );
+}
+
+/** Every part of the kit on every material, for checking a theme by eye. Development only. */
+export function Gallery() {
+  const { theme, mode, accent, setTheme, setMode, setAccent } = usePreferences();
+  return (
+    <div className="gallery">
+      <header className="gallery-bar on-chrome">
+        <strong>Kit</strong>
+        <Segmented label="Theme" value={theme} onValueChange={setTheme} options={THEME_OPTIONS.map((o) => ({ value: o.id, label: o.name }))} />
+        {theme === 'modern' && (
+          <Segmented label="Mode" value={mode} onValueChange={setMode} options={MODE_OPTIONS.map((o) => ({ value: o.id, label: o.name }))} />
+        )}
+        <Segmented label="Accent" value={accent} onValueChange={setAccent} options={ACCENT_OPTIONS.map((o) => ({ value: o.id, label: o.name }))} />
+      </header>
+      <Surface name="On the page" className="is-page">
+        <ActionsGallery />
+        <FormsGallery />
+      </Surface>
+      <Surface name="On the header" className="is-chrome on-chrome">
+        <ActionsGallery />
+      </Surface>
+      <Surface name="On the margin" className="is-panel">
+        <ActionsGallery />
+        <FormsGallery />
+      </Surface>
+    </div>
+  );
+}

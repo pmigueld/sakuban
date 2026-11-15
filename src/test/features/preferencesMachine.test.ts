@@ -284,6 +284,20 @@ describe('Preferences Machine & Theme Engine', () => {
     actor.stop();
   });
 
+  it('keeps a carried-over dark mode once the reader has chosen a theme', () => {
+    localStorage.setItem('sakuban_canvas_theme', 'solarized-dark');
+
+    const first = createActor(preferencesMachine).start();
+    first.send({ type: 'SET_THEME', theme: 'retro' });
+    first.send({ type: 'SET_THEME', theme: 'modern' });
+    first.stop();
+
+    const second = createActor(preferencesMachine).start();
+    expect(second.getSnapshot().context).toMatchObject({ theme: 'modern', mode: 'dark' });
+    expect(rootClasses()).toEqual(['dark', 'theme-modern']);
+    second.stop();
+  });
+
   it('reads a saved retro theme with its saved mode', () => {
     localStorage.setItem('sakuban_theme', 'retro');
     localStorage.setItem('sakuban_mode', 'dark');
@@ -389,7 +403,7 @@ describe('Preferences Machine & Theme Engine', () => {
     actor.stop();
   });
 
-  it('writes only the key an event changes', () => {
+  it('writes only what an event changes, and the mode along with a theme', () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
 
     const actor = createActor(preferencesMachine).start();
@@ -397,7 +411,10 @@ describe('Preferences Machine & Theme Engine', () => {
     expect(setItem).not.toHaveBeenCalled();
 
     actor.send({ type: 'SET_THEME', theme: 'retro' });
-    expect(setItem.mock.calls).toEqual([['sakuban_theme', 'retro']]);
+    expect(setItem.mock.calls).toEqual([
+      ['sakuban_theme', 'retro'],
+      ['sakuban_mode', 'system'],
+    ]);
 
     setItem.mockClear();
     actor.send({ type: 'SET_MODE', mode: 'dark' });

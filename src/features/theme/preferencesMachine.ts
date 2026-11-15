@@ -180,6 +180,9 @@ export const preferencesMachine = setup({
             }),
             'applyAppearance',
             'persistTheme',
+            // A mode carried over from the old themes is only in memory until now; once a theme
+            // is saved it would stop being read, so it is saved with it.
+            'persistMode',
           ],
         },
         SET_MODE: {

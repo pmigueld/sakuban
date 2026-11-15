@@ -14,7 +14,7 @@ import { TopBar } from '../../features/shell/TopBar';
 import { applyThemeToDOM, computeEffectiveTheme, preferencesMachine, takeUpThemes } from '../../features/theme/preferencesMachine';
 import { usePublishedThemes } from '../../features/theme/usePublishedThemes';
 
-const NIGHTFALL: PublishedTheme = { id: 'nightfall', ...THEME_TEMPLATES.dark, name: 'Nightfall', colors: { ...THEME_TEMPLATES.dark.colors, accent: '#ffb86c', 'accent-ink': '#ffc98f', chrome: '#1a1b26' } };
+const NIGHTFALL: PublishedTheme = { id: 'nightfall', ...THEME_TEMPLATES.dark, name: 'Nightfall', colors: { ...THEME_TEMPLATES.dark.colors, accent: '#ffb86c', 'accent-ink': '#ffc98f', chrome: '#1a1b26', 'chrome-ink-3': '#8a877f' } };
 const DAYBREAK: PublishedTheme = { id: 'daybreak', ...THEME_TEMPLATES.light, name: 'Daybreak' };
 
 const snapshot = (themes: PublishedTheme[], selection: ThemesSnapshot['selection'] = null): ThemesSnapshot => ({ themes, selection });

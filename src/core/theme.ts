@@ -491,6 +491,10 @@ function paint(appearance: ThemeAppearance, colors: ThemeColors): { findings: Co
       measure(text, accentWash, CONTRAST_MINIMUMS[text.tier].blended, 0, true);
       for (const surface of selected) measure(text, surface, SELECTION_MINIMUM, 0, true);
     }
+    // The contents column can be selected as well, pressed row or not.
+    for (const surface of [chrome, chromePressed]) {
+      for (const text of chromeTexts) measure(text, underSelection(surface), SELECTION_MINIMUM, 0, true);
+    }
     // Selected code in a card is the card's ink over its own wash; the texts the Columns view blends can be selected too.
     for (const card of washedCards) measure(pageTexts[0], underSelection(card), SELECTION_MINIMUM, 0, true);
     measure(label, underSelection(canvasSurface), SELECTION_MINIMUM, 0, true);

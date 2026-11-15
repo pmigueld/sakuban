@@ -485,6 +485,25 @@ describe('text on the surfaces the stylesheet blends', () => {
     }
   });
 
+  it('measures the selection on the header colour too, where the contents column can be selected', () => {
+    for (const appearance of ['light', 'dark'] as const) {
+      const findings = measureContrast(appearance, THEME_TEMPLATES[appearance].colors);
+      for (const note of ['', " (the reader's emerald accent)", " (the reader's violet accent)", " (the reader's amber accent)"]) {
+        for (const surface of ['chrome', 'chrome under a pressed wash']) {
+          for (const text of ['chrome-ink', 'chrome-ink-2', 'chrome-ink-3', 'ink-3', ...STATUS_ROLES]) {
+            const on = `${surface} under the selection${note}`;
+            expect(findings.some((finding) => finding.text === text && finding.on === on && finding.min === SELECTION_MINIMUM), `${text} on ${on}`).toBe(true);
+          }
+        }
+      }
+    }
+    // A header whose faint text is the colour of the header once the reader selects it.
+    const D = THEME_TEMPLATES.dark.colors;
+    const chromeSelected = paintedColors('dark', D)['chrome under the selection'];
+    const check = checkThemeFile({ name: 'x', appearance: 'dark', colors: { ...D, 'chrome-ink-3': chromeSelected } });
+    expect(check.contrast.find((finding) => finding.text === 'chrome-ink-3' && finding.on === 'chrome under the selection')?.verdict).toBe('refused');
+  });
+
   it('refuses a theme that hides the chapter labels of the Columns view', () => {
     const check = checkThemeFile({ name: 'Hidden labels', appearance: 'dark', colors: { ...D, ink: '#ffffff', desk: '#757575', 'ink-3': '#757575' } });
     expect(check.theme).toBeNull();

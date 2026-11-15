@@ -5,9 +5,10 @@ import { api } from '../../api/client';
 import { cancelRun, continueRun, deleteRun, openRun, removeRunWorktree, setVerdict } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatCost, formatDateTime, formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
+import { useResource } from '../../lib/useResource';
 import { isActive, runDurationMs, runLabel } from '../../lib/runs';
 import { Markdown } from '../document/Markdown';
-import { DiffView } from '../runs/DiffView';
+import { RunFileDiff } from '../runs/RunFileDiff';
 import { CopyButton, RunStatusBadge, TokenFigures, runDrift } from '../runs/RunBits';
 
 type DetailTab = 'summary' | 'changes' | 'proposals' | 'log' | 'context';
@@ -41,18 +42,8 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 function FileList({ runId, files, scope }: { runId: string; files: FileChange[]; scope: 'code' | 'spec' }) {
   const [open, setOpen] = useState<string | null>(null);
-  const [diffs, setDiffs] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string | null>(null);
 
-  const toggle = (path: string) => {
-    if (open === path) return setOpen(null);
-    setOpen(path);
-    if (diffs[path] !== undefined) return;
-    api
-      .runDiff(runId, { path, scope })
-      .then((result) => setDiffs((d) => ({ ...d, [path]: result.diff })))
-      .catch((e: Error) => setError(e.message));
-  };
+  const toggle = (path: string) => setOpen(open === path ? null : path);
 
   if (files.length === 0) {
     return <p className="text-[12.5px] text-ink-3">{scope === 'spec' ? 'This run did not touch the specification.' : 'No files were changed.'}</p>;
@@ -78,11 +69,7 @@ function FileList({ runId, files, scope }: { runId: string; files: FileChange[];
           </button>
           {open === file.path && (
             <div className="mt-1">
-              {diffs[file.path] === undefined ? (
-                <p className="px-1.5 text-[12px] text-ink-3">{error ?? 'Loading the diff…'}</p>
-              ) : (
-                <DiffView diff={diffs[file.path]} hideFileNames />
-              )}
+              <RunFileDiff runId={runId} path={file.path} scope={scope} />
             </div>
           )}
         </div>
@@ -93,34 +80,25 @@ function FileList({ runId, files, scope }: { runId: string; files: FileChange[];
 
 function Log({ run }: { run: Run }) {
   const live = useApp((s) => s.liveEvents[run.id]);
-  const [stored, setStored] = useState<RunEvent[] | null>(null);
+  const stored = useResource(run.id, () => api.runEvents(run.id), run.status);
   const end = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setStored(null);
-    api
-      .runEvents(run.id)
-      .then((events) => !cancelled && setStored(events))
-      .catch(() => !cancelled && setStored([]));
-    return () => {
-      cancelled = true;
-    };
-  }, [run.id, run.status]);
 
   const events = useMemo(() => {
     const bySeq = new Map<number, RunEvent>();
-    for (const event of stored ?? []) bySeq.set(event.seq, event);
+    for (const event of stored.data ?? []) bySeq.set(event.seq, event);
     for (const event of live ?? []) bySeq.set(event.seq, event);
     return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-  }, [stored, live]);
+  }, [stored.data, live]);
 
   const active = isActive(run);
   useEffect(() => {
     if (active) end.current?.scrollIntoView({ block: 'nearest' });
   }, [events.length, active]);
 
-  if (stored === null && events.length === 0) return <p className="text-[12.5px] text-ink-3">Loading the log…</p>;
+  if (stored.status === 'loading' && events.length === 0) return <p className="text-[12.5px] text-ink-3">Loading the log…</p>;
+  if (stored.status === 'failed' && events.length === 0) {
+    return <p className="text-[12.5px] text-bad">The log could not be read: {stored.error}</p>;
+  }
   if (events.length === 0) return <p className="text-[12.5px] text-ink-3">{active ? 'Waiting for the agent…' : 'The agent produced no output.'}</p>;
   return (
     <div className="log">
@@ -138,21 +116,10 @@ function Log({ run }: { run: Run }) {
 }
 
 function ContextText({ runId }: { runId: string }) {
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    setText(null);
-    api
-      .runContext(runId)
-      .then((result) => !cancelled && setText(result.context))
-      .catch((e: Error) => !cancelled && setError(e.message));
-    return () => {
-      cancelled = true;
-    };
-  }, [runId]);
-  if (error) return <p className="text-[12.5px] text-bad">{error}</p>;
-  if (text === null) return <p className="text-[12.5px] text-ink-3">Loading…</p>;
+  const context = useResource(runId, () => api.runContext(runId));
+  if (context.status === 'failed') return <p className="text-[12.5px] text-bad">{context.error}</p>;
+  if (context.data === undefined) return <p className="text-[12.5px] text-ink-3">Loading…</p>;
+  const text = context.data.context;
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between text-[11.5px] text-ink-3">

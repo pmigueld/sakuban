@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ArrowLeft, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { FileChange, Run, TokenCounts, emptyTokenCounts, getSection } from '../../core';
-import { api } from '../../api/client';
 import { openRun, setVerdict, setView, toggleCompare } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatDuration, plural } from '../../lib/format';
 import { runDurationMs, runLabel } from '../../lib/runs';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
-import { DiffView } from '../runs/DiffView';
+import { RunFileDiff } from '../runs/RunFileDiff';
 import { RunStatusBadge, TokenFigures, costLabel, runDrift } from '../runs/RunBits';
 
 /** The largest value of each count among the runs, so their bars share one scale. */
@@ -36,26 +35,8 @@ export function unionFiles(runs: Run[]): Array<{ path: string; byRun: Record<str
 }
 
 function FileDiff({ run, path, changed }: { run: Run; path: string; changed: boolean }) {
-  const [diff, setDiff] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    if (!changed) return;
-    let cancelled = false;
-    setDiff(null);
-    setError(null);
-    api
-      .runDiff(run.id, { path, scope: 'code' })
-      .then((result) => !cancelled && setDiff(result.diff))
-      .catch((e: Error) => !cancelled && setError(e.message));
-    return () => {
-      cancelled = true;
-    };
-  }, [run.id, path, changed]);
-
   if (!changed) return <p className="px-1 text-[12.5px] text-ink-3">This run did not change the file.</p>;
-  if (error) return <p className="px-1 text-[12.5px] text-bad">{error}</p>;
-  if (diff === null) return <p className="px-1 text-[12.5px] text-ink-3">Loading the diff…</p>;
-  return <DiffView diff={diff} hideFileNames />;
+  return <RunFileDiff runId={run.id} path={path} scope="code" />;
 }
 
 /**

@@ -30,8 +30,10 @@ An agent is a command-line coding harness installed on the machine. Sakuban does
 | Agent | Invocation | Reports |
 | --- | --- | --- |
 | Claude Code | `claude -p --output-format stream-json --verbose`, context on standard input | Per-model input, output, cache read and cache write tokens; cost at list price; turns |
-| opencode | `opencode run --format json`, context as the message | Per-step input, output, reasoning, cache read and cache write tokens; cost |
+| opencode | `opencode run --format json`, context on standard input | Per-step input, output, reasoning, cache read and cache write tokens; cost |
 | Custom | Any command from the author's settings | Whatever its output parser understands; plain text otherwise |
+
+The context never travels on a command line. There it would be capped by the operating system, at about 128 KB for one argument on Linux, which a large chain can exceed, and it would be readable in the machine's process list. A custom agent can still ask for it as an argument, and then carries that limit.
 
 Agents that are not installed are shown as unavailable, with the reason. Each agent offers a list of models; any other model name can be typed in and is passed through unchanged.
 
@@ -87,9 +89,13 @@ A run cannot be continued while it is in progress, after its worktree is removed
 
 ## Proposals <!-- section:id="proposals" status="done" -->
 
-An agent may edit specification files in its worktree. Those edits are reported apart from its code, as proposals, and are never part of the author's specification unless the author makes the change. They are how an agent says the specification is wrong, incomplete or could be split.
+An agent may edit specification files in its worktree. Those edits are reported apart from its code, as proposals, and are never part of the author's specification unless the author accepts them. They are how an agent says the specification is wrong, incomplete or could be split.
 
-Accepting a proposal into the document with one action is planned, see [[#adopting]].
+A proposal is one section: reworded, added, or removed together with what is beneath it. A chapter the run created or deleted is one proposal as well. Each is shown as a comparison with the author's text as it is now, not as it was when the run started, and says so when the author has edited that text since.
+
+Accepting a proposal writes that one section into the document. Declining takes it off the list and can be undone. A proposal the document already matches is not listed, so the list shrinks as proposals are accepted. Both decisions are kept on the run's record.
+
+Markers and status belong to the author, so a run that only changes them proposes nothing. Changes that are not a section's own text (front matter, a chapter's opening text, sections moved around) are not offered one by one; the comparison of the whole file shows them.
 
 ## Usage <!-- section:id="usage" status="done" -->
 
@@ -124,14 +130,14 @@ The history of the specification is its git history.
 - A section's history is the subset of those commits in which that section's text changed, found by reading the section at each commit. Each entry can be compared with the one before it.
 - Uncommitted changes are shown as such. A checkpoint commits the specification folder, and only that folder, with a message.
 
-## Adopting work <!-- section:id="adopting" status="ready" -->
+## Adopting work <!-- section:id="adopting" status="done" -->
 
-Bringing a run's result into the main line is not built yet. Sakuban shows the branch and worktree of every run, so the work can be merged or cherry-picked with any git tool, and the verdict records the decision.
+A run's result reaches the author's own checkout in two ways, kept apart because code and specification are different things.
 
-The intended design keeps code and specification apart:
+- **Code**: one action applies everything the run changed outside the specification folder to the author's checkout and stages it. Nothing is committed: the author reviews the staged changes with their own tools and commits them. It is all or nothing. If any file does not apply to the checkout as it stands, nothing is changed and the reason is shown; the run's branch can still be merged or cherry-picked with git. Applying marks the run as adopted.
+- **Specification**: each of the run's [[#proposals]] is accepted or declined on its own.
 
-- **Code**: apply the run's changes outside the specification folder onto the author's branch, leaving them staged for review.
-- **Specification**: show each proposal as document text beside the section it touches, to be accepted or declined one at a time.
+This action is the only way Sakuban writes to the author's files outside the specification, and it happens only when the author asks.
 
 ## Later <!-- section:id="later" status="draft" -->
 

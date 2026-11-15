@@ -1,7 +1,10 @@
 import { ApiError, api, subscribeToServer } from '../api/client';
 import {
   Chapter,
+  InsertOptions,
   NavDirection,
+  Proposal,
+  ProposalDecision,
   RunScope,
   RunTarget,
   RunVerdict,
@@ -17,6 +20,7 @@ import {
   getSection,
   hashText,
   insertSection,
+  insertSource,
   moveSection,
   navigate,
   newChapterContent,
@@ -383,10 +387,19 @@ export async function ensureMarker(ref: string): Promise<boolean> {
 }
 
 /** Adds a section after the given one (or as its last subsection) and opens it for editing. */
-export async function addSection(ref: string, asChild: boolean): Promise<void> {
+export function addSection(ref: string, asChild: boolean): Promise<void> {
+  return insertAndEdit(ref, (section) => ({ after: section, asChild }));
+}
+
+/** Adds a section in front of the given one, at its level, and opens it for editing. */
+export function addSectionAbove(ref: string): Promise<void> {
+  return insertAndEdit(ref, (section) => ({ after: null, before: section }));
+}
+
+async function insertAndEdit(ref: string, place: (section: Section) => InsertOptions): Promise<void> {
   let headingLine = -1;
   const target = onSection(ref, (chapter, section) => {
-    const result = insertSection(chapter, { after: section, asChild });
+    const result = insertSection(chapter, place(section));
     headingLine = result.headingLine;
     return result.content;
   });
@@ -522,8 +535,11 @@ export async function renameChapter(key: string, newPath: string): Promise<void>
   if (target === chapter.path) return;
   const { selectedRef } = getState();
   try {
-    const { file } = await api.renameFile(chapter.path, target);
-    applyFiles([file], [chapter.path]);
+    const { file, rewritten, skipped } = await api.renameFile(chapter.path, target);
+    applyFiles([file, ...rewritten], [chapter.path]);
+    if (skipped.length > 0) {
+      notify('error', `Links to the old name were left in ${skipped.join(', ')}, which changed on disk meanwhile. Update them by hand.`);
+    }
     // Follow the selection to the chapter's new key, and pick up the refs the server rewrote in run records.
     if (selectedRef?.startsWith(`${key}#`)) {
       const moved = `${chapterKeyOf(file.path)}${selectedRef.slice(key.length)}`;
@@ -587,6 +603,104 @@ export async function setVerdict(id: string, verdict: RunVerdict | null): Promis
     setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
   } catch (error) {
     reportError(error, 'The verdict could not be saved');
+  }
+}
+
+/** Applies a run's code to the author's checkout and stages it. Nothing is changed unless all of it applies. */
+export async function applyRunCode(id: string): Promise<boolean> {
+  try {
+    const { run, files, branch } = await api.applyRun(id);
+    setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
+    notify('info', `${files} changed file${files === 1 ? '' : 's'} applied to ${branch ?? 'your checkout'} and staged. Review them with git before you commit.`);
+    return true;
+  } catch (error) {
+    reportError(error, 'The run’s code could not be applied');
+    return false;
+  }
+}
+
+const PROPOSAL_STALE = 'The text this proposal applies to has changed, so it was not applied. The proposal now shows the difference from the new text.';
+
+/** True when every section of `before` is still in `after`, in order and at its level. */
+function keepsSections(before: Chapter, after: Chapter): boolean {
+  let kept = 0;
+  for (const section of after.sections) {
+    const wanted = before.sections[kept];
+    if (wanted && section.id === wanted.id && section.level === wanted.level) kept++;
+  }
+  return kept === before.sections.length;
+}
+
+/** Writes one proposal of a run into the specification. The author's text is replaced only if it is still what the proposal was shown against. */
+export async function acceptProposal(runId: string, proposal: Proposal): Promise<boolean> {
+  const key = chapterKeyOf(proposal.path);
+  const ref = `${key}#${proposal.sectionId ?? ''}`;
+  // An edit that is refused hands the chapter back unchanged, which the write below counts as done.
+  let refused = false;
+  const swallows = () => {
+    refused = true;
+    notify('error', 'Accepting this would swallow or change other sections, usually because of a code fence that is not closed. Edit it in by hand instead.');
+  };
+  let ok = false;
+  try {
+    if (proposal.kind === 'change') {
+      const target = onSection(ref, (chapter, section) => {
+        if (sectionSource(chapter, section) !== proposal.current) return null;
+        const content = replaceSectionSource(chapter, section, proposal.proposed);
+        if (structuralDamage(chapter, parseChapter({ path: chapter.path, content }), section.id).length > 0) {
+          swallows();
+          return chapter.content;
+        }
+        return content;
+      });
+      ok = target ? await editChapter(target[0], target[1], PROPOSAL_STALE) : false;
+    } else if (proposal.kind === 'add') {
+      ok = await editChapter(
+        key,
+        (chapter) => {
+          const before = proposal.beforeId ? (sectionInChapter(chapter, proposal.beforeId) ?? null) : null;
+          const content = insertSource(chapter, before, proposal.insert ?? proposal.proposed);
+          if (!keepsSections(chapter, parseChapter({ path: chapter.path, content }))) {
+            swallows();
+            return chapter.content;
+          }
+          return content;
+        },
+        PROPOSAL_STALE
+      );
+    } else if (proposal.kind === 'remove') {
+      const target = onSection(ref, (chapter, section) => deleteSection(chapter, section));
+      ok = target ? await editChapter(target[0], target[1], PROPOSAL_STALE) : false;
+    } else if (proposal.kind === 'new-chapter') {
+      const { file } = await api.writeFile({ path: proposal.path, content: proposal.insert ?? proposal.proposed, baseHash: null });
+      applyFiles([file], []);
+      ok = true;
+    } else {
+      const chapter = getState().spec.chapterByKey.get(key);
+      if (chapter && chapter.content === proposal.current) {
+        await api.deleteFile(chapter.path, chapter.hash);
+        applyFiles([], [chapter.path]);
+        ok = true;
+      } else {
+        notify('error', PROPOSAL_STALE);
+      }
+    }
+  } catch (error) {
+    reportError(error, 'The proposal could not be applied');
+    return false;
+  }
+  if (!ok || refused) return false;
+  await decideProposal(runId, proposal.key, 'accepted');
+  return true;
+}
+
+/** Records what the author decided about a proposal; null forgets the decision. */
+export async function decideProposal(runId: string, key: string, decision: ProposalDecision | null): Promise<void> {
+  try {
+    const run = await api.decideProposal(runId, key, decision);
+    setState((s) => ({ runs: s.runs.map((r) => (r.id === runId ? run : r)) }));
+  } catch (error) {
+    reportError(error, 'The decision could not be saved');
   }
 }
 

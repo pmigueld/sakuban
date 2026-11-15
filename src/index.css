@@ -931,14 +931,19 @@
   gap: 0.15rem;
   padding: 0 0.75rem;
   border-bottom: 1px solid var(--rule);
+  /* Five tabs with counts do not fit a narrow margin: scroll sideways rather than break a label in two. */
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .tab {
   position: relative;
+  flex: none;
   height: 34px;
   padding: 0 0.6rem;
   font-size: 12.5px;
   font-weight: 500;
+  white-space: nowrap;
   color: var(--ink-3);
 }
 
@@ -1485,10 +1490,39 @@
   color: #0b0d12;
 }
 
+.gcard-add.is-above {
+  left: 50%;
+  top: -10px;
+  margin-left: -10px;
+}
+
 .gcard-add.is-below {
   left: 50%;
   bottom: -10px;
   margin-left: -10px;
+}
+
+/* A chapter's opening text: a card without a heading, and not something to select. */
+.gcard.gpreamble {
+  cursor: default;
+  font-style: italic;
+}
+
+.gadd-first {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 0 3px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--gc-on-cv);
+  opacity: 0.8;
+}
+
+.gadd-first:hover {
+  opacity: 1;
+  background: color-mix(in oklab, var(--gc-on-cv) 12%, transparent);
 }
 
 /* Each column scrolls on its own and clips at its edge, so this one sits just inside the card. */

@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, CornerDownRight, IndentDecrease, IndentIncrease, Mo
 import { Chapter, SECTION_STATUSES, Section, sectionSource } from '../../core';
 import {
   addSection,
+  addSectionAbove,
   openMargin,
   removeSection,
   reorderSection,
@@ -40,6 +41,7 @@ export function isInteractive(target: EventTarget | null): boolean {
 export function sectionMenu(section: Section): MenuItem[] {
   const ref = section.ref;
   return [
+    { label: 'Add section above', icon: <Plus size={14} />, hint: '⌘ ⇧ Enter', onSelect: () => void addSectionAbove(ref) },
     { label: 'Add section below', icon: <Plus size={14} />, hint: '⌘ Enter', onSelect: () => void addSection(ref, false) },
     { label: 'Add subsection', icon: <CornerDownRight size={14} />, hint: '⌘ →', onSelect: () => void addSection(ref, true) },
     { label: 'Move up', icon: <ArrowUp size={14} />, hint: '⌥ ↑', separated: true, onSelect: () => void reorderSection(ref, 'up') },

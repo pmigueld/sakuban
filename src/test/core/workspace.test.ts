@@ -10,6 +10,7 @@ import {
   getAncestors,
   getDescendants,
   getSiblings,
+  renamedChapterName,
   hashText,
   navigate,
   resolveChapter,
@@ -170,5 +171,29 @@ describe("Sakuban's own specification", () => {
     expect(ws.sections.length).toBeGreaterThan(40);
     expect(ws.sections.filter((s) => !s.hasMarker).map((s) => s.ref)).toEqual([]);
     expect(new Set(ws.sections.map((s) => s.ref)).size).toBe(ws.sections.length);
+  });
+});
+
+describe('renamedChapterName', () => {
+  const keys = ['00-vision', '03-execution', 'part/04-interface'];
+
+  it('keeps the way the author named the chapter', () => {
+    expect(renamedChapterName(keys, '03-execution', '03-execution', '03-running')).toBe('03-running');
+    expect(renamedChapterName(keys, 'execution', '03-execution', '03-running')).toBe('running');
+    expect(renamedChapterName(keys, ' Execution.md ', '03-execution', '03-running')).toBe(' running.md ');
+    expect(renamedChapterName(keys, '04-interface', 'part/04-interface', 'part/05-screens')).toBe('05-screens');
+    expect(renamedChapterName(keys, 'part/04-interface', 'part/04-interface', '04-interface')).toBe('04-interface');
+  });
+
+  it('leaves names of other chapters alone', () => {
+    expect(renamedChapterName(keys, 'vision', '03-execution', '03-running')).toBeNull();
+    expect(renamedChapterName(keys, 'nowhere', '03-execution', '03-running')).toBeNull();
+  });
+
+  it('falls back to the full key when the short name would point at another chapter', () => {
+    // After the rename two chapters are called "vision"; the short name would find the first one.
+    expect(renamedChapterName(keys, 'execution', '03-execution', '09-vision')).toBe('09-vision');
+    // A file name that is only a number has no short form.
+    expect(renamedChapterName(keys, 'execution', '03-execution', '07')).toBe('07');
   });
 });

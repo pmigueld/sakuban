@@ -1,7 +1,10 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { chmod, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative, sep } from 'node:path';
+import { rewriteLinkChapters } from '../src/core/edit.ts';
 import { hashText } from '../src/core/hash.ts';
+import { chapterKeyOf } from '../src/core/parse.ts';
+import { renamedChapterName } from '../src/core/workspace.ts';
 import type { GitState, SpecFileData } from '../src/core/types.ts';
 import { HttpError, type ServerContext } from './context.ts';
 
@@ -149,6 +152,45 @@ export async function renameSpecFile(ctx: ServerContext, fromInput: unknown, toI
   const moved = await readSpecFileAt(ctx, to);
   if (!moved) throw new HttpError(500, 'The chapter could not be read back after renaming');
   return moved;
+}
+
+export interface RenameResult {
+  file: SpecFileData;
+  /** Other chapters whose links were rewritten to the new name. */
+  rewritten: SpecFileData[];
+  /** Chapters that changed on disk meanwhile, so their links still use the old name. */
+  skipped: string[];
+}
+
+/**
+ * Renames a chapter and rewrites every link that named it, in every chapter including itself, so
+ * a rename never leaves a broken link behind.
+ */
+export async function renameChapter(ctx: ServerContext, fromInput: unknown, toInput: unknown): Promise<RenameResult> {
+  const before = await listSpecFiles(ctx);
+  let file = await renameSpecFile(ctx, fromInput, toInput);
+  const from = safeSpecPath(fromInput);
+  const fromKey = chapterKeyOf(from);
+  const toKey = chapterKeyOf(file.path);
+  const result: RenameResult = { file, rewritten: [], skipped: [] };
+  if (fromKey === toKey) return result;
+
+  const keys = before.map((f) => chapterKeyOf(f.path));
+  for (const chapter of before) {
+    const path = chapter.path === from ? file.path : chapter.path;
+    const content = rewriteLinkChapters(chapter.content, (name) => renamedChapterName(keys, name, fromKey, toKey));
+    if (content === chapter.content) continue;
+    try {
+      const written = await writeSpecFile(ctx, path, content, chapter.hash);
+      if (path === file.path) file = written;
+      else result.rewritten.push(written);
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 409) throw error;
+      result.skipped.push(path);
+    }
+  }
+  result.file = file;
+  return result;
 }
 
 export async function deleteSpecFile(ctx: ServerContext, pathInput: unknown, baseHash: unknown): Promise<void> {

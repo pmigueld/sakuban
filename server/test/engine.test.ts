@@ -4,12 +4,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildWorkspace, compileContext } from '../../src/core/index.ts';
+import { buildWorkspace, compileContext, listProposals } from '../../src/core/index.ts';
 import type { Run } from '../../src/core/types.ts';
 import { listSpecFiles } from '../workspace.ts';
 import { createRunEngine, processAlive, processStartTime, type RunEngine } from '../runs/engine.ts';
 import { newRunId, recordProblem } from '../runs/store.ts';
-import { FAKE_AGENT, finished, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
+import { FAKE_AGENT, INTRO, finished, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
 
 const OPTIONS = { pollMs: 40, killGraceMs: 800 };
 
@@ -335,6 +335,70 @@ describe('restarts', () => {
     await first.cancel(run.id);
     first.close();
     expect((await second.availability()).available).toBe(true);
+  });
+});
+
+describe('adopting a run’s work', () => {
+  it('applies the code to the author’s checkout, staged, and leaves the specification alone', async () => {
+    const ws = setup();
+    const engine = await engineOf(ws);
+    const end = await done(engine, (await startOne(engine, 'spec')).id);
+
+    const result = await engine.applyCode(end.id);
+    expect(result).toMatchObject({ files: 2, branch: 'main' });
+    expect(result.run).toMatchObject({ verdict: 'adopted', appliedAt: expect.any(String) });
+    expect(ws.git('status', '--porcelain', '--untracked-files=all').split('\n').sort()).toEqual(['A  notes.txt', 'A  src/feature.txt']);
+    expect(ws.read('src/feature.txt')).toBe(ws.git('show', `${end.outcome!.headCommit}:src/feature.txt`) + '\n');
+    // The run's edit to the specification is a proposal, not code: it is not applied.
+    expect(ws.read('spec/01-intro.md')).toBe(INTRO);
+    expect(ws.git('rev-parse', 'HEAD')).toBe(end.startCommit);
+
+    // Applying again finds the files already there, and changes nothing.
+    await expect(engine.applyCode(end.id)).rejects.toMatchObject({ status: 409 });
+    expect(ws.git('status', '--porcelain', '--untracked-files=all').split('\n').sort()).toEqual(['A  notes.txt', 'A  src/feature.txt']);
+  });
+
+  it('changes nothing at all when one file does not apply to the checkout as it stands', async () => {
+    const ws = setup();
+    const engine = await engineOf(ws);
+    const end = await done(engine, (await startOne(engine, 'spec')).id);
+    ws.write('src/feature.txt', 'mine, in the way\n');
+    const before = ws.git('status', '--porcelain', '--untracked-files=all');
+
+    await expect(engine.applyCode(end.id)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/nothing was changed/) });
+    expect(ws.git('status', '--porcelain', '--untracked-files=all')).toBe(before);
+    expect(ws.read('src/feature.txt')).toBe('mine, in the way\n');
+    expect(existsSync(join(ws.root, 'notes.txt'))).toBe(false);
+    expect(engine.store.get(end.id)).toMatchObject({ verdict: null });
+    expect(engine.store.get(end.id)!.appliedAt).toBeUndefined();
+  });
+
+  it('gives each changed chapter as the run found it and left it, and remembers what the author decided', async () => {
+    const ws = setup();
+    const engine = await engineOf(ws);
+    const end = await done(engine, (await startOne(engine, 'spec')).id);
+
+    const { files } = await engine.proposals(end.id);
+    expect(files).toEqual([{ path: '01-intro.md', base: INTRO, proposed: `${INTRO}\nA proposed clarification.\n` }]);
+    const { proposals, beyond } = listProposals(files, (path) => ws.read(`spec/${path}`));
+    expect(beyond).toEqual([]);
+    expect(proposals.map((p) => [p.kind, p.key])).toEqual([['change', '01-intro.md#non-goals']]);
+    expect(proposals[0].proposed).toBe('## Non-goals\n\nNothing else.\n\nA proposed clarification.');
+
+    const key = proposals[0].key;
+    expect((await engine.decideProposal(end.id, { key, decision: 'declined' })).proposalDecisions).toEqual({ [key]: 'declined' });
+    expect((await engine.decideProposal(end.id, { key: '__proto__', decision: 'accepted' })).proposalDecisions).toEqual({ [key]: 'declined', ['__proto__']: 'accepted' });
+    expect((await engine.decideProposal(end.id, { key: '__proto__', decision: null })).proposalDecisions).toEqual({ [key]: 'declined' });
+    await expect(engine.decideProposal(end.id, { key, decision: 'maybe' })).rejects.toMatchObject({ status: 400 });
+    await expect(engine.decideProposal(end.id, { decision: 'declined' })).rejects.toMatchObject({ status: 400 });
+
+    // The decision is on the record, so it is still there after a restart.
+    engine.close();
+    const restarted = await engineOf(ws, ws.newContext());
+    expect(restarted.store.get(end.id)!.proposalDecisions).toEqual({ [key]: 'declined' });
+    // A run that did not touch the specification proposes nothing.
+    const plain = await done(restarted, (await startOne(restarted, 'ok')).id);
+    expect(await restarted.proposals(plain.id)).toEqual({ files: [] });
   });
 });
 

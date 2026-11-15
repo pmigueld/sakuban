@@ -8,6 +8,7 @@ import {
   moveSection,
   parseChapter,
   replaceSectionSource,
+  rewriteLinkChapters,
   sectionSource,
   setSectionStatus,
   shiftSectionLevel,
@@ -301,5 +302,57 @@ describe('byte-order mark', () => {
     expect(replaceSectionSource(c, find(c, 'a'), '# A\n\nchanged')).toBe('\uFEFF# A\n\nchanged\n\n## B\n\nmore\n');
     expect(setSectionStatus(c, find(c, 'a'), 'done')).toBe('\uFEFF# A <!-- section:id="a" status="done" -->\n\nbody\n\n## B\n\nmore\n');
     expect(deleteSection(c, find(c, 'b'))).toBe('\uFEFF# A\n\nbody\n\n');
+  });
+});
+
+describe('rewriteLinkChapters', () => {
+  const rename = (name: string) => (name.trim().replace(/\.md$/, '') === 'old' ? name.replace('old', 'new') : null);
+
+  it('rewrites only the chapter part of links that name the chapter', () => {
+    const before = [
+      '---',
+      'parent: "[[old#top]]"',
+      '---',
+      '',
+      '# Title',
+      '',
+      'See [[old]], [[old#part|the part]], [[ old.md#x ]] and [[other#old]].\r',
+      'A local link [[#old]] and a label [[other|old]] stay as they are.',
+    ].join('\n');
+    const after = rewriteLinkChapters(before, rename);
+    expect(after.split('\n')).toEqual([
+      '---',
+      'parent: "[[new#top]]"',
+      '---',
+      '',
+      '# Title',
+      '',
+      'See [[new]], [[new#part|the part]], [[ new.md#x ]] and [[other#old]].\r',
+      'A local link [[#old]] and a label [[other|old]] stay as they are.',
+    ]);
+  });
+
+  it('leaves code and comments alone, and returns the same text when nothing names the chapter', () => {
+    const text = ['Inline `[[old#a]]` then [[old#b]].', '', '```', '[[old#c]]', '```', '', '<!--', '[[old#d]]', '-->', ''].join('\n');
+    expect(rewriteLinkChapters(text, rename)).toBe(text.replace('[[old#b]]', '[[new#b]]'));
+    const untouched = 'Nothing here names it: [[other#a]].\n';
+    expect(rewriteLinkChapters(untouched, rename)).toBe(untouched);
+  });
+});
+
+describe('insertSection before a section', () => {
+  it('puts the new heading in front, at the same level, and leaves the rest byte for byte', () => {
+    const content = ['---', 'title: T', '---', 'Opening text.', '', '# One', '', 'Body.', '', '## Two', '', 'More.', ''].join('\n');
+    const chapter = parseChapter({ path: 'a.md', content });
+    const two = chapter.sections.find((s) => s.title === 'Two')!;
+    const inner = insertSection(chapter, { after: null, before: two });
+    expect(inner.content).toBe(content.replace('## Two', '## New section\n\n## Two'));
+    expect(inner.content.split('\n')[inner.headingLine]).toBe('## New section');
+
+    const one = chapter.sections.find((s) => s.title === 'One')!;
+    const first = insertSection(chapter, { after: null, before: one });
+    expect(first.content).toBe(content.replace('# One', '# New section\n\n# One'));
+    // The chapter's opening text stays above the new first section.
+    expect(parseChapter({ path: 'a.md', content: first.content }).preamble).toBe('Opening text.');
   });
 });

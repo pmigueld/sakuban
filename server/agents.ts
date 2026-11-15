@@ -277,7 +277,7 @@ export function buildLaunch(spec: AgentSpec, input: LaunchInput): LaunchPlan {
   }
 
   if (spec.builtin === 'opencode') {
-    const head = [
+    const argv = [
       spec.program,
       'run',
       '--format',
@@ -289,7 +289,10 @@ export function buildLaunch(spec: AgentSpec, input: LaunchInput): LaunchPlan {
       ...(input.model ? ['-m', input.model] : []),
       ...extra,
     ];
-    return { argv: [...head, input.prompt], display: [...head, PROMPT_PLACEHOLDER], stdin: false };
+    // No message argument: `opencode run` then reads its message from standard input, which is how
+    // the context goes in, as it does for Claude Code. As an argument it would be limited by the
+    // operating system (about 128 KB for one argument on Linux) and readable in the process list.
+    return { argv, display: [...argv], stdin: true };
   }
 
   // Custom agent.

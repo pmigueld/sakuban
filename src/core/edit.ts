@@ -3,7 +3,7 @@
  * by splicing the original text. Bytes outside the edited range are never touched, so a chapter
  * that is opened and saved without changes is identical on disk.
  */
-import { formatHeadingLine, formatMarker, parseHeadingLine, parseMarker } from './parse';
+import { WIKILINK_RE, fencedLines, formatHeadingLine, formatMarker, parseHeadingLine, parseMarker } from './parse';
 import { Chapter, Section, SectionMarker, SectionStatus } from './types';
 
 /**
@@ -116,6 +116,8 @@ export interface InsertOptions {
   after: Section | null;
   /** Insert as the last subsection of `after` instead of as its next sibling. */
   asChild?: boolean;
+  /** Insert in front of this section, at its level. `after` is then ignored. */
+  before?: Section | null;
   title?: string;
   /** Heading level when `after` is null. */
   level?: number;
@@ -128,13 +130,15 @@ export interface InsertResult {
 }
 
 export function insertSection(chapter: Chapter, options: InsertOptions): InsertResult {
-  const { after, asChild = false, title = 'New section' } = options;
+  const { after, before: ahead = null, asChild = false, title = 'New section' } = options;
   const eol = chapter.eol;
   const starts = lineStarts(chapter.content);
-  const insertLine = after ? after.subtreeEndLine : chapter.lines.length;
-  const level = after
-    ? Math.min(asChild ? after.level + 1 : after.level, 6)
-    : Math.min(Math.max(options.level ?? 1, 1), 6);
+  const insertLine = ahead ? ahead.headingLine : after ? after.subtreeEndLine : chapter.lines.length;
+  const level = ahead
+    ? ahead.level
+    : after
+      ? Math.min(asChild ? after.level + 1 : after.level, 6)
+      : Math.min(Math.max(options.level ?? 1, 1), 6);
 
   const offset = starts[insertLine];
   const before = chapter.content.slice(0, offset);
@@ -239,4 +243,57 @@ export function structuralDamage(before: Chapter, after: Chapter, editedId: stri
     if (!same(section, after.sections[offset + i])) damaged.push(section.title);
   });
   return damaged;
+}
+
+/**
+ * Inserts ready-made section text in front of `before`, or at the end of the chapter, with a blank
+ * line on either side. The text keeps its own heading level and marker.
+ */
+export function insertSource(chapter: Chapter, before: Section | null, source: string): string {
+  const eol = chapter.eol;
+  const offset = lineStarts(chapter.content)[before ? before.headingLine : chapter.lines.length];
+  const head = chapter.content.slice(0, offset);
+  const rest = chapter.content.slice(offset);
+  let lead = '';
+  if (head.length > 0) {
+    if (!head.endsWith('\n')) lead += eol;
+    if (!/\n\r?\n$/.test(head + lead) && head.trim() !== '') lead += eol;
+  }
+  const text = source.replace(/\s+$/, '').replace(/\r?\n/g, eol);
+  let tail = eol;
+  if (rest.length > 0 && !/^\r?\n/.test(rest)) tail += eol;
+  return head + lead + text + tail + rest;
+}
+
+/**
+ * Rewrites the chapter part of wikilinks. `rename` is given the chapter name as written and returns
+ * what to write instead, or null to leave that link alone. Fragments, labels, code and comments are
+ * not touched, and neither is any line without a rewritten link.
+ */
+export function rewriteLinkChapters(content: string, rename: (chapter: string) => string | null): string {
+  const lines = content.split('\n');
+  const skipped = fencedLines(lines);
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (skipped[i] || !line.includes('[[')) continue;
+    // Inline code is blanked, not removed, so a match's position is its position in the line.
+    const masked = line.replace(/(`+)[^`]*?\1/g, (code) => '\0'.repeat(code.length));
+    let out = '';
+    let last = 0;
+    for (const match of masked.matchAll(WIKILINK_RE)) {
+      const chapter = match[1];
+      if (!chapter.trim()) continue;
+      const next = rename(chapter);
+      if (next === null || next === chapter) continue;
+      const start = (match.index ?? 0) + 2;
+      out += line.slice(last, start) + next;
+      last = start + chapter.length;
+    }
+    if (last > 0) {
+      lines[i] = out + line.slice(last);
+      changed = true;
+    }
+  }
+  return changed ? lines.join('\n') : content;
 }

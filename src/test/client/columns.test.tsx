@@ -38,6 +38,20 @@ describe('buildColumns', () => {
     expect(third.groups.map((g) => g.parentRef)).toEqual(['01-engine#runs', '02-interface#margin']);
   });
 
+  it('gives every chapter a group in the first column, with its opening text', () => {
+    const withOpening = buildWorkspace([
+      file('01-a.md', 'Opening words.\n\n# A\n\nBody.'),
+      file('02-empty.md', ''),
+      file('03-only-text.md', 'No headings here.'),
+    ]);
+    const [top] = buildColumns(withOpening);
+    expect(top.groups.map((g) => [g.label, g.preamble, g.sections.length])).toEqual([
+      ['01-a.md', 'Opening words.', 1],
+      ['02-empty.md', null, 0],
+      ['03-only-text.md', 'No headings here.', 0],
+    ]);
+  });
+
   it('is empty for an empty specification', () => {
     expect(buildColumns(buildWorkspace([]))).toEqual([]);
   });
@@ -105,7 +119,7 @@ describe('ColumnsView', () => {
     expect(light(container, '02-interface#margin')).toBe('far');
     expect([...container.querySelectorAll('.gtrail-item')].map((i) => i.textContent)).toEqual(['Engine', 'Runs']);
     // Only the selected card offers its controls.
-    expect(container.querySelectorAll('.gcard-add')).toHaveLength(2);
+    expect(container.querySelectorAll('.gcard-add')).toHaveLength(3);
     expect(container.querySelector('[data-ref="01-engine#agents"] .gcard-actions')).toBeNull();
   });
 
@@ -116,6 +130,30 @@ describe('ColumnsView', () => {
     expect(light(container, '01-engine#engine')).toBe('within');
     expect(light(container, '02-interface#margin')).toBe('within');
     expect(light(container, '01-engine#runs')).toBe('far');
+  });
+
+  it('shows a chapter’s opening text as a card that is not a section, and offers a first section', () => {
+    setFiles([file('01-a.md', 'Opening words.\n\n# A\n\nBody.'), file('02-empty.md', '')]);
+    setState({ layout: 'columns' });
+    const view = render(<ColumnsView readOnly={false} />);
+    const opening = view.container.querySelector('.gpreamble')!;
+    expect(opening.textContent).toContain('Opening words.');
+    expect(opening.getAttribute('data-ref')).toBeNull();
+    fireEvent.click(opening);
+    expect(getState().selectedRef).toBeNull();
+    expect(view.getByText('Add a section')).toBeTruthy();
+
+    // The selected card offers a place above, below and beneath.
+    fireEvent.click(view.container.querySelector('[data-ref="01-a#a"]')!);
+    expect([...view.container.querySelectorAll('.gcard-add')].map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Add a section above',
+      'Add a section below',
+      'Add a subsection',
+    ]);
+    view.unmount();
+    const reading = render(<ColumnsView readOnly />);
+    expect(reading.queryByText('Add a section')).toBeNull();
+    expect(reading.container.querySelector('.gcard-add')).toBeNull();
   });
 
   it('edits a card in place on double click, but not in reading mode', () => {

@@ -14,6 +14,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import { compileContext, contextDrift } from '../../src/core/context.ts';
 import { hashText } from '../../src/core/hash.ts';
 import { chapterKeyOf } from '../../src/core/parse.ts';
+import type { ProposalFile } from '../../src/core/proposals.ts';
 import type {
   FileChange,
   Run,
@@ -1336,6 +1337,117 @@ export class RunEngine {
     this.launchable.add(runId);
     this.pump();
     return this.store.get(runId)!;
+  }
+
+  // ── Adopting.
+
+  /** The commit a finished run's work ends at. */
+  private async headOf(repo: RepoInfo, run: Run): Promise<string | null> {
+    if (run.outcome?.headCommit) return run.outcome.headCommit;
+    if (!run.branch) return null;
+    return (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).stdout.trim() || null;
+  }
+
+  /**
+   * Applies what a run changed outside the specification to the author's checkout and stages it
+   * for review. All of it or none: if any file does not apply as it stands, nothing is touched.
+   * This is the only place Sakuban writes to the author's files outside the specification, and it
+   * happens only when the author asks.
+   */
+  async applyCode(id: unknown): Promise<{ run: Run; files: number; branch: string | null }> {
+    const repo = await this.requireRepo();
+    const run = this.store.require(id);
+    if (isActive(run)) throw new HttpError(409, 'This run is still in progress.');
+    const head = await this.headOf(repo, run);
+    if (!run.baseCommit || !head) throw new HttpError(409, 'This run has no commits to apply.');
+    const outsideSpec = [`:(top,exclude,literal)${specRepoPath(this.ctx, repo)}`];
+    const files = await diffFiles(repo.toplevel, run.baseCommit, head, outsideSpec);
+    if (files.length === 0) throw new HttpError(409, 'This run changed nothing outside the specification.');
+
+    const dir = mkdtempSync(join(tmpdir(), 'sakuban-apply-'));
+    const patch = join(dir, 'run.patch');
+    try {
+      await withRepoLock(repo.commonDir, async () => {
+        await gitOk(repo.toplevel, ['diff', ...DIFF_FLAGS, '--binary', '--full-index', `--output=${patch}`, run.baseCommit!, head, '--', ...outsideSpec]);
+        const applied = await git(repo.toplevel, ['apply', '--index', '--whitespace=nowarn', patch]);
+        if (applied.code !== 0) {
+          const why = applied.stderr
+            .split('\n')
+            .map((line) => line.replace(/^error: /, '').trim())
+            .filter(Boolean)
+            .slice(0, 3)
+            .join('; ');
+          const message = `The run’s changes do not apply to your checkout as it stands, so nothing was changed (${why || 'git gave no reason'}). Commit or set aside your own changes to those files, or merge the branch ${run.branch ?? ''} with git.`;
+          throw new HttpError(409, message);
+        }
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    const branch = repo.branch;
+    run.appliedAt = now();
+    run.verdict = 'adopted';
+    this.store.save(run);
+    this.status(run.id, `Applied ${files.length} changed file${files.length === 1 ? '' : 's'} to ${branch ?? 'your checkout'}, staged for review`);
+    this.publish(run);
+    return { run, files: files.length, branch };
+  }
+
+  /** The specification files a run changed, as they were where it started and where it ended. */
+  async proposals(id: unknown): Promise<{ files: ProposalFile[] }> {
+    const run = this.get(id);
+    const repo = await repoInfo(this.ctx.root);
+    const changed = run.outcome?.specFiles ?? [];
+    if (!repo || !run.baseCommit || changed.length === 0) return { files: [] };
+    const head = await this.headOf(repo, run);
+    if (!head) return { files: [] };
+    const spec = specRepoPath(this.ctx, repo);
+    // A chapter path as the interface names it, or null for a file that is not a chapter.
+    const chapterPath = (path: string) => (path.startsWith(`${spec}/`) && /\.md$/i.test(path) && !/[\n\0]/.test(path) ? path.slice(spec.length + 1) : null);
+
+    const wanted: Array<{ path: string; base: string | null; proposed: string | null }> = [];
+    const want = (path: string | null, base: string | null, proposed: string | null) => {
+      if (path !== null) wanted.push({ path, base, proposed });
+    };
+    for (const file of changed) {
+      if (file.binary) continue;
+      const at = (commit: string, path: string) => `${commit}:${path}`;
+      if (file.status === 'renamed' && file.oldPath) {
+        // A rename is the old chapter going and a new one arriving.
+        want(chapterPath(file.oldPath), at(run.baseCommit, file.oldPath), null);
+        want(chapterPath(file.path), null, at(head, file.path));
+      } else {
+        want(chapterPath(file.path), file.status === 'added' ? null : at(run.baseCommit, file.path), file.status === 'deleted' ? null : at(head, file.path));
+      }
+    }
+    const blobs = await readBlobs(repo.toplevel, wanted.flatMap((w) => [w.base, w.proposed]).filter((s): s is string => s !== null));
+    let next = 0;
+    return {
+      files: wanted.map((w) => ({
+        path: w.path,
+        base: w.base === null ? null : (blobs[next++] ?? null),
+        proposed: w.proposed === null ? null : (blobs[next++] ?? null),
+      })),
+    };
+  }
+
+  /** Records what the author decided about one proposal, or forgets it when `decision` is null. */
+  async decideProposal(id: unknown, body: unknown): Promise<Run> {
+    await this.requireOwner();
+    const run = this.store.require(id);
+    const { key, decision } = (body ?? {}) as { key?: unknown; decision?: unknown };
+    if (typeof key !== 'string' || key === '' || key.length > 1000) throw new HttpError(400, 'key must name a proposal');
+    if (decision !== null && decision !== 'accepted' && decision !== 'declined') {
+      throw new HttpError(400, 'decision must be "accepted", "declined" or null');
+    }
+    const kept = Object.entries(run.proposalDecisions ?? {}).filter(([other]) => other !== key);
+    if (decision !== null) kept.push([key, decision]);
+    if (kept.length > 5000) throw new HttpError(400, 'Too many decisions are recorded for this run');
+    run.proposalDecisions = Object.fromEntries(kept);
+    this.store.save(run);
+    this.publish(run);
+    return run;
   }
 
   // ── Verdicts, cleanup.

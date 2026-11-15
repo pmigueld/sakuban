@@ -90,7 +90,7 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 | --- | --- |
 | `GET /workspace` | Name, paths, git state, whether runs are available, and every chapter with its content and hash. |
 | `PUT /files` | Write a chapter. Body: `path`, `content`, `baseHash` (`null` to create). Answers 409 with the current file when `baseHash` is out of date. |
-| `POST /files/rename` | Rename a chapter and update the refs stored in run records. |
+| `POST /files/rename` | Rename a chapter, rewrite the links that named it, and update the refs stored in run records. |
 | `DELETE /files` | Delete a chapter. Body: `path`, `baseHash`. |
 
 ### Events <!-- section:id="api-events" status="done" -->
@@ -118,6 +118,9 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 | `POST /runs/:id/cancel` | Stop a queued or running run. |
 | `POST /runs/:id/continue` | Continue a finished run with what changed in the specification. |
 | `POST /runs/:id/verdict` | Record the author's verdict. |
+| `POST /runs/:id/apply` | Apply the run's changes outside the specification to the author's checkout, staged. All or nothing; 409 with the reason when they do not apply. |
+| `GET /runs/:id/proposals` | Each specification file the run changed, as it was where the run started and as the run left it. |
+| `POST /runs/:id/proposals` | Record that a proposal was accepted or declined, or forget the decision. Body: `key`, `decision`. |
 | `POST /runs/:id/remove-worktree` | Remove the worktree, keep the branch. |
 | `DELETE /runs/:id` | Remove the worktree, the branch and the record. |
 

@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';
 import { Chapter, Section, compileContext, getAncestors, getSection, sectionSource } from '../../core';
-import { addSection, openMargin, select, setLayout, startEditing } from '../../store/actions';
+import { addFirstSection, addSection, addSectionAbove, openMargin, openRawChapter, select, setLayout, startEditing } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { CardLight, alignmentTargets, buildColumns, cardLights } from '../../lib/columns';
 import { groupRunsByRef, isActive } from '../../lib/runs';
@@ -89,6 +89,15 @@ const Card = memo(function Card({ section, chapter, light, editing, readOnly, ru
             <>
               <button
                 type="button"
+                className="gcard-add is-above"
+                title="Add a section above (Cmd/Ctrl + Shift + Enter)"
+                aria-label="Add a section above"
+                onClick={() => void addSectionAbove(section.ref)}
+              >
+                <Plus size={12} />
+              </button>
+              <button
+                type="button"
                 className="gcard-add is-below"
                 title="Add a section below (Cmd/Ctrl + Enter)"
                 aria-label="Add a section below"
@@ -139,10 +148,12 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const trail = useMemo(() => (selected ? [...getAncestors(spec, selected), selected] : []), [spec, selected]);
 
   // With context highlighting on, light follows what a model would be sent instead of the tree.
+  // Section refs, plus the key of each chapter whose opening text is sent.
   const sent = useMemo(() => {
     if (!contextHighlight || !selected) return null;
     const context = compileContext(spec, selected.ref, scope);
-    return context ? new Set(context.includedRefs) : null;
+    if (!context) return null;
+    return new Set([...context.includedRefs, ...context.parts.filter((part) => part.role === 'preamble').map((part) => part.ref)]);
   }, [contextHighlight, spec, selected, scope]);
 
   // Bring the selection's parent, the selection and its subsections to the middle of their columns.
@@ -224,6 +235,28 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
             {column.groups.map((group) => (
               <div key={group.key} className="ggroup">
                 {group.label && <div className="ggroup-label">{group.label}</div>}
+                {group.preamble && (
+                  <article
+                    className="gcard gpreamble"
+                    data-light={!selected ? 'lineage' : sent ? (sent.has(group.chapterKey) ? 'within' : 'far') : selected.chapterKey === group.chapterKey ? 'lineage' : 'far'}
+                    title={readOnly ? undefined : 'The chapter’s opening text, before its first heading. Double-click to edit it in the chapter’s raw text.'}
+                    onDoubleClick={() => {
+                      if (readOnly) return;
+                      window.getSelection()?.removeAllRanges();
+                      // The document scrolls to the selection, so bring it into this chapter first.
+                      if (selected?.chapterKey !== group.chapterKey && group.sections[0]) select(group.sections[0].ref);
+                      setLayout('page');
+                      openRawChapter(group.chapterKey);
+                    }}
+                  >
+                    <Markdown text={group.preamble} chapterKey={group.chapterKey} className="prose prose-card" />
+                  </article>
+                )}
+                {group.parentRef === null && group.sections.length === 0 && !readOnly && (
+                  <button type="button" className="gadd-first" onClick={() => void addFirstSection(group.chapterKey)}>
+                    <Plus size={12} /> Add a section
+                  </button>
+                )}
                 {group.sections.map((section) => {
                   const chapter = spec.chapterByKey.get(section.chapterKey);
                   if (!chapter) return null;

@@ -102,21 +102,54 @@ export function getSiblings(ws: SpecWorkspace, section: Section): Section[] {
   return chapter.sections.filter((s) => s.parentId === section.parentId);
 }
 
-function chapterAliases(key: string): string[] {
+/** The three ways a link can name a chapter: full key, file name, file name without its numeric prefix. */
+function chapterNames(key: string): string[] {
   const base = key.split('/').pop() ?? key;
-  return [key, base, base.replace(/^\d+[-_. ]*/, '')].map((s) => s.toLowerCase());
+  return [key, base, base.replace(/^\d+[-_. ]*/, '')];
+}
+
+function chapterAliases(key: string): string[] {
+  return chapterNames(key).map((s) => s.toLowerCase());
+}
+
+/** The key, among `keys`, of the chapter a name refers to: full key first, then file name, then name without number. */
+export function resolveChapterKey(keys: readonly string[], name: string): string | null {
+  const wanted = name.trim().replace(/\.md$/i, '').toLowerCase();
+  if (!wanted) return null;
+  for (let rank = 0; rank < 3; rank++) {
+    for (const key of keys) {
+      if (chapterAliases(key)[rank] === wanted) return key;
+    }
+  }
+  return null;
 }
 
 /** Finds a chapter by full key, file name, or file name without its numeric prefix. */
 export function resolveChapter(ws: SpecWorkspace, name: string): Chapter | null {
-  const wanted = name.trim().replace(/\.md$/i, '').toLowerCase();
-  if (!wanted) return null;
-  for (let rank = 0; rank < 3; rank++) {
-    for (const chapter of ws.chapters) {
-      if (chapterAliases(chapter.key)[rank] === wanted) return chapter;
-    }
-  }
-  return null;
+  const key = resolveChapterKey(
+    ws.chapters.map((chapter) => chapter.key),
+    name
+  );
+  return key === null ? null : (ws.chapterByKey.get(key) ?? null);
+}
+
+/**
+ * What a link's chapter name becomes when the chapter `fromKey` is renamed to `toKey`, or null
+ * when the name does not refer to that chapter. `keys` are the chapters before the rename. The
+ * author's way of naming it is kept (full key, file name, or name without its number, with or
+ * without `.md`) unless that would now point at another chapter, in which case the full key is used.
+ */
+export function renamedChapterName(keys: readonly string[], name: string, fromKey: string, toKey: string): string | null {
+  if (resolveChapterKey(keys, name) !== fromKey) return null;
+  const core = name.trim();
+  const lead = name.slice(0, name.length - name.trimStart().length);
+  const trail = name.slice(name.trimEnd().length);
+  const extension = /\.md$/i.exec(core)?.[0] ?? '';
+  const rank = chapterAliases(fromKey).indexOf(core.slice(0, core.length - extension.length).toLowerCase());
+  const after = keys.map((key) => (key === fromKey ? toKey : key));
+  const sameForm = chapterNames(toKey)[Math.max(rank, 0)];
+  const next = sameForm && resolveChapterKey(after, sameForm) === toKey ? sameForm : toKey;
+  return `${lead}${next}${extension}${trail}`;
 }
 
 function toSection(section: Section): ResolvedLink {

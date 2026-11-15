@@ -5,7 +5,7 @@ import { getGitState } from './git.ts';
 import {
   deleteSpecFile,
   listSpecFiles,
-  renameSpecFile,
+  renameChapter,
   watchSpec,
   writeSpecFile,
   type SpecWatcher,
@@ -122,10 +122,10 @@ export async function createApp(ctx: ServerContext, modules: RouteModule[] = [])
     '/api/files/rename',
     route(async (req) => {
       const { from, to } = req.body ?? {};
-      const file = await renameSpecFile(ctx, from, to);
-      await ctx.onChapterRenamed(String(from), file.path);
+      const result = await renameChapter(ctx, from, to);
+      await ctx.onChapterRenamed(String(from), result.file.path);
       await watcher.flush();
-      return { file };
+      return result;
     })
   );
 

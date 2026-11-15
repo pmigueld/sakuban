@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
+import { createActor } from 'xstate';
 import { compileContext, contextDrift } from '../../src/core/context.ts';
 import { hashText } from '../../src/core/hash.ts';
 import { chapterKeyOf } from '../../src/core/parse.ts';
@@ -44,6 +45,18 @@ import {
   type RepoInfo,
 } from '../git.ts';
 import { buildContinuationNote } from './continuation.ts';
+import {
+  holdsSlot,
+  isFollowed,
+  quietClock,
+  runLifecycle,
+  type Lifecycle,
+  type LifecycleContext,
+  type LifecycleEvent,
+  type LifecycleInput,
+  type StopReason,
+  type Unstarted,
+} from './lifecycle.ts';
 import { createParser, type AgentParser, type OpencodeParser, type ParsedEvent } from './parsers.ts';
 import { RunStore, assertRunId, newRunId, type ExitInfo } from './store.ts';
 
@@ -58,6 +71,7 @@ export interface EngineOptions {
   killGraceMs?: number;
 }
 
+/** What following a run's process needs: where it is and how far its output has been read. */
 interface Active {
   id: string;
   parser: AgentParser;
@@ -71,16 +85,27 @@ interface Active {
   stdoutRest: Buffer;
   stderrRest: Buffer;
   stderrEvents: number;
-  stopReason: 'cancelled' | 'timeout' | null;
-  killTimer: NodeJS.Timeout | null;
   deadline: number;
-  finalizing: boolean;
   /** When the process behind `pid` was last confirmed to be the one this run started. */
   identityCheckedAt: number;
   lastSaved: number;
   dirty: boolean;
-  done: Promise<void>;
-  resolveDone: () => void;
+}
+
+/** A run this server has taken up, see `lifecycle.ts`. */
+interface Life {
+  actor: Lifecycle;
+  /** Resolves once the run has ended, or this server has stopped following it. */
+  ended: Promise<void>;
+}
+
+/** Why an agent was not started, in words meant for the author. */
+class LaunchRefused extends Error {}
+
+function pause(ms: number): { done: Promise<void>; cancel: () => void } {
+  let timer: NodeJS.Timeout;
+  const done = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
+  return { done, cancel: () => clearTimeout(timer) };
 }
 
 export const isActive = (run: Pick<Run, 'status'>) => run.status === 'queued' || run.status === 'running';
@@ -297,18 +322,29 @@ export class RunEngine {
   private holder: LockFile | null = null;
   private readonly instance = randomUUID();
   private readonly lockPath: string;
+  /** The processes being followed, by run. */
   private readonly active = new Map<string, Active>();
-  private readonly starting = new Set<string>();
-  private readonly cancelWhileStarting = new Set<string>();
   /**
-   * Runs this server queued itself and whose worktree is ready. Only these are ever started, so a
-   * record on disk cannot start an agent, and a run is not started in a half-made worktree.
+   * Every run this server has taken up and that has not ended yet. A run is only ever started
+   * through its lifecycle, and a lifecycle only begins for a run the author asked for while this
+   * server was up, so a record on disk cannot start an agent, and a run is not started in a
+   * half-made worktree.
    */
-  private readonly launchable = new Set<string>();
+  private readonly lives = new Map<string, Life>();
+  private readonly lifecycle = runLifecycle.provide({
+    actions: {
+      launch: ({ context }) => this.startAgent(context.id),
+      announceStop: ({ context }) => this.announceStop(context),
+      signalStop: ({ context }) => this.signal(context.id, 'SIGTERM'),
+      kill: ({ context }) => this.signal(context.id, 'SIGKILL'),
+      finish: ({ context }) => this.finish(context),
+    },
+  });
+  /** Set while the runs the last server left are being picked up. */
+  private takeover: Promise<void> | null = null;
   /** Runs with a continuation being prepared, so a second request for the same run is refused. */
   private readonly continuing = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
-  private ticking = false;
   private closed = false;
   private readonly pollMs: number;
   private readonly killGraceMs: number;
@@ -331,8 +367,8 @@ export class RunEngine {
     if (this.store.ignored > 0) {
       console.warn(`[sakuban] ${this.store.ignored} run record(s) in ${this.store.dir} were not made by Sakuban on this machine and are ignored.`);
     }
-    if (this.acquireLock()) await this.recover();
-    this.timer = setInterval(() => void this.tick(), this.pollMs);
+    await this.own();
+    this.timer = setInterval(() => this.tick(), this.pollMs);
     this.timer.unref();
   }
 
@@ -340,7 +376,9 @@ export class RunEngine {
   close(): void {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
-    for (const a of this.active.values()) if (a.killTimer) clearTimeout(a.killTimer);
+    // Stopping a lifecycle drops its pending kill and lets whoever is waiting on the run go.
+    for (const life of [...this.lives.values()]) life.actor.stop();
+    this.lives.clear();
     this.active.clear();
     this.releaseLock();
   }
@@ -397,22 +435,30 @@ export class RunEngine {
     return `Another Sakuban server${pid ? ` (process ${pid})` : ''} is managing runs for this workspace. Use that one, or stop it first.`;
   }
 
-  private async requireOwner(): Promise<void> {
-    if (this.owner) return;
-    if (this.acquireLock()) {
-      await this.recover();
-      return;
+  /**
+   * Makes this the server that manages the workspace's runs, if no other one is, and picks up what
+   * the last one left. Whoever asks while that is under way waits for it, so no request ever acts
+   * on runs that are only half picked up.
+   */
+  private async own(): Promise<boolean> {
+    if (!this.owner) {
+      if (!this.acquireLock()) return false;
+      this.takeover = this.recover().finally(() => {
+        this.takeover = null;
+      });
     }
-    throw new HttpError(409, this.notOwnerReason());
+    await this.takeover;
+    return true;
+  }
+
+  private async requireOwner(): Promise<void> {
+    if (!(await this.own())) throw new HttpError(409, this.notOwnerReason());
   }
 
   // ── Availability.
 
   async availability(): Promise<{ available: boolean; reason: string | null }> {
-    if (!this.owner) {
-      if (this.acquireLock()) await this.recover();
-      else return { available: false, reason: this.notOwnerReason() };
-    }
+    if (!(await this.own())) return { available: false, reason: this.notOwnerReason() };
     const repo = await repoInfo(this.ctx.root);
     return this.repoProblem(repo) ?? { available: true, reason: null };
   }
@@ -594,57 +640,78 @@ export class RunEngine {
     const section = ws.sectionByRef.get(compiled.targetRef)!;
 
     const runs: Run[] = [];
-    for (const target of targets) {
-      const id = newRunId();
-      const run: Run = {
-        id,
-        sectionRef: compiled.targetRef,
-        sectionTitle: section.title,
-        scope: scope as RunScope,
-        coveredRefs: compiled.coveredRefs,
-        agentId: target.agent.spec.id,
-        agentLabel: target.agent.info.label,
-        agentVersion: target.agent.info.version,
-        model: target.model,
-        resolvedModel: null,
-        effort: target.effort,
-        command: [],
-        // Claude Code takes the session id we choose; opencode reports its own once it starts.
-        sessionId: target.agent.spec.builtin === 'claude' ? randomUUID() : null,
-        parentRunId: null,
-        revision: compiled.revision,
-        contextChars: compiled.chars,
-        contextTokensEstimate: compiled.tokensEstimate,
-        contextParts: compiled.parts,
-        status: 'queued',
-        endReason: null,
-        createdAt: now(),
-        startedAt: null,
-        finishedAt: null,
-        startCommit: snapshot.startCommit,
-        startBranch: snapshot.startBranch,
-        baseCommit: snapshot.baseCommit,
-        branch: await this.branchName(repo.toplevel, section.id, id),
-        worktreePath: join(this.ctx.worktreeDir, id),
-        worktreeRemoved: false,
-        usage: emptyUsage(),
-        outcome: null,
-        verdict: null,
-        error: null,
-        exitCode: null,
-      };
-      this.store.writeText(id, 'context', compiled.text);
-      this.store.save(run);
-      this.publish(run);
-      await this.createWorktree(repo, run);
-      if (this.store.get(id)?.status === 'queued') this.launchable.add(id);
-      runs.push(this.store.get(id)!);
+    try {
+      for (const target of targets) runs.push(await this.createRun(repo, snapshot, compiled, section, scope as RunScope, target));
+    } finally {
+      // Also when a later target could not be created: the ones already made must not wait for ever.
+      this.pump();
     }
-    this.pump();
     return runs;
   }
 
-  private async createWorktree(repo: RepoInfo, run: Run): Promise<void> {
+  /** Writes the record of a new run and makes its worktree. The agent starts when a slot is free. */
+  private async createRun(
+    repo: RepoInfo,
+    snapshot: Snapshot,
+    compiled: NonNullable<ReturnType<typeof compileContext>>,
+    section: { id: string; title: string },
+    scope: RunScope,
+    target: { agent: Awaited<ReturnType<typeof getAgent>>; model: string | null; effort: string | null }
+  ): Promise<Run> {
+    const id = newRunId();
+    const run: Run = {
+      id,
+      sectionRef: compiled.targetRef,
+      sectionTitle: section.title,
+      scope,
+      coveredRefs: compiled.coveredRefs,
+      agentId: target.agent.spec.id,
+      agentLabel: target.agent.info.label,
+      agentVersion: target.agent.info.version,
+      model: target.model,
+      resolvedModel: null,
+      effort: target.effort,
+      command: [],
+      // Claude Code takes the session id we choose; opencode reports its own once it starts.
+      sessionId: target.agent.spec.builtin === 'claude' ? randomUUID() : null,
+      parentRunId: null,
+      revision: compiled.revision,
+      contextChars: compiled.chars,
+      contextTokensEstimate: compiled.tokensEstimate,
+      contextParts: compiled.parts,
+      status: 'queued',
+      endReason: null,
+      createdAt: now(),
+      startedAt: null,
+      finishedAt: null,
+      startCommit: snapshot.startCommit,
+      startBranch: snapshot.startBranch,
+      baseCommit: snapshot.baseCommit,
+      branch: await this.branchName(repo.toplevel, section.id, id),
+      worktreePath: join(this.ctx.worktreeDir, id),
+      worktreeRemoved: false,
+      usage: emptyUsage(),
+      outcome: null,
+      verdict: null,
+      error: null,
+      exitCode: null,
+    };
+    this.store.writeText(id, 'context', compiled.text);
+    this.store.save(run);
+    this.publish(run);
+    const life = this.begin(id, 'preparing');
+    const problem = await this.createWorktree(repo, run);
+    if (problem === null) {
+      life.actor.send({ type: 'READY' });
+    } else {
+      life.actor.send({ type: 'FAILED', error: problem });
+      await life.ended; // so the answer already says it did not start
+    }
+    return this.store.get(id) ?? run;
+  }
+
+  /** Makes a run's branch and worktree. Returns what went wrong, or null. */
+  private async createWorktree(repo: RepoInfo, run: Run): Promise<string | null> {
     try {
       mkdirSync(this.ctx.worktreeDir, { recursive: true });
       await withRepoLock(repo.commonDir, () =>
@@ -655,52 +722,80 @@ export class RunEngine {
       if (existsSync(join(run.worktreePath!, '.gitmodules'))) {
         this.status(run.id, 'This repository has submodules; they are not checked out in run worktrees.');
       }
+      return null;
     } catch (error) {
-      const failed = this.store.get(run.id)!;
-      Object.assign(failed, {
-        status: 'failed' as RunStatus,
-        endReason: 'spawn-failed' as RunEndReason,
-        error: `The worktree could not be created: ${(error as Error).message}`,
-        finishedAt: now(),
-        worktreeRemoved: true,
-      });
-      this.store.save(failed);
-      this.status(run.id, failed.error!, true);
-      this.publish(failed);
+      run.worktreeRemoved = true;
+      return `The worktree could not be created: ${(error as Error).message}`;
     }
   }
 
-  /** Starts queued runs while there are free slots, oldest first. */
+  // ── Lifecycles.
+
+  /** Takes up a run: from here until it has ended, its lifecycle says where it is. */
+  private begin(id: string, from: LifecycleInput['from']): Life {
+    const actor = createActor(this.lifecycle, { input: { id, from, killGraceMs: this.killGraceMs }, clock: quietClock });
+    let settle = () => {};
+    const life: Life = { actor, ended: new Promise<void>((resolve) => (settle = resolve)) };
+    const leave = () => {
+      if (this.lives.get(id) === life) this.lives.delete(id);
+      settle();
+      // Whatever slot the run held is free now.
+      this.pump();
+    };
+    actor.subscribe({
+      complete: leave,
+      error: (error) => {
+        console.error(`[sakuban] run ${id} is no longer followed:`, error);
+        leave();
+      },
+    });
+    this.lives.set(id, life);
+    actor.start();
+    return life;
+  }
+
+  private tell(id: string, event: LifecycleEvent): void {
+    this.lives.get(id)?.actor.send(event);
+  }
+
+  /**
+   * Runs one of the things a lifecycle asks for. A failure is reported and goes no further: an
+   * error thrown out of a lifecycle would stop it, and its run would never end.
+   */
+  private attempt(id: string, what: string, effect: () => void): void {
+    try {
+      effect();
+    } catch (error) {
+      console.error(`[sakuban] run ${id}: ${what} failed:`, error);
+    }
+  }
+
+  /** Starts waiting runs while there are free slots, oldest first. */
   private pump(): void {
     if (!this.owner || this.closed) return;
-    let slots = this.ctx.config.maxParallelRuns - this.active.size - this.starting.size;
-    const queued = this.store
-      .list()
-      .filter((r) => r.status === 'queued' && this.launchable.has(r.id) && !this.starting.has(r.id) && !this.active.has(r.id))
-      .reverse();
-    for (const run of queued) {
+    let slots = this.ctx.config.maxParallelRuns;
+    for (const life of this.lives.values()) if (holdsSlot(life.actor.getSnapshot())) slots--;
+    for (const run of this.store.list().reverse()) {
       if (slots <= 0) break;
+      const life = this.lives.get(run.id);
+      if (!life?.actor.getSnapshot().matches('waiting')) continue;
       slots--;
-      this.starting.add(run.id);
-      this.launchable.delete(run.id);
-      void this.launch(run.id)
-        .catch((error) => this.launchFailed(run.id, error))
-        .catch((error) => console.error('[sakuban] run could not start:', error))
-        .finally(() => {
-          this.starting.delete(run.id);
-          // A launch that failed gives its slot back only now, so the next run is looked for again.
-          this.pump();
-        });
+      life.actor.send({ type: 'LAUNCH' });
     }
   }
 
-  /** A launch that threw must not leave its run waiting for ever. */
-  private async launchFailed(id: string, error: unknown): Promise<void> {
-    console.error('[sakuban] run could not start:', error);
-    const run = this.store.get(id);
-    if (!run || run.status !== 'queued') return;
-    run.error = `The agent could not be started: ${(error as Error).message}`;
-    await this.finalizeWithoutProcess(run, 'failed', 'spawn-failed');
+  /** Starts the agent of a run that was given a slot, and tells its lifecycle how that went. */
+  private startAgent(id: string): void {
+    void this.launch(id).then(
+      () => this.tell(id, { type: 'STARTED' }),
+      (error: unknown) => {
+        // A process that did start is followed, whatever went wrong after it was started.
+        if (this.active.has(id)) return this.tell(id, { type: 'STARTED' });
+        const refused = error instanceof LaunchRefused;
+        if (!refused) console.error('[sakuban] run could not start:', error);
+        this.tell(id, { type: 'FAILED', error: refused ? error.message : `The agent could not be started: ${(error as Error).message}` });
+      }
+    );
   }
 
   private parserKind(agentId: string): ParserKind {
@@ -709,21 +804,18 @@ export class RunEngine {
     return agentId === 'claude' ? 'claude-stream-json' : agentId === 'opencode' ? 'opencode-json' : 'text';
   }
 
+  /** Starts a run's agent. Throws when it could not be started; `LaunchRefused` says why in the author's words. */
   private async launch(id: string): Promise<void> {
     const run = this.store.get(id);
-    if (!run || run.status !== 'queued') return;
-    const fail = async (reason: RunEndReason, message: string) => {
-      run.error = message;
-      await this.finalizeWithoutProcess(run, 'failed', reason);
-    };
+    if (!run || run.status !== 'queued') throw new LaunchRefused('The run is no longer waiting to start.');
 
     const agent = await getAgent(this.ctx, run.agentId).catch(() => null);
     if (!agent || !agent.info.available || !agent.executable) {
-      return fail('spawn-failed', `${run.agentLabel} is not available: ${agent?.info.reason ?? 'it is no longer configured'}`);
+      throw new LaunchRefused(`${run.agentLabel} is not available: ${agent?.info.reason ?? 'it is no longer configured'}`);
     }
     const repo = await repoInfo(this.ctx.root);
     const cwd = run.worktreePath ? join(run.worktreePath, repo?.prefix ?? '') : null;
-    if (!cwd || run.worktreeRemoved || !existsSync(cwd)) return fail('spawn-failed', 'The run’s worktree is missing.');
+    if (!cwd || run.worktreeRemoved || !existsSync(cwd)) throw new LaunchRefused('The run’s worktree is missing.');
 
     const paths = this.store.paths(id);
     const prompt = this.store.readText(id, 'context') ?? '';
@@ -738,7 +830,7 @@ export class RunEngine {
         prompt,
       });
     } catch (error) {
-      return fail('spawn-failed', (error as Error).message);
+      throw new LaunchRefused((error as Error).message);
     }
     plan.argv[0] = agent.executable;
 
@@ -755,7 +847,7 @@ export class RunEngine {
         env: agentEnv(id, cwd),
       });
     } catch (error) {
-      return fail('spawn-failed', `The agent could not be started: ${(error as Error).message}`);
+      throw new LaunchRefused(`The agent could not be started: ${(error as Error).message}`);
     } finally {
       closeSync(out);
       closeSync(err);
@@ -763,7 +855,7 @@ export class RunEngine {
     }
     if (!child.pid) {
       child.on('error', () => undefined);
-      return fail('spawn-failed', 'The agent could not be started.');
+      throw new LaunchRefused('The agent could not be started.');
     }
     child.unref();
     const pid = child.pid;
@@ -794,19 +886,12 @@ export class RunEngine {
     this.store.save(run);
     this.status(id, `Started ${run.agentLabel}${run.model ? ` (${run.model})` : ''} in ${cwd}`);
     this.publish(run);
-
-    if (this.cancelWhileStarting.delete(id)) {
-      active.stopReason = 'cancelled';
-      this.stop(active);
-    }
   }
 
   private track(
     id: string,
     init: Pick<Active, 'parser' | 'pid' | 'startTime' | 'child' | 'stdoutOffset' | 'stderrOffset' | 'deadline'>
   ): Active {
-    let resolveDone = () => {};
-    const done = new Promise<void>((resolve) => (resolveDone = resolve));
     const active: Active = {
       id,
       ...init,
@@ -814,14 +899,9 @@ export class RunEngine {
       stdoutRest: Buffer.alloc(0),
       stderrRest: Buffer.alloc(0),
       stderrEvents: 0,
-      stopReason: null,
-      killTimer: null,
-      finalizing: false,
       identityCheckedAt: Date.now(),
       lastSaved: 0,
       dirty: false,
-      done,
-      resolveDone,
     };
     this.active.set(id, active);
     return active;
@@ -829,24 +909,25 @@ export class RunEngine {
 
   // ── Following output.
 
-  private async tick(): Promise<void> {
-    if (this.ticking || this.closed) return;
-    this.ticking = true;
-    try {
-      for (const active of [...this.active.values()]) {
-        if (active.finalizing) continue;
-        try {
-          await this.service(active);
-        } catch (error) {
-          console.error('[sakuban] run follow-up failed:', error);
-        }
+  private tick(): void {
+    if (this.closed) return;
+    for (const active of [...this.active.values()]) {
+      try {
+        this.service(active);
+      } catch (error) {
+        console.error('[sakuban] run follow-up failed:', error);
       }
-    } finally {
-      this.ticking = false;
     }
   }
 
-  private async service(active: Active): Promise<void> {
+  /**
+   * Reads what a run's agent has written and tells its lifecycle when the process is gone or has
+   * taken too long. What happens next is the lifecycle's decision, and one run being finalised
+   * never keeps the others from being followed.
+   */
+  private service(active: Active): void {
+    const life = this.lives.get(active.id);
+    if (!life || !isFollowed(life.actor.getSnapshot())) return; // still being started, or already being finalised
     this.drain(active);
     // After a restart there is no child handle, only a pid, and a pid can be handed to a new process
     // once the old one is gone. Checking the start time costs a `ps`, so it is done every few seconds.
@@ -861,15 +942,8 @@ export class RunEngine {
     } else {
       ended = false;
     }
-    if (ended) {
-      await this.finalize(active);
-      return;
-    }
-    if (!active.stopReason && Date.now() > active.deadline) {
-      active.stopReason = 'timeout';
-      this.status(active.id, `Stopping: the run exceeded ${this.ctx.user.runTimeoutMinutes} minutes`);
-      this.stop(active);
-    }
+    if (ended) life.actor.send({ type: 'EXITED' });
+    else if (Date.now() > active.deadline) life.actor.send({ type: 'TIMEOUT' });
   }
 
   /** Reads whatever the agent has written since last time and turns complete lines into events. */
@@ -928,70 +1002,96 @@ export class RunEngine {
 
   // ── Stopping.
 
-  private stop(active: Active): void {
-    signalGroup(active.pid, 'SIGTERM');
-    if (active.killTimer) clearTimeout(active.killTimer);
-    active.killTimer = setTimeout(() => {
-      if (this.active.has(active.id) && processAlive(active.pid, active.startTime)) signalGroup(active.pid, 'SIGKILL');
-    }, this.killGraceMs);
-    active.killTimer.unref();
+  private announceStop(context: LifecycleContext): void {
+    const text = context.stopReason === 'timeout' ? `Stopping: the run exceeded ${this.ctx.user.runTimeoutMinutes} minutes` : 'Cancelling';
+    this.attempt(context.id, 'writing to its log', () => this.status(context.id, text));
+  }
+
+  /** Signals a run's process group: a request to stop, or the kill for what ignored the request. */
+  private signal(id: string, signal: 'SIGTERM' | 'SIGKILL'): void {
+    const active = this.active.get(id);
+    if (!active) return;
+    this.attempt(id, `sending ${signal}`, () => {
+      // The kill comes after a wait, and a pid may have been handed to something else by then.
+      if (signal === 'SIGKILL' && !processAlive(active.pid, active.startTime)) return;
+      signalGroup(active.pid, signal);
+    });
   }
 
   async cancel(id: unknown): Promise<Run> {
     await this.requireOwner();
     const run = this.store.require(id);
-    if (run.status === 'queued') {
-      if (this.starting.has(run.id)) {
-        this.cancelWhileStarting.add(run.id);
-        await this.waitForStart(run.id);
-      } else {
-        await this.finalizeWithoutProcess(run, 'cancelled', 'cancelled');
-        return this.store.get(run.id)!;
-      }
+    const life = this.lives.get(run.id);
+    if (!life) {
+      if (isActive(run)) throw new HttpError(409, 'This run is not being followed by this server');
+      return run;
     }
-    const active = this.active.get(run.id);
-    if (!active) {
-      if (isActive(this.store.get(run.id)!)) throw new HttpError(409, 'This run is not being followed by this server');
-      return this.store.get(run.id)!;
-    }
-    if (!active.stopReason) {
-      active.stopReason = 'cancelled';
-      this.status(run.id, 'Cancelling');
-      this.stop(active);
-    }
+    // The lifecycle knows what a cancel means where the run is now: not starting it, stopping its
+    // agent, or nothing at all once the agent has exited.
+    life.actor.send({ type: 'CANCEL' });
     // Give it a moment to stop so the answer usually carries the final state.
-    await Promise.race([active.done, new Promise((r) => setTimeout(r, this.killGraceMs + 2000))]);
-    return this.store.get(run.id)!;
-  }
-
-  private async waitForStart(id: string): Promise<void> {
-    for (let i = 0; i < 100 && this.starting.has(id); i++) await new Promise((r) => setTimeout(r, 50));
+    const patience = pause(this.killGraceMs + 2000);
+    await Promise.race([life.ended, patience.done]);
+    patience.cancel();
+    return this.store.get(run.id) ?? run;
   }
 
   // ── Finishing.
 
-  /** For a run that never started a process (cancelled while queued, or failed to start). */
-  private async finalizeWithoutProcess(run: Run, status: RunStatus, endReason: RunEndReason): Promise<void> {
-    this.launchable.delete(run.id);
-    run.status = status;
-    run.endReason = endReason;
-    run.finishedAt = now();
-    try {
-      run.outcome = await this.measure(run, null);
-    } catch {
-      run.outcome = null;
-    }
-    this.store.save(run);
-    if (run.error) this.status(run.id, run.error, true);
-    this.status(run.id, status === 'cancelled' ? 'Cancelled before it started' : 'Did not start');
-    this.publish(run);
-    this.pump();
+  /** Makes a run's record final, then lets its lifecycle end. */
+  private finish(context: LifecycleContext): void {
+    const { id } = context;
+    const active = this.active.get(id);
+    const run = this.store.get(id);
+    const work = active
+      ? this.finalize(active, context.stopReason)
+      : run
+        ? this.finishUnstarted(run, context.unstarted ?? { status: 'failed', endReason: 'interrupted', error: null })
+        : Promise.resolve();
+    void work
+      .catch((error) => this.abandon(id, `This run could not be finalised: ${(error as Error).message}`, error))
+      .finally(() => this.tell(id, { type: 'FINISHED' }));
   }
 
-  private async finalize(active: Active): Promise<void> {
-    if (active.finalizing) return;
-    active.finalizing = true;
-    if (active.killTimer) clearTimeout(active.killTimer);
+  /**
+   * The last resort for a run whose ending could not be written down properly. Its lifecycle is
+   * over either way, and a record left saying `running` would look alive for ever.
+   */
+  private abandon(id: string, message: string, error: unknown): void {
+    console.error(`[sakuban] run ${id}: ${message}`, error);
+    const run = this.store.get(id);
+    if (!run || !isActive(run)) return;
+    Object.assign(run, { status: 'failed' as RunStatus, endReason: 'interrupted' as RunEndReason, error: message, finishedAt: now() });
+    try {
+      this.store.save(run);
+      this.publish(run);
+    } catch {
+      // Reported above; the record stays as it was on disk.
+    }
+  }
+
+  /** For a run that never started a process (cancelled while queued, or failed to start). */
+  private async finishUnstarted(run: Run, how: Unstarted): Promise<void> {
+    let outcome: RunOutcome | null = null;
+    try {
+      outcome = await this.measure(run, null);
+    } catch {
+      outcome = null;
+    }
+    // The record changes only now, in one step: while its changes were measured the run was still
+    // queued, so nothing could treat it as over (and delete it) before it was written down.
+    if (how.error) run.error = how.error;
+    run.status = how.status;
+    run.endReason = how.endReason;
+    run.finishedAt = now();
+    run.outcome = outcome;
+    this.store.save(run);
+    if (run.error) this.status(run.id, run.error, true);
+    this.status(run.id, how.status === 'cancelled' ? 'Cancelled before it started' : 'Did not start');
+    this.publish(run);
+  }
+
+  private async finalize(active: Active, stopReason: StopReason | null): Promise<void> {
     const id = active.id;
     try {
       this.drain(active, true);
@@ -1020,10 +1120,10 @@ export class RunEngine {
       let endReason: RunEndReason;
       let error: string | null = null;
       const terminal = parser.terminal;
-      if (active.stopReason === 'cancelled') {
+      if (stopReason === 'cancelled') {
         status = 'cancelled';
         endReason = 'cancelled';
-      } else if (active.stopReason === 'timeout') {
+      } else if (stopReason === 'timeout') {
         status = 'failed';
         endReason = 'timeout';
         error = `Stopped after ${this.ctx.user.runTimeoutMinutes} minutes`;
@@ -1075,8 +1175,6 @@ export class RunEngine {
     } finally {
       this.active.delete(id);
       this.store.removeProc(id);
-      active.resolveDone();
-      this.pump();
     }
   }
 
@@ -1193,31 +1291,20 @@ export class RunEngine {
   private async recover(): Promise<void> {
     this.store.load();
     for (const run of this.store.all()) {
-      if (this.active.has(run.id) || this.starting.has(run.id) || this.launchable.has(run.id)) continue;
+      if (this.lives.has(run.id)) continue;
       try {
         if (run.status === 'running') {
           await this.recoverRunning(run);
         } else if (run.status === 'queued') {
           // Waiting when the last server stopped. It is not started now: only a run the author asks
           // for while this server is up is ever started, never one found on disk.
-          run.error = 'Sakuban stopped before this run started. Start it again.';
-          await this.finalizeWithoutProcess(run, 'failed', 'interrupted');
+          await this.finishUnstarted(run, { status: 'failed', endReason: 'interrupted', error: 'Sakuban stopped before this run started. Start it again.' });
         }
       } catch (error) {
         // One unreadable run must not keep the server from starting.
-        console.error(`[sakuban] run ${run.id} could not be picked up:`, error);
+        this.lives.get(run.id)?.actor.stop();
         this.active.delete(run.id);
-        Object.assign(run, {
-          status: 'failed' as RunStatus,
-          endReason: 'interrupted' as RunEndReason,
-          error: `This run could not be picked up after Sakuban restarted: ${(error as Error).message}`,
-          finishedAt: now(),
-        });
-        try {
-          this.store.save(run);
-        } catch {
-          // Reported above; the record stays as it was on disk.
-        }
+        this.abandon(run.id, `This run could not be picked up after Sakuban restarted: ${(error as Error).message}`, error);
       }
     }
     this.pump();
@@ -1232,7 +1319,7 @@ export class RunEngine {
     const stdoutOffset = proc ? proc.stdoutOffset : seen;
     const stderrOffset = proc ? proc.stderrOffset : existsSync(paths.stderr) ? fstatSize(paths.stderr) : 0;
     const started = run.startedAt ? Date.parse(run.startedAt) : Date.now();
-    const active = this.track(run.id, {
+    this.track(run.id, {
       parser,
       pid: proc?.pid ?? -1,
       startTime: proc?.startTime ?? null,
@@ -1243,8 +1330,10 @@ export class RunEngine {
     });
     if (proc && processAlive(proc.pid, proc.startTime)) {
       this.status(run.id, 'Sakuban restarted; following this run again');
+      this.begin(run.id, 'running');
     } else {
-      await this.finalize(active);
+      // It ended while no server was watching: finalise it before anything else is answered.
+      await this.begin(run.id, 'exited').ended;
     }
   }
 
@@ -1333,7 +1422,8 @@ export class RunEngine {
       .join(' and ');
     this.status(runId, `Continuing run ${parent.id} because ${what} changed`);
     this.publish(run);
-    this.launchable.add(runId);
+    // Its worktree is the parent's, so it only has to wait for a slot.
+    this.begin(runId, 'waiting');
     this.pump();
     return this.store.get(runId)!;
   }

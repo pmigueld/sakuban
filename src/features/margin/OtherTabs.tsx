@@ -1,16 +1,17 @@
 import { useMemo, useState } from 'react';
-import { Check, Copy, GitCommitHorizontal } from 'lucide-react';
+import { GitCommitHorizontal } from 'lucide-react';
 import { ContextRole, Section, compileContext, resolveLink, sectionSource, shortRevision } from '../../core';
 import { api } from '../../api/client';
 import { checkpoint, select, setScope, toggleContextHighlight } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatAgo, formatTokens, plural } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
-import { Button, IconButton } from '../../ui/Button';
+import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { Segmented } from '../../ui/Segmented';
 import { Switch } from '../../ui/Switch';
 import { TextDiff } from '../runs/DiffView';
+import { CopyButton } from '../runs/RunBits';
 
 // ───────────────────────────── Context ─────────────────────────────
 
@@ -20,27 +21,6 @@ const ROLE_HEADINGS: Array<[ContextRole[], string, string]> = [
   [['reference'], 'References', 'What this section links to.'],
   [['target'], 'Target', 'What the model is asked to build.'],
 ];
-
-/** Copies a text, and shows a tick for a moment once it has been copied. */
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <IconButton
-      label={label}
-      tooltip={copied ? 'Copied' : label}
-      size="sm"
-      onClick={(event) => {
-        event.stopPropagation();
-        void navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        });
-      }}
-    >
-      {copied ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
-    </IconButton>
-  );
-}
 
 /** The compiled context for the selected section, exactly as a model would receive it. */
 export function ContextTab({ section }: { section: Section }) {

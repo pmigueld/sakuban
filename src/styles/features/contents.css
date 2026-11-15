@@ -1,5 +1,6 @@
 @layer components {
-  .contents {
+  /* Not `contents`: that is a Tailwind utility (display: contents), and a utility beats a component. */
+  .toc {
     display: flex;
     flex-direction: column;
     width: 256px;

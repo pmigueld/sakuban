@@ -32,6 +32,10 @@
     background: var(--quiet-hover);
   }
 
+  .margin-row[data-active='true'] {
+    background: var(--quiet-active);
+  }
+
   .margin-row:disabled {
     opacity: 0.5;
   }

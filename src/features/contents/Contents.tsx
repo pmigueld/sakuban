@@ -128,7 +128,7 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
   }, [selectedRef]);
 
   return (
-    <nav ref={navRef} className="contents on-chrome" aria-label="Contents">
+    <nav ref={navRef} className="toc on-chrome" aria-label="Contents">
       <div className="flex items-center justify-between px-3 pb-1 pt-3">
         <span className="ui-label">Contents</span>
         {!readOnly && (

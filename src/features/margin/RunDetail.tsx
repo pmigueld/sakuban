@@ -56,7 +56,7 @@ function FileList({ runId, files, scope }: { runId: string; files: FileChange[];
     <div className="space-y-1">
       {files.map((file) => (
         <div key={file.path}>
-          <button type="button" className="menu-item !px-1.5" data-active={open === file.path} onClick={() => toggle(file.path)}>
+          <button type="button" className="margin-row" data-active={open === file.path} onClick={() => toggle(file.path)}>
             <span className="num min-w-0 flex-1 truncate text-[11.5px]" title={file.path}>
               {file.path}
             </span>

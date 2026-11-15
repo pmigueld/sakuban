@@ -22,11 +22,3 @@
 @import "./features/runs.css";
 @import "./features/ledger.css";
 @import "./features/compare.css";
-@import "./legacy/shared.css";
-@import "./legacy/shell.css";
-@import "./legacy/contents.css";
-@import "./legacy/columns.css";
-@import "./legacy/document.css";
-@import "./legacy/margin.css";
-@import "./legacy/runs.css";
-@import "./legacy/ledger.css";

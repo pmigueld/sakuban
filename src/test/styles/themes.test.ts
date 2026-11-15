@@ -67,6 +67,8 @@ describe('component styles', () => {
     '--segmented-control-indicator-width',
     '--segmented-control-indicator-height',
     '--meter-value',
+    '--toast-swipe-x',
+    '--toast-swipe-y',
   ];
   const known = new Set([...contract, ...FROM_BASE, ...FROM_UI_SDK]);
 

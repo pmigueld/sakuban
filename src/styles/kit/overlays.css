@@ -7,8 +7,7 @@
   [data-slot='menu-content'],
   [data-slot='popover-content'],
   [data-slot='dialog-content'],
-  [data-slot='alert-dialog-content'],
-  [data-slot='toast'] {
+  [data-slot='alert-dialog-content'] {
     border: 1px solid var(--pop-border);
     border-radius: var(--radius-pop);
     background: var(--surface-pop);
@@ -311,52 +310,95 @@
   }
 
   /* ── Toasts ──────────────────────────────────────────────────────────────────────────────── */
-  [data-slot='toasts'] {
-    position: fixed;
-    left: 50%;
+  /* The region is a popover UI SDK puts in the top layer; it is placed here, not by the library. Toasts
+     stack in a column with the newest at the bottom, all shown expanded. */
+  [data-slot='toast-region'] {
+    inset: auto;
     bottom: 1.25rem;
-    translate: -50% 0;
+    left: 50%;
     z-index: 60;
-    display: grid;
-    gap: 0.5rem;
+    translate: -50% 0;
     box-sizing: border-box;
     width: min(560px, calc(100vw - 2rem));
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    overflow: visible;
+  }
+
+  [data-slot='toast-list'] {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
 
   [data-slot='toast'] {
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    padding: 0.6rem 0.6rem 0.6rem 0.9rem;
-    font-size: 12.5px;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid var(--pop-border);
+    border-radius: var(--radius-pop);
+    background: var(--surface-pop);
+    box-shadow: var(--pop-shadow);
+    color: var(--ink);
+    font-size: 13px;
     line-height: 1.4;
+    translate: var(--toast-swipe-x, 0px) var(--toast-swipe-y, 0px);
   }
 
-  [data-slot='toast'][data-kind='error'] {
+  [data-slot='toast'][data-type='error'] {
     border-color: color-mix(in oklab, var(--bad) 55%, var(--rule));
   }
 
-  [data-slot='toast-text'] {
+  [data-slot='toast-title'] {
     flex: 1;
     min-width: 0;
   }
 
-  [data-slot='toast-dismiss'] {
+  [data-slot='toast-close'] {
+    display: inline-grid;
     flex: none;
+    place-items: center;
+    width: 24px;
     height: 24px;
-    padding: 0 0.55rem;
+    padding: 0;
     border: 0;
     border-radius: var(--radius-control);
     background: transparent;
     color: var(--ink-2);
-    font: inherit;
-    font-size: 12px;
-    font-weight: 500;
   }
 
-  [data-slot='toast-dismiss']:hover {
+  [data-slot='toast-close']:hover {
     background: var(--quiet-hover);
     color: var(--ink);
+  }
+
+  [data-slot='toast-close'][data-pending] {
+    opacity: 0.5;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-slot='toast'] {
+      transition: opacity 0.2s, transform 0.2s, translate 0.2s;
+    }
+
+    [data-slot='toast'][data-swiping] {
+      transition: none;
+    }
+
+    [data-slot='toast'][data-starting-style],
+    [data-slot='toast'][data-ending-style] {
+      opacity: 0;
+      transform: translateY(0.5rem);
+    }
   }
 
   /* ── Motion: entry and exit, only where it is wanted ─────────────────────────────────────── */

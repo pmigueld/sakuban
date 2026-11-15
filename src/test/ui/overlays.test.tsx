@@ -181,29 +181,98 @@ describe('confirm', () => {
 });
 
 describe('Toasts', () => {
-  test('renders nothing for an empty list', () => {
+  const info: ToastNotice = { id: 7, kind: 'info', text: 'Saved' };
+  const failed: ToastNotice = { id: 8, kind: 'error', text: "Couldn't save" };
+  const titled = { selector: '[data-slot="toast-title"]' };
+
+  function toastFor(text: string): HTMLElement {
+    const toast = screen.getByText(text, titled).closest<HTMLElement>('[data-slot="toast"]');
+    if (!toast) throw new Error(`No toast reads "${text}"`);
+    return toast;
+  }
+
+  test('the region is mounted with no notices, and shows no toast', () => {
     const { container } = render(<Toasts notices={[]} onDismiss={vi.fn()} />);
-    expect(container).toBeEmptyDOMElement();
+    expect(container.querySelector('[data-slot="toast-region"]')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
   });
 
-  test('Dismiss calls back with the notice id', async () => {
+  test('a notice added to the list appears with its text', async () => {
+    const { rerender } = render(<Toasts notices={[]} onDismiss={vi.fn()} />);
+    rerender(<Toasts notices={[info]} onDismiss={vi.fn()} />);
+    expect(await screen.findByText('Saved', titled)).toBeInTheDocument();
+  });
+
+  test('a second notice appears beside the first', async () => {
+    const { rerender } = render(<Toasts notices={[info]} onDismiss={vi.fn()} />);
+    await screen.findByText('Saved', titled);
+    rerender(<Toasts notices={[info, failed]} onDismiss={vi.fn()} />);
+    expect(await screen.findByText("Couldn't save", titled)).toBeInTheDocument();
+    expect(screen.getByText('Saved', titled)).toBeInTheDocument();
+  });
+
+  test('an error notice carries its type', async () => {
+    render(<Toasts notices={[failed]} onDismiss={vi.fn()} />);
+    await screen.findByText("Couldn't save", titled);
+    expect(toastFor("Couldn't save")).toHaveAttribute('data-type', 'error');
+  });
+
+  test('Dismiss calls back once with the notice id', async () => {
     const user = userEvent.setup();
     const onDismiss = vi.fn();
-    const notices: ToastNotice[] = [{ id: 7, kind: 'info', text: 'Saved' }];
-    render(<Toasts notices={notices} onDismiss={onDismiss} />);
-    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    render(<Toasts notices={[info]} onDismiss={onDismiss} />);
+    await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(1));
     expect(onDismiss).toHaveBeenCalledWith(7);
   });
 
-  test('each toast carries its kind', () => {
-    const notices: ToastNotice[] = [
-      { id: 1, kind: 'error', text: "Couldn't save" },
-      { id: 2, kind: 'info', text: 'Copied' },
-    ];
-    render(<Toasts notices={notices} onDismiss={vi.fn()} />);
-    expect(screen.getByText("Couldn't save").closest('[data-kind]')).toHaveAttribute('data-kind', 'error');
-    expect(screen.getByText('Copied').closest('[data-kind]')).toHaveAttribute('data-kind', 'info');
-    expect(screen.getAllByRole('button', { name: 'Dismiss' })).toHaveLength(2);
+  test('Escape on a focused toast calls back with the notice id', async () => {
+    const user = userEvent.setup();
+    const onDismiss = vi.fn();
+    render(<Toasts notices={[info]} onDismiss={onDismiss} />);
+    await screen.findByText('Saved', titled);
+    toastFor('Saved').focus();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(onDismiss).toHaveBeenCalledWith(7));
+  });
+
+  test('a notice that leaves the list takes its toast away without calling back', async () => {
+    const onDismiss = vi.fn();
+    const { rerender } = render(<Toasts notices={[info, failed]} onDismiss={onDismiss} />);
+    await screen.findByText('Saved', titled);
+    rerender(<Toasts notices={[failed]} onDismiss={onDismiss} />);
+    await waitFor(() => expect(screen.queryByText('Saved', titled)).not.toBeInTheDocument(), { timeout: 3000 });
+    expect(screen.getByText("Couldn't save", titled)).toBeInTheDocument();
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
+  test('rerendering with the same list adds nothing twice', async () => {
+    const { rerender } = render(<Toasts notices={[info]} onDismiss={vi.fn()} />);
+    await screen.findByText('Saved', titled);
+    rerender(<Toasts notices={[{ ...info }]} onDismiss={vi.fn()} />);
+    await act(async () => {});
+    expect(screen.getAllByRole('button', { name: 'Dismiss' })).toHaveLength(1);
+  });
+
+  test('no timer of the library removes a toast: a minute later it is still shown', async () => {
+    vi.useFakeTimers();
+    try {
+      render(<Toasts notices={[info]} onDismiss={vi.fn()} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(screen.getByText('Saved', titled)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('unmounting clears the toasts without calling back', async () => {
+    const onDismiss = vi.fn();
+    const { unmount } = render(<Toasts notices={[info]} onDismiss={onDismiss} />);
+    await screen.findByText('Saved', titled);
+    unmount();
+    expect(onDismiss).not.toHaveBeenCalled();
   });
 });
 

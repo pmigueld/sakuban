@@ -11,6 +11,11 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    build: {
+      // A small file would otherwise be written into the stylesheet as a `data:` address, and the
+      // page's policy loads fonts from its own origin only: two subsets of the faces were blocked.
+      assetsInlineLimit: 0,
+    },
     server: {
       port: 3000,
       host: '127.0.0.1',

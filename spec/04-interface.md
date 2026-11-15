@@ -16,9 +16,9 @@ Three columns under a thin header.
 
 Either side column can be closed, leaving only the document. The centre column never gives up its reading measure to make room for the others; on a narrow window a side column floats over the document instead, and starts closed.
 
-The centre column shows the specification in one of two ways: as [[#document-view|the document]], one flowing page, or as [[#columns-view|columns]], the same sections as a tree of cards. The selection carries over when switching, and the margin stays beside either.
+The centre column shows the specification in one of two ways: as [[#columns-view|columns]], a tree of cards, or as [[#document-view|the document]], the same sections as one flowing page. Columns is what a workspace opens in; the reader's last choice is remembered. The selection carries over when switching, and the margin stays beside either.
 
-The header holds the workspace name, the current git branch with a count of chapters that have uncommitted changes, a count of runs in progress, the switch between the document, the columns and the [[#ledger-view|ledger]], and the quick switcher.
+The header holds the workspace name, the current git branch with a count of chapters that have uncommitted changes, a count of runs in progress, the switch between the columns, the document and the [[#ledger-view|ledger]], and the quick switcher.
 
 ## The document <!-- section:id="document-view" status="done" -->
 
@@ -54,17 +54,17 @@ In reading mode all editing affordances are removed and the document cannot be c
 
 ## Columns <!-- section:id="columns-view" status="done" -->
 
-The second way to see the specification is the one Gingko Writer made: a tree of cards in columns. It is for writing and restructuring by shape, where the document view is for reading through.
+The first way to see the specification is the one Gingko Writer made: a tree of cards in columns. It is for writing and restructuring by shape, where the document view is for reading through.
 
 Each section is a card holding its heading and its own body. Columns go by depth: the top sections of every chapter in the first, their subsections in the second, and so on. Within a column the cards sit in reading order, grouped by the section they belong to, and each chapter's group in the first column carries its file name.
 
-Text a chapter has before its first heading is shown as a card without a heading at the top of that group. It is not a section, so it cannot be selected or run; a double click opens the chapter's raw text to edit it. A chapter with no sections yet still has its group, with a button to add the first one.
+Text a chapter has before its first heading is shown as a card without a heading at the top of that group. It is not a section, so it cannot be selected or run; a double click opens the chapter's raw text to edit it. A chapter with no sections yet still has its group, with a button to add the first one. A workspace with no chapters at all shows the document's invitation to start the first, whichever view is chosen.
 
 Gaps are kept small on purpose. Columns touch, with no gutter between them. Sibling cards stack edge to edge with a hairline between them, and a slightly larger gap separates one group from the next. A card's place in the tree is read from position and light, not from space around it.
 
 ### Light and alignment <!-- section:id="columns-light" status="done" -->
 
-The selected card is solid and carries the accent on its left edge. Everything beneath it is solid as well. Its ancestors and its siblings are half lit. Every other card recedes into the desk, still legible but quiet. On the ocean theme this is Gingko's own blue desk with white cards.
+The selected card is solid and carries the accent on its left edge. Everything beneath it is solid as well. Its ancestors and its siblings are half lit. Every other card recedes into the desk, still legible but quiet. A theme names the desk and each of the three lights; on the retro theme they are a walnut desk and cream index cards, the selected one lifted off it.
 
 Selecting a card lines the tree up around it: each column scrolls so that the card's parent, the card itself and its subsections sit together across the middle of the view, and the card's column is brought to the centre. A block of subsections taller than the view starts at the top instead. Columns unrelated to the selection are left where they are. A trail at the top left names the path from the top of the chapter to the selection.
 
@@ -76,7 +76,7 @@ Up and Down move within the column, across groups and chapters; Left goes to the
 
 ## Contents <!-- section:id="contents" status="done" -->
 
-The contents column lists chapters in order, each expandable to its outline. Each section shows its status and how many runs it has. Chapters can be created, renamed and deleted here.
+The contents column lists chapters in order, each expandable to its outline, as a tree: the arrow keys walk it and Enter chooses. Each section shows its status and how many runs it has. Chapters can be created, renamed and deleted here.
 
 The quick switcher (Cmd or Ctrl + K) finds any chapter or section by title, by id, or by words in its text, and jumps to it.
 
@@ -145,6 +145,23 @@ The page follows the server's [[05-server#api-events|event stream]], so a change
 | X | Toggle context highlighting |
 | `[` and `]` | Toggle the contents and margin columns |
 
+These belong to the document. While a menu, a tab strip, the contents tree, a segmented control, a select or a dialog has the focus, its keys are its own: arrows move inside it, letters search it and Escape closes it, and none of them reaches the document. Cmd or Ctrl + K works everywhere.
+
 ## Appearance <!-- section:id="appearance" status="done" -->
 
-Themes are paper, dark, solarized light, solarized dark and ocean, plus one that follows the system. Each theme is a set of colour values for the same components; no component has theme-specific markup. The accent colour is a separate choice. The document face is a serif, the interface a sans, and code and figures a monospace with tabular numerals.
+There are two themes.
+
+- **Modern** is quiet: neutral surfaces, hairlines instead of weight, one accent. It comes in light and dark, and follows the system unless the reader pins one.
+- **Retro** is made of things: a walnut desk, cream index cards, a brushed-metal header, a manila margin, and buttons that stand proud of their surface and sink when pressed. It has one look and is never dark.
+
+The accent colour is a separate choice and applies to both. The document face is a serif, code and figures a monospace with tabular numerals, and the interface face is the theme's.
+
+### How a theme is made <!-- section:id="theme-contract" status="done" -->
+
+A theme is a set of values for one list of names: colours, the surfaces things are made of (a colour, or layers of gradient and texture), the shape of a control, and how deep things sit. Every component reads those names and states no colour, face or shadow of its own, so no component has markup or rules for a particular theme. What a list of values cannot say, such as a folder tab, a theme adds as a reshaping of an existing component.
+
+Every theme gives a value to every name, and a check fails the build when one does not, or when a component states a colour itself. Textures are drawn in the stylesheet, so no theme fetches an image.
+
+### Controls <!-- section:id="controls" status="done" -->
+
+Buttons, toggles, menus, dialogs, tabs, the contents tree, selects, switches, tooltips, toasts and the quick switcher are built on UI SDK's components, which bring the keyboard behaviour, focus handling and names that assistive technology needs. They arrive unstyled; their whole look is the theme's. Anything that asks the reader to confirm does so in a dialog of the page, never the browser's own.

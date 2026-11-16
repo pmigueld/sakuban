@@ -425,6 +425,14 @@ const chapterQueues = new Map<string, Promise<unknown>>();
  */
 function editChapter(key: string, edit: Edit, stale: string, options: { history?: boolean } = {}): Promise<boolean> {
   const recording: Recording | null = options.history === false ? null : { selectedBefore: getState().selectedRef };
+  // An undo or redo asked for earlier goes first. Overtaken by this edit, it would find the chapter
+  // changed, refuse, and drop an entry that was still good. Undo and redo write with history off,
+  // so their own writes are not held up here.
+  if (recording && historyPending > 0) return historyTurns.then(() => queueChapterEdit(key, edit, stale, recording));
+  return queueChapterEdit(key, edit, stale, recording);
+}
+
+function queueChapterEdit(key: string, edit: Edit, stale: string, recording: Recording | null): Promise<boolean> {
   const previous = chapterQueues.get(key) ?? Promise.resolve();
   const next = previous.catch(() => undefined).then(() => writeChapterEdit(key, edit, stale, recording));
   const tail = next.catch(() => undefined);
@@ -644,9 +652,14 @@ const STALE_REDO = 'That chapter has changed since, so the edit was not redone. 
 
 /** Undo and redo take turns, so a held Cmd+Z undoes one edit after another, never two at once. */
 let historyTurns: Promise<unknown> = Promise.resolve();
+/** Undos and redos asked for and not finished. While there are any, a new edit waits for them. */
+let historyPending = 0;
 
 function takeHistoryTurn(step: () => Promise<boolean>): Promise<boolean> {
-  const next = historyTurns.then(step);
+  historyPending += 1;
+  const next = historyTurns.then(step).finally(() => {
+    historyPending -= 1;
+  });
   historyTurns = next.catch(() => undefined);
   return next;
 }
@@ -658,26 +671,29 @@ async function settleChapterEdits(): Promise<void> {
 
 /**
  * Writes `to` over a chapter whose text is `from`, and nothing else. A chapter that has changed since
- * (or is gone) is left alone and the author is told. Undo and redo are not recorded themselves.
+ * (or is gone) is left alone and the author is told: that entry can never apply again. A write that
+ * failed for another reason (the server unreachable) has been reported already and changed nothing,
+ * so the entry is still good. Undo and redo are not recorded themselves.
  */
-async function moveEntry(entry: HistoryEntry, from: string, to: string, stale: string): Promise<boolean> {
+async function moveEntry(entry: HistoryEntry, from: string, to: string, stale: string): Promise<'done' | 'stale' | 'failed'> {
+  if (!getState().spec.chapterByKey.has(entry.key)) {
+    notify('error', stale);
+    return 'stale';
+  }
   let refused = false;
-  const ok =
-    getState().spec.chapterByKey.has(entry.key) &&
-    (await editChapter(
-      entry.key,
-      (chapter) => {
-        if (chapter.content === from) return to;
-        refused = true;
-        return null;
-      },
-      stale,
-      { history: false }
-    ));
-  if (ok || refused) return ok;
-  // A write that failed has been reported already; a chapter that is gone has not.
-  if (!getState().spec.chapterByKey.has(entry.key)) notify('error', stale);
-  return false;
+  const ok = await editChapter(
+    entry.key,
+    (chapter) => {
+      if (chapter.content === from) return to;
+      refused = true;
+      return null;
+    },
+    stale,
+    { history: false }
+  );
+  if (ok) return 'done';
+  if (refused || !getState().spec.chapterByKey.has(entry.key)) return 'stale';
+  return 'failed';
 }
 
 /** Brings the document back to a section, if it still exists, and scrolls to it. */
@@ -696,8 +712,14 @@ export function undo(): Promise<boolean> {
     await settleChapterEdits();
     const entry = takeUndo();
     if (!entry) return false;
+    const selectedAfter = entry.selectedAfter;
     entry.selectedAfter = getState().selectedRef;
-    if (!(await moveEntry(entry, entry.after, entry.before, STALE_UNDO))) return false;
+    const outcome = await moveEntry(entry, entry.after, entry.before, STALE_UNDO);
+    if (outcome === 'failed') {
+      entry.selectedAfter = selectedAfter;
+      pushUndo(entry);
+    }
+    if (outcome !== 'done') return false;
     pushRedo(entry);
     revealSection(entry.selectedBefore);
     return true;
@@ -713,7 +735,9 @@ export function redo(): Promise<boolean> {
     await settleChapterEdits();
     const entry = takeRedo();
     if (!entry) return false;
-    if (!(await moveEntry(entry, entry.before, entry.after, STALE_REDO))) return false;
+    const outcome = await moveEntry(entry, entry.before, entry.after, STALE_REDO);
+    if (outcome === 'failed') pushRedo(entry);
+    if (outcome !== 'done') return false;
     pushUndo(entry);
     revealSection(entry.selectedAfter);
     return true;

@@ -19,6 +19,8 @@ export function isPanStart(target: Element, button: number, pointerType: string)
 
 interface Drag {
   pointerId: number;
+  /** The button that started it: the primary button's release fires `click`, the middle button's `auxclick`. */
+  button: number;
   startX: number;
   startY: number;
   startLeft: number;
@@ -39,11 +41,11 @@ export function usePan(canvas: RefObject<HTMLElement | null>): void {
     if (!root) return;
 
     let drag: Drag | null = null;
-    let swallow: ((event: MouseEvent) => void) | null = null;
+    let swallow: { type: 'click' | 'auxclick'; listener: (event: MouseEvent) => void } | null = null;
 
     const dropSwallow = () => {
       if (!swallow) return;
-      window.removeEventListener('click', swallow, true);
+      window.removeEventListener(swallow.type, swallow.listener, true);
       swallow = null;
     };
 
@@ -57,6 +59,7 @@ export function usePan(canvas: RefObject<HTMLElement | null>): void {
       const column = target.closest<HTMLElement>('.gcol');
       drag = {
         pointerId: event.pointerId,
+        button: event.button,
         startX: event.clientX,
         startY: event.clientY,
         startLeft: root.scrollLeft,
@@ -94,13 +97,18 @@ export function usePan(canvas: RefObject<HTMLElement | null>): void {
       drag = null;
       root.removeAttribute('data-panning');
       if (!current.moved) return;
-      const swallowClick = (click: MouseEvent) => {
+      // The browser fires the click in the same turn as the release, so the swallow is over by the
+      // next one: a click that never comes (released off the page) cannot eat a later, real one.
+      const type = current.button === 1 ? 'auxclick' : 'click';
+      const listener = (click: MouseEvent) => {
         click.stopPropagation();
         click.preventDefault();
         dropSwallow();
       };
-      swallow = swallowClick;
-      window.addEventListener('click', swallowClick, true);
+      dropSwallow();
+      swallow = { type, listener };
+      window.addEventListener(type, listener, true);
+      window.setTimeout(dropSwallow, 0);
     };
 
     root.addEventListener('pointerdown', onPointerDown);

@@ -120,6 +120,59 @@ describe('undo', () => {
     expect(content()).toBe(THREE);
   });
 
+  // Found in review: an edit asked for after the undo ran ahead of it, the undo then found the chapter
+  // changed and dropped the entry, and the first edit could never be undone.
+  it('goes before an edit asked for after it, so neither is lost', async () => {
+    let release!: () => void;
+    vi.mocked(api.writeFile).mockImplementationOnce(
+      (body: WriteFileRequest) =>
+        new Promise((resolve) => {
+          release = () => resolve({ file: file(body.path, body.content) });
+        })
+    );
+    const first = setStatus('01-one#one', 'ready');
+    await settle();
+    const undoing = undo();
+    const second = setStatus('01-one#one', 'done');
+    await settle();
+
+    release();
+    await first;
+    expect(await undoing).toBe(true);
+    await second;
+
+    // The undo took back the first edit, and the second was then made on the text it left.
+    expect(getState().spec.sectionByRef.get('01-one#one')?.status).toBe('done');
+    expect(getState().notices).toEqual([]);
+    expect(await undo()).toBe(true);
+    expect(content()).toBe(THREE);
+  });
+
+  it('keeps the edit when the write fails, so the undo can be tried again', async () => {
+    await setStatus('01-one#one', 'ready');
+    const original = await vi.importActual<typeof import('../../api/client')>('../../api/client');
+    vi.mocked(api.writeFile).mockRejectedValueOnce(new original.ApiError(0, 'The server could not be reached', null));
+
+    expect(await undo()).toBe(false);
+    expect(getState().spec.sectionByRef.get('01-one#one')?.status).toBe('ready');
+    expect(historySize()).toEqual({ undo: 1, redo: 0 });
+
+    expect(await undo()).toBe(true);
+    expect(content()).toBe(THREE);
+  });
+
+  it('keeps the undone edit when redoing it fails, so the redo can be tried again', async () => {
+    await setStatus('01-one#one', 'ready');
+    await undo();
+    const original = await vi.importActual<typeof import('../../api/client')>('../../api/client');
+    vi.mocked(api.writeFile).mockRejectedValueOnce(new original.ApiError(0, 'The server could not be reached', null));
+
+    expect(await redo()).toBe(false);
+    expect(historySize()).toEqual({ undo: 0, redo: 1 });
+    expect(await redo()).toBe(true);
+    expect(getState().spec.sectionByRef.get('01-one#one')?.status).toBe('ready');
+  });
+
   it('writes nothing and drops the edit when the chapter changed on disk since', async () => {
     await setStatus('01-one#one', 'ready');
     // Someone else rewrote the chapter after the edit landed.

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { SpecFileData, hashText } from '../../core';
 import { ColumnsView } from '../../features/columns/ColumnsView';
@@ -148,15 +148,44 @@ describe('usePan in ColumnsView', () => {
     expect(canvas.hasAttribute('data-panning')).toBe(false);
   });
 
-  it('pans from a card with the middle button, does not select it, and prevents the default press', () => {
+  // A middle-button release fires `auxclick`, not `click`, as Chrome does.
+  it('pans from a card with the middle button, swallows its auxclick, and prevents the default press', () => {
     const { canvas, card } = mount();
     const press = pointer(card('01-engine#agents'), 'pointerdown', { x: 50, y: 50, button: 1 });
     expect(press.defaultPrevented).toBe(true);
     pointer(canvas, 'pointermove', { x: 80, y: 50 });
     expect(canvas.scrollLeft).toBe(270);
-    pointer(canvas, 'pointerup', { x: 80, y: 50 });
-    card('01-engine#agents').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    pointer(canvas, 'pointerup', { x: 80, y: 50, button: 1 });
+    const auxclick = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });
+    card('01-engine#agents').dispatchEvent(auxclick);
+    expect(auxclick.defaultPrevented).toBe(true);
     expect(getState().selectedRef).toBe('01-engine#runs');
+  });
+
+  // Found in review: after a middle-button pan the next click anywhere, the header's buttons
+  // included, was swallowed, because the click the swallow waited for never comes.
+  it('leaves the next click alone after a middle-button pan', () => {
+    const { canvas, card } = mount();
+    pointer(card('01-engine#agents'), 'pointerdown', { x: 50, y: 50, button: 1 });
+    pointer(canvas, 'pointermove', { x: 80, y: 50 });
+    pointer(canvas, 'pointerup', { x: 80, y: 50, button: 1 });
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    const clicked = vi.fn();
+    outside.addEventListener('click', clicked);
+    outside.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(clicked).toHaveBeenCalledTimes(1);
+    outside.remove();
+  });
+
+  it('stops swallowing once the release has had its click, even if none came', async () => {
+    const { canvas, column, card } = mount();
+    pointer(column, 'pointerdown', { x: 100, y: 100 });
+    pointer(canvas, 'pointermove', { x: 140, y: 130 });
+    pointer(canvas, 'pointerup', { x: 140, y: 130 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    card('01-engine#agents').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(getState().selectedRef).toBe('01-engine#agents');
   });
 
   it('does not pan from a card with the primary button', () => {

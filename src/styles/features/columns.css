@@ -19,6 +19,14 @@
     overflow-x: auto;
     overflow-y: hidden;
     background: var(--surface-desk);
+    cursor: grab;
+  }
+
+  /* Dragging the desk pans it: the canvas and every column under the pointer are moved by hand. */
+  .gcanvas[data-panning],
+  .gcanvas[data-panning] * {
+    cursor: grabbing;
+    user-select: none;
   }
 
   /* Room either side so the first and last columns can be brought to the middle as well. */
@@ -34,6 +42,8 @@
     width: var(--gcol-w);
     height: 100%;
     padding-block: 46vh;
+    /* Only the column scrolls up and down. Wide content in a card is kept inside the card. */
+    overflow-x: hidden;
     overflow-y: auto;
     scrollbar-width: none;
     overscroll-behavior: contain;
@@ -63,6 +73,7 @@
     color: var(--card-ink-far);
     box-shadow: var(--card-shadow);
     cursor: pointer;
+    overflow-wrap: break-word;
   }
 
   .ggroup > .gcard:first-of-type {
@@ -180,6 +191,18 @@
   .gcard .prose.prose-card pre {
     background: color-mix(in oklab, currentColor 6%, transparent);
     border-color: color-mix(in oklab, currentColor 14%, transparent);
+  }
+
+  /* A wide table scrolls inside its own box rather than widening the card, and so the column. */
+  .gcard .prose table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .gcard .prose img {
+    max-width: 100%;
+    height: auto;
   }
 
   .gcard .editor {

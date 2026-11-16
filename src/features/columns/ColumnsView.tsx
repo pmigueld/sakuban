@@ -11,6 +11,7 @@ import { Tooltip } from '../../ui/Tooltip';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { isInteractive, sectionMenu } from '../document/SectionBlock';
 import { SectionEditor } from '../document/SectionEditor';
+import { usePan } from './usePan';
 
 function cardDomId(ref: string): string {
   return `card:${ref}`;
@@ -128,6 +129,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const contentsOpen = useApp((s) => s.contentsOpen);
   const marginOpen = useApp((s) => s.marginOpen);
   const canvas = useRef<HTMLDivElement>(null);
+  usePan(canvas);
   const settled = useRef(false);
   const [resized, setResized] = useState(0);
 

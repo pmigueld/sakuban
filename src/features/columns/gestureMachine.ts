@@ -148,6 +148,7 @@ export const canvasGestureMachine = setup({
               on: {
                 // The move that crosses the threshold already has its aim: it enters the child that aim names.
                 MOVE: [
+                  { guard: 'released', target: '#idle' },
                   {
                     guard: and(['pastDrag', 'sectionExists', 'aimed']),
                     target: 'active.aimed',
@@ -192,6 +193,8 @@ export const canvasGestureMachine = setup({
               },
               on: {
                 MOVE: [
+                  // Let go where the page could not see it: nothing is dropped.
+                  { guard: 'released', target: '#settling' },
                   {
                     guard: 'aimed',
                     target: '.aimed',
@@ -217,6 +220,7 @@ export const canvasGestureMachine = setup({
             // selection stays blocked until the button is let go.
             cancelled: {
               on: {
+                MOVE: { guard: 'released', target: '#settling' },
                 RELEASE: '#settling',
                 CANCEL: '#settling',
                 BLUR: '#settling',

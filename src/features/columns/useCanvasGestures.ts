@@ -197,9 +197,10 @@ export function useCanvasGestures({ canvas, readOnly }: { canvas: RefObject<HTML
           const onCancel = (event: PointerEvent) => {
             if (ours(event)) sendBack({ type: 'CANCEL' });
           };
-          // The capture is lost when the release ends it; an unexpected loss ends the gesture the same way.
+          // The capture is lost after every release, when the gesture has already moved on; lost any other
+          // way (the element under it re-rendered, the page took it), it cancels: a release would drop the card.
           const onLost = (event: PointerEvent) => {
-            if (ours(event)) sendBack({ type: 'RELEASE' });
+            if (ours(event)) sendBack({ type: 'CANCEL' });
           };
           const onKey = (event: KeyboardEvent) => {
             if (event.key !== 'Escape') return;

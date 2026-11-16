@@ -265,6 +265,39 @@ describe('dragging', () => {
     expect(swallowed).toEqual(['click']);
   });
 
+  // Released outside the page: the next move arrives with no button held, and nothing is dropped.
+  it('a drag let go where the page could not see it ends without a drop, aimed or not', () => {
+    const { send, state, spies } = start();
+    send(HEAD_PRESS());
+    send(MOVE(102, 100, 0));
+    expect(state().matches('idle')).toBe(true);
+
+    send(HEAD_PRESS());
+    send(MOVE(120, 100, 1, okAim()));
+    expect(state().matches({ pressed: { drag: { active: 'aimed' } } })).toBe(true);
+    send(MOVE(130, 100, 0, okAim()));
+    expect(state().matches('settling')).toBe(true);
+    expect(spies.drop).not.toHaveBeenCalled();
+    expect(spies.allowSelection).toHaveBeenCalledTimes(2);
+
+    vi.runAllTimers();
+    send(HEAD_PRESS());
+    send(MOVE(120, 100));
+    send(ESCAPE);
+    send(MOVE(125, 100, 0));
+    expect(state().matches('settling')).toBe(true);
+  });
+
+  // The page losing the pointer is a CANCEL, never a RELEASE: a release over a valid place drops.
+  it('a cancel while aimed settles without dropping', () => {
+    const { send, state, spies } = start();
+    send(HEAD_PRESS());
+    send(MOVE(120, 100, 1, okAim()));
+    send(CANCEL);
+    expect(state().matches('settling')).toBe(true);
+    expect(spies.drop).not.toHaveBeenCalled();
+  });
+
   it('a drag whose section has gone is never active', () => {
     const { actor, send, state } = (() => {
       const machine = canvasGestureMachine.provide({ guards: { sectionExists: () => false } });

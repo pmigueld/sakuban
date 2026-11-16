@@ -41,10 +41,17 @@ const marks = (ref: string) => {
 };
 const ghostText = () => document.querySelector('.gdrag-where')?.textContent ?? null;
 
-const press = (target: Element, x: number, y: number, init: PointerEventInit = {}) =>
-  fireEvent.pointerDown(target, { clientX: x, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse', ...init });
-const move = (x: number, y: number) => fireEvent.pointerMove(window, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse' });
-const release = (x: number, y: number) => fireEvent.pointerUp(window, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse' });
+/** The buttons held since the last press, as a browser reports them on every move: a drag moves with its button down. */
+let held = 0;
+const press = (target: Element, x: number, y: number, init: PointerEventInit = {}) => {
+  held = (init.button ?? 0) === 1 ? 4 : 1;
+  return fireEvent.pointerDown(target, { clientX: x, clientY: y, button: 0, buttons: held, pointerId: 1, pointerType: 'mouse', ...init });
+};
+const move = (x: number, y: number) => fireEvent.pointerMove(window, { clientX: x, clientY: y, buttons: held, pointerId: 1, pointerType: 'mouse' });
+const release = (x: number, y: number) => {
+  held = 0;
+  return fireEvent.pointerUp(window, { clientX: x, clientY: y, buttons: 0, pointerId: 1, pointerType: 'mouse' });
+};
 /** The gesture the page is in, as the statechart writes it on the root element. */
 const gesture = () => document.documentElement.getAttribute('data-gesture');
 /** Whether a selection starting on `target` is stopped: the event's default is prevented. */

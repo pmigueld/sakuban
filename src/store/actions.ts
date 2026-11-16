@@ -367,7 +367,10 @@ export function setSwitcherOpen(open: boolean): void {
 type Edit = (chapter: Chapter) => string | null;
 
 /** Set for an edit the author made, so it can be undone: the selection it was asked for. */
-type Recording = { selectedBefore: string | null };
+type Recording = { seq: number; selectedBefore: string | null };
+
+/** Counts edits as they are asked for, so history keeps the order the author made them in. */
+let editsAsked = 0;
 
 /**
  * Applies an edit to a chapter and writes it. The local copy changes first so the document responds
@@ -391,7 +394,7 @@ async function writeChapterEdit(key: string, edit: Edit, stale: string, recordin
       const { file } = await api.writeFile({ path: chapter.path, content, baseHash: chapter.hash });
       applyFiles([file], []);
       if (recording) {
-        recordEdit({ key, path: chapter.path, before: chapter.content, after: file.content, selectedBefore: recording.selectedBefore, selectedAfter: null });
+        recordEdit({ seq: recording.seq, key, path: chapter.path, before: chapter.content, after: file.content, selectedBefore: recording.selectedBefore, selectedAfter: null });
       }
       return true;
     } catch (error) {
@@ -424,7 +427,7 @@ const chapterQueues = new Map<string, Promise<unknown>>();
  * that lands is recorded for undo unless `history` is false (undo and redo themselves).
  */
 function editChapter(key: string, edit: Edit, stale: string, options: { history?: boolean } = {}): Promise<boolean> {
-  const recording: Recording | null = options.history === false ? null : { selectedBefore: getState().selectedRef };
+  const recording: Recording | null = options.history === false ? null : { seq: ++editsAsked, selectedBefore: getState().selectedRef };
   // An undo or redo asked for earlier goes first. Overtaken by this edit, it would find the chapter
   // changed, refuse, and drop an entry that was still good. Undo and redo write with history off,
   // so their own writes are not held up here.

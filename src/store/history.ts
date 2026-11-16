@@ -5,6 +5,8 @@
  */
 
 export interface HistoryEntry {
+  /** When the edit was asked for, counting up. Edits to two chapters can land in the other order. */
+  seq: number;
   /** The chapter the edit was made to, and its file. */
   key: string;
   path: string;
@@ -28,10 +30,15 @@ function keepLatest(stack: HistoryEntry[]): HistoryEntry[] {
   return stack.length > HISTORY_LIMIT ? stack.slice(stack.length - HISTORY_LIMIT) : stack;
 }
 
-/** Records an edit that has just landed. Anything undone before it can no longer be redone. */
+/**
+ * Records an edit that has just landed, in the order the edits were asked for, so that undo takes
+ * back the last thing the author did, not the last write to finish. Anything undone before it can
+ * no longer be redone.
+ */
 export function recordEdit(entry: HistoryEntry): void {
   redoStack = [];
-  undoStack = keepLatest([...undoStack, entry]);
+  const at = undoStack.findIndex((other) => other.seq > entry.seq);
+  undoStack = keepLatest(at === -1 ? [...undoStack, entry] : [...undoStack.slice(0, at), entry, ...undoStack.slice(at)]);
 }
 
 /** Takes the most recent edit off the undo stack. */

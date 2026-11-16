@@ -148,6 +148,26 @@ describe('undo', () => {
     expect(content()).toBe(THREE);
   });
 
+  it('undoes the edit made last, even when an earlier one to another chapter finished writing later', async () => {
+    setFiles([file('01-one.md', THREE), file('02-two.md', THREE.replace(/one|two|three/g, (id) => `${id}-b`))]);
+    let release!: () => void;
+    vi.mocked(api.writeFile).mockImplementationOnce(
+      (body: WriteFileRequest) =>
+        new Promise((resolve) => {
+          release = () => resolve({ file: file(body.path, body.content) });
+        })
+    );
+    const slow = setStatus('01-one#one', 'ready');
+    await settle();
+    await setStatus('02-two#one-b', 'done');
+    release();
+    await slow;
+
+    expect(await undo()).toBe(true);
+    expect(getState().spec.sectionByRef.get('02-two#one-b')?.status).toBeNull();
+    expect(getState().spec.sectionByRef.get('01-one#one')?.status).toBe('ready');
+  });
+
   it('keeps the edit when the write fails, so the undo can be tried again', async () => {
     await setStatus('01-one#one', 'ready');
     const original = await vi.importActual<typeof import('../../api/client')>('../../api/client');

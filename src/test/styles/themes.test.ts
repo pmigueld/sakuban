@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { ACCENT_OPTIONS, THEME_META_COLORS } from '../../features/theme/themeConstants';
+import { fadedClasses, fadedSelectors, variantsWithoutPressedFace } from './guards';
 import { ACCENT_IDS, LOOKS, PAIRINGS, PAIRS, declared, measure, modern, read, retro, withoutComments } from './looks';
 
 const styles = join(import.meta.dirname, '../../styles');
@@ -115,18 +116,12 @@ describe('component styles', () => {
 
   // A colour role says how strong text is, and every role is measured. Opacity would weaken it unseen.
   test.each(files)('%s fades nothing but a control that cannot be used', (file) => {
-    const css = withoutComments(read(file));
-    const faded = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-      .filter(([, , body]) => {
-        const value = /(?:^|;)\s*opacity:\s*([\d.]+)/.exec(body)?.[1];
-        return value !== undefined && Number(value) > 0 && Number(value) < 1;
-      })
-      .map(([, selector]) => selector.trim().replace(/\s+/g, ' '))
-      .filter((selector) => !/disabled|pending/.test(selector))
-      // A step of an animation is not a resting state.
-      .filter((selector) => !/^(from|to|[\d.]+%)(\s*,\s*(from|to|[\d.]+%))*$/.test(selector))
-      .filter((selector) => !DIMMED_ON_PURPOSE.includes(selector));
+    const faded = fadedSelectors(withoutComments(read(file))).filter((selector) => !DIMMED_ON_PURPOSE.includes(selector));
     expect(faded).toEqual([]);
+  });
+
+  test.each(files)('%s gives every filled variant its own face while pressed', (file) => {
+    expect(variantsWithoutPressedFace(withoutComments(read(file)))).toEqual([]);
   });
 
   test.each(files)('%s reads only names a theme declares', (file) => {
@@ -147,10 +142,58 @@ describe('component markup', () => {
       entry.isDirectory() ? walk(`${dir}/${entry.name}`) : entry.name.endsWith('.tsx') ? [`${dir}/${entry.name}`] : []
     );
 
-  test.each(['features', 'ui'].flatMap(walk))('%s fades no text with an opacity class', (file) => {
-    const tsx = readFileSync(join(source, file), 'utf8');
-    const faded = (tsx.match(/\bopacity-\d+\b|\btext-[\w-]+\/\d+\b/g) ?? []).filter((name) => !/^opacity-(0|100)$/.test(name));
-    expect(faded).toEqual([]);
+  test.each(['features', 'ui'].flatMap(walk))('%s fades no text with a class', (file) => {
+    expect(fadedClasses(readFileSync(join(source, file), 'utf8'))).toEqual([]);
+  });
+});
+
+/** A guard that lets something through is worse than none: each is shown what it has to catch. */
+describe('the guards', () => {
+  test.each([
+    ['a plain rule', `.label { opacity: 0.5; }`, ['.label']],
+    ['a percentage', `.label { opacity: 50%; }`, ['.label']],
+    ['a control that can be used', `button:not(:disabled) { opacity: 0.5; }`, ['button:not(:disabled)']],
+    ['one selector of a list', `.label, button:disabled { opacity: 0.5; }`, ['.label']],
+    ['a hover', `.row:hover { color: red; opacity: .8 }`, ['.row:hover']],
+  ])('a faded selector is caught: %s', (_, css, caught) => {
+    expect(fadedSelectors(css)).toEqual(caught);
+  });
+
+  test.each([
+    ['a disabled control', `button:disabled { opacity: 0.5; }`],
+    ['a disabled or pending control', `[data-slot='x']:is([data-pending], [data-disabled]) { opacity: 0.5; }`],
+    ['a row holding a disabled control', `[data-slot='switch-row']:has([data-disabled]) { opacity: 0.5; }`],
+    ['hidden and shown', `.actions { opacity: 0; } .actions:hover { opacity: 1; }`],
+    ['a step of an animation', `@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }`],
+  ])('what is not a fade is let through: %s', (_, css) => {
+    expect(fadedSelectors(css)).toEqual([]);
+  });
+
+  test('a fading class is caught, in every way of writing one', () => {
+    const written = 'opacity-70 hover:opacity-80 opacity-[.5] text-ink-3/70 text-[var(--ink)]/50 text-(--ink)/50 text-bad/[0.5]';
+    expect(fadedClasses(written)).toEqual(['opacity-70', 'opacity-80', 'opacity-[.5]', 'text-ink-3/70', 'text-[var(--ink)]/50', 'text-(--ink)/50', 'text-bad/[0.5]']);
+  });
+
+  test('a class that only looks like one is let through', () => {
+    expect(fadedClasses('opacity-0 group-hover:opacity-100 text-sm/6 text-[11.5px]/5 text-[11px] text-ink-3 w-1/2')).toEqual([]);
+  });
+
+  const plain = `[data-slot='button']:active:not(:disabled) { background: grey; }`;
+  const filled = `[data-slot='button'][data-variant='primary'] { background: blue; color: white; }`;
+
+  test('a filled variant with no pressed face of its own is caught', () => {
+    expect(variantsWithoutPressedFace(`${plain} ${filled}`)).toEqual(['button primary']);
+    // Hovered is not pressed: from the keyboard there is no pointer over it.
+    expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:hover { background: navy; }`)).toEqual(['button primary']);
+    // Ruling the pressed state out is not saying what it looks like.
+    expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:not(:active) { background: navy; }`)).toEqual(['button primary']);
+  });
+
+  test('a filled variant that says what it is when pressed is let through', () => {
+    expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:active:not(:disabled) { background: navy; }`)).toEqual([]);
+    expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:is(:hover, :active) { background: navy; }`)).toEqual([]);
+    // A variant that only changes its text keeps the plain face, pressed too, and that pairing is measured.
+    expect(variantsWithoutPressedFace(`${plain} [data-slot='button'][data-variant='danger'] { color: red; }`)).toEqual([]);
   });
 });
 

@@ -254,13 +254,14 @@ export const PAIRINGS: Pairing[] = [
   // Pressed or chosen: --quiet-active. The rules that use it hand tertiary text the secondary colour.
   // A chosen row also shows figures in the status colours: the lines added and removed beside a changed file.
   ...text('text in a chosen row', ['--ink', '--ink-2', '--ok', '--warn', '--bad'], each(SHEETS, v('--quiet-active')), true),
-  ...text('header text in a chosen row', ['--chrome-ink', '--chrome-ink-2'], [[v('--chrome'), v('--chrome-active')]], true),
+  // In the header that is also a pressed chip, which can hold the count of unsaved chapters.
+  ...text('header text in a chosen row or a pressed chip', ['--chrome-ink', '--chrome-ink-2', '--warn'], [[v('--chrome'), v('--chrome-active')]], true),
 
   // Buttons: the default face hovered and pressed, with its ordinary and its danger label.
   ...text('the label of a hovered or pressed button', ['--ink', '--bad'], [[v('--control-bg-hover')], [v('--control-bg-active')]], true),
-  ...text('the label on a danger button', ['--on-accent'], [[v('--bad')], [`color-mix(in oklab, ${v('--bad')} 88%, ${v('--ink')})`]], true),
+  ...text('the label on a danger button, at rest, hovered or pressed', ['--on-accent'], [[v('--bad')], [`color-mix(in oklab, ${v('--bad')} 88%, ${v('--ink')})`]], true),
   ...ACCENT_IDS.flatMap((id) =>
-    text(`the label on a hovered ${id} button`, ['--on-accent'], [[`color-mix(in oklab, ${v(`--accent-${id}`)} 88%, ${v('--ink')})`]], true)
+    text(`the label on a hovered or pressed ${id} button`, ['--on-accent'], [[`color-mix(in oklab, ${v(`--accent-${id}`)} 88%, ${v('--ink')})`]], true)
   ),
 
   // The segmented control: its track over a sheet or the header, and the chosen segment.

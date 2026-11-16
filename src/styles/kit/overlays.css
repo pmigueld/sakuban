@@ -285,8 +285,10 @@
     text-shadow: var(--primary-text-shadow);
   }
 
-  [data-slot='dialog-close'][data-variant='primary']:hover:not([data-pending], [data-disabled]),
-  [data-slot='alert-dialog-close'][data-variant='primary']:hover:not([data-pending], [data-disabled]) {
+  /* Pressed as well as hovered: from the keyboard there is no pointer over it, and the plain
+     button's pressed face would show under this label. */
+  [data-slot='dialog-close'][data-variant='primary']:is(:hover, :active):not([data-pending], [data-disabled]),
+  [data-slot='alert-dialog-close'][data-variant='primary']:is(:hover, :active):not([data-pending], [data-disabled]) {
     background: var(--primary-bg-hover);
   }
 
@@ -299,8 +301,8 @@
     text-shadow: var(--primary-text-shadow);
   }
 
-  [data-slot='dialog-close'][data-variant='danger']:hover:not([data-pending], [data-disabled]),
-  [data-slot='alert-dialog-close'][data-variant='danger']:hover:not([data-pending], [data-disabled]) {
+  [data-slot='dialog-close'][data-variant='danger']:is(:hover, :active):not([data-pending], [data-disabled]),
+  [data-slot='alert-dialog-close'][data-variant='danger']:is(:hover, :active):not([data-pending], [data-disabled]) {
     background: color-mix(in oklab, var(--bad) 88%, var(--ink));
   }
 

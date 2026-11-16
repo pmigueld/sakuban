@@ -179,7 +179,7 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
         <Button variant="chip" title="Find a chapter or section" onClick={() => setSwitcherOpen(true)}>
           <Search size={12} />
           <span className="hidden md:inline">Find</span>
-          <span className="num text-[10.5px] text-ink-3">⌘K</span>
+          <span className="num text-[10.5px]">⌘K</span>
         </Button>
         <IconButton
           label="Reading mode"

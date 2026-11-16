@@ -18,7 +18,7 @@ import { Button } from './ui/Button';
 import { ConfirmHost } from './ui/confirm';
 
 export default function App() {
-  const { theme, mode, accent, readOnly, setTheme, setMode, setAccent, toggleReadOnly } = usePreferences();
+  const { theme, mode, palette, accent, readOnly, setTheme, setMode, setPalette, setAccent, toggleReadOnly } = usePreferences();
   const phase = useApp((s) => s.phase);
   const error = useApp((s) => s.error);
   const view = useApp((s) => s.view);
@@ -79,9 +79,11 @@ export default function App() {
         onToggleReadOnly={toggleReadOnly}
         theme={theme}
         mode={mode}
+        palette={palette}
         accent={accent}
         onTheme={setTheme}
         onMode={setMode}
+        onPalette={setPalette}
         onAccent={setAccent}
       />
       {phase === 'ready' ? (

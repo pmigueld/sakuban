@@ -151,16 +151,18 @@ These belong to the document. While a menu, a tab strip, the contents tree, a se
 
 There are two themes.
 
-- **Modern** is quiet: neutral surfaces, hairlines instead of weight, one accent. It comes in light and dark, and follows the system unless the reader pins one.
+- **Modern** is quiet: hairlines instead of weight, one accent. It comes in three sets of colours, each with a light and a dark side: **Neutral**, its own greys; **Catppuccin**, Latte in light and Mocha in dark; and **Solarized**, Solarized Light and Solarized Dark. It follows the system's light or dark unless the reader pins one.
 - **Retro** is made of things: a walnut desk, cream index cards, a brushed-metal header, a manila margin, and buttons that stand proud of their surface and sink when pressed. It has one look and is never dark.
 
-The accent colour is a separate choice and applies to both. The document face is a serif, code and figures a monospace with tabular numerals, and the interface face is the theme's.
+The accent colour is a separate choice and applies to both. It keeps its name in every set of colours and takes that set's nearest hue: Emerald is Catppuccin's green and Solarized's cyan. The document face is a serif, code and figures a monospace with tabular numerals, and the interface face is the theme's.
 
 ### How a theme is made <!-- section:id="theme-contract" status="done" -->
 
 A theme is a set of values for one list of names: colours, the surfaces things are made of (a colour, or layers of gradient and texture), the shape of a control, and how deep things sit. Every component reads those names and states no colour, face or shadow of its own, so no component has markup or rules for a particular theme. What a list of values cannot say, such as a folder tab, a theme adds as a reshaping of an existing component.
 
 Every theme gives a value to every name, and a test fails when one does not, or when a component states a colour itself. Textures are drawn in the stylesheet, so no theme fetches an image.
+
+Modern's other colours are not themes. Each is a second set of values for the colour names alone, so the shapes, the faces and the depths stay Modern's. A palette's own colour fills a role wherever it is readable there; where it is not, the same hue is made darker or lighter by the least that reaches 4.5:1 for text and 3:1 for the edge of a control. A test measures every pairing of text and surface in every set of colours, Retro's included.
 
 ### Controls <!-- section:id="controls" status="done" -->
 

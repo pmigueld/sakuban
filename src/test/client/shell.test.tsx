@@ -24,9 +24,11 @@ const FILES = [
 const appearance = () => ({
   theme: 'modern' as const,
   mode: 'system' as const,
+  palette: 'neutral' as const,
   accent: 'blue' as const,
   onTheme: vi.fn(),
   onMode: vi.fn(),
+  onPalette: vi.fn(),
   onAccent: vi.fn(),
 });
 
@@ -141,6 +143,47 @@ describe('the Appearance menu', () => {
     await user.click(screen.getByRole('menuitemradio', { name: 'Violet' }));
     expect(props.onAccent).toHaveBeenCalledWith('violet');
     expect(screen.getByRole('menuitemradio', { name: 'Violet' })).toBeInTheDocument();
+  });
+});
+
+describe('the Appearance menu colours', () => {
+  it('offers the three colour sets under Colours in modern only', async () => {
+    const user = userEvent.setup();
+    const props = appearance();
+    const { rerender } = render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} />);
+
+    await user.click(screen.getByRole('button', { name: 'Appearance' }));
+    expect(screen.getByText('Colours')).toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: 'Neutral' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: 'Catppuccin' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: 'Solarized' })).toBeInTheDocument();
+
+    rerender(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} theme="retro" />);
+    expect(screen.queryByText('Colours')).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitemradio', { name: 'Catppuccin' })).not.toBeInTheDocument();
+  });
+
+  it('chooses a colour set and stays open', async () => {
+    const user = userEvent.setup();
+    const props = appearance();
+    render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} />);
+
+    await user.click(screen.getByRole('button', { name: 'Appearance' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Catppuccin' }));
+    expect(props.onPalette).toHaveBeenCalledWith('catppuccin');
+    expect(screen.getByRole('menuitemradio', { name: 'Catppuccin' })).toBeInTheDocument();
+  });
+
+  it('gives each accent swatch its accent name and no colour of its own', async () => {
+    const user = userEvent.setup();
+    render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Appearance' }));
+    for (const name of ['Blue', 'Emerald', 'Violet', 'Amber']) {
+      const swatch = screen.getByRole('menuitemradio', { name }).querySelector('.accent-swatch');
+      expect(swatch).toHaveAttribute('data-accent', name.toLowerCase());
+      expect(swatch?.getAttribute('style') ?? '').toBe('');
+    }
   });
 });
 

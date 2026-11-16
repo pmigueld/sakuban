@@ -1,4 +1,4 @@
-import { AccentOption, ModeOption, ThemeOption } from './types';
+import { AccentOption, ModeOption, Palette, PaletteOption, Theme, ThemeOption } from './types';
 
 export const THEME_OPTIONS: ThemeOption[] = [
   {
@@ -19,16 +19,28 @@ export const MODE_OPTIONS: ModeOption[] = [
   { id: 'dark', name: 'Dark' },
 ];
 
-export const ACCENT_OPTIONS: AccentOption[] = [
-  { id: 'blue', name: 'Blue', swatch: '#2563eb' },
-  { id: 'emerald', name: 'Emerald', swatch: '#0d7f57' },
-  { id: 'violet', name: 'Violet', swatch: '#7048e8' },
-  { id: 'amber', name: 'Amber', swatch: '#a95c08' },
+export const PALETTE_OPTIONS: PaletteOption[] = [
+  { id: 'neutral', name: 'Neutral' },
+  { id: 'catppuccin', name: 'Catppuccin' },
+  { id: 'solarized', name: 'Solarized' },
 ];
 
-/** Each theme's --chrome value, used for the browser's theme-color. */
+export const ACCENT_OPTIONS: AccentOption[] = [
+  { id: 'blue', name: 'Blue' },
+  { id: 'emerald', name: 'Emerald' },
+  { id: 'violet', name: 'Violet' },
+  { id: 'amber', name: 'Amber' },
+];
+
+/** The header colour (`--chrome`) of each look, used for the browser's theme-color. */
 export const THEME_META_COLORS = {
-  'modern-light': '#fbfbfc',
-  'modern-dark': '#0d0e11',
+  neutral: { light: '#fbfbfc', dark: '#0d0e11' },
+  catppuccin: { light: '#e6e9ef', dark: '#181825' },
+  solarized: { light: '#f5eedb', dark: '#00242d' },
   retro: '#cfd2d7',
 } as const;
+
+export function themeColor(theme: Theme, palette: Palette, dark: boolean): string {
+  if (theme === 'retro') return THEME_META_COLORS.retro;
+  return THEME_META_COLORS[palette][dark ? 'dark' : 'light'];
+}

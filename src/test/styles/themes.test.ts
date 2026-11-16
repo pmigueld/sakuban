@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { ACCENT_OPTIONS } from '../../features/theme/themeConstants';
+import { ACCENT_OPTIONS, THEME_META_COLORS } from '../../features/theme/themeConstants';
 
 const styles = join(import.meta.dirname, '../../styles');
 const read = (path: string) => readFileSync(join(styles, path), 'utf8');
@@ -259,5 +259,19 @@ describe('component styles', () => {
       .map((match) => match[1])
       .filter((name) => !known.has(name) && !local.has(name));
     expect([...new Set(unknown)]).toEqual([]);
+  });
+});
+
+/** The browser is told the header's colour, so the two have to be the same colour. */
+describe("the browser's theme colour", () => {
+  const header = (look: string) => LOOKS.find((entry) => entry.look === look)!.value('--chrome');
+
+  test.each(['neutral', 'catppuccin', 'solarized'] as const)('%s matches its header, light and dark', (id) => {
+    expect(THEME_META_COLORS[id].light).toBe(header(`${id} light`));
+    expect(THEME_META_COLORS[id].dark).toBe(header(`${id} dark`));
+  });
+
+  test('retro matches its header', () => {
+    expect(THEME_META_COLORS.retro).toBe(header('retro'));
   });
 });

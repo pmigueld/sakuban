@@ -126,6 +126,125 @@ describe('Preferences Machine & Theme Engine', () => {
     actor.stop();
   });
 
+  it('starts on neutral colours when nothing is stored, with no palette class', () => {
+    const actor = createActor(preferencesMachine).start();
+
+    expect(actor.getSnapshot().context.palette).toBe('neutral');
+    expect(rootClasses()).toEqual(['theme-modern']);
+
+    actor.stop();
+  });
+
+  it.each([
+    ['catppuccin', '#e6e9ef', '#181825'],
+    ['solarized', '#f5eedb', '#00242d'],
+  ] as const)('paints the %s palette in light and dark, and saves it', (palette, light, dark) => {
+    const actor = createActor(preferencesMachine).start();
+
+    actor.send({ type: 'SET_PALETTE', palette });
+    expect(actor.getSnapshot().context.palette).toBe(palette);
+    expect(localStorage.getItem('sakuban_palette')).toBe(palette);
+    expect(rootClasses()).toEqual([`palette-${palette}`, 'theme-modern']);
+    expect(themeColor()).toBe(light);
+
+    actor.send({ type: 'SET_MODE', mode: 'dark' });
+    expect(rootClasses()).toEqual(['dark', `palette-${palette}`, 'theme-modern']);
+    expect(themeColor()).toBe(dark);
+
+    actor.stop();
+  });
+
+  it("removes the previous palette's class when the palette changes", () => {
+    const actor = createActor(preferencesMachine).start();
+
+    actor.send({ type: 'SET_PALETTE', palette: 'catppuccin' });
+    actor.send({ type: 'SET_PALETTE', palette: 'solarized' });
+    expect(rootClasses()).toEqual(['palette-solarized', 'theme-modern']);
+
+    actor.send({ type: 'SET_PALETTE', palette: 'neutral' });
+    expect(rootClasses()).toEqual(['theme-modern']);
+
+    actor.stop();
+  });
+
+  it('keeps the chosen palette out of retro, and brings it back with modern', () => {
+    const actor = createActor(preferencesMachine).start();
+
+    actor.send({ type: 'SET_PALETTE', palette: 'solarized' });
+    actor.send({ type: 'SET_MODE', mode: 'dark' });
+    actor.send({ type: 'SET_THEME', theme: 'retro' });
+
+    expect(actor.getSnapshot().context.palette).toBe('solarized');
+    expect(rootClasses()).toEqual(['theme-retro']);
+    expect(themeColor()).toBe('#cfd2d7');
+
+    actor.send({ type: 'SET_THEME', theme: 'modern' });
+    expect(rootClasses()).toEqual(['dark', 'palette-solarized', 'theme-modern']);
+
+    actor.stop();
+  });
+
+  it('reads a stored palette at start without writing anything back', () => {
+    localStorage.setItem('sakuban_palette', 'catppuccin');
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+
+    const actor = createActor(preferencesMachine).start();
+
+    expect(actor.getSnapshot().context.palette).toBe('catppuccin');
+    expect(rootClasses()).toEqual(['palette-catppuccin', 'theme-modern']);
+    expect(setItem).not.toHaveBeenCalled();
+
+    actor.stop();
+  });
+
+  it('reads an unknown stored palette as neutral', () => {
+    localStorage.setItem('sakuban_palette', 'gruvbox');
+
+    const actor = createActor(preferencesMachine).start();
+
+    expect(actor.getSnapshot().context.palette).toBe('neutral');
+    expect(rootClasses()).toEqual(['theme-modern']);
+
+    actor.stop();
+  });
+
+  it.each([
+    ['solarized-dark', 'solarized', 'dark'],
+    ['solarized-light', 'solarized', 'light'],
+    ['paper', 'neutral', 'light'],
+  ] as const)('carries an old canvas theme of %s over as palette %s in %s mode', (legacy, palette, mode) => {
+    localStorage.setItem('sakuban_canvas_theme', legacy);
+
+    const actor = createActor(preferencesMachine).start();
+
+    expect(actor.getSnapshot().context).toMatchObject({ theme: 'modern', palette, mode });
+
+    actor.stop();
+  });
+
+  it('prefers a stored palette over the old canvas theme', () => {
+    localStorage.setItem('sakuban_canvas_theme', 'solarized-dark');
+    localStorage.setItem('sakuban_palette', 'catppuccin');
+
+    const actor = createActor(preferencesMachine).start();
+
+    expect(actor.getSnapshot().context.palette).toBe('catppuccin');
+
+    actor.stop();
+  });
+
+  it('saves a palette carried over from the old theme when a theme is chosen', () => {
+    localStorage.setItem('sakuban_canvas_theme', 'solarized-light');
+
+    const actor = createActor(preferencesMachine).start();
+    expect(localStorage.getItem('sakuban_palette')).toBeNull();
+
+    actor.send({ type: 'SET_THEME', theme: 'modern' });
+    expect(localStorage.getItem('sakuban_palette')).toBe('solarized');
+
+    actor.stop();
+  });
+
   it('updates the accent on SET_ACCENT, persists it and sets data-accent', () => {
     const actor = createActor(preferencesMachine).start();
 
@@ -293,8 +412,8 @@ describe('Preferences Machine & Theme Engine', () => {
     first.stop();
 
     const second = createActor(preferencesMachine).start();
-    expect(second.getSnapshot().context).toMatchObject({ theme: 'modern', mode: 'dark' });
-    expect(rootClasses()).toEqual(['dark', 'theme-modern']);
+    expect(second.getSnapshot().context).toMatchObject({ theme: 'modern', mode: 'dark', palette: 'solarized' });
+    expect(rootClasses()).toEqual(['dark', 'palette-solarized', 'theme-modern']);
     second.stop();
   });
 
@@ -403,7 +522,7 @@ describe('Preferences Machine & Theme Engine', () => {
     actor.stop();
   });
 
-  it('writes only what an event changes, and the mode along with a theme', () => {
+  it('writes only what an event changes, and the mode and palette along with a theme', () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
 
     const actor = createActor(preferencesMachine).start();
@@ -414,11 +533,16 @@ describe('Preferences Machine & Theme Engine', () => {
     expect(setItem.mock.calls).toEqual([
       ['sakuban_theme', 'retro'],
       ['sakuban_mode', 'system'],
+      ['sakuban_palette', 'neutral'],
     ]);
 
     setItem.mockClear();
     actor.send({ type: 'SET_MODE', mode: 'dark' });
     expect(setItem.mock.calls).toEqual([['sakuban_mode', 'dark']]);
+
+    setItem.mockClear();
+    actor.send({ type: 'SET_PALETTE', palette: 'catppuccin' });
+    expect(setItem.mock.calls).toEqual([['sakuban_palette', 'catppuccin']]);
 
     setItem.mockClear();
     actor.send({ type: 'SET_ACCENT', accent: 'violet' });

@@ -13,23 +13,25 @@ import { openMargin, setLayout, setSwitcherOpen, setView, toggleContents, toggle
 import { useApp } from '../../store/store';
 import { isActive } from '../../lib/runs';
 import { plural } from '../../lib/format';
-import { ACCENT_OPTIONS, MODE_OPTIONS, THEME_OPTIONS } from '../theme/themeConstants';
+import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS, THEME_OPTIONS } from '../theme/themeConstants';
 import { Button, IconButton } from '../../ui/Button';
 import { Segmented, type SegmentedOption } from '../../ui/Segmented';
 import { Seal } from './Seal';
-import type { Accent, Mode, Theme } from '../theme/types';
+import type { Accent, Mode, Palette as PaletteId, Theme } from '../theme/types';
 
 interface AppearanceProps {
   theme: Theme;
   mode: Mode;
+  palette: PaletteId;
   accent: Accent;
   onTheme: (theme: Theme) => void;
   onMode: (mode: Mode) => void;
+  onPalette: (palette: PaletteId) => void;
   onAccent: (accent: Accent) => void;
 }
 
 /** Stays open while the reader tries options, so each change can be seen before the menu is closed. */
-function AppearanceMenu({ theme, mode, accent, onTheme, onMode, onAccent }: AppearanceProps) {
+function AppearanceMenu({ theme, mode, palette, accent, onTheme, onMode, onPalette, onAccent }: AppearanceProps) {
   return (
     <Menu>
       <MenuTrigger aria-label="Appearance" title="Appearance" data-variant="icon">
@@ -49,6 +51,18 @@ function AppearanceMenu({ theme, mode, accent, onTheme, onMode, onAccent }: Appe
         </MenuRadioGroup>
         {theme === 'modern' && (
           <>
+            <MenuSeparator />
+            <MenuRadioGroup name="palette" value={palette} onValueChange={(value) => onPalette(value)}>
+              <MenuGroupLabel>Colours</MenuGroupLabel>
+              {PALETTE_OPTIONS.map((option) => (
+                <MenuRadioItem key={option.id} value={option.id}>
+                  <MenuItemIndicator keepMounted>
+                    <Check size={14} />
+                  </MenuItemIndicator>
+                  {option.name}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
             <MenuSeparator />
             <MenuRadioGroup name="mode" value={mode} onValueChange={(value) => onMode(value)}>
               <MenuGroupLabel>Mode</MenuGroupLabel>
@@ -71,7 +85,7 @@ function AppearanceMenu({ theme, mode, accent, onTheme, onMode, onAccent }: Appe
               <MenuItemIndicator keepMounted>
                 <Check size={14} />
               </MenuItemIndicator>
-              <span className="accent-swatch" style={{ background: option.swatch }} aria-hidden="true" />
+              <span className="accent-swatch" data-accent={option.id} aria-hidden="true" />
               {option.name}
             </MenuRadioItem>
           ))}

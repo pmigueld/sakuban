@@ -1,10 +1,11 @@
 import { setup, assign, fromCallback } from 'xstate';
-import { Accent, Mode, Theme } from './types';
-import { THEME_META_COLORS } from './themeConstants';
+import { Accent, Mode, Palette, Theme } from './types';
+import { themeColor } from './themeConstants';
 
 export interface PreferencesContext {
   theme: Theme;
   mode: Mode;
+  palette: Palette;
   systemIsDark: boolean;
   accent: Accent;
   readOnly: boolean;
@@ -13,6 +14,7 @@ export interface PreferencesContext {
 export type PreferencesEvent =
   | { type: 'SET_THEME'; theme: Theme }
   | { type: 'SET_MODE'; mode: Mode }
+  | { type: 'SET_PALETTE'; palette: Palette }
   | { type: 'SYSTEM_DARK_CHANGED'; isDark: boolean }
   | { type: 'SET_ACCENT'; accent: Accent }
   | { type: 'SET_READ_ONLY'; readOnly: boolean }
@@ -20,6 +22,7 @@ export type PreferencesEvent =
 
 const THEME_KEY = 'sakuban_theme';
 const MODE_KEY = 'sakuban_mode';
+const PALETTE_KEY = 'sakuban_palette';
 const ACCENT_KEY = 'sakuban_active_highlight_style';
 const READ_ONLY_KEY = 'sakuban_read_only';
 // Read once to migrate readers from the five-theme build; never written again.
@@ -27,9 +30,11 @@ const LEGACY_THEME_KEY = 'sakuban_canvas_theme';
 
 const THEMES: Theme[] = ['modern', 'retro'];
 const MODES: Mode[] = ['system', 'light', 'dark'];
+const PALETTES: Palette[] = ['neutral', 'catppuccin', 'solarized'];
 const ACCENTS: Accent[] = ['blue', 'emerald', 'violet', 'amber'];
 
 const LEGACY_THEME_CLASSES = ['theme-ocean', 'theme-paper', 'theme-dark', 'theme-solarized-dark', 'theme-solarized-light'];
+const PALETTE_CLASSES = ['palette-catppuccin', 'palette-solarized'];
 
 const SYSTEM_THEME_QUERY = '(prefers-color-scheme: dark)';
 
@@ -68,17 +73,25 @@ function modeFromLegacyTheme(legacy: string | null): Mode {
   return 'system';
 }
 
+/** The palette a reader had under the old five themes: Solarized carries over, every other look is Neutral. */
+function paletteFromLegacyTheme(legacy: string | null): Palette {
+  return legacy === 'solarized-dark' || legacy === 'solarized-light' ? 'solarized' : 'neutral';
+}
+
 function readInitialPreferences(): PreferencesContext {
   const storedTheme = readStored(THEME_KEY);
   const storedMode = readStored(MODE_KEY);
+  const storedPalette = readStored(PALETTE_KEY);
   const storedAccent = readStored(ACCENT_KEY);
 
   const chosenTheme = THEMES.find((theme) => theme === storedTheme);
   const chosenMode = MODES.find((mode) => mode === storedMode);
+  const chosenPalette = PALETTES.find((palette) => palette === storedPalette);
 
   return {
     theme: chosenTheme ?? 'modern',
     mode: chosenMode ?? (chosenTheme ? 'system' : modeFromLegacyTheme(readStored(LEGACY_THEME_KEY))),
+    palette: chosenPalette ?? (chosenTheme ? 'neutral' : paletteFromLegacyTheme(readStored(LEGACY_THEME_KEY))),
     systemIsDark: systemPrefersDark(),
     accent: ACCENTS.find((accent) => accent === storedAccent) ?? 'blue',
     readOnly: readStored(READ_ONLY_KEY) === 'true',
@@ -91,22 +104,23 @@ export function isDark(theme: Theme, mode: Mode, systemIsDark: boolean): boolean
   return mode === 'dark' || (mode === 'system' && systemIsDark);
 }
 
-export function applyAppearanceToDOM(appearance: { theme: Theme; dark: boolean; accent: Accent }): void {
+export function applyAppearanceToDOM(appearance: { theme: Theme; palette: Palette; dark: boolean; accent: Accent }): void {
   if (typeof document === 'undefined') return;
 
-  const { theme, dark, accent } = appearance;
+  const { theme, palette, dark, accent } = appearance;
   const root = document.documentElement;
 
-  root.classList.remove('theme-modern', 'theme-retro', 'dark', ...LEGACY_THEME_CLASSES);
+  root.classList.remove('theme-modern', 'theme-retro', 'dark', ...PALETTE_CLASSES, ...LEGACY_THEME_CLASSES);
   root.classList.add(`theme-${theme}`);
+  // Retro is one look, so only Modern carries a palette; Neutral is the absence of a class.
+  if (theme === 'modern' && palette !== 'neutral') root.classList.add(`palette-${palette}`);
   if (dark) root.classList.add('dark');
   root.style.colorScheme = dark ? 'dark' : 'light';
   root.dataset.accent = accent;
 
-  const metaKey = theme === 'retro' ? 'retro' : dark ? 'modern-dark' : 'modern-light';
   const metaTheme = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
   if (metaTheme) {
-    metaTheme.content = THEME_META_COLORS[metaKey];
+    metaTheme.content = themeColor(theme, palette, dark);
   }
 }
 
@@ -146,6 +160,7 @@ export const preferencesMachine = setup({
     applyAppearance: ({ context }) => {
       applyAppearanceToDOM({
         theme: context.theme,
+        palette: context.palette,
         dark: isDark(context.theme, context.mode, context.systemIsDark),
         accent: context.accent,
       });
@@ -155,6 +170,9 @@ export const preferencesMachine = setup({
     },
     persistMode: ({ context }) => {
       writeStored(MODE_KEY, context.mode);
+    },
+    persistPalette: ({ context }) => {
+      writeStored(PALETTE_KEY, context.palette);
     },
     persistAccent: ({ context }) => {
       writeStored(ACCENT_KEY, context.accent);
@@ -180,9 +198,10 @@ export const preferencesMachine = setup({
             }),
             'applyAppearance',
             'persistTheme',
-            // A mode carried over from the old themes is only in memory until now; once a theme
-            // is saved it would stop being read, so it is saved with it.
+            // A mode or palette carried over from the old themes is only in memory until now; once
+            // a theme is saved it would stop being read, so both are saved with it.
             'persistMode',
+            'persistPalette',
           ],
         },
         SET_MODE: {
@@ -192,6 +211,15 @@ export const preferencesMachine = setup({
             }),
             'applyAppearance',
             'persistMode',
+          ],
+        },
+        SET_PALETTE: {
+          actions: [
+            assign({
+              palette: ({ event }) => event.palette,
+            }),
+            'applyAppearance',
+            'persistPalette',
           ],
         },
         SYSTEM_DARK_CHANGED: {

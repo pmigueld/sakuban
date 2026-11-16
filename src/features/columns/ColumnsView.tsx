@@ -1,5 +1,5 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { ChevronRight, GripVertical, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';
 import { Chapter, Section, compileContext, getAncestors, getSection, sectionSource } from '../../core';
 import { addFirstSection, addSection, addSectionAbove, openMargin, openRawChapter, select, setLayout, startEditing } from '../../store/actions';
 import { useApp } from '../../store/store';
@@ -11,6 +11,8 @@ import { Tooltip } from '../../ui/Tooltip';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { isInteractive, sectionMenu } from '../document/SectionBlock';
 import { SectionEditor } from '../document/SectionEditor';
+import { DragGhost } from './DragGhost';
+import { type DropMark, useCardDrag } from './useCardDrag';
 import { usePan } from './usePan';
 
 function cardDomId(ref: string): string {
@@ -25,19 +27,29 @@ interface CardProps {
   readOnly: boolean;
   runCount: number;
   runActive: boolean;
+  /** This card is the one being dragged. */
+  dragging: boolean;
+  /** What a drop here would do, when this card is the target of the drag. */
+  drop: DropMark | null;
+  /** This card is where the dragged section would end up beneath. */
+  dropParent: boolean;
+  onHeadPointerDown: (ref: string, event: ReactPointerEvent<HTMLElement>) => void;
 }
 
 /**
  * One section as a card: its heading and its own body. How brightly it is drawn says how it
  * relates to the selection, which is the whole point of the layout.
  */
-const Card = memo(function Card({ section, chapter, light, editing, readOnly, runCount, runActive }: CardProps) {
+const Card = memo(function Card({ section, chapter, light, editing, readOnly, runCount, runActive, dragging, drop, dropParent, onHeadPointerDown }: CardProps) {
   const selected = light === 'selected';
   return (
     <article
       id={cardDomId(section.ref)}
       data-ref={section.ref}
       data-light={light}
+      data-dragging={dragging || undefined}
+      data-drop={drop ?? undefined}
+      data-drop-parent={dropParent || undefined}
       className="gcard"
       aria-current={selected ? 'true' : undefined}
       onClick={(event) => {
@@ -54,7 +66,12 @@ const Card = memo(function Card({ section, chapter, light, editing, readOnly, ru
         <SectionEditor sectionRef={section.ref} chapterKey={chapter.key} initial={sectionSource(chapter, section)} />
       ) : (
         <>
-          <header className="gcard-head">
+          <header
+            className="gcard-head"
+            data-drag-handle={readOnly ? undefined : true}
+            onPointerDown={readOnly ? undefined : (event) => onHeadPointerDown(section.ref, event)}
+          >
+            {!readOnly && <GripVertical size={13} className="gcard-grip" aria-hidden="true" />}
             <h3 className="gcard-title">
               <InlineMarkdown text={section.title} chapterKey={chapter.key} />
             </h3>
@@ -138,6 +155,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const runsByRef = useMemo(() => groupRunsByRef(runs), [runs]);
   const selected = getSection(spec, selectedRef);
   const trail = useMemo(() => (selected ? [...getAncestors(spec, selected), selected] : []), [spec, selected]);
+  const drag = useCardDrag({ readOnly, canvas });
 
   // With context highlighting on, light follows what a model would be sent instead of the tree.
   // Section refs, plus the key of each chapter whose opening text is sent.
@@ -206,7 +224,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
           ))}
         </nav>
       )}
-      <div ref={canvas} className="gcanvas" tabIndex={-1}>
+      <div ref={canvas} className="gcanvas" tabIndex={-1} data-dragging={drag.view ? true : undefined}>
         {columns.map((column) => (
           <div key={column.depth} className="gcol" data-depth={column.depth}>
             {column.groups.map((group) => (
@@ -255,6 +273,10 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
                       readOnly={readOnly}
                       runCount={sectionRuns?.length ?? 0}
                       runActive={sectionRuns?.some(isActive) ?? false}
+                      dragging={drag.view?.ref === section.ref}
+                      drop={drag.drop?.ref === section.ref ? drag.drop.mark : null}
+                      dropParent={drag.parentRef === section.ref}
+                      onHeadPointerDown={drag.onHeadPointerDown}
                     />
                   );
                 })}
@@ -263,6 +285,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
           </div>
         ))}
       </div>
+      {drag.view && <DragGhost ref={drag.ghost} title={drag.view.title} fromLevel={drag.view.fromLevel} preview={drag.view.preview} />}
     </div>
   );
 }

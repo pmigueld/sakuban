@@ -19,6 +19,7 @@
 @import "./features/shell.css";
 @import "./features/contents.css";
 @import "./features/columns.css";
+@import "./features/drag.css";
 @import "./features/document.css";
 @import "./features/margin.css";
 @import "./features/runs.css";

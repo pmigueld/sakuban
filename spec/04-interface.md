@@ -52,6 +52,12 @@ A chapter can also be opened as raw text and edited whole.
 
 In reading mode all editing affordances are removed and the document cannot be changed.
 
+### Undo <!-- section:id="undo" status="done" -->
+
+Every change the app makes to a chapter can be undone with Cmd or Ctrl + Z and redone with Cmd or Ctrl + Shift + Z (or Ctrl + Y): a saved section, a new or deleted section, a move, a change of level or status, a card dropped somewhere else, a chapter's raw text saved. Undo goes back to the section that was selected when the change was made, and redo to the one selected when it was undone. The last hundred changes are kept, and a new change forgets what was undone before it.
+
+Undo never overwrites. It writes the earlier text back only if the chapter still holds exactly what the change left; if the file has changed since, by another edit, another program or an agent, nothing is written, the author is told, and that change can no longer be undone. Opening another workspace forgets the history. While an editor is open its text field keeps its own undo.
+
 ## Columns <!-- section:id="columns-view" status="done" -->
 
 The first way to see the specification is the one Gingko Writer made: a tree of cards in columns. It is for writing and restructuring by shape, where the document view is for reading through.
@@ -70,9 +76,17 @@ Selecting a card lines the tree up around it: each column scrolls so that the ca
 
 With [[#context-highlight|context highlighting]] on, light follows what a model would be sent rather than the tree.
 
+Dragging the empty desk pans the view by hand: sideways through the columns, and up and down the column the drag started in. The middle mouse button pans from anywhere, over cards too. A column only ever scrolls up and down: something wider than its card, such as a table, scrolls inside the card instead.
+
 ### Writing in columns <!-- section:id="columns-writing" status="done" -->
 
-Up and Down move within the column, across groups and chapters; Left goes to the parent and Right to the first subsection. Enter or a double click edits the card in place, with the same editor and the same lossless writes as the document. The selected card shows where a new one can go: above it, below it, or beneath it in the next column. Alt with Up or Down moves the card among its siblings. Status and run count sit at the card's top right, and nothing else about implementation appears on a card.
+Up and Down move within the column, across groups and chapters; Left goes to the parent and Right to the first subsection. Enter or a double click edits the card in place, with the same editor and the same lossless writes as the document. The selected card shows where a new one can go: above it, below it, or beneath it in the next column. A card is moved by [[#moving-cards|dragging it]], or from the keyboard: Alt with Up or Down moves it among its siblings, and its menu also moves, promotes and demotes it. Status and run count sit at the card's top right, and nothing else about implementation appears on a card.
+
+### Moving cards <!-- section:id="moving-cards" status="done" -->
+
+A card is dragged by its heading, where a grip shows on hover and on the selected card. A press that does not travel is still a click. While the card is moving it stays in its place, outlined, and a note follows the pointer with its title, the heading level it will have (`### → ##`) and where it will go. Over another card, the part under the pointer says where: the top half puts it in front of that card, the bottom half after it and its subsections, and the right-hand edge inside it as its last subsection. A bar on that edge of the card shows the place, and the section it will sit beneath is outlined, so the change to the tree is seen before the card is let go. Near the edges of the view the columns scroll by themselves.
+
+The card brings its subsections with it, and every heading among them changes level by the same amount, so the subtree keeps its shape. Letting go writes the move as one change, which undo takes back. Escape, or letting go anywhere else, moves nothing. Some places are refused, with the reason in the note: inside the card's own subsections, below heading level 6, where it already is, and another chapter, since a section belongs to its file. In reading mode nothing can be dragged.
 
 ## Contents <!-- section:id="contents" status="done" -->
 
@@ -134,6 +148,8 @@ The page follows the server's [[05-server#api-events|event stream]], so a change
 | --- | --- |
 | Up / Down, or K / J | Previous or next section in the document; in columns, the card above or below |
 | Alt + Up / Down | Move the selected section among its siblings |
+| Cmd/Ctrl + Z | Undo the last change to the specification |
+| Cmd/Ctrl + Shift + Z, Ctrl + Y | Redo it |
 | Left / Right, or H / L | Parent section, first subsection |
 | Enter | Edit the selected section |
 | Cmd/Ctrl + Enter | Save while editing; otherwise add a section below |

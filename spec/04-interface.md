@@ -154,7 +154,7 @@ There are two themes.
 - **Modern** is quiet: hairlines instead of weight, one accent. It comes in three sets of colours, each with a light and a dark side: **Neutral**, its own greys; **Catppuccin**, Latte in light and Mocha in dark; and **Solarized**, Solarized Light and Solarized Dark. It follows the system's light or dark unless the reader pins one.
 - **Retro** is made of things: a walnut desk, cream index cards, a brushed-metal header, a manila margin, and buttons that stand proud of their surface and sink when pressed. It has one look and is never dark.
 
-The accent colour is a separate choice and applies to both. It keeps its name in every set of colours and takes that set's nearest hue: Emerald is Catppuccin's green and Solarized's cyan. The document face is a serif, code and figures a monospace with tabular numerals, and the interface face is the theme's.
+The accent colour is a separate choice and applies to both themes. It keeps its name in every set of colours and takes that set's nearest hue: Emerald is Catppuccin's green and Solarized's cyan. The document face is a serif, code and figures a monospace with tabular numerals, and the interface face is the theme's.
 
 ### How a theme is made <!-- section:id="theme-contract" status="done" -->
 

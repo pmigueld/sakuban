@@ -4,7 +4,7 @@ export const THEME_OPTIONS: ThemeOption[] = [
   {
     id: 'modern',
     name: 'Modern',
-    desc: 'Quiet neutral surfaces and hairlines, in light or dark',
+    desc: 'Quiet surfaces and hairlines, in three sets of colours, light or dark',
   },
   {
     id: 'retro',

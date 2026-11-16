@@ -21,22 +21,33 @@ function parts(text: string): string[] {
   return out.map((part) => part.trim().replace(/\s+/g, ' ')).filter(Boolean);
 }
 
-/** A selector with every `:not(…)` taken out: what is left is what it requires, not what it rules out. */
-export function affirmative(selector: string): string {
-  let out = '';
-  let depth = 0;
+interface Taken {
+  /** The selector with its groups removed. */
+  rest: string;
+  groups: Array<{ kind: 'is' | 'where' | 'has' | 'not'; alternatives: string[] }>;
+}
+
+/** Takes the top-level `:is()`, `:where()`, `:has()` and `:not()` groups out of a selector. */
+function takeApart(selector: string): Taken {
+  const groups: Taken['groups'] = [];
+  let rest = '';
   for (let i = 0; i < selector.length; i += 1) {
-    if (depth === 0 && selector.startsWith(':not(', i)) {
-      depth = 1;
-      i += 4;
-    } else if (depth > 0) {
-      if (selector[i] === '(') depth += 1;
-      else if (selector[i] === ')') depth -= 1;
-    } else {
-      out += selector[i];
+    const opened = /^:(is|where|has|not)\(/.exec(selector.slice(i));
+    if (!opened) {
+      rest += selector[i];
+      continue;
     }
+    let depth = 1;
+    let end = i + opened[0].length;
+    while (end < selector.length && depth > 0) {
+      if (selector[end] === '(') depth += 1;
+      else if (selector[end] === ')') depth -= 1;
+      end += 1;
+    }
+    groups.push({ kind: opened[1] as Taken['groups'][number]['kind'], alternatives: parts(selector.slice(i + opened[0].length, end - 1)) });
+    i = end - 1;
   }
-  return out;
+  return { rest, groups };
 }
 
 interface Rule {
@@ -49,7 +60,35 @@ export function rulesOf(css: string): Rule[] {
   return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, selectors, body]) => parts(selectors).map((selector) => ({ selector, body })));
 }
 
-const cannotBeUsed = (selector: string) => /:disabled|\[data-disabled\]|\[aria-disabled='true'\]|\[data-pending\]/.test(affirmative(selector));
+/**
+ * Whether a selector only matches a control that cannot be used. It has to require it: either
+ * outright, or through a group every alternative of which requires it. `:is(:hover, :disabled)`
+ * also matches a button that is merely under the pointer, and does not count.
+ */
+function cannotBeUsed(selector: string): boolean {
+  const { rest, groups } = takeApart(selector);
+  if (/:disabled|\[data-disabled\]|\[aria-disabled='true'\]|\[data-pending\]/.test(rest)) return true;
+  return groups.some(({ kind, alternatives }) => kind !== 'not' && alternatives.length > 0 && alternatives.every(cannotBeUsed));
+}
+
+const STATE = /:hover|:active/;
+
+/**
+ * Whether a selector matches a control in the given state, looking only at `:hover` and `:active`.
+ * Inside a group, an alternative that names neither is taken not to match: a pressed face must
+ * not depend on something else being true as well.
+ */
+function matchesIn(selector: string, state: { hover: boolean; active: boolean }, inGroup = false): boolean {
+  if (inGroup && !STATE.test(selector)) return false;
+  const { rest, groups } = takeApart(selector);
+  if (rest.includes(':hover') && !state.hover) return false;
+  if (rest.includes(':active') && !state.active) return false;
+  return groups.every(({ kind, alternatives }) => {
+    if (kind === 'has') return true;
+    const any = alternatives.some((alternative) => matchesIn(alternative, state, true));
+    return kind === 'not' ? !any : !alternatives.some((alternative) => STATE.test(alternative)) || any;
+  });
+}
 const isAnimationStep = (selector: string) => /^(from|to|[\d.]+%)$/.test(selector);
 
 /**
@@ -82,9 +121,9 @@ export function fadedClasses(source: string): string[] {
 /**
  * A slot whose plain form has a pressed face (`[data-slot='x']:active` with a background) hands
  * that face to every variant that does not say otherwise, and it wins over the variant's own
- * resting face. A variant with a face of its own must therefore say what it is when pressed:
- * otherwise, pressed from the keyboard with no pointer over it, its label sits on the plain face.
- * Returns the `slot variant` pairs that do not.
+ * resting face. A variant with a face of its own must therefore say what it is when pressed, in a
+ * rule that holds without the pointer: otherwise, pressed from the keyboard, its label sits on the
+ * plain face. Returns the `slot variant` pairs that do not.
  */
 export function variantsWithoutPressedFace(css: string): string[] {
   const rules = rulesOf(css);
@@ -100,7 +139,14 @@ export function variantsWithoutPressedFace(css: string): string[] {
     const variants = new Set(rules.filter(({ selector, body }) => resting.test(selector) && setsFace(body)).map(({ selector }) => resting.exec(selector)![1]));
     for (const variant of variants) {
       const prefix = `[data-slot='${slot}'][data-variant='${variant}']`;
-      const says = rules.some(({ selector, body }) => selector.startsWith(prefix) && affirmative(selector).includes(':active') && setsFace(body));
+      // Pressed from the keyboard, with no pointer over it: the rule has to match then, and because of the press.
+      const says = rules.some(
+        ({ selector, body }) =>
+          selector.startsWith(prefix) &&
+          setsFace(body) &&
+          matchesIn(selector, { hover: false, active: true }) &&
+          !matchesIn(selector, { hover: false, active: false })
+      );
       if (!says) missing.push(`${slot} ${variant}`);
     }
   }

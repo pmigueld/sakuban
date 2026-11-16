@@ -155,6 +155,7 @@ describe('the guards', () => {
     ['a control that can be used', `button:not(:disabled) { opacity: 0.5; }`, ['button:not(:disabled)']],
     ['one selector of a list', `.label, button:disabled { opacity: 0.5; }`, ['.label']],
     ['a hover', `.row:hover { color: red; opacity: .8 }`, ['.row:hover']],
+    ['a control that is either disabled or only hovered', `button:is(:hover, :disabled) { opacity: 0.5; }`, ['button:is(:hover, :disabled)']],
   ])('a faded selector is caught: %s', (_, css, caught) => {
     expect(fadedSelectors(css)).toEqual(caught);
   });
@@ -185,6 +186,8 @@ describe('the guards', () => {
     expect(variantsWithoutPressedFace(`${plain} ${filled}`)).toEqual(['button primary']);
     // Hovered is not pressed: from the keyboard there is no pointer over it.
     expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:hover { background: navy; }`)).toEqual(['button primary']);
+    // Pressed and hovered at once is still not pressed from the keyboard.
+    expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:hover:active { background: navy; }`)).toEqual(['button primary']);
     // Ruling the pressed state out is not saying what it looks like.
     expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:not(:active) { background: navy; }`)).toEqual(['button primary']);
   });
@@ -192,6 +195,7 @@ describe('the guards', () => {
   test('a filled variant that says what it is when pressed is let through', () => {
     expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:active:not(:disabled) { background: navy; }`)).toEqual([]);
     expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:is(:hover, :active) { background: navy; }`)).toEqual([]);
+    expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:is(:hover, :active):not([data-pending], [data-disabled]) { background: navy; }`)).toEqual([]);
     // A variant that only changes its text keeps the plain face, pressed too, and that pairing is measured.
     expect(variantsWithoutPressedFace(`${plain} [data-slot='button'][data-variant='danger'] { color: red; }`)).toEqual([]);
   });

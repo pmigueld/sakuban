@@ -429,9 +429,16 @@ const chapterQueues = new Map<string, Promise<unknown>>();
 function editChapter(key: string, edit: Edit, stale: string, options: { history?: boolean } = {}): Promise<boolean> {
   const recording: Recording | null = options.history === false ? null : { seq: ++editsAsked, selectedBefore: getState().selectedRef };
   // An undo or redo asked for earlier goes first. Overtaken by this edit, it would find the chapter
-  // changed, refuse, and drop an entry that was still good. Undo and redo write with history off,
-  // so their own writes are not held up here.
-  if (recording && historyPending > 0) return historyTurns.then(() => queueChapterEdit(key, edit, stale, recording));
+  // changed, refuse, and drop an entry that was still good. The edit waits for exactly the undos
+  // asked before it, and is let into its chapter's queue as the last of them finishes, before
+  // anyone awaiting that undo carries on: an edit asked after that queues behind this one. Undo and
+  // redo write with history off, so their own writes are not held up here.
+  if (recording && historyDone < historyAsked) {
+    const waitFor = historyAsked;
+    return new Promise((resolve, reject) => {
+      waitingEdits.push({ waitFor, admit: () => queueChapterEdit(key, edit, stale, recording).then(resolve, reject) });
+    });
+  }
   return queueChapterEdit(key, edit, stale, recording);
 }
 
@@ -655,13 +662,18 @@ const STALE_REDO = 'That chapter has changed since, so the edit was not redone. 
 
 /** Undo and redo take turns, so a held Cmd+Z undoes one edit after another, never two at once. */
 let historyTurns: Promise<unknown> = Promise.resolve();
-/** Undos and redos asked for and not finished. While there are any, a new edit waits for them. */
-let historyPending = 0;
+/** Undos and redos asked for, and finished. While some are unfinished, a new edit waits for them. */
+let historyAsked = 0;
+let historyDone = 0;
+/** Edits asked for while an undo or redo was unfinished, in the order they were asked, each with how many it waits for. */
+const waitingEdits: Array<{ waitFor: number; admit: () => void }> = [];
 
 function takeHistoryTurn(step: () => Promise<boolean>): Promise<boolean> {
-  historyPending += 1;
+  historyAsked += 1;
   const next = historyTurns.then(step).finally(() => {
-    historyPending -= 1;
+    historyDone += 1;
+    // Synchronously, before `next` settles and its callers resume.
+    while (waitingEdits.length > 0 && waitingEdits[0].waitFor <= historyDone) waitingEdits.shift()!.admit();
   });
   historyTurns = next.catch(() => undefined);
   return next;

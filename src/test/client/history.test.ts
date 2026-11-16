@@ -148,6 +148,33 @@ describe('undo', () => {
     expect(content()).toBe(THREE);
   });
 
+  // Found in review: an edit that waited for an undo was let into its queue a turn after the undo
+  // finished, so one asked right after awaiting the undo went first, and the last edit did not win.
+  it('lets an edit that waited for an undo in before one asked after the undo finished', async () => {
+    await setStatus('01-one#one', 'ready');
+    let release!: () => void;
+    vi.mocked(api.writeFile).mockImplementationOnce(
+      (body: WriteFileRequest) =>
+        new Promise((resolve) => {
+          release = () => resolve({ file: file(body.path, body.content) });
+        })
+    );
+    const undoing = undo();
+    await settle();
+    const waited = setStatus('01-one#one', 'done');
+    release();
+    await undoing;
+    const after = setStatus('01-one#one', 'ready');
+    await Promise.all([waited, after]);
+
+    expect(getState().spec.sectionByRef.get('01-one#one')?.status).toBe('ready');
+    expect(await undo()).toBe(true);
+    expect(getState().spec.sectionByRef.get('01-one#one')?.status).toBe('done');
+    expect(await undo()).toBe(true);
+    expect(content()).toBe(THREE);
+    expect(getState().notices).toEqual([]);
+  });
+
   it('undoes the edit made last, even when an earlier one to another chapter finished writing later', async () => {
     setFiles([file('01-one.md', THREE), file('02-two.md', THREE.replace(/one|two|three/g, (id) => `${id}-b`))]);
     let release!: () => void;

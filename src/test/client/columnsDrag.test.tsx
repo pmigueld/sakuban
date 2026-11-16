@@ -154,6 +154,40 @@ describe('where the card would land', () => {
 });
 
 describe('ending a drag', () => {
+  // Found in review: a column scrolled under a still pointer, and the drop went where the last move had aimed.
+  it('drops where the pointer is let go, even when the card under it changed since the last move', () => {
+    renderColumns();
+    press(HEAD('01-one#beta'), 350, 20);
+    move(350, 25);
+    move(350, 160);
+    // The column scrolls: at the same point, the card under the pointer is now the top half of another one.
+    const gamma = BOXES['01-one#gamma'];
+    document.elementFromPoint = () => HEAD('01-one#alpha');
+    const alpha = document.querySelector<HTMLElement>('.gcard[data-ref="01-one#alpha"]')!;
+    alpha.getBoundingClientRect = () => ({ left: gamma.left, top: 150, width: gamma.width, height: 100, right: gamma.left + gamma.width, bottom: 250, x: gamma.left, y: 150, toJSON: () => ({}) }) as DOMRect;
+    release(350, 160);
+
+    expect(dropSection).toHaveBeenCalledTimes(1);
+    expect(dropSection).toHaveBeenCalledWith('01-one#beta', '01-one#alpha', 'before');
+  });
+
+  it('marks what is under a still pointer after a column scrolls beneath it', () => {
+    renderColumns();
+    press(HEAD('01-one#beta'), 350, 20);
+    move(350, 25);
+    move(350, 160);
+    expect(TOP_OF('01-one#gamma').dataset.drop).toBe('after');
+
+    const gamma = BOXES['01-one#gamma'];
+    document.elementFromPoint = () => HEAD('01-one#alpha');
+    TOP_OF('01-one#alpha').getBoundingClientRect = () => ({ left: gamma.left, top: 150, width: gamma.width, height: 100, right: gamma.left + gamma.width, bottom: 250, x: gamma.left, y: 150, toJSON: () => ({}) }) as DOMRect;
+    fireEvent.scroll(document.querySelector('.gcol')!);
+
+    expect(TOP_OF('01-one#alpha').dataset.drop).toBe('before');
+    expect(TOP_OF('01-one#gamma').dataset.drop).toBeUndefined();
+    release(350, 160);
+  });
+
   it('calls dropSection once with the section, the target and the placement, and clears every mark', () => {
     renderColumns();
     press(HEAD('01-one#beta'), 350, 20);

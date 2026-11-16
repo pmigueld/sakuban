@@ -31,7 +31,8 @@ export type GestureEvent =
   | { type: 'HEAD_PRESS'; ref: string; press: Press }
   /** `buttons` is absent on the moves the drag's auto-scroll reports itself. */
   | { type: 'MOVE'; x: number; y: number; buttons?: number; aim: Aim | null }
-  | { type: 'RELEASE' }
+  /** `aim` is what is under the pointer where it was let go, hit-tested then: the column may have scrolled since the last move. */
+  | { type: 'RELEASE'; aim?: Aim | null }
   | { type: 'CANCEL' }
   | { type: 'ESCAPE' }
   | { type: 'BLUR' };
@@ -85,6 +86,8 @@ export const canvasGestureMachine = setup({
     /** Whether the dragged section still exists. Provided by the component. */
     sectionExists: () => true,
     aimed: ({ event }) => event.type === 'MOVE' && event.aim?.preview.ok === true,
+    /** Let go over a valid place: the release's own aim when it has one, else the last move's. */
+    releasedOnTarget: ({ context, event }) => event.type === 'RELEASE' && (event.aim === undefined ? context.aim : event.aim)?.preview.ok === true,
     refused: ({ event }) => event.type === 'MOVE' && event.aim !== null && event.aim.preview.ok === false,
   },
 }).createMachine({
@@ -127,6 +130,8 @@ export const canvasGestureMachine = setup({
                 ],
                 RELEASE: '#idle',
                 CANCEL: '#idle',
+                // The window lost: its release will happen where the page cannot see it.
+                BLUR: '#idle',
               },
             },
             active: {
@@ -136,6 +141,7 @@ export const canvasGestureMachine = setup({
                 MOVE: { actions: 'panBy' },
                 RELEASE: '#settling',
                 CANCEL: '#settling',
+                BLUR: '#settling',
               },
             },
           },
@@ -184,11 +190,7 @@ export const canvasGestureMachine = setup({
               initial: 'nowhere',
               states: {
                 nowhere: {},
-                aimed: {
-                  on: {
-                    RELEASE: { target: '#settling', actions: 'drop' },
-                  },
-                },
+                aimed: {},
                 refused: {},
               },
               on: {
@@ -210,7 +212,14 @@ export const canvasGestureMachine = setup({
                     actions: [assign({ x: ({ event }) => event.x, y: ({ event }) => event.y, aim: null }), 'moveGhost', forwardTo('autoScroll')],
                   },
                 ],
-                RELEASE: '#settling',
+                RELEASE: [
+                  {
+                    guard: 'releasedOnTarget',
+                    target: '#settling',
+                    actions: [assign({ aim: ({ context, event }) => (event.type === 'RELEASE' && event.aim !== undefined ? event.aim : context.aim) }), 'drop'],
+                  },
+                  { target: '#settling' },
+                ],
                 CANCEL: '#settling',
                 BLUR: '#settling',
                 ESCAPE: 'cancelled',

@@ -298,6 +298,21 @@ describe('dragging', () => {
     expect(spies.drop).not.toHaveBeenCalled();
   });
 
+  it('decides the drop by the aim at the release, when the release has one', () => {
+    const { send, spies } = start();
+    send(HEAD_PRESS());
+    send(MOVE(120, 100, 1, okAim('b')));
+    send({ type: 'RELEASE', aim: refusedAim('c') });
+    expect(spies.drop).not.toHaveBeenCalled();
+
+    vi.runAllTimers();
+    send(HEAD_PRESS());
+    send(MOVE(120, 100, 1, null));
+    send({ type: 'RELEASE', aim: okAim('d', 'before') });
+    expect(spies.drop).toHaveBeenCalledTimes(1);
+    expect(spies.drop.mock.calls[0][0].context.aim).toEqual(okAim('d', 'before'));
+  });
+
   it('a drag whose section has gone is never active', () => {
     const { actor, send, state } = (() => {
       const machine = canvasGestureMachine.provide({ guards: { sectionExists: () => false } });
@@ -352,6 +367,23 @@ describe('the press and the window it lives in', () => {
     send(HEAD_PRESS('a'));
     expect(state().matches({ pressed: { pan: 'active' } })).toBe(true);
     expect(state().context.ref).toBeNull();
+  });
+});
+
+describe('losing the window', () => {
+  // Found in review: a pan kept the page's selection blocked after the window lost focus.
+  it('ends a pan, pending or active, and lets selection go', () => {
+    const { send, state, spies } = start();
+    send(PAN_PRESS());
+    send(BLUR);
+    expect(state().matches('idle')).toBe(true);
+    expect(spies.allowSelection).toHaveBeenCalledTimes(1);
+
+    send(PAN_PRESS());
+    send(MOVE(120, 100));
+    send(BLUR);
+    expect(state().matches('settling')).toBe(true);
+    expect(spies.allowSelection).toHaveBeenCalledTimes(2);
   });
 });
 

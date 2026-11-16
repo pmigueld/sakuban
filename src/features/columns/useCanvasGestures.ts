@@ -191,8 +191,10 @@ export function useCanvasGestures({ canvas, readOnly }: { canvas: RefObject<HTML
             const aim = input.ref === null ? null : aimAt(input.ref, event.clientX, event.clientY);
             sendBack({ type: 'MOVE', x: event.clientX, y: event.clientY, buttons: event.buttons, aim });
           };
+          // A drag's release is hit-tested where it happens: what is under a still pointer changes when a column scrolls.
           const onRelease = (event: PointerEvent) => {
-            if (ours(event)) sendBack({ type: 'RELEASE' });
+            if (!ours(event)) return;
+            sendBack(input.ref === null ? { type: 'RELEASE' } : { type: 'RELEASE', aim: aimAt(input.ref, event.clientX, event.clientY) });
           };
           const onCancel = (event: PointerEvent) => {
             if (ours(event)) sendBack({ type: 'CANCEL' });
@@ -230,16 +232,24 @@ export function useCanvasGestures({ canvas, readOnly }: { canvas: RefObject<HTML
           receive((event) => {
             if (event.type === 'MOVE') at = { x: event.x, y: event.y };
           });
+          const reaim = () => {
+            const aim = input.ref === null ? null : aimAt(input.ref, at.x, at.y);
+            sendBack({ type: 'MOVE', x: at.x, y: at.y, aim });
+          };
           let frame = 0;
           const loop = () => {
-            if (scrollEdges(canvas.current, at.x, at.y)) {
-              const aim = input.ref === null ? null : aimAt(input.ref, at.x, at.y);
-              sendBack({ type: 'MOVE', x: at.x, y: at.y, aim });
-            }
+            if (scrollEdges(canvas.current, at.x, at.y)) reaim();
             frame = requestAnimationFrame(loop);
           };
           frame = requestAnimationFrame(loop);
-          return () => cancelAnimationFrame(frame);
+          // A column scrolled any other way (the wheel, a trackpad) moves the cards under a still
+          // pointer too: the marks and the ghost follow what is under it now.
+          const root = canvas.current;
+          root?.addEventListener('scroll', reaim, true);
+          return () => {
+            cancelAnimationFrame(frame);
+            root?.removeEventListener('scroll', reaim, true);
+          };
         }),
         clickSwallow: fromCallback(({ input }) => {
           const stop = (event: Event) => {

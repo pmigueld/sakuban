@@ -189,9 +189,10 @@
     border-radius: 2px;
   }
 
+  /* Struck through and tinted already; greyed as well it was under 4.5:1 on the tint. */
   .wdiff del {
     background: color-mix(in oklab, var(--bad) 18%, transparent);
-    color: var(--ink-3);
+    color: var(--ink);
     border-radius: 2px;
   }
 }

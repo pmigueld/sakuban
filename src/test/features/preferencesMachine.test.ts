@@ -233,6 +233,19 @@ describe('Preferences Machine & Theme Engine', () => {
     actor.stop();
   });
 
+  it('reads an unknown stored palette as neutral even beside an old Solarized theme', () => {
+    localStorage.setItem('sakuban_canvas_theme', 'solarized-dark');
+    localStorage.setItem('sakuban_palette', 'gruvbox');
+
+    const actor = createActor(preferencesMachine).start();
+
+    // The old theme still says dark; it no longer says which colours.
+    expect(actor.getSnapshot().context).toMatchObject({ palette: 'neutral', mode: 'dark' });
+    expect(rootClasses()).toEqual(['dark', 'theme-modern']);
+
+    actor.stop();
+  });
+
   it('saves a palette carried over from the old theme when a theme is chosen', () => {
     localStorage.setItem('sakuban_canvas_theme', 'solarized-light');
 

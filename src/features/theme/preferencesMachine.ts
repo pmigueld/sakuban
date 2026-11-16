@@ -91,7 +91,8 @@ function readInitialPreferences(): PreferencesContext {
   return {
     theme: chosenTheme ?? 'modern',
     mode: chosenMode ?? (chosenTheme ? 'system' : modeFromLegacyTheme(readStored(LEGACY_THEME_KEY))),
-    palette: chosenPalette ?? (chosenTheme ? 'neutral' : paletteFromLegacyTheme(readStored(LEGACY_THEME_KEY))),
+    // The old theme speaks only while nothing newer is stored: a palette this build does not know is Neutral.
+    palette: chosenPalette ?? (chosenTheme || storedPalette !== null ? 'neutral' : paletteFromLegacyTheme(readStored(LEGACY_THEME_KEY))),
     systemIsDark: systemPrefersDark(),
     accent: ACCENTS.find((accent) => accent === storedAccent) ?? 'blue',
     readOnly: readStored(READ_ONLY_KEY) === 'true',

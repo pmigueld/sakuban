@@ -112,7 +112,7 @@
   --raised: #17191d;
   --ink: #ececef;
   --ink-2: #adb1bb;
-  --ink-3: #858a97;
+  --ink-3: #888d9a; /* also 4.5:1 on a menu item under the pointer */
   --rule: #212329;
   --rule-strong: #32353d;
   --chrome: #0d0e11;

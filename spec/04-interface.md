@@ -162,7 +162,7 @@ A theme is a set of values for one list of names: colours, the surfaces things a
 
 Every theme gives a value to every name, and a test fails when one does not, or when a component states a colour itself. Textures are drawn in the stylesheet, so no theme fetches an image.
 
-Modern's other colours are not themes. Each is a second set of values for the colour names alone, so the shapes, the faces and the depths stay Modern's. A palette's own colour fills a role wherever it is readable there; where it is not, the same hue is made darker or lighter by the least that reaches 4.5:1 for text and 3:1 for the edge of a control. A test measures every pairing of text and surface in every set of colours, Retro's included.
+Modern's other colours are not themes. Each is a second set of values for the colour names alone, so the shapes, the faces and the depths stay Modern's. A palette's own colour fills a role wherever it is readable there; where it is not, the same hue is made darker or lighter by the least that reaches 4.5:1 for text and 3:1 for the edge of a control. A test measures every place the stylesheets put text or an edge on a colour, at rest and in every state that changes what is under it: a row under the pointer, a pressed button, a card out of the light, a line of a diff. Retro is held to its flat colours, because its controls are gradients and its surfaces textures.
 
 ### Controls <!-- section:id="controls" status="done" -->
 

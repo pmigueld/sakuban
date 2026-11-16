@@ -105,7 +105,13 @@ export function useCardDrag({ readOnly, canvas }: { readOnly: boolean; canvas: R
         if (step !== 0) row.scrollLeft += step;
         moved ||= row.scrollLeft !== before;
       }
-      const column = document.elementFromPoint(x, y)?.closest<HTMLElement>('.gcol') ?? null;
+      // The column is found by where the pointer is across, not by what is under it: the trail floats
+      // over the top of the first columns, and that is exactly where a column scrolls up.
+      const column =
+        [...(row?.querySelectorAll<HTMLElement>('.gcol') ?? [])].find((col) => {
+          const box = col.getBoundingClientRect();
+          return x >= box.left && x < box.right;
+        }) ?? null;
       if (column) {
         const box = column.getBoundingClientRect();
         const step = edgeStep(box.bottom - y, COLUMN_EDGE) - edgeStep(y - box.top, COLUMN_EDGE);

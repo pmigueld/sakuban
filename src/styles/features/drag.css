@@ -27,6 +27,11 @@
     user-select: none;
   }
 
+  /* The buttons that add a card would sit on top of the bar that says where this one lands. */
+  .gcanvas[data-dragging] .gcard-add {
+    visibility: hidden;
+  }
+
   /* The card being moved keeps its place and its text; only its outline says so. */
   .gcard[data-dragging] {
     outline: 1.5px dashed var(--accent);

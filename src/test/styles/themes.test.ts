@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { ACCENT_OPTIONS, THEME_META_COLORS } from '../../features/theme/themeConstants';
@@ -109,6 +109,26 @@ describe('component styles', () => {
     expect(literals).toEqual([]);
   });
 
+  // Context highlighting dims what would not be sent to a model. That is its whole purpose, the
+  // reader turns it on, and the dimmed text is meant to be passed over (spec/04-interface.md).
+  const DIMMED_ON_PURPOSE = ['.sec.is-dim', '.sec.is-dim:hover'];
+
+  // A colour role says how strong text is, and every role is measured. Opacity would weaken it unseen.
+  test.each(files)('%s fades nothing but a control that cannot be used', (file) => {
+    const css = withoutComments(read(file));
+    const faded = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, , body]) => {
+        const value = /(?:^|;)\s*opacity:\s*([\d.]+)/.exec(body)?.[1];
+        return value !== undefined && Number(value) > 0 && Number(value) < 1;
+      })
+      .map(([, selector]) => selector.trim().replace(/\s+/g, ' '))
+      .filter((selector) => !/disabled|pending/.test(selector))
+      // A step of an animation is not a resting state.
+      .filter((selector) => !/^(from|to|[\d.]+%)(\s*,\s*(from|to|[\d.]+%))*$/.test(selector))
+      .filter((selector) => !DIMMED_ON_PURPOSE.includes(selector));
+    expect(faded).toEqual([]);
+  });
+
   test.each(files)('%s reads only names a theme declares', (file) => {
     const css = withoutComments(read(file));
     const local = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((match) => match[1]));
@@ -116,6 +136,21 @@ describe('component styles', () => {
       .map((match) => match[1])
       .filter((name) => !known.has(name) && !local.has(name));
     expect([...new Set(unknown)]).toEqual([]);
+  });
+});
+
+/** The same rule for the classes a component puts on its own markup. */
+describe('component markup', () => {
+  const source = join(import.meta.dirname, '../..');
+  const walk = (dir: string): string[] =>
+    readdirSync(join(source, dir), { withFileTypes: true }).flatMap((entry) =>
+      entry.isDirectory() ? walk(`${dir}/${entry.name}`) : entry.name.endsWith('.tsx') ? [`${dir}/${entry.name}`] : []
+    );
+
+  test.each(['features', 'ui'].flatMap(walk))('%s fades no text with an opacity class', (file) => {
+    const tsx = readFileSync(join(source, file), 'utf8');
+    const faded = (tsx.match(/\bopacity-\d+\b|\btext-[\w-]+\/\d+\b/g) ?? []).filter((name) => !/^opacity-(0|100)$/.test(name));
+    expect(faded).toEqual([]);
   });
 });
 

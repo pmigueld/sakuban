@@ -62,9 +62,9 @@ function AgentModels({ agent, choice, onChange }: { agent: AgentInfo; choice: Ch
   };
 
   return (
-    <div className={agent.available ? '' : 'opacity-60'}>
+    <div>
       <div className="flex items-baseline gap-2">
-        <span className="text-[12.5px] font-semibold text-ink">{agent.label}</span>
+        <span className={`text-[12.5px] font-semibold ${agent.available ? 'text-ink' : 'text-ink-2'}`}>{agent.label}</span>
         <span className="num text-[10.5px] text-ink-3">{agent.available ? agent.version : (agent.reason ?? 'not installed')}</span>
         {agent.available && agent.efforts.length > 0 && (
           <div className="ml-auto flex items-center gap-1.5 text-[11px] text-ink-3">

@@ -6,9 +6,9 @@
    colour is readable in it. Where it is not, the same hue is made darker (in light) or lighter (in
    dark) by the least that reaches 4.5:1 for text and 3:1 for the edge of a control, on every fill
    the text can sit on: a sheet, a row under the pointer, a pressed button, a card out of the
-   light, a line of a diff. Those are marked "from": Latte needs several, Mocha one (its red, by a
-   hair). The reader's accent keeps its name and takes the palette's nearest hue: blue, green,
-   mauve and peach.
+   light, a line of a diff. Those are marked "from": Latte needs several, Mocha one, its red. The
+   reader's accent keeps its name and takes the palette's nearest hue: blue, green, mauve and
+   peach.
 
    src/test/styles/looks.ts lists every such pairing and themes.test.ts measures them all. */
 
@@ -33,9 +33,9 @@
   --chrome-hover: rgb(76 79 105 / 0.07);
   --chrome-active: rgb(76 79 105 / 0.12);
   --code-bg: #e6e9ef; /* mantle */
-  --ok: #137300; /* from green */
-  --warn: #915200; /* from yellow */
-  --bad: #c70031; /* from red */
+  --ok: #0c6d00; /* from green */
+  --warn: #8d4e00; /* from yellow */
+  --bad: #be022e; /* from red */
   --info: #1159e8; /* from blue */
   --viz: #1e66f5; /* blue */
   --on-accent: #ffffff;
@@ -84,7 +84,7 @@
   --code-bg: #181825; /* mantle */
   --ok: #a6e3a1; /* green */
   --warn: #f9e2af; /* yellow */
-  --bad: #f58daa; /* from red */
+  --bad: #fc94b1; /* from red */
   --info: #89b4fa; /* blue */
   --viz: #89b4fa; /* blue */
   --on-accent: #11111b; /* crust */

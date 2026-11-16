@@ -27,9 +27,9 @@
   --chrome-hover: rgb(15 17 21 / 0.05);
   --chrome-active: rgb(15 17 21 / 0.09);
   --code-bg: #f3f4f6;
-  --ok: #17753a;
-  --warn: #99580a;
-  --bad: #bf3329;
+  --ok: #147237; /* the status colours also read inside a chosen row, which is darker than a sheet */
+  --warn: #945301;
+  --bad: #ba2e24;
   --info: #1c64c4;
   --viz: #2a78d6; /* the one hue of meters and bars */
   --on-accent: #ffffff; /* text on an accent fill */

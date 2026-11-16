@@ -36,9 +36,9 @@
   --chrome-hover: rgb(7 54 66 / 0.06);
   --chrome-active: rgb(7 54 66 / 0.11);
   --code-bg: #f3ecd8;
-  --ok: #586c00; /* from green */
-  --warn: #845d00; /* from yellow */
-  --bad: #c61c19; /* from red */
+  --ok: #526600; /* from green */
+  --warn: #7e5700; /* from yellow */
+  --bad: #be0f11; /* from red */
   --info: #016fb6; /* from blue */
   --viz: #1f84cb; /* from blue */
   --on-accent: #fdf6e3; /* base3 */
@@ -85,9 +85,9 @@
   --chrome-hover: rgb(147 161 161 / 0.08);
   --chrome-active: rgb(147 161 161 / 0.15);
   --code-bg: #00222b;
-  --ok: #9aae24; /* from green */
-  --warn: #ca9e24; /* from yellow */
-  --bad: #fe867e; /* from red */
+  --ok: #a5b92f; /* from green */
+  --warn: #d5a92f; /* from yellow */
+  --bad: #ff8f87; /* from red */
   --info: #47acf3; /* from blue */
   --viz: #278cd3; /* from blue */
   --on-accent: #002b36; /* base03 */

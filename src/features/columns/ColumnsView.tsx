@@ -196,7 +196,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
         <nav className="gtrail on-page" aria-label="Path to the selected section">
           {trail.map((section, index) => (
             <span key={section.ref} className="inline-flex min-w-0 items-center">
-              {index > 0 && <ChevronRight size={11} className="shrink-0 opacity-60" />}
+              {index > 0 && <ChevronRight size={11} className="shrink-0 text-ink-3" />}
               <button type="button" className="gtrail-item" aria-current={index === trail.length - 1 ? 'true' : undefined} onClick={() => select(section.ref)}>
                 {section.title}
               </button>

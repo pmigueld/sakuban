@@ -148,12 +148,10 @@
     font-family: var(--font-code);
     font-size: 10.5px;
     color: inherit;
-    opacity: 0.75;
   }
 
   .gcard-runs:hover {
     background: var(--quiet-hover);
-    opacity: 1;
   }
 
   .gcard-actions {
@@ -234,11 +232,9 @@
     background: transparent;
     font-size: 11.5px;
     color: var(--desk-ink);
-    opacity: 0.8;
   }
 
   .gadd-first:hover {
-    opacity: 1;
     background: color-mix(in oklab, var(--desk-ink) 12%, transparent);
   }
 

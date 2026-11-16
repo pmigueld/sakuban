@@ -252,7 +252,8 @@ export const PAIRINGS: Pairing[] = [
   ...text('text in a row under the pointer', [...TEXT, '--ok', '--warn', '--bad'], each(SHEETS, v('--quiet-hover')), true),
   ...text('header text under the pointer', [...HEADER_TEXT, '--warn'], [[v('--chrome'), v('--chrome-hover')]], true),
   // Pressed or chosen: --quiet-active. The rules that use it hand tertiary text the secondary colour.
-  ...text('text in a chosen row', ['--ink', '--ink-2'], each(SHEETS, v('--quiet-active')), true),
+  // A chosen row also shows figures in the status colours: the lines added and removed beside a changed file.
+  ...text('text in a chosen row', ['--ink', '--ink-2', '--ok', '--warn', '--bad'], each(SHEETS, v('--quiet-active')), true),
   ...text('header text in a chosen row', ['--chrome-ink', '--chrome-ink-2'], [[v('--chrome'), v('--chrome-active')]], true),
 
   // Buttons: the default face hovered and pressed, with its ordinary and its danger label.

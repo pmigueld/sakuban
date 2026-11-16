@@ -5,10 +5,13 @@ import {
   Chapter,
   InsertOptions,
   NavDirection,
+  Placement,
   Proposal,
   ProposalDecision,
   RunScope,
   RunTarget,
+  REFUSAL_TEXT,
+  Refusal,
   RunVerdict,
   Section,
   SectionStatus,
@@ -28,6 +31,7 @@ import {
   newChapterContent,
   parseChapter,
   parseHeadingLine,
+  relocateSection,
   replaceSectionSource,
   sectionInChapter,
   sectionSource,
@@ -561,6 +565,45 @@ export async function shiftLevel(ref: string, delta: 1 | -1): Promise<void> {
   }
   const target = onSection(ref, (c, s) => shiftSectionLevel(c, s, delta) ?? c.content);
   if (target) await editChapter(target[0], target[1], GONE);
+}
+
+/**
+ * Moves a section, with its subsections, in front of another section of the same chapter, after it,
+ * or into it as its last subsection. Both are found again by id on the text the move is applied to,
+ * so a chapter that changed on disk in the meantime is moved as it now is, or not at all. The moved
+ * section stays selected. Returns whether the chapter changed.
+ */
+export async function dropSection(ref: string, targetRef: string, placement: Placement): Promise<boolean> {
+  const from = splitRef(ref);
+  const to = splitRef(targetRef);
+  if (!from.sectionId || !to.sectionId || from.chapterKey !== to.chapterKey) return false;
+
+  let headingLine = -1;
+  let refusal: Refusal | null = null;
+  const ok = await editChapter(
+    from.chapterKey,
+    (chapter) => {
+      const section = sectionInChapter(chapter, from.sectionId!);
+      const target = sectionInChapter(chapter, to.sectionId!);
+      if (!section || !target) return null;
+      const result = relocateSection(chapter, section, target, placement);
+      if ('refused' in result) {
+        refusal = result.refused;
+        return chapter.content;
+      }
+      refusal = null;
+      headingLine = result.headingLine;
+      return result.content;
+    },
+    GONE
+  );
+  if (refusal && refusal !== 'same-place') notify('info', REFUSAL_TEXT[refusal]);
+  if (!ok || headingLine < 0) return false;
+
+  const landed = getState().spec.chapterByKey.get(from.chapterKey)?.sections.find((s) => s.headingLine === headingLine);
+  if (landed) select(landed.ref);
+  setState((s) => ({ scrollNonce: s.scrollNonce + 1 }));
+  return true;
 }
 
 export function openRawChapter(key: string | null): void {

@@ -24,9 +24,16 @@ function scrollable(el: HTMLElement, left = 0, top = 0): void {
   Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => y, set: (value: number) => (y = value) });
 }
 
+/** The buttons held since the last pointerdown, as a browser reports them on every pointer event. */
+let held = 0;
+const BUTTON_MASK = [1, 4, 2];
+
 /** A pointer event with the fields jsdom leaves out of PointerEvent. Returns the event, as dispatched. */
-function pointer(target: Element, type: string, at: { x?: number; y?: number; button?: number; pointerType?: string } = {}): Event {
-  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: at.x ?? 0, clientY: at.y ?? 0, button: at.button ?? 0 });
+function pointer(target: Element, type: string, at: { x?: number; y?: number; button?: number; pointerType?: string; buttons?: number } = {}): Event {
+  if (type === 'pointerdown') held = BUTTON_MASK[at.button ?? 0];
+  if (type === 'pointerup' || type === 'pointercancel') held = 0;
+  const buttons = at.buttons ?? held;
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: at.x ?? 0, clientY: at.y ?? 0, button: at.button ?? 0, buttons });
   Object.defineProperties(event, {
     pointerId: { value: 1 },
     pointerType: { value: at.pointerType ?? 'mouse' },
@@ -119,6 +126,17 @@ describe('usePan in ColumnsView', () => {
     // The click the browser fires at release does not select the card under the pointer.
     card('01-engine#agents').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     expect(getState().selectedRef).toBe('01-engine#runs');
+  });
+
+  // Before the press becomes a pan nothing is captured, so a release outside the canvas never arrives.
+  it('does not pan on a later hover when the press was released outside the canvas', () => {
+    const { canvas, column } = mount();
+    pointer(column, 'pointerdown', { x: 100, y: 100 });
+    held = 0;
+    pointer(canvas, 'pointermove', { x: 160, y: 140 });
+    expect(canvas.scrollLeft).toBe(300);
+    expect(column.scrollTop).toBe(200);
+    expect(canvas.hasAttribute('data-panning')).toBe(false);
   });
 
   it('leaves everything as it was for a press and release on the desk without movement', () => {

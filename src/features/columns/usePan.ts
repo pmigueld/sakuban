@@ -69,6 +69,12 @@ export function usePan(canvas: RefObject<HTMLElement | null>): void {
     const onPointerMove = (event: PointerEvent) => {
       const current = drag;
       if (!current || event.pointerId !== current.pointerId) return;
+      // Released outside the canvas before the press became a pan: nothing was captured, so the
+      // release never came here. A pointer that moves with no button held is not panning.
+      if (event.buttons === 0) {
+        drag = null;
+        return;
+      }
       const dx = event.clientX - current.startX;
       const dy = event.clientY - current.startY;
       if (!current.moved) {

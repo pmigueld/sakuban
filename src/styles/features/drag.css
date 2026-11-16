@@ -20,15 +20,21 @@
     cursor: grab;
   }
 
-  /* While a drag is under way the whole canvas holds the grabbing hand and keeps text from being selected. */
-  .gcanvas[data-dragging],
-  .gcanvas[data-dragging] * {
-    cursor: grabbing;
+  /* From a press until the gesture is over, the whole page keeps text from being selected: a pan or a
+     drag selects nothing on the way, inside the canvas or out of it. The gesture sets the attribute. */
+  :root[data-gesture] {
     user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* While a pan or a drag is under way, the grabbing hand shows everywhere on the page. */
+  :root[data-gesture='panning'] *,
+  :root[data-gesture='dragging'] * {
+    cursor: grabbing;
   }
 
   /* The buttons that add a card would sit on top of the bar that says where this one lands. */
-  .gcanvas[data-dragging] .gcard-add {
+  :root[data-gesture='dragging'] .gcard-add {
     visibility: hidden;
   }
 

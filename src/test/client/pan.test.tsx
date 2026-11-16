@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { SpecFileData, hashText } from '../../core';
 import { ColumnsView } from '../../features/columns/ColumnsView';
-import { isPanStart } from '../../features/columns/usePan';
+import { isPanStart } from '../../features/columns/useCanvasGestures';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
@@ -27,6 +27,9 @@ function scrollable(el: HTMLElement, left = 0, top = 0): void {
 /** The buttons held since the last pointerdown, as a browser reports them on every pointer event. */
 let held = 0;
 const BUTTON_MASK = [1, 4, 2];
+
+/** The gesture the page is in, as the statechart writes it on the root element. */
+const gesture = () => document.documentElement.getAttribute('data-gesture');
 
 /** A pointer event with the fields jsdom leaves out of PointerEvent. Returns the event, as dispatched. */
 function pointer(target: Element, type: string, at: { x?: number; y?: number; button?: number; pointerType?: string; buttons?: number } = {}): Event {
@@ -84,7 +87,7 @@ describe('isPanStart', () => {
   });
 });
 
-describe('usePan in ColumnsView', () => {
+describe('the canvas gestures in ColumnsView', () => {
   beforeEach(() => {
     resetState({ phase: 'ready', layout: 'columns', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
     setFiles(FILES);
@@ -108,7 +111,7 @@ describe('usePan in ColumnsView', () => {
     pointer(canvas, 'pointermove', { x: 102, y: 100 });
     expect(canvas.scrollLeft).toBe(300);
     expect(column.scrollTop).toBe(200);
-    expect(canvas.hasAttribute('data-panning')).toBe(false);
+    expect(gesture()).not.toBe('panning');
     pointer(canvas, 'pointerup', { x: 102, y: 100 });
   });
 
@@ -118,10 +121,10 @@ describe('usePan in ColumnsView', () => {
     pointer(canvas, 'pointermove', { x: 140, y: 130 });
     expect(canvas.scrollLeft).toBe(260);
     expect(column.scrollTop).toBe(170);
-    expect(canvas.hasAttribute('data-panning')).toBe(true);
+    expect(gesture()).toBe('panning');
 
     pointer(canvas, 'pointerup', { x: 140, y: 130 });
-    expect(canvas.hasAttribute('data-panning')).toBe(false);
+    expect(gesture()).not.toBe('panning');
 
     // The click the browser fires at release does not select the card under the pointer.
     card('01-engine#agents').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -136,7 +139,7 @@ describe('usePan in ColumnsView', () => {
     pointer(canvas, 'pointermove', { x: 160, y: 140 });
     expect(canvas.scrollLeft).toBe(300);
     expect(column.scrollTop).toBe(200);
-    expect(canvas.hasAttribute('data-panning')).toBe(false);
+    expect(gesture()).not.toBe('panning');
   });
 
   it('leaves everything as it was for a press and release on the desk without movement', () => {
@@ -145,7 +148,7 @@ describe('usePan in ColumnsView', () => {
     pointer(canvas, 'pointerup', { x: 10, y: 10 });
     expect(canvas.scrollLeft).toBe(300);
     expect(column.scrollTop).toBe(200);
-    expect(canvas.hasAttribute('data-panning')).toBe(false);
+    expect(gesture()).not.toBe('panning');
   });
 
   // A middle-button release fires `auxclick`, not `click`, as Chrome does.
@@ -194,7 +197,66 @@ describe('usePan in ColumnsView', () => {
     pointer(canvas, 'pointermove', { x: 90, y: 80 });
     expect(canvas.scrollLeft).toBe(300);
     expect(column.scrollTop).toBe(200);
-    expect(canvas.hasAttribute('data-panning')).toBe(false);
+    expect(gesture()).not.toBe('panning');
     pointer(canvas, 'pointerup', { x: 90, y: 80 });
+  });
+
+  /** Whether a selection starting on `target` is stopped: the event's default is prevented. */
+  function selectionStopped(target: Element): boolean {
+    const event = new Event('selectstart', { bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  it('stops selection on the whole page while a pan is pending or active, and lets it go on release', () => {
+    const { canvas, column, card } = mount();
+    pointer(column, 'pointerdown', { x: 100, y: 100 });
+    expect(gesture()).toBe('pressed');
+    expect(selectionStopped(card('01-engine#agents'))).toBe(true);
+    expect(selectionStopped(document.body)).toBe(true);
+
+    pointer(canvas, 'pointermove', { x: 140, y: 130 });
+    expect(gesture()).toBe('panning');
+    expect(selectionStopped(card('01-engine#agents'))).toBe(true);
+    expect(selectionStopped(document.body)).toBe(true);
+
+    pointer(canvas, 'pointerup', { x: 140, y: 130 });
+    expect(gesture()).toBeNull();
+    expect(selectionStopped(card('01-engine#agents'))).toBe(false);
+    expect(selectionStopped(document.body)).toBe(false);
+  });
+
+  it('does not stop selection for a press on a card’s body, which is not a gesture', () => {
+    const { card } = mount();
+    const body = card('01-engine#agents').querySelector<HTMLElement>('p') ?? card('01-engine#agents');
+    pointer(body, 'pointerdown', { x: 50, y: 50 });
+    expect(gesture()).toBeNull();
+    expect(selectionStopped(body)).toBe(false);
+    pointer(body, 'pointerup', { x: 50, y: 50 });
+  });
+
+  it('clears the selection when a pan becomes active, not on the press', () => {
+    const { canvas, column } = mount();
+    const removeAllRanges = vi.fn();
+    const spy = vi.spyOn(window, 'getSelection').mockReturnValue({ removeAllRanges, toString: () => '' } as unknown as Selection);
+    try {
+      pointer(column, 'pointerdown', { x: 100, y: 100 });
+      expect(removeAllRanges).not.toHaveBeenCalled();
+      pointer(canvas, 'pointermove', { x: 140, y: 130 });
+      expect(removeAllRanges).toHaveBeenCalledTimes(1);
+      pointer(canvas, 'pointerup', { x: 140, y: 130 });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('gives back the selection when the canvas goes away in the middle of a pan', () => {
+    const { canvas, column } = mount();
+    pointer(column, 'pointerdown', { x: 100, y: 100 });
+    pointer(canvas, 'pointermove', { x: 140, y: 130 });
+    expect(gesture()).toBe('panning');
+    cleanup();
+    expect(gesture()).toBeNull();
+    expect(selectionStopped(document.body)).toBe(false);
   });
 });

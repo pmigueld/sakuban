@@ -22,13 +22,6 @@
     cursor: grab;
   }
 
-  /* Dragging the desk pans it: the canvas and every column under the pointer are moved by hand. */
-  .gcanvas[data-panning],
-  .gcanvas[data-panning] * {
-    cursor: grabbing;
-    user-select: none;
-  }
-
   /* Room either side so the first and last columns can be brought to the middle as well. */
   .gcanvas::before,
   .gcanvas::after {

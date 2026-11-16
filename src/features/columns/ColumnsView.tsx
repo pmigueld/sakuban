@@ -12,8 +12,7 @@ import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { isInteractive, sectionMenu } from '../document/SectionBlock';
 import { SectionEditor } from '../document/SectionEditor';
 import { DragGhost } from './DragGhost';
-import { type DropMark, useCardDrag } from './useCardDrag';
-import { usePan } from './usePan';
+import { type DropMark, useCanvasGestures } from './useCanvasGestures';
 
 function cardDomId(ref: string): string {
   return `card:${ref}`;
@@ -146,7 +145,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const contentsOpen = useApp((s) => s.contentsOpen);
   const marginOpen = useApp((s) => s.marginOpen);
   const canvas = useRef<HTMLDivElement>(null);
-  usePan(canvas);
+  const gestures = useCanvasGestures({ canvas, readOnly });
   const settled = useRef(false);
   const [resized, setResized] = useState(0);
 
@@ -155,7 +154,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const runsByRef = useMemo(() => groupRunsByRef(runs), [runs]);
   const selected = getSection(spec, selectedRef);
   const trail = useMemo(() => (selected ? [...getAncestors(spec, selected), selected] : []), [spec, selected]);
-  const drag = useCardDrag({ readOnly, canvas });
+  const dragged = gestures.dragRef ? getSection(spec, gestures.dragRef) : undefined;
 
   // With context highlighting on, light follows what a model would be sent instead of the tree.
   // Section refs, plus the key of each chapter whose opening text is sent.
@@ -224,7 +223,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
           ))}
         </nav>
       )}
-      <div ref={canvas} className="gcanvas" tabIndex={-1} data-dragging={drag.view ? true : undefined}>
+      <div ref={canvas} className="gcanvas" tabIndex={-1}>
         {columns.map((column) => (
           <div key={column.depth} className="gcol" data-depth={column.depth}>
             {column.groups.map((group) => (
@@ -273,10 +272,10 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
                       readOnly={readOnly}
                       runCount={sectionRuns?.length ?? 0}
                       runActive={sectionRuns?.some(isActive) ?? false}
-                      dragging={drag.view?.ref === section.ref}
-                      drop={drag.drop?.ref === section.ref ? drag.drop.mark : null}
-                      dropParent={drag.parentRef === section.ref}
-                      onHeadPointerDown={drag.onHeadPointerDown}
+                      dragging={gestures.dragRef === section.ref}
+                      drop={gestures.dropRef === section.ref ? gestures.dropMark : null}
+                      dropParent={gestures.parentRef === section.ref}
+                      onHeadPointerDown={gestures.onHeadPointerDown}
                     />
                   );
                 })}
@@ -285,7 +284,16 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
           </div>
         ))}
       </div>
-      {drag.view && <DragGhost ref={drag.ghost} title={drag.view.title} fromLevel={drag.view.fromLevel} preview={drag.view.preview} />}
+      {dragged && gestures.aimState && (
+        <DragGhost
+          ref={gestures.ghostRef}
+          title={dragged.title}
+          fromLevel={dragged.level}
+          aim={gestures.aimState}
+          level={gestures.ghostLevel}
+          text={gestures.ghostText}
+        />
+      )}
     </div>
   );
 }

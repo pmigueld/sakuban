@@ -45,6 +45,14 @@ const press = (target: Element, x: number, y: number, init: PointerEventInit = {
   fireEvent.pointerDown(target, { clientX: x, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse', ...init });
 const move = (x: number, y: number) => fireEvent.pointerMove(window, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse' });
 const release = (x: number, y: number) => fireEvent.pointerUp(window, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse' });
+/** The gesture the page is in, as the statechart writes it on the root element. */
+const gesture = () => document.documentElement.getAttribute('data-gesture');
+/** Whether a selection starting on `target` is stopped: the event's default is prevented. */
+function selectionStopped(target: Element): boolean {
+  const event = new Event('selectstart', { bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
+}
 
 /** The element under a point: the header of the card whose box holds it. */
 function elementAt(x: number, y: number): Element | null {
@@ -149,7 +157,7 @@ describe('ending a drag', () => {
     expect(dropSection).toHaveBeenCalledTimes(1);
     expect(dropSection).toHaveBeenCalledWith('01-one#beta', '01-one#gamma', 'after');
     expect(document.querySelectorAll('[data-dragging], [data-drop], [data-drop-parent], .gdrag-ghost')).toHaveLength(0);
-    expect(document.querySelector('.gcanvas')).not.toHaveAttribute('data-dragging');
+    expect(gesture()).toBeNull();
 
     // The click the browser fires after the drag does not select the card under the pointer.
     fireEvent.click(HEAD('01-one#gamma'));
@@ -219,6 +227,70 @@ describe('where a drag does not start', () => {
     move(350, 40);
     expect(marks('01-one#beta').dragging).toBe(false);
     release(350, 40);
+    expect(dropSection).not.toHaveBeenCalled();
+  });
+});
+
+describe('selection while a card is dragged', () => {
+  it('stops a selection on any element of the page from the press until the drag is over', () => {
+    renderColumns();
+    press(HEAD('01-one#beta'), 350, 20);
+    expect(gesture()).toBe('pressed');
+    expect(selectionStopped(HEAD('01-one#gamma'))).toBe(true);
+    expect(selectionStopped(document.body)).toBe(true);
+
+    move(350, 25);
+    move(350, 160);
+    expect(gesture()).toBe('dragging');
+    expect(selectionStopped(document.body)).toBe(true);
+    release(350, 160);
+    expect(gesture()).toBeNull();
+    expect(selectionStopped(document.body)).toBe(false);
+  });
+
+  it('stops a selection during the first pixels of a drag, before it is a drag', () => {
+    renderColumns();
+    press(HEAD('01-one#beta'), 350, 20);
+    move(352, 20);
+    expect(gesture()).toBe('pressed');
+    expect(selectionStopped(HEAD('01-one#beta'))).toBe(true);
+    release(352, 20);
+    expect(selectionStopped(HEAD('01-one#beta'))).toBe(false);
+  });
+
+  it('does not stop a selection for a press on a card’s body', () => {
+    renderColumns();
+    const body = TOP_OF('01-one#beta').querySelector<HTMLElement>('.prose') ?? TOP_OF('01-one#beta');
+    press(body, 350, 60);
+    move(350, 80);
+    expect(gesture()).toBeNull();
+    expect(selectionStopped(body)).toBe(false);
+    release(350, 80);
+  });
+
+  it('clears the selection when the drag becomes active, not on the press', () => {
+    renderColumns();
+    const removeAllRanges = vi.fn();
+    const spy = vi.spyOn(window, 'getSelection').mockReturnValue({ removeAllRanges, toString: () => '' } as unknown as Selection);
+    try {
+      press(HEAD('01-one#beta'), 350, 20);
+      expect(removeAllRanges).not.toHaveBeenCalled();
+      move(350, 25);
+      expect(removeAllRanges).toHaveBeenCalledTimes(1);
+      release(350, 25);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('gives back the selection when the view goes away in the middle of a drag', () => {
+    renderColumns();
+    press(HEAD('01-one#beta'), 350, 20);
+    move(350, 25);
+    expect(gesture()).toBe('dragging');
+    cleanup();
+    expect(gesture()).toBeNull();
+    expect(selectionStopped(document.body)).toBe(false);
     expect(dropSection).not.toHaveBeenCalled();
   });
 });

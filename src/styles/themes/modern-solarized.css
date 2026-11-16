@@ -1,0 +1,114 @@
+/* Solarized for Modern: Solarized Light and Solarized Dark. The sixteen colours are Ethan
+   Schoonover's, as published at ethanschoonover.com/solarized, and each is named beside the role
+   it fills. The surfaces between them (the margin, the desk in dark) are the ones this app's
+   earlier Solarized themes used.
+
+   A colour pair is a second set of values for the colour roles of themes/modern.css and nothing
+   else: Modern's shapes, faces and depths stay. Solarized is built at a lower contrast than this
+   app allows text to have: its body text is 4.1:1 in light. So text is set one step stronger than
+   Solarized prescribes (base02 and base01 in light, base1 and lighter in dark), and where an
+   accent or a status colour is not readable the same hue is made darker (in light) or lighter (in
+   dark) by the least that reaches 4.5:1 for text and 3:1 for the edge of a control. Those are
+   marked "from". The reader's accent keeps its name and takes the palette's nearest hue: blue,
+   cyan, violet and yellow.
+
+   src/test/styles/themes.test.ts measures every pair of colours that carries text or an edge. */
+
+/* Solarized Light */
+:root.palette-solarized {
+  /* Colour roles */
+  --desk: #eee8d5; /* base2 */
+  --desk-ink: #556b72; /* from base01 */
+  --page: #fdf6e3; /* base3 */
+  --panel: #f5eedb;
+  --raised: #fffaeb;
+  --ink: #073642; /* base02 */
+  --ink-2: #36545e;
+  --ink-3: #586e75; /* base01 */
+  --rule: #e6dfc9;
+  --rule-strong: #d3cbb3;
+  --chrome: #f5eedb;
+  --chrome-ink: #073642; /* base02 */
+  --chrome-ink-2: #36545e;
+  --chrome-ink-3: #586e75; /* base01 */
+  --chrome-rule: #ddd6c0;
+  --chrome-hover: rgb(7 54 66 / 0.06);
+  --chrome-active: rgb(7 54 66 / 0.11);
+  --code-bg: #f3ecd8;
+  --ok: #637204; /* from green */
+  --warn: #876604; /* from yellow */
+  --bad: #d02324; /* from red */
+  --info: #0570b1; /* from blue */
+  --viz: #268bd2; /* blue */
+  --on-accent: #fdf6e3; /* base3 */
+
+  /* The four accents, as a fill and as text */
+  --accent-blue: #0175b9; /* from blue */
+  --accent-blue-ink: #006baa; /* from blue */
+  --accent-emerald: #077e76; /* from cyan */
+  --accent-emerald-ink: #00736c; /* from cyan */
+  --accent-violet: #6468ba; /* from violet */
+  --accent-violet-ink: #5b5fb0; /* from violet */
+  --accent-amber: #8d6b07; /* from yellow */
+  --accent-amber-ink: #826202; /* from yellow */
+
+  /* Controls and depth */
+  --control-border: #7d8b8b; /* from base1 */
+  --well-border: #7d8b8b; /* from base1 */
+  --control-shadow: 0 1px 1px rgb(7 54 66 / 0.06);
+  --primary-shadow: 0 1px 1px rgb(7 54 66 / 0.14);
+  --thumb-shadow: 0 1px 2px rgb(7 54 66 / 0.2);
+  --card-shadow-selected: 0 0 0 1px var(--accent), 0 10px 28px -14px rgb(7 54 66 / 0.4);
+  --pop-shadow: 0 1px 2px rgb(7 54 66 / 0.1), 0 12px 32px -8px rgb(7 54 66 / 0.25);
+  --scrim: rgb(7 54 66 / 0.4);
+}
+
+/* Solarized Dark */
+:root.palette-solarized.dark {
+  /* Colour roles */
+  --desk: #00222b;
+  --desk-ink: #839496; /* base0 */
+  --page: #002b36; /* base03 */
+  --panel: #012730;
+  --raised: #073642; /* base02 */
+  --ink: #c9d5d6;
+  --ink-2: #abb8b9;
+  --ink-3: #93a1a1; /* base1 */
+  --rule: #0c3c49;
+  --rule-strong: #1a5261;
+  --chrome: #00242d;
+  --chrome-ink: #c9d5d6;
+  --chrome-ink-2: #abb8b9;
+  --chrome-ink-3: #93a1a1; /* base1 */
+  --chrome-rule: #0a3541;
+  --chrome-hover: rgb(147 161 161 / 0.08);
+  --chrome-active: rgb(147 161 161 / 0.15);
+  --code-bg: #00222b;
+  --ok: #8fa31b; /* from green */
+  --warn: #bf931b; /* from yellow */
+  --bad: #ff695d; /* from red */
+  --info: #40a0e9; /* from blue */
+  --viz: #268bd2; /* blue */
+  --on-accent: #002b36; /* base03 */
+
+  /* The four accents, as a fill and as text */
+  --accent-blue: #3194db; /* from blue */
+  --accent-blue-ink: #40a0e9; /* from blue */
+  --accent-emerald: #2aa198; /* cyan */
+  --accent-emerald-ink: #36aaa0; /* from cyan */
+  --accent-violet: #8187dc; /* from violet */
+  --accent-violet-ink: #8b92e8; /* from violet */
+  --accent-amber: #b58900; /* yellow */
+  --accent-amber-ink: #c0941c; /* from yellow */
+
+  /* Controls and depth */
+  --control-border: #687e85; /* from base01 */
+  --well-border: #687e85; /* from base01 */
+  --control-shadow: 0 1px 1px rgb(0 10 14 / 0.35);
+  --primary-shadow: 0 1px 1px rgb(0 10 14 / 0.45);
+  --thumb-bg: #114a58;
+  --thumb-shadow: 0 1px 2px rgb(0 10 14 / 0.55);
+  --card-shadow-selected: 0 0 0 1px var(--accent), 0 12px 32px -14px rgb(0 10 14 / 0.85);
+  --pop-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 16px 40px -8px rgb(0 10 14 / 0.75);
+  --scrim: rgb(0 10 14 / 0.6);
+}

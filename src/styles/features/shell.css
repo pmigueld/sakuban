@@ -94,9 +94,11 @@
     opacity: 0.5;
   }
 
-  /* The swatch of an accent is its colour, drawn from the menu's own data. */
+  /* The swatch of an accent names it with `data-accent`, and so is drawn in that accent as the
+     colours now showing have it. */
   .accent-swatch {
     flex: none;
+    background: var(--accent);
     width: 12px;
     height: 12px;
     border-radius: var(--radius-pill);

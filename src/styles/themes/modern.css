@@ -1,5 +1,8 @@
 /* Modern: quiet neutral surfaces, hairlines instead of weight, one accent. Light and dark.
 
+   These are Modern's own colours, the pair called Neutral. modern-catppuccin.css and
+   modern-solarized.css give the colour roles other values and leave the rest of this list alone.
+
    A theme is this list and nothing else for most of the interface: every rule in src/styles/kit and
    src/styles/features reads these names and never states a colour, a face or a shadow of its own.
    Every theme defines every name. src/test/styles/themes.test.ts holds both to it. */
@@ -29,9 +32,17 @@
   --bad: #bf3329;
   --info: #1c64c4;
   --viz: #2a78d6; /* the one hue of meters and bars */
-  --accent: #2563eb;
-  --accent-ink: #1d4fc4; /* the accent as text on a surface */
   --on-accent: #ffffff; /* text on an accent fill */
+  --accent-blue: #2563eb; /* each accent the reader can choose, as a fill … */
+  --accent-blue-ink: #1d4fc4; /* … and as text on a surface */
+  --accent-emerald: #0d7f57;
+  --accent-emerald-ink: #0b6e4b;
+  --accent-violet: #7048e8;
+  --accent-violet-ink: #5a36c9;
+  --accent-amber: #a95c08;
+  --accent-amber-ink: #8f4c05;
+  --accent: var(--accent-blue); /* the one in use: see the end of this file */
+  --accent-ink: var(--accent-blue-ink);
   --focus: var(--accent); /* the focus outline */
 
   /* ── Faces ────────────────────────────────────────────────────────────────────────────────── */
@@ -117,9 +128,15 @@
   --bad: #ef7f73;
   --info: #74acec;
   --viz: #3987e5;
-  --accent: #6ea5ff;
-  --accent-ink: #8db8ff;
   --on-accent: #0b0d12;
+  --accent-blue: #6ea5ff;
+  --accent-blue-ink: #8db8ff;
+  --accent-emerald: #4fd1a1;
+  --accent-emerald-ink: #74dcb6;
+  --accent-violet: #a78bfa;
+  --accent-violet-ink: #bda8fc;
+  --accent-amber: #e6a23c;
+  --accent-amber-ink: #f0b860;
 
   --control-border: #6b707c;
   --control-shadow: 0 1px 1px rgb(0 0 0 / 0.3);
@@ -132,11 +149,12 @@
   --scrim: rgb(0 0 0 / 0.55);
 }
 
-/* The accent is the reader's choice and independent of the theme. Each is dark enough, or in dark
-   mode light enough, to carry `--on-accent` text at 4.5:1. */
-[data-accent='emerald'] { --accent: #0d7f57; --accent-ink: #0b6e4b; }
-[data-accent='violet'] { --accent: #7048e8; --accent-ink: #5a36c9; }
-[data-accent='amber'] { --accent: #a95c08; --accent-ink: #8f4c05; }
-.dark[data-accent='emerald'] { --accent: #4fd1a1; --accent-ink: #74dcb6; }
-.dark[data-accent='violet'] { --accent: #a78bfa; --accent-ink: #bda8fc; }
-.dark[data-accent='amber'] { --accent: #e6a23c; --accent-ink: #f0b860; }
+/* The accent is the reader's choice and independent of the theme. Every set of colours above (and
+   every colour pair in the files beside this one) says what each accent is; these rules say which
+   one is in use. They match any element, so a swatch in the menu that names an accent is drawn in
+   it, in whichever colours are showing. Each fill is dark enough, or in dark mode light enough, to
+   carry `--on-accent` text at 4.5:1. */
+[data-accent='blue'] { --accent: var(--accent-blue); --accent-ink: var(--accent-blue-ink); }
+[data-accent='emerald'] { --accent: var(--accent-emerald); --accent-ink: var(--accent-emerald-ink); }
+[data-accent='violet'] { --accent: var(--accent-violet); --accent-ink: var(--accent-violet-ink); }
+[data-accent='amber'] { --accent: var(--accent-amber); --accent-ink: var(--accent-amber-ink); }

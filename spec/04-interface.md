@@ -76,7 +76,7 @@ Selecting a card lines the tree up around it: each column scrolls so that the ca
 
 With [[#context-highlight|context highlighting]] on, light follows what a model would be sent rather than the tree.
 
-Dragging the empty desk pans the view by hand: sideways through the columns, and up and down the column the drag started in. The middle mouse button pans from anywhere, over cards too. A column only ever scrolls up and down: something wider than its card, such as a table, scrolls inside the card instead.
+Dragging the empty desk pans the view by hand: sideways through the columns, and up and down the column the drag started in. The middle mouse button pans from anywhere, over cards too. A column only ever scrolls up and down: something wider than its card, such as a table, scrolls inside the card instead. From the press until it is let go, neither a pan nor a [[#moving-cards|drag]] selects text anywhere on the page; dragging across the text of a card's body still selects it.
 
 ### Writing in columns <!-- section:id="columns-writing" status="done" -->
 

@@ -1,9 +1,16 @@
 import '@testing-library/jest-dom/vitest';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { SpecFileData, hashText } from '../../core';
 import { useKeyboard } from '../../features/shell/useKeyboard';
 import { getState, resetState, setFiles, setState } from '../../store/store';
+
+// Undo and redo are checked by what the keys ask for; the real ones are tested in history.test.ts.
+vi.mock('../../store/actions', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../store/actions')>();
+  return { ...original, undo: vi.fn(() => Promise.resolve(false)), redo: vi.fn(() => Promise.resolve(false)) };
+});
+import { redo, undo } from '../../store/actions';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 const FILES = [file('01-a.md', ['# A', 'One.', '## B', 'Two.', '## C', 'Three.'].join('\n\n'))];
@@ -92,5 +99,65 @@ describe('document shortcuts', () => {
   it('still open the quick switcher from inside a control', () => {
     fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Rename' }), { key: 'k', metaKey: true });
     expect(getState().switcherOpen).toBe(true);
+  });
+});
+
+function Shortcuts({ readOnly = false }: { readOnly?: boolean }) {
+  useKeyboard(readOnly);
+  return (
+    <div>
+      <p data-testid="text">Some text of the document.</p>
+      <textarea aria-label="Draft" />
+      <div role="menu" aria-label="Actions">
+        <div role="menuitem" tabIndex={-1}>
+          Rename
+        </div>
+      </div>
+    </div>
+  );
+}
+
+describe('undo and redo shortcuts', () => {
+  beforeEach(() => {
+    resetState({ phase: 'ready', layout: 'page', view: 'document', marginOpen: false, contentsOpen: true });
+    setFiles(FILES);
+    setState({ selectedRef: '01-a#b' });
+    vi.mocked(undo).mockClear();
+    vi.mocked(redo).mockClear();
+  });
+  afterEach(cleanup);
+
+  it.each([
+    ['Cmd+Z', { key: 'z', metaKey: true }, 'undo'],
+    ['Ctrl+Z', { key: 'z', ctrlKey: true }, 'undo'],
+    ['Cmd+Shift+Z', { key: 'Z', metaKey: true, shiftKey: true }, 'redo'],
+    ['Ctrl+Shift+Z', { key: 'Z', ctrlKey: true, shiftKey: true }, 'redo'],
+    ['Ctrl+Y', { key: 'y', ctrlKey: true }, 'redo'],
+  ])('%s asks for %s', (_name, init, which) => {
+    render(<Shortcuts />);
+    fireEvent.keyDown(screen.getByTestId('text'), init);
+    expect(vi.mocked(undo).mock.calls.length).toBe(which === 'undo' ? 1 : 0);
+    expect(vi.mocked(redo).mock.calls.length).toBe(which === 'redo' ? 1 : 0);
+  });
+
+  it.each([
+    ['a text field', () => screen.getByRole('textbox', { name: 'Draft' })],
+    ['an open menu', () => screen.getByRole('menuitem', { name: 'Rename' })],
+  ])('leave the keys to %s', (_name, target) => {
+    render(<Shortcuts />);
+    for (const init of [{ key: 'z', metaKey: true }, { key: 'Z', metaKey: true, shiftKey: true }, { key: 'y', ctrlKey: true }]) {
+      fireEvent.keyDown(target(), init);
+    }
+    expect(undo).not.toHaveBeenCalled();
+    expect(redo).not.toHaveBeenCalled();
+  });
+
+  it('leave the keys alone in read-only mode', () => {
+    render(<Shortcuts readOnly />);
+    for (const init of [{ key: 'z', metaKey: true }, { key: 'Z', metaKey: true, shiftKey: true }, { key: 'y', ctrlKey: true }]) {
+      fireEvent.keyDown(screen.getByTestId('text'), init);
+    }
+    expect(undo).not.toHaveBeenCalled();
+    expect(redo).not.toHaveBeenCalled();
   });
 });

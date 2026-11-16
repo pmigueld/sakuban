@@ -6,12 +6,14 @@ import {
   moveInColumn,
   openMargin,
   openRun,
+  redo,
   reorderSection,
   setSwitcherOpen,
   startEditing,
   toggleContents,
   toggleContextHighlight,
   toggleMargin,
+  undo,
 } from '../../store/actions';
 import { getState } from '../../store/store';
 
@@ -57,6 +59,17 @@ export function useKeyboard(readOnly: boolean): void {
       const state = getState();
       // A key a control has already used (preventDefault) is spent as well.
       if (state.switcherOpen || event.defaultPrevented || isTyping(event.target) || ownsItsKeys(event.target)) return;
+      // Undo and redo of the document's own edits. A text field or an open menu keeps its own, above.
+      if (!readOnly && !event.altKey) {
+        const key = event.key.toLowerCase();
+        const redoKey = (mod && key === 'z' && event.shiftKey) || (event.ctrlKey && key === 'y');
+        const undoKey = mod && key === 'z' && !event.shiftKey;
+        if (redoKey || undoKey) {
+          event.preventDefault();
+          void (redoKey ? redo() : undo());
+          return;
+        }
+      }
       // Alt with an arrow moves the selected section among its siblings, as it does in Gingko.
       if (event.altKey) {
         if (!mod && !readOnly && state.view === 'document' && state.selectedRef && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {

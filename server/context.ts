@@ -58,8 +58,8 @@ export interface UserConfig {
   /** Minutes a run may take before it is stopped. */
   runTimeoutMinutes: number;
   /**
-   * Commands per workspace, keyed by the workspace folder as the author wrote it (absolute, or
-   * starting with `~/`). Only entries that were valid are kept.
+   * Commands per workspace, keyed by the workspace folder as it is written in the settings: an
+   * absolute path, with `~/` expanded to the author's home. Only entries that were valid are kept.
    */
   workspaces: Record<string, WorkspaceScripts>;
 }
@@ -172,13 +172,81 @@ export function loadUserConfig(home: string): UserConfig {
     typeof input.runTimeoutMinutes === 'number' && input.runTimeoutMinutes > 0
       ? input.runTimeoutMinutes
       : defaults.runTimeoutMinutes;
-  // TODO(scripts coder): read `input.workspaces`, see WorkspaceScripts.
-  return { agents, worktreeRoot, runTimeoutMinutes, workspaces: {} };
+  return { agents, worktreeRoot, runTimeoutMinutes, workspaces: readWorkspaces(input) };
+}
+
+/** The time limits, in minutes, a command written as a list alone gets. Checks may run longer than setups. */
+const SCRIPT_DEFAULTS = { setup: 15, check: 30 } as const;
+
+type ScriptKind = keyof typeof SCRIPT_DEFAULTS;
+
+/** What is wrong with a command, or null when it can be run. */
+function commandProblem(command: unknown): string | null {
+  if (!Array.isArray(command) || command.length === 0) return 'must be a non-empty list of strings';
+  if (!command.every((part) => typeof part === 'string' && part !== '')) return 'must be a list of non-empty strings';
+  if (command.some((part) => part.includes('\0') || /[\r\n]/.test(part))) return 'must not contain a NUL or a line break';
+  if ((command[0] as string).startsWith('-')) return 'must start with the program, not with an option';
+  return null;
+}
+
+/**
+ * One command from the settings, either written as the list alone or as `{ command, timeoutMinutes }`.
+ * A command that cannot be run is left out and said so once, with the workspace it belongs to.
+ */
+function readScript(value: unknown, kind: ScriptKind, where: string): ScriptConfig | null {
+  const entry = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  const command = entry ? entry.command : value;
+  const timeoutMinutes = entry && entry.timeoutMinutes !== undefined ? entry.timeoutMinutes : SCRIPT_DEFAULTS[kind];
+  const problem = commandProblem(command);
+  if (problem) {
+    console.warn(`[sakuban] config.json: ${where}: ${kind} ${problem}, so it was left out.`);
+    return null;
+  }
+  if (typeof timeoutMinutes !== 'number' || !Number.isFinite(timeoutMinutes) || timeoutMinutes <= 0) {
+    console.warn(`[sakuban] config.json: ${where}: ${kind} timeoutMinutes must be a number of minutes greater than 0, so it was left out.`);
+    return null;
+  }
+  return { command: [...(command as string[])], timeoutMinutes };
+}
+
+/** The folder a workspace key names: an absolute path, or one starting with `~/`. Null for anything else. */
+function workspaceFolder(key: string): string | null {
+  if (key.startsWith('~/')) return resolve(join(homedir(), key.slice(2)));
+  return isAbsolute(key) ? resolve(key) : null;
+}
+
+/** The `workspaces` of the settings: commands per folder, only the entries that hold a command that can run. */
+function readWorkspaces(input: Record<string, unknown>): Record<string, WorkspaceScripts> {
+  const workspaces: Record<string, WorkspaceScripts> = {};
+  const raw = input.workspaces;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return workspaces;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const where = JSON.stringify(key);
+    const folder = workspaceFolder(key);
+    if (!folder) {
+      console.warn(`[sakuban] config.json: ${where} is not a workspace folder: write an absolute path or one starting with ~/, so the entry was left out.`);
+      continue;
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      console.warn(`[sakuban] config.json: ${where} must hold setup and check commands, so the entry was left out.`);
+      continue;
+    }
+    const entry = value as Record<string, unknown>;
+    const setup = entry.setup == null ? null : readScript(entry.setup, 'setup', where);
+    const check = entry.check == null ? null : readScript(entry.check, 'check', where);
+    if (setup || check) workspaces[folder] = { setup, check };
+  }
+  return workspaces;
 }
 
 /** The setup and check commands configured for the workspace at `root`. Neither when none matches. */
-export function scriptsFor(_user: UserConfig, _root: string): WorkspaceScripts {
-  // TODO(scripts coder): match the workspace folder as it really is on disk.
+export function scriptsFor(user: UserConfig, root: string): WorkspaceScripts {
+  // The author may reach the same folder by another way, or spell its name another way on a disk
+  // that ignores case: the folder is compared as it really is, never as it was typed.
+  const here = physical(root);
+  for (const [folder, scripts] of Object.entries(user.workspaces)) {
+    if (physical(folder) === here) return scripts;
+  }
   return { setup: null, check: null };
 }
 

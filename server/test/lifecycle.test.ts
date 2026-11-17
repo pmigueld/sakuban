@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { SimulatedClock, createActor } from 'xstate';
-import { holdsSlot, isFollowed, runLifecycle, type LifecycleInput } from '../runs/lifecycle.ts';
+import { SimulatedClock, createActor, fromCallback } from 'xstate';
+import { holdsSlot, isFollowed, runLifecycle, type LifecycleEvent, type LifecycleInput, type ScriptCommand, type ScriptInput } from '../runs/lifecycle.ts';
 
 const GRACE = 5000;
 
@@ -236,5 +236,142 @@ describe('what the engine asks about a run', () => {
     run.send({ type: 'CANCEL' });
     expect(run.phase()).toBe('finishing');
     expect(holdsSlot(run.actor.getSnapshot())).toBe(false);
+  });
+});
+
+/**
+ * A lifecycle whose setup and check commands are stand-ins: each records what it was told and
+ * when it was stopped, and the test says when the command has ended.
+ */
+function scripted(setup = true) {
+  const effects = { launch: vi.fn(), announceStop: vi.fn(), signalStop: vi.fn(), kill: vi.fn(), finish: vi.fn() };
+  const told: Record<'setUp' | 'check', string[]> = { setUp: [], check: [] };
+  const stopped: Record<'setUp' | 'check', number> = { setUp: 0, check: 0 };
+  let done: ((event: { passed: boolean; error: string | null }) => void) | null = null;
+  const fake = (name: 'setUp' | 'check') =>
+    fromCallback<ScriptCommand, ScriptInput, LifecycleEvent>(({ sendBack, receive }) => {
+      done = (result) => sendBack({ type: 'SCRIPT_DONE', ...result });
+      receive((command) => told[name].push(command.type));
+      return () => {
+        stopped[name]++;
+      };
+    });
+  const machine = runLifecycle.provide({ actions: effects, actors: { setUp: fake('setUp'), check: fake('check') } });
+  const actor = createActor(machine, { input: { id: 'run-1', from: 'preparing', killGraceMs: GRACE, setup }, clock: new SimulatedClock() });
+  actor.start();
+  return {
+    actor,
+    effects,
+    told,
+    stopped,
+    send: actor.send.bind(actor),
+    phase: () => actor.getSnapshot().value,
+    context: () => actor.getSnapshot().context,
+    holds: () => holdsSlot(actor.getSnapshot()),
+    /** The command running now has ended this way. */
+    end: (passed: boolean, error: string | null = null) => done!({ passed, error }),
+  };
+}
+
+describe('the setup command', () => {
+  it('runs once the run has a slot, holding it, and the agent starts only after it passed', () => {
+    const run = scripted();
+    run.send({ type: 'READY' });
+    expect(run.holds()).toBe(false);
+    run.send({ type: 'LAUNCH' });
+    expect(run.phase()).toEqual({ settingUp: 'running' });
+    expect(run.holds()).toBe(true);
+    expect(run.effects.launch).not.toHaveBeenCalled();
+    run.send({ type: 'LAUNCH' }); // a second slot changes nothing
+    run.end(true);
+    expect(run.phase()).toBe('starting');
+    expect(run.effects.launch).toHaveBeenCalledTimes(1);
+    expect(run.stopped.setUp).toBe(1); // its actor is done with once the state is left
+  });
+
+  it('is skipped when the run has none, as for a continuation', () => {
+    const run = scripted(false);
+    run.send({ type: 'READY' });
+    run.send({ type: 'LAUNCH' });
+    expect(run.phase()).toBe('starting');
+  });
+
+  it('that fails ends the run as setup failed, without starting the agent or holding a slot', () => {
+    const run = scripted();
+    run.send({ type: 'READY' });
+    run.send({ type: 'LAUNCH' });
+    run.end(false, 'Exited with code 1');
+    expect(run.phase()).toBe('finishing');
+    expect(run.effects.launch).not.toHaveBeenCalled();
+    expect(run.context().unstarted).toEqual({ status: 'failed', endReason: 'setup-failed', error: 'Exited with code 1' });
+    expect(run.holds()).toBe(false);
+  });
+
+  it('is stopped by a cancel, and the run ends only once the command is gone', () => {
+    const run = scripted();
+    run.send({ type: 'READY' });
+    run.send({ type: 'LAUNCH' });
+    run.send({ type: 'CANCEL' });
+    run.send({ type: 'CANCEL' });
+    expect(run.phase()).toEqual({ settingUp: 'stopping' });
+    expect(run.told.setUp).toEqual(['STOP']);
+    expect(run.effects.finish).not.toHaveBeenCalled();
+    // It finished anyway before the stop reached it: still cancelled, the agent never starts.
+    run.end(true);
+    expect(run.phase()).toBe('finishing');
+    expect(run.context().unstarted).toMatchObject({ status: 'cancelled', endReason: 'cancelled' });
+    expect(run.effects.launch).not.toHaveBeenCalled();
+  });
+
+  it('is stopped when the server stops following the run', () => {
+    const run = scripted();
+    run.send({ type: 'READY' });
+    run.send({ type: 'LAUNCH' });
+    run.actor.stop();
+    expect(run.stopped.setUp).toBe(1);
+  });
+});
+
+describe('the check command', () => {
+  /** A run whose agent exited and whose record is written. */
+  function finished(check: boolean) {
+    const run = scripted(false);
+    run.send({ type: 'READY' });
+    run.send({ type: 'LAUNCH' });
+    run.send({ type: 'STARTED' });
+    run.send({ type: 'EXITED' });
+    run.send({ type: 'FINISHED', check });
+    return run;
+  }
+
+  it('runs after the run is recorded when asked, holding the slot until its result is in', () => {
+    const run = finished(true);
+    expect(run.phase()).toEqual({ checking: 'running' });
+    expect(run.holds()).toBe(true);
+    run.end(false, null);
+    expect(run.phase()).toBe('ended');
+    expect(run.holds()).toBe(false);
+  });
+
+  it('does not run when not asked', () => {
+    expect(finished(false).phase()).toBe('ended');
+  });
+
+  it('is stopped by a cancel, which does not change how the run ended', () => {
+    const run = finished(true);
+    run.send({ type: 'CANCEL' });
+    run.send({ type: 'TIMEOUT' });
+    expect(run.phase()).toEqual({ checking: 'stopping' });
+    expect(run.told.check).toEqual(['STOP']);
+    expect(run.context()).toMatchObject({ stopReason: null, unstarted: null });
+    expect(run.effects.signalStop).not.toHaveBeenCalled();
+    run.end(false, 'Stopped');
+    expect(run.phase()).toBe('ended');
+  });
+
+  it('is stopped when the server stops following the run', () => {
+    const run = finished(true);
+    run.actor.stop();
+    expect(run.stopped.check).toBe(1);
   });
 });

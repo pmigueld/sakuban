@@ -8,10 +8,10 @@
  */
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
-import { createActor } from 'xstate';
+import { createActor, fromCallback } from 'xstate';
 import { compileContext, contextDrift } from '../../src/core/context.ts';
 import { hashText } from '../../src/core/hash.ts';
 import { chapterKeyOf } from '../../src/core/parse.ts';
@@ -26,6 +26,7 @@ import type {
   RunScope,
   RunStatus,
   RunTarget,
+  ScriptResult,
   SpecFileData,
   WorktreeInfo,
 } from '../../src/core/types.ts';
@@ -45,7 +46,7 @@ import {
   withRepoLock,
   type RepoInfo,
 } from '../git.ts';
-import { buildContinuationNote } from './continuation.ts';
+import { buildContinuationNote, buildResumeNote, unfinishedReason } from './continuation.ts';
 import {
   holdsSlot,
   isFollowed,
@@ -55,10 +56,13 @@ import {
   type LifecycleContext,
   type LifecycleEvent,
   type LifecycleInput,
+  type ScriptCommand,
+  type ScriptInput,
   type StopReason,
   type Unstarted,
 } from './lifecycle.ts';
 import { createParser, type AgentParser, type OpencodeParser, type ParsedEvent } from './parsers.ts';
+import { startScript, type ScriptHandle } from './scripts.ts';
 import { RunStore, assertRunId, newRunId, type ExitInfo } from './store.ts';
 
 const WRAPPER = resolve(import.meta.dirname, 'wrapper.mjs');
@@ -240,6 +244,28 @@ function now(): string {
   return new Date().toISOString();
 }
 
+/** When a file was last written, or null. */
+function modifiedAt(file: string): number | null {
+  try {
+    return statSync(file).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+function seconds(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 120 ? `${s} s` : `${Math.round(s / 60)} min`;
+}
+
+/** One line for a run's log about how its setup or check command ended. */
+function describeScript(label: string, result: ScriptResult): string {
+  const took = result.finishedAt ? ` in ${seconds(Date.parse(result.finishedAt) - Date.parse(result.startedAt))}` : '';
+  if (result.passed) return `${label} passed${took}`;
+  if (result.error) return `${label} failed: ${result.error}`;
+  return `${label} failed${took}: it exited with ${result.signal ? `signal ${result.signal}` : `code ${result.exitCode}`}`;
+}
+
 // ───────────────────────────── Diffs ─────────────────────────────
 
 const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '-M'];
@@ -346,11 +372,25 @@ export class RunEngine {
       kill: ({ context }) => this.signal(context.id, 'SIGKILL'),
       finish: ({ context }) => this.finish(context),
     },
+    actors: {
+      setUp: fromCallback<ScriptCommand, ScriptInput, LifecycleEvent>(({ input, sendBack, receive }) =>
+        this.runScript(input.id, 'setup', sendBack, receive)
+      ),
+      check: fromCallback<ScriptCommand, ScriptInput, LifecycleEvent>(({ input, sendBack, receive }) =>
+        this.runScript(input.id, 'check', sendBack, receive)
+      ),
+    },
   });
   /** Set while the runs the last server left are being picked up. */
   private takeover: Promise<void> | null = null;
   /** Runs with a continuation being prepared, so a second request for the same run is refused. */
   private readonly continuing = new Set<string>();
+  /**
+   * Where the workspace sits inside its repository, as `repoInfo` says: a run's agent and commands
+   * work in that folder of its worktree. Read whenever the repository is, so a command can be
+   * started the moment its phase begins.
+   */
+  private prefix = '';
   private timer: NodeJS.Timeout | null = null;
   private closed = false;
   private readonly pollMs: number;
@@ -496,7 +536,23 @@ export class RunEngine {
     const repo = await repoInfo(this.ctx.root);
     const problem = this.repoProblem(repo);
     if (problem) throw new HttpError(409, problem.reason);
+    this.prefix = repo!.prefix;
     return repo!;
+  }
+
+  /** The folder of a run's worktree its agent and commands work in, when the worktree is there. */
+  private workdir(run: Run): string | null {
+    if (!run.worktreePath || run.worktreeRemoved) return null;
+    const dir = join(run.worktreePath, this.prefix);
+    return existsSync(dir) ? dir : null;
+  }
+
+  /**
+   * Whether a run still has work going on in its worktree: its agent, or a setup or check command.
+   * Its worktree must then not be removed, nor handed to a continuation.
+   */
+  private inUse(run: Run): boolean {
+    return isActive(run) || this.lives.has(run.id);
   }
 
   // ── Reading.
@@ -684,6 +740,7 @@ export class RunEngine {
       // Claude Code takes the session id we choose; opencode reports its own once it starts.
       sessionId: target.agent.spec.builtin === 'claude' ? randomUUID() : null,
       parentRunId: null,
+      continuation: null,
       revision: compiled.revision,
       contextChars: compiled.chars,
       contextTokensEstimate: compiled.tokensEstimate,
@@ -708,7 +765,7 @@ export class RunEngine {
     this.store.writeText(id, 'context', compiled.text);
     this.store.save(run);
     this.publish(run);
-    const life = this.begin(id, 'preparing');
+    const life = this.begin(id, 'preparing', this.ctx.scripts.setup !== null);
     const problem = await this.createWorktree(repo, run);
     if (problem === null) {
       life.actor.send({ type: 'READY' });
@@ -741,8 +798,8 @@ export class RunEngine {
   // ── Lifecycles.
 
   /** Takes up a run: from here until it has ended, its lifecycle says where it is. */
-  private begin(id: string, from: LifecycleInput['from']): Life {
-    const actor = createActor(this.lifecycle, { input: { id, from, killGraceMs: this.killGraceMs }, clock: quietClock });
+  private begin(id: string, from: LifecycleInput['from'], setup = false): Life {
+    const actor = createActor(this.lifecycle, { input: { id, from, killGraceMs: this.killGraceMs, setup }, clock: quietClock });
     let settle = () => {};
     const life: Life = { actor, ended: new Promise<void>((resolve) => (settle = resolve)) };
     const leave = () => {
@@ -884,10 +941,10 @@ export class RunEngine {
       deadline: Date.now() + this.ctx.user.runTimeoutMinutes * 60_000,
     });
     child.on('exit', (code, signal) => {
-      active.exited ??= { code, signal };
+      active.exited ??= { code, signal, at: now() };
     });
     child.on('error', (error) => {
-      active.exited ??= { code: null, signal: null, error: error.message };
+      active.exited ??= { code: null, signal: null, error: error.message, at: now() };
     });
 
     run.status = 'running';
@@ -1053,14 +1110,17 @@ export class RunEngine {
     const { id } = context;
     const active = this.active.get(id);
     const run = this.store.get(id);
-    const work = active
+    const work: Promise<boolean> = active
       ? this.finalize(active, context.stopReason)
       : run
-        ? this.finishUnstarted(run, context.unstarted ?? { status: 'failed', endReason: 'interrupted', error: null })
-        : Promise.resolve();
+        ? this.finishUnstarted(run, context.unstarted ?? { status: 'failed', endReason: 'interrupted', error: null }).then(() => false)
+        : Promise.resolve(false);
     void work
-      .catch((error) => this.abandon(id, `This run could not be finalised: ${(error as Error).message}`, error))
-      .finally(() => this.tell(id, { type: 'FINISHED' }));
+      .catch((error) => {
+        this.abandon(id, `This run could not be finalised: ${(error as Error).message}`, error);
+        return false;
+      })
+      .then((check) => this.tell(id, { type: 'FINISHED', check }));
   }
 
   /**
@@ -1101,12 +1161,13 @@ export class RunEngine {
     this.publish(run);
   }
 
-  private async finalize(active: Active, stopReason: StopReason | null): Promise<void> {
+  /** Records how a run's agent ended. Answers whether the workspace's check command is to run now. */
+  private async finalize(active: Active, stopReason: StopReason | null): Promise<boolean> {
     const id = active.id;
     try {
       this.drain(active, true);
       const run = this.store.get(id);
-      if (!run) return;
+      if (!run) return false;
       const exit = this.store.readExit(id) ?? active.exited;
 
       // Only opencode itself keeps a session record to read back; a custom agent that merely prints
@@ -1125,14 +1186,26 @@ export class RunEngine {
       run.sessionId ??= parser.sessionId;
       run.resolvedModel = parser.resolvedModel ?? run.resolvedModel;
       run.exitCode = exit?.code ?? null;
+      // The wrapper writes down when the agent ended, also when no server was watching. A process
+      // that was killed with it left no such note; the last time it wrote anything is the nearest.
+      run.agentExitedAt = exit?.at ?? this.lastOutputAt(id);
 
       let status: RunStatus;
       let endReason: RunEndReason;
       let error: string | null = null;
+      let resetsAt: string | null = null;
       const terminal = parser.terminal;
+      // What the agent's own output says stopped it, when that was not its work.
+      const failure = parser.failure;
       if (stopReason === 'cancelled') {
         status = 'cancelled';
         endReason = 'cancelled';
+      } else if (stopReason === 'timeout' && failure?.kind === 'usage-limit') {
+        // It was waiting for the limit to reset when its time ran out: the limit is what stopped it.
+        status = 'failed';
+        endReason = 'usage-limit';
+        error = `${failure.message} Stopped after ${this.ctx.user.runTimeoutMinutes} minutes while waiting for it to reset.`;
+        resetsAt = failure.resetsAt;
       } else if (stopReason === 'timeout') {
         status = 'failed';
         endReason = 'timeout';
@@ -1148,6 +1221,11 @@ export class RunEngine {
       } else if (exit.code === 0 && (!parser.expectsTerminal || terminal?.ok === true) && terminal?.ok !== false) {
         status = 'succeeded';
         endReason = 'completed';
+      } else if (failure) {
+        status = 'failed';
+        endReason = failure.kind;
+        error = failure.message;
+        resetsAt = failure.kind === 'usage-limit' ? failure.resetsAt : null;
       } else {
         status = 'failed';
         endReason = 'agent-error';
@@ -1174,18 +1252,122 @@ export class RunEngine {
       } catch (e) {
         this.status(id, `The changes could not be measured: ${(e as Error).message}`, true);
       }
+      const check = status === 'succeeded' && (await this.checkable(run));
 
       run.status = status;
       run.endReason = endReason;
       run.error = error;
+      run.resetsAt = resetsAt;
       run.finishedAt = now();
       this.store.save(run);
       this.status(id, `Finished: ${status}${error ? ` (${error})` : ''}`, status === 'failed');
       this.publish(run);
+      return check;
     } finally {
       this.active.delete(id);
       this.store.removeProc(id);
     }
+  }
+
+  /** The last time a run's agent wrote any output, or null. */
+  private lastOutputAt(id: string): string | null {
+    const paths = this.store.paths(id);
+    const times = [modifiedAt(paths.stdout), modifiedAt(paths.stderr)].filter((t): t is number => t !== null);
+    return times.length > 0 ? new Date(Math.max(...times)).toISOString() : null;
+  }
+
+  /**
+   * Whether the check command can run in a run's worktree: there is one, and nothing is left
+   * uncommitted there, since what the check changes is undone afterwards and must not take the
+   * agent's work with it.
+   */
+  private async checkable(run: Run): Promise<boolean> {
+    if (!this.ctx.scripts.check || !this.workdir(run)) return false;
+    const status = await git(run.worktreePath!, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+    if (status.code === 0 && status.stdout === '') return true;
+    this.status(run.id, 'The check was not run: the worktree has changes that could not be committed', true);
+    return false;
+  }
+
+  // ── The workspace's setup and check commands.
+
+  /**
+   * Runs the setup or check command in a run's worktree for its lifecycle, keeps the result on the
+   * record and answers with SCRIPT_DONE. A STOP from the lifecycle stops it. When the lifecycle
+   * itself stops, because the server is closing, the command is stopped and nothing more is
+   * written: the next server records it as interrupted.
+   */
+  private runScript(
+    id: string,
+    kind: 'setup' | 'check',
+    sendBack: (event: LifecycleEvent) => void,
+    receive: (listener: (command: ScriptCommand) => void) => void
+  ): () => void {
+    const config = kind === 'setup' ? this.ctx.scripts.setup : this.ctx.scripts.check;
+    const label = kind === 'setup' ? 'Setup' : 'Check';
+    const run = this.store.get(id);
+    const cwd = run ? this.workdir(run) : null;
+    if (!run || !config || !cwd) {
+      // Answered after the phase has begun, as an answer from a command would be.
+      queueMicrotask(() => sendBack({ type: 'SCRIPT_DONE', passed: false, error: `The ${kind} command could not run: the run's worktree is missing` }));
+      return () => {};
+    }
+    const handle: ScriptHandle = startScript({
+      config,
+      cwd,
+      env: agentEnv(id, cwd),
+      logFile: this.store.paths(id)[kind === 'setup' ? 'setupLog' : 'checkLog'],
+      killGraceMs: this.killGraceMs,
+    });
+    receive(() => handle.stop('cancelled'));
+    this.recordScript(id, kind, handle.started);
+    this.status(id, `${label}: ${config.command.join(' ')}`);
+    // Cleared when the server stops following the run: from then on its next server records it.
+    let following = true;
+    void handle.done
+      .then(async (result) => {
+        if (kind === 'check' && following) {
+          try {
+            await this.undoCheck(run);
+          } catch (error) {
+            this.status(id, `What the check changed in the worktree could not be undone: ${(error as Error).message}`, true);
+          }
+        }
+        if (!following) return;
+        this.recordScript(id, kind, result);
+        this.status(id, describeScript(label, result), !result.passed);
+        sendBack({ type: 'SCRIPT_DONE', passed: result.passed, error: result.passed ? null : (result.error ?? describeScript(label, result)) });
+      })
+      .catch((error) => {
+        console.error(`[sakuban] run ${id}: the ${kind} command could not be recorded:`, error);
+        if (following) sendBack({ type: 'SCRIPT_DONE', passed: false, error: `The ${kind} command could not be recorded` });
+      });
+    return () => {
+      following = false;
+      handle.stop('shutdown'); // nothing, once it has ended
+    };
+  }
+
+  private recordScript(id: string, kind: 'setup' | 'check', result: ScriptResult): void {
+    const run = this.store.get(id);
+    if (!run) return;
+    run[kind] = result;
+    this.store.save(run);
+    this.publish(run);
+  }
+
+  /**
+   * Puts a run's worktree back as the run left it. What its check changed, outside ignored files,
+   * would otherwise be committed by a later continuation as if the agent had written it.
+   */
+  private async undoCheck(run: Run): Promise<void> {
+    const wt = run.worktreePath;
+    if (!wt || run.worktreeRemoved || !existsSync(wt)) return;
+    const repo = await repoInfo(wt);
+    await withRepoLock(repo?.commonDir ?? wt, async () => {
+      await gitRetry(wt, ['reset', '--hard', '--quiet', run.outcome?.headCommit ?? 'HEAD']);
+      await gitRetry(wt, ['clean', '-d', '--force', '--quiet']);
+    });
   }
 
   /** Kills what is still in a run's process group after the grace period: something that ignored the request to stop. */
@@ -1300,9 +1482,11 @@ export class RunEngine {
 
   private async recover(): Promise<void> {
     this.store.load();
+    this.prefix = (await repoInfo(this.ctx.root).catch(() => null))?.prefix ?? this.prefix;
     for (const run of this.store.all()) {
       if (this.lives.has(run.id)) continue;
       try {
+        await this.settleScripts(run);
         if (run.status === 'running') {
           await this.recoverRunning(run);
         } else if (run.status === 'queued') {
@@ -1318,6 +1502,31 @@ export class RunEngine {
       }
     }
     this.pump();
+  }
+
+  /**
+   * A setup or check command the last server was running when it stopped went with it. Its result
+   * is recorded as interrupted, and what a check had changed in the worktree is undone.
+   */
+  private async settleScripts(run: Run): Promise<void> {
+    let changed = false;
+    for (const kind of ['setup', 'check'] as const) {
+      const script = run[kind];
+      if (!script || script.finishedAt !== null) continue;
+      run[kind] = { ...script, finishedAt: now(), passed: false, error: 'Sakuban stopped while it was running' };
+      changed = true;
+      if (kind === 'check') {
+        try {
+          await this.undoCheck(run);
+        } catch (error) {
+          this.status(run.id, `What the check changed in the worktree could not be undone: ${(error as Error).message}`, true);
+        }
+      }
+    }
+    if (changed) {
+      this.store.save(run);
+      this.publish(run);
+    }
   }
 
   private async recoverRunning(run: Run): Promise<void> {
@@ -1364,6 +1573,7 @@ export class RunEngine {
 
   private async continueFrom(repo: RepoInfo, parent: Run): Promise<Run> {
     if (isActive(parent)) throw new HttpError(409, 'This run is still in progress. Let it finish, or cancel it, before continuing it.');
+    if (this.inUse(parent)) throw new HttpError(409, 'This run’s check is still running in its worktree. Let it finish, or stop it, first.');
     const child = this.store.all().find((r) => r.parentRunId === parent.id);
     if (child) throw new HttpError(409, `This run was already continued by run ${child.id}. Continue that one instead.`);
     if (parent.worktreeRemoved || !parent.worktreePath || !existsSync(parent.worktreePath)) {
@@ -1392,13 +1602,17 @@ export class RunEngine {
         'Nothing in the specification this run was given has changed, so there is nothing to continue with. Edit the specification first.'
       );
     }
-    const note = buildContinuationNote({ parentRunId: parent.id, before: this.store.compiledContext(parent.id) ?? '', now: compiled, drift });
+    const note = buildContinuationNote({
+      parentRunId: parent.id,
+      before: this.store.compiledContext(parent.id) ?? '',
+      now: compiled,
+      drift,
+      unfinished: unfinishedReason(parent),
+    });
 
     const runId = newRunId();
     const run: Run = {
-      ...parent,
-      id: runId,
-      parentRunId: parent.id,
+      ...this.childOf(parent, runId, 'changes'),
       model: validateModel(parent.model),
       effort: validateEffort(agent.spec, parent.effort),
       sectionRef: compiled.targetRef,
@@ -1412,17 +1626,6 @@ export class RunEngine {
       contextChars: note.length,
       contextTokensEstimate: Math.ceil(note.length / 4),
       contextParts: compiled.parts,
-      status: 'queued',
-      endReason: null,
-      createdAt: now(),
-      startedAt: null,
-      finishedAt: null,
-      worktreeRemoved: false,
-      usage: emptyUsage(),
-      outcome: null,
-      verdict: null,
-      error: null,
-      exitCode: null,
     };
     this.store.writeText(runId, 'context', note);
     this.store.writeText(runId, 'compiled', compiled.text);
@@ -1438,9 +1641,105 @@ export class RunEngine {
     return this.store.get(runId)!;
   }
 
-  /** Picks up a run that stopped before it finished, in the same worktree and session. */
-  async resume(_id: unknown): Promise<Run> {
-    throw new HttpError(501, 'Resuming a run is not available yet.');
+  /**
+   * A new run carrying on `parent` in its worktree, branch and session: everything about how the
+   * parent went is left behind, and the new run waits for a slot.
+   */
+  private childOf(parent: Run, id: string, continuation: 'changes' | 'resume'): Run {
+    return {
+      ...parent,
+      id,
+      parentRunId: parent.id,
+      continuation,
+      resolvedModel: null,
+      command: [],
+      status: 'queued',
+      endReason: null,
+      createdAt: now(),
+      startedAt: null,
+      agentExitedAt: null,
+      finishedAt: null,
+      resetsAt: null,
+      // Its worktree was set up for the parent; the check runs again after this run's own agent.
+      setup: null,
+      check: null,
+      worktreeRemoved: false,
+      usage: emptyUsage(),
+      outcome: null,
+      verdict: null,
+      appliedAt: null,
+      error: null,
+      exitCode: null,
+    };
+  }
+
+  /** Picks up a run that stopped before it finished, in the same worktree and session, with the same specification. */
+  async resume(id: unknown): Promise<Run> {
+    const repo = await this.requireRepo();
+    const parent = this.store.require(id);
+    // The checks below wait on git, so two requests for one run (a double click) could both pass them.
+    if (this.continuing.has(parent.id)) throw new HttpError(409, 'This run is already being continued.');
+    this.continuing.add(parent.id);
+    try {
+      return await this.resumeFrom(repo, parent);
+    } finally {
+      this.continuing.delete(parent.id);
+    }
+  }
+
+  private async resumeFrom(repo: RepoInfo, parent: Run): Promise<Run> {
+    if (isActive(parent)) throw new HttpError(409, 'This run is still in progress.');
+    if (this.inUse(parent)) throw new HttpError(409, 'This run’s check is still running in its worktree. Let it finish, or stop it, first.');
+    const unfinished = unfinishedReason(parent);
+    if (!unfinished) throw new HttpError(409, 'This run finished, so there is nothing to resume. Change the specification to continue it.');
+    if (!parent.startedAt || parent.endReason === 'setup-failed' || parent.endReason === 'spawn-failed') {
+      throw new HttpError(409, 'This run’s agent never started, so there is no session to resume. Start a new run instead.');
+    }
+    const child = this.store.all().find((r) => r.parentRunId === parent.id);
+    if (child) throw new HttpError(409, `This run was already continued by run ${child.id}. Resume or continue that one instead.`);
+    if (parent.worktreeRemoved || !parent.worktreePath || !existsSync(parent.worktreePath)) {
+      throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to resume.');
+    }
+    if (!parent.sessionId) throw new HttpError(409, 'The agent did not report a session for this run, so it cannot be resumed.');
+    if (!SESSION_ID_RE.test(parent.sessionId)) throw new HttpError(409, 'The session this run reported cannot be resumed.');
+    const agent = await getAgent(this.ctx, parent.agentId).catch(() => null);
+    if (!agent) throw new HttpError(409, `${parent.agentLabel} is no longer configured.`);
+    if (!agent.spec.canResume) throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be resumed.`);
+    if (!agent.info.available) throw new HttpError(409, `${agent.info.label} is not available: ${agent.info.reason ?? ''}`.trim());
+    if (this.store.all().some((r) => r.sessionId === parent.sessionId && isActive(r))) {
+      throw new HttpError(409, 'Another run is using this agent session.');
+    }
+
+    // Resuming gives the agent nothing new, so it is only for a specification that has not changed.
+    const snapshot = await this.snapshot(repo, false);
+    const ws = buildWorkspace(snapshot.files);
+    const section = resolveStoredRef(ws, parent.sectionRef);
+    if (!section) throw new HttpError(409, 'The section this run implemented is no longer in the specification.');
+    const compiled = compileContext(ws, section.ref, parent.scope, { specDir: this.ctx.specDir })!;
+    if (compiled.revision !== parent.revision && contextDrift(parent.contextParts, compiled.parts)) {
+      throw new HttpError(409, 'The specification has changed since this run started. Continue it instead, so the agent is given the change.');
+    }
+    const note = buildResumeNote({ parentRunId: parent.id, targetRef: compiled.targetRef, scope: parent.scope, revision: parent.revision, unfinished });
+
+    const runId = newRunId();
+    const run: Run = {
+      ...this.childOf(parent, runId, 'resume'),
+      model: validateModel(parent.model),
+      effort: validateEffort(agent.spec, parent.effort),
+      agentLabel: agent.info.label,
+      agentVersion: agent.info.version,
+      contextChars: note.length,
+      contextTokensEstimate: Math.ceil(note.length / 4),
+    };
+    this.store.writeText(runId, 'context', note);
+    this.store.writeText(runId, 'compiled', this.store.compiledContext(parent.id) ?? compiled.text);
+    this.store.save(run);
+    this.status(runId, `Resuming run ${parent.id}, which did not finish: ${unfinished}`);
+    this.publish(run);
+    // Its worktree is the parent's, so it only has to wait for a slot.
+    this.begin(runId, 'waiting');
+    this.pump();
+    return this.store.get(runId)!;
   }
 
   // ── Adopting.
@@ -1573,9 +1872,10 @@ export class RunEngine {
     await this.requireOwner();
     const run = this.store.require(id);
     if (isActive(run)) throw new HttpError(409, 'The run is still in progress. Cancel it first.');
+    if (this.inUse(run)) throw new HttpError(409, 'The run’s check is still running in the worktree. Stop it first.');
     if (run.worktreeRemoved || !run.worktreePath) return run;
     const sharing = this.store.all().filter((r) => r.worktreePath === run.worktreePath);
-    if (sharing.some(isActive)) throw new HttpError(409, 'A continuation of this run is still using the worktree.');
+    if (sharing.some((r) => this.inUse(r))) throw new HttpError(409, 'A continuation of this run is still using the worktree.');
     await this.dropWorktree(run.worktreePath);
     for (const r of sharing) {
       r.worktreeRemoved = true;
@@ -1604,6 +1904,7 @@ export class RunEngine {
     await this.requireOwner();
     const run = this.store.require(id);
     if (isActive(run)) throw new HttpError(409, 'The run is still in progress. Cancel it before deleting it.');
+    if (this.inUse(run)) throw new HttpError(409, 'The run’s check is still running in the worktree. Stop it before deleting the run.');
     const shared = this.store.all().some((r) => r.id !== run.id && r.branch !== null && r.branch === run.branch);
     if (!shared) {
       const repo = await repoInfo(this.ctx.root);

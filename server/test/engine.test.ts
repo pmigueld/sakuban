@@ -241,6 +241,29 @@ describe('starting runs', () => {
     const end = await done(engine, (await startOne(engine, 'fail')).id);
     expect(end).toMatchObject({ status: 'failed', endReason: 'agent-error', exitCode: 1, error: 'error_during_execution' });
   });
+
+  it('keeps when the agent exited apart from when Sakuban finished recording the run', async () => {
+    const ws = setup();
+    const engine = await engineOf(ws);
+    const run = await startOne(engine, 'ok');
+    const end = await done(engine, run.id);
+    const exit = JSON.parse(readFileSync(engine.store.paths(run.id).exit, 'utf8'));
+    expect(end.agentExitedAt).toBe(exit.at);
+    expect(Date.parse(end.startedAt!)).toBeLessThanOrEqual(Date.parse(end.agentExitedAt!));
+    expect(Date.parse(end.agentExitedAt!)).toBeLessThanOrEqual(Date.parse(end.finishedAt!));
+  });
+
+  it('fails an agent killed in the middle of its output, keeping what it wrote and when it died', async () => {
+    const ws = setup();
+    const engine = await engineOf(ws);
+    const run = await startOne(engine, 'die');
+    const end = await done(engine, run.id);
+    expect(end).toMatchObject({ status: 'failed', endReason: 'agent-error', resetsAt: null });
+    expect(end.error).toMatch(/signal SIGKILL/);
+    expect(end.agentExitedAt).toEqual(expect.any(String));
+    expect(end.outcome!.files.map((f) => f.path)).toEqual(['partial.txt']);
+    expect(engine.events(run.id).some((e) => e.kind === 'text' && e.text === 'Working on it.')).toBe(true);
+  });
 });
 
 describe('stopping runs', () => {
@@ -300,6 +323,28 @@ describe('restarts', () => {
     const end = second.store.get(run.id)!;
     expect(end).toMatchObject({ status: 'failed', endReason: 'interrupted' });
     expect(end.outcome!.files.map((f) => f.path)).toEqual(['partial.txt']);
+    // Killed with its wrapper, it left no note of when it ended: its last output is the nearest.
+    expect(Date.parse(end.agentExitedAt!)).toBeLessThanOrEqual(Date.parse(end.finishedAt!));
+  });
+
+  it('measures a run that ended while the server was down to when it ended, not to when the server came back', async () => {
+    const ws = setup();
+    const first = await engineOf(ws);
+    const run = await startOne(first, 'sleep');
+    killLater(first, run.id);
+    await waitFor(() => first.store.get(run.id)!.status === 'running' && existsSync(join(run.worktreePath!, 'partial.txt')), 'the agent to start');
+    const pid = first.store.readProc(run.id)!.pid;
+    first.close();
+    // Its wrapper outlives the agent long enough to write down when it ended.
+    process.kill(-pid, 'SIGTERM');
+    await waitFor(() => existsSync(first.store.paths(run.id).exit), 'the wrapper to record the exit');
+    const exitedBy = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+
+    const second = await engineOf(ws, ws.newContext());
+    const end = await done(second, run.id);
+    expect(Date.parse(end.agentExitedAt!)).toBeLessThanOrEqual(exitedBy);
+    expect(Date.parse(end.finishedAt!) - Date.parse(end.agentExitedAt!)).toBeGreaterThanOrEqual(1000);
   });
 
   it('follows a run again when its process outlived the server', async () => {

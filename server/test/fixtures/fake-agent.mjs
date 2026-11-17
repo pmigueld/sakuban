@@ -8,6 +8,7 @@
 //   fail        reports an error result and exits 1
 //   sleep       writes partial.txt, then waits a minute (to be cancelled, timed out or killed)
 //   sleep-short waits 1.5 s, then behaves like ok
+//   die         writes partial.txt and some output, then is killed in the middle of its stream
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -71,6 +72,10 @@ if (scenario === 'fail') {
 } else if (scenario === 'sleep') {
   writeFileSync('partial.txt', 'half done\n');
   setTimeout(() => process.exit(0), 60_000);
+} else if (scenario === 'die') {
+  writeFileSync('partial.txt', 'half done\n');
+  emit({ type: 'assistant', message: { id: 'msg_a', model: 'fake-model-1', content: [{ type: 'text', text: 'Working on it.' }], usage: usage(3, 10, 0, 0) }, session_id: session });
+  process.kill(process.pid, 'SIGKILL');
 } else if (scenario === 'sleep-short') {
   setTimeout(() => {
     work();

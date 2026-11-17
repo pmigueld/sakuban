@@ -347,8 +347,9 @@ export interface Run {
   startedAt: string | null;
   /**
    * When the agent's process ended, as recorded beside it at that moment, also when no server was
-   * watching. A run's duration is measured from `startedAt` to here. null while it runs, for a run
-   * that never started an agent, and for an older record or a process that left no time behind.
+   * watching; for a process killed together with that record keeper, the last time it wrote
+   * output. A run's duration is measured from `startedAt` to here. null while it runs, for a run
+   * that never started an agent, and on records made before this was kept.
    */
   agentExitedAt?: string | null;
   /** When Sakuban had finished recording the run: leftovers committed, changes measured. */

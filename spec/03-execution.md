@@ -124,7 +124,7 @@ Only an agent error says something about the model's work. The others are the ac
 
 The author can give a workspace two commands, in their own settings folder and never in the repository, see [[05-server#config|Configuration]]. Each is a program and its arguments, run without a shell in the run's worktree, in the same folder and with the same environment the agent gets, and stopped after its own time limit.
 
-- **Setup** runs once a run has a slot, before its agent starts, so models do not spend tokens installing dependencies. If it fails, the agent is not started and the run ends as setup failed. A continued or resumed run works in a worktree that was already set up, so setup does not run again.
+- **Setup** runs once a run has a slot, before its agent starts, so models do not spend tokens installing dependencies. If it fails, the agent is not started and the run ends as setup failed. A continued or resumed run works in a worktree that was already set up, so setup does not run again. What it creates should be ignored by git, as installed dependencies usually are; anything else becomes part of the run's changes.
 - **Check** runs after an agent that succeeded, such as the project's tests, so runs can be compared by whether they pass. Its result is kept with the run and does not change how the run ended. Whatever it changes in the worktree, other than ignored files, is undone afterwards, so a later continuation does not commit it.
 
 While either runs, the run holds its slot and can be cancelled. Their output is kept with the run's files, and the last lines are shown with the run. A command still running when the server stops is stopped too, and recorded as interrupted.

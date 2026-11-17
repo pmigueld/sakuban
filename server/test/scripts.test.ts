@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -29,7 +29,7 @@ interface Run {
 
 function run(
   command: string[],
-  options: { cwd?: string; timeoutMinutes?: number; killGraceMs?: number; logFile?: string } = {}
+  options: { cwd?: string; timeoutMinutes?: number; killGraceMs?: number; logFile?: string; onSpawn?: (pid: number) => void } = {}
 ): Run {
   const dir = folder();
   const logFile = options.logFile ?? join(dir, 'script.log');
@@ -39,12 +39,13 @@ function run(
     env: process.env,
     logFile,
     killGraceMs: options.killGraceMs ?? 500,
+    onSpawn: options.onSpawn,
   });
   return { handle, logFile };
 }
 
 /** A script run by this Node, so the tests need nothing installed. */
-function script(code: string, options: { timeoutMinutes?: number; killGraceMs?: number } = {}): Run {
+function script(code: string, options: { timeoutMinutes?: number; killGraceMs?: number; onSpawn?: (pid: number) => void } = {}): Run {
   return run([process.execPath, '-e', code], options);
 }
 
@@ -56,6 +57,10 @@ function alive(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 describe('running a command', () => {
@@ -124,6 +129,29 @@ describe('running a command', () => {
     const result = await script(`console.log(${JSON.stringify(lines)})`).handle.done;
     expect(result.outputTail.length).toBe(4000);
     expect(result.outputTail.endsWith(`L39:${'x'.repeat(200)}`)).toBe(true);
+  });
+
+  it('hands out the leader’s pid as soon as the command is started', async () => {
+    const dir = folder();
+    const pidFile = join(dir, 'leader.pid');
+    const seen: number[] = [];
+    const { handle } = run(
+      [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))`],
+      { onSpawn: (pid) => seen.push(pid) }
+    );
+    await handle.done;
+    expect(seen).toEqual([Number(readFileSync(pidFile, 'utf8'))]);
+  });
+
+  it('runs a command even when its pid cannot be written down', async () => {
+    const { handle } = script('process.exit(0)', {
+      onSpawn: () => {
+        throw new Error('cannot record it');
+      },
+    });
+    const result = await handle.done;
+    expect(result.exitCode).toBe(0);
+    expect(result.passed).toBe(true);
   });
 });
 
@@ -194,6 +222,72 @@ describe('stopping a command', () => {
     expect(started).toMatchObject({ finishedAt: null, passed: false, exitCode: null });
     expect(handle.started.finishedAt).toBeNull();
   });
+
+  it('waits for a child that ignores being asked, and stops it before it says it is done', async () => {
+    const dir = folder();
+    const pidFile = join(dir, 'child.pid');
+    const written = join(dir, 'written.txt');
+    const childCode = [
+      "process.on('SIGTERM', () => {});",
+      `setInterval(() => require('node:fs').appendFileSync(${JSON.stringify(written)}, 'x'), 40);`,
+    ].join('\n');
+    const code = [
+      "const { spawn } = require('node:child_process');",
+      "const fs = require('node:fs');",
+      `const child = spawn(process.execPath, ['-e', ${JSON.stringify(childCode)}], { stdio: 'ignore' });`,
+      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
+      'setInterval(() => {}, 1000);',
+    ].join('\n');
+    const { handle } = run([process.execPath, '-e', code], { killGraceMs: 200 });
+    await waitFor(() => existsSync(pidFile) && existsSync(written), 'the child to start writing');
+    const child = Number(readFileSync(pidFile, 'utf8'));
+
+    handle.stop('cancelled');
+    const result = await handle.done;
+    expect(result.error).toBe('Stopped');
+    expect(alive(child)).toBe(false);
+    // The reviewer's repro: it used to keep writing after the result said it had stopped.
+    const size = statSync(written).size;
+    await pause(400);
+    expect(statSync(written).size).toBe(size);
+  });
+});
+
+describe('what a command leaves behind', () => {
+  it('waits for it even when the command ended by itself, keeping the command’s verdict', async () => {
+    const dir = folder();
+    const pidFile = join(dir, 'child.pid');
+    const ready = join(dir, 'child.ready');
+    const childCode = [
+      "process.on('SIGTERM', () => {});",
+      `require('node:fs').writeFileSync(${JSON.stringify(ready)}, 'ready');`,
+      'setInterval(() => {}, 1000);',
+    ].join('\n');
+    const code = [
+      "const { spawn } = require('node:child_process');",
+      "const fs = require('node:fs');",
+      `const child = spawn(process.execPath, ['-e', ${JSON.stringify(childCode)}], { stdio: 'ignore' });`,
+      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
+      // Only leave once the child is ready to ignore the request its group is about to get.
+      'const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);',
+      `while (!fs.existsSync(${JSON.stringify(ready)})) wait(10);`,
+      'process.exit(0);',
+    ].join('\n');
+    const { handle } = run([process.execPath, '-e', code], { killGraceMs: 200 });
+
+    const result = await handle.done;
+    expect(result.exitCode).toBe(0);
+    expect(result.passed).toBe(true);
+    expect(result.error).toBeNull();
+    expect(alive(Number(readFileSync(pidFile, 'utf8')))).toBe(false);
+  });
+
+  it('does not make a command that leaves nothing behind wait', async () => {
+    const startedAt = Date.now();
+    const result = await script('process.exit(0)', { killGraceMs: 3000 }).handle.done;
+    expect(result.passed).toBe(true);
+    expect(Date.now() - startedAt).toBeLessThan(2000);
+  });
 });
 
 describe('a command that cannot start', () => {
@@ -241,6 +335,8 @@ function phases() {
         spawn: fromCallback<ScriptEvent, ScriptOptions>(({ sendBack: send }) => {
           sendBack = send;
         }),
+        // The test says when the group is gone; the machine never waits for a real one here.
+        watchGroup: fromCallback<ScriptEvent, { pid: number | null }>(() => {}),
       },
     }),
     { input: { options: OPTIONS }, clock }
@@ -252,19 +348,25 @@ function phases() {
     send: (event: ScriptEvent) => sendBack(event),
     phase: () => actor.getSnapshot().value,
     stopBecause: () => actor.getSnapshot().context.stopBecause,
+    leftBehind: () => actor.getSnapshot().context.leftBehind,
   };
 }
 
 describe('a command’s phases', () => {
-  it('runs, ends by itself, and finishes once', () => {
+  it('runs, ends by itself, and finishes once its group is empty', () => {
     const command = phases();
     expect(command.phase()).toBe('starting');
     command.send({ type: 'STARTED', pid: 4242, outputOffset: 0 });
     expect(command.phase()).toBe('running');
     command.send({ type: 'EXITED', code: 0, signal: null });
+    expect(command.phase()).toEqual({ reaping: 'terming' });
+    expect(command.effects.signal).toHaveBeenCalledTimes(1); // whatever it left is asked to stop
+    expect(command.effects.finish).not.toHaveBeenCalled();
+
+    command.send({ type: 'GROUP_GONE' });
     expect(command.phase()).toBe('ended');
+    expect(command.effects.kill).not.toHaveBeenCalled();
     expect(command.effects.finish).toHaveBeenCalledTimes(1);
-    expect(command.effects.signal).not.toHaveBeenCalled();
   });
 
   it('stops once however often it is asked, and kills only after the grace period', () => {
@@ -282,6 +384,8 @@ describe('a command’s phases', () => {
     expect(command.effects.kill).toHaveBeenCalledTimes(1);
 
     command.send({ type: 'EXITED', code: null, signal: 'SIGKILL' });
+    expect(command.phase()).toEqual({ reaping: 'terming' });
+    command.send({ type: 'GROUP_GONE' });
     expect(command.phase()).toBe('ended');
     expect(command.effects.finish).toHaveBeenCalledTimes(1);
   });
@@ -295,6 +399,7 @@ describe('a command’s phases', () => {
     command.send({ type: 'STOP', reason: 'cancelled' });
     expect(command.stopBecause()).toBe('timeout');
     expect(command.effects.signal).toHaveBeenCalledTimes(1);
+    expect(command.phase()).toBe('stopping');
   });
 
   it('remembers a stop asked for before the process is known', () => {
@@ -317,12 +422,43 @@ describe('a command’s phases', () => {
     expect(command.effects.kill).not.toHaveBeenCalled();
   });
 
-  it('ignores a stop that arrives after it has ended', () => {
+  it('ignores a stop that arrives while it is reaping', () => {
     const command = phases();
     command.send({ type: 'STARTED', pid: 4242, outputOffset: 0 });
     command.send({ type: 'EXITED', code: 0, signal: null });
     command.send({ type: 'STOP', reason: 'cancelled' });
-    expect(command.effects.signal).not.toHaveBeenCalled();
+    expect(command.phase()).toEqual({ reaping: 'terming' });
+    expect(command.effects.signal).toHaveBeenCalledTimes(1);
+    expect(command.stopBecause()).toBeNull();
+    expect(command.effects.finish).not.toHaveBeenCalled();
+  });
+
+  it('waits for what a command left behind, and kills it after the grace period', () => {
+    const command = phases();
+    command.send({ type: 'STARTED', pid: 4242, outputOffset: 0 });
+    command.send({ type: 'EXITED', code: 0, signal: null });
+    expect(command.phase()).toEqual({ reaping: 'terming' });
+    command.clock.increment(OPTIONS.killGraceMs);
+    expect(command.phase()).toEqual({ reaping: 'killing' });
+    expect(command.effects.kill).toHaveBeenCalledTimes(1);
+    expect(command.effects.finish).not.toHaveBeenCalled();
+
+    command.send({ type: 'GROUP_GONE' });
+    expect(command.phase()).toBe('ended');
+    expect(command.leftBehind()).toBe(false);
+    expect(command.effects.finish).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so when what it left behind is still there after the kill', () => {
+    const command = phases();
+    command.send({ type: 'STARTED', pid: 4242, outputOffset: 0 });
+    command.send({ type: 'EXITED', code: 0, signal: null });
+    command.clock.increment(OPTIONS.killGraceMs);
+    command.clock.increment(1999);
+    expect(command.phase()).toEqual({ reaping: 'killing' });
+    command.clock.increment(1);
+    expect(command.phase()).toBe('ended');
+    expect(command.leftBehind()).toBe(true);
     expect(command.effects.finish).toHaveBeenCalledTimes(1);
   });
 });

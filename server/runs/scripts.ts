@@ -3,8 +3,10 @@
  *
  * A command is started as the leader of its own process group, with no shell, its output going to
  * a log file. Stopping it signals the whole group, so whatever it started goes with it, and kills
- * what is left after a grace period. It is not detached from the server the way an agent is: a
- * command still running when the server stops is stopped with it.
+ * what is left after a grace period. Its result is only settled once the group is empty: a command
+ * that exits by itself and leaves something running in the background is reaped the same way, so
+ * whoever is told it ended can remove the worktree or use it again. It is not detached from the
+ * server the way an agent is: a command still running when the server stops is stopped with it.
  */
 import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readSync, statSync, writeSync } from 'node:fs';
@@ -18,6 +20,13 @@ export type ScriptStopReason = 'cancelled' | 'shutdown';
 /** Why a running command is being stopped: the author asked, the server is going, or it ran too long. */
 type StopBecause = ScriptStopReason | 'timeout';
 
+/** How often a group that outlived its leader is asked whether anything is still in it. */
+const GROUP_POLL_MS = 25;
+/** How long a group that survived the kill gets before the result is settled without it. */
+const LEFTOVER_WAIT_MS = 2_000;
+/** What the result says when something started by the command could not be stopped. */
+const LEFTOVER_ERROR = 'Some of what it started could not be stopped';
+
 export interface ScriptOptions {
   config: ScriptConfig;
   /** The directory it runs in: the worktree's copy of the workspace folder. */
@@ -27,12 +36,17 @@ export interface ScriptOptions {
   logFile: string;
   /** Milliseconds between asking it to stop and killing what is left. */
   killGraceMs: number;
+  /** Called once with the process group leader's pid as soon as the command is started. */
+  onSpawn?: (pid: number) => void;
 }
 
 export interface ScriptHandle {
   /** The result so far: `finishedAt` is null until it has ended. */
   readonly started: ScriptResult;
-  /** Settles once it has ended, however it ended. Never rejects. */
+  /**
+   * Settles once it has ended and whatever it started is gone, however it ended; something that
+   * cannot be stopped after being killed is given up on, and the result says so. Never rejects.
+   */
   readonly done: Promise<ScriptResult>;
   /** Asks it and everything it started to stop. Does nothing once it has ended. */
   stop(reason: ScriptStopReason): void;
@@ -50,6 +64,8 @@ export interface ScriptContext {
   failure: string | null;
   exitCode: number | null;
   signal: NodeJS.Signals | null;
+  /** Something it started was still there after being killed and waited for. */
+  leftBehind: boolean;
 }
 
 export type ScriptEvent =
@@ -58,6 +74,8 @@ export type ScriptEvent =
   | { type: 'FAILED'; error: string; outputOffset: number }
   /** Its process is gone. */
   | { type: 'EXITED'; code: number | null; signal: NodeJS.Signals | null }
+  /** Nothing the command started is left in its process group. */
+  | { type: 'GROUP_GONE' }
   | { type: 'STOP'; reason: ScriptStopReason };
 
 function cannotStart(error: unknown): string {
@@ -87,7 +105,14 @@ const spawnScript = fromCallback<ScriptEvent, ScriptOptions>(({ input, sendBack 
     child.on('error', onError);
     child.on('close', onClose);
     // A spawn that failed has no pid; the error event that follows says why.
-    if (child.pid !== undefined) sendBack({ type: 'STARTED', pid: child.pid, outputOffset });
+    if (child.pid !== undefined) {
+      try {
+        input.onSpawn?.(child.pid);
+      } catch {
+        // Writing the pid down is the server's business; a failure there must not stop the command.
+      }
+      sendBack({ type: 'STARTED', pid: child.pid, outputOffset });
+    }
     return () => {
       child.off('error', onError);
       child.off('close', onClose);
@@ -99,17 +124,51 @@ const spawnScript = fromCallback<ScriptEvent, ScriptOptions>(({ input, sendBack 
   }
 });
 
+/** Whether anything is left in a command's process group. */
+function groupAlive(pid: number | null): boolean {
+  if (pid === null) return false;
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    // A process that may not be signalled is still there; anything else is a group that is gone.
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * Reports when nothing is left in the command's process group. It looks once as it starts, so a
+ * command that left nothing behind settles at once rather than after a poll.
+ */
+const watchGroup = fromCallback<ScriptEvent, { pid: number | null }>(({ input, sendBack }) => {
+  if (!groupAlive(input.pid)) {
+    sendBack({ type: 'GROUP_GONE' });
+    return;
+  }
+  const timer = setInterval(() => {
+    if (!groupAlive(input.pid)) sendBack({ type: 'GROUP_GONE' });
+  }, GROUP_POLL_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+});
+
 /**
  * One command's life:
  *
  *   starting → running ──→ stopping
  *       │          │           │
- *       └──────────┴───────────┴──→ ended
+ *       │          └───────────┴──→ reaping ──→ ended
+ *       └── FAILED ─────────────────→ ended
  *
- * It ends when its process is gone, or at once when it could not be started. The machine decides
- * and `startScript` does: signalling the group, and settling the result, are actions it provides.
- * A stop in `starting` is remembered for the moment the process is known; a stop that arrives
- * while stopping, or after the end, makes no sense in that phase and so does nothing.
+ *   reaping: terming ──→ killing
+ *
+ * A command is not finished when its own process is: whatever it left in its process group is
+ * asked to stop and then killed, and `done` is settled only once the group is empty. A group that
+ * is already empty ends it at once, so a plain command does not wait. The machine decides and
+ * `startScript` does: signalling and killing the group, and settling the result, are actions it
+ * provides; a watcher it invokes says when the group is gone. A stop in `starting` is remembered
+ * for the moment the process is known; a stop that arrives while stopping, reaping, or after the
+ * end makes no sense in that phase and so does nothing.
  */
 export const scriptLifecycle = setup({
   types: {
@@ -117,12 +176,14 @@ export const scriptLifecycle = setup({
     events: {} as ScriptEvent,
     input: {} as { options: ScriptOptions },
   },
-  actors: { spawn: spawnScript },
+  actors: { spawn: spawnScript, watchGroup },
   actions: {
     /** Asks the command and everything it started to stop. */
     signal: () => {},
     /** Kills what is left in its group after the grace period. */
     kill: () => {},
+    /** Notes that something outlived the kill and the wait, so the result can say so. */
+    leftBehind: assign({ leftBehind: true }),
     /** Settles `done` with the result, its tail read from the log. */
     finish: () => {},
     started: assign({
@@ -169,6 +230,7 @@ export const scriptLifecycle = setup({
   delays: {
     killGrace: ({ context }) => context.options.killGraceMs,
     timeLimit: ({ context }) => context.options.config.timeoutMinutes * 60_000,
+    leftoverWait: LEFTOVER_WAIT_MS,
   },
 }).createMachine({
   id: 'script',
@@ -180,11 +242,12 @@ export const scriptLifecycle = setup({
     failure: null,
     exitCode: null,
     signal: null,
+    leftBehind: false,
   }),
   invoke: { src: 'spawn', input: ({ context }) => context.options },
   initial: 'starting',
   on: {
-    EXITED: { target: '.ended', actions: 'exited' },
+    EXITED: { target: '.reaping', actions: 'exited' },
   },
   states: {
     // Being started. A stop asked for before the process is known is kept for the moment it is.
@@ -213,6 +276,31 @@ export const scriptLifecycle = setup({
       entry: 'signal',
       after: {
         killGrace: { actions: 'kill' },
+      },
+    },
+
+    // The leader is gone, however it ended. What it left behind is asked to stop, then killed,
+    // and the end is recorded only once the group is empty.
+    reaping: {
+      invoke: { src: 'watchGroup', input: ({ context }) => ({ pid: context.pid }) },
+      initial: 'terming',
+      on: {
+        GROUP_GONE: 'ended',
+      },
+      states: {
+        terming: {
+          entry: 'signal',
+          after: {
+            killGrace: 'killing',
+          },
+        },
+        killing: {
+          entry: 'kill',
+          after: {
+            // Something that survives a SIGKILL and this wait is not ours to wait for any longer.
+            leftoverWait: { target: '#script.ended', actions: 'leftBehind' },
+          },
+        },
       },
     },
 
@@ -309,14 +397,16 @@ export function startScript(options: ScriptOptions): ScriptHandle {
         kill: ({ context }) => killGroup(context.pid),
         // A new object: whoever holds `started` must not see it end before they are told it did.
         finish: ({ context }) => {
-          const error = context.failure ?? stopMessage(context.stopBecause, options.config.timeoutMinutes);
+          // How the command itself ended decides its verdict; what it left behind is only news
+          // when the command's own end says nothing.
+          const stopped = context.failure ?? stopMessage(context.stopBecause, options.config.timeoutMinutes);
           settle({
             ...result,
             finishedAt: new Date().toISOString(),
             exitCode: context.exitCode,
             signal: context.signal,
-            error,
-            passed: context.exitCode === 0 && error === null,
+            error: stopped ?? (context.leftBehind ? LEFTOVER_ERROR : null),
+            passed: context.exitCode === 0 && stopped === null,
             outputTail: outputTail(options.logFile, context.outputOffset),
           });
         },

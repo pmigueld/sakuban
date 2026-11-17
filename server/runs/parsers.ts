@@ -76,6 +76,102 @@ function num(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+// ───────────────────────────── Failures outside the model's work ─────────────────────────────
+
+/** The last instant a JavaScript date can hold, in milliseconds. */
+const MAX_TIME_MS = 8.64e15;
+
+/**
+ * A failure as a sentence in the author's words, followed by what the agent said when it said
+ * anything. Agent text is often a whole API answer, so only its first line is kept.
+ */
+function said(lead: string, text: string | null): string {
+  return text ? `${lead}: ${firstLine(text, 300)}` : `${lead}.`;
+}
+
+/** ISO 8601 for a Unix time in seconds, when it is one a date can hold. */
+function isoFromSeconds(value: unknown): string | null {
+  const seconds = num(value);
+  if (seconds === null || seconds <= 0 || seconds * 1000 >= MAX_TIME_MS) return null;
+  return new Date(seconds * 1000).toISOString();
+}
+
+/** The later of two reported resets: a limit reported twice keeps the time it comes back last. */
+function latestReset(a: string | null, b: string | null): string | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Date.parse(b) > Date.parse(a) ? b : a;
+}
+
+/** Claude Code's names for its usage windows, in the author's words. */
+const WINDOWS: Record<string, string> = {
+  five_hour: 'five-hour',
+  seven_day: 'seven-day',
+  seven_day_opus: 'seven-day Opus',
+  seven_day_sonnet: 'seven-day Sonnet',
+  seven_day_overage_included: 'seven-day',
+  overage: 'overage',
+};
+
+/** " (five-hour window)", or nothing when the agent did not name the window. */
+function windowPhrase(type: unknown): string {
+  const name = typeof type === 'string' ? WINDOWS[type] : undefined;
+  return name ? ` (${name} window)` : '';
+}
+
+/** Whether a rejected rate limit was still served from overage, the usage beyond the plan. */
+function overageAllowed(info: Record<string, unknown>): boolean {
+  return (
+    info.overageStatus === 'allowed' ||
+    info.overageStatus === 'allowed_warning' ||
+    info.isUsingOverage === true ||
+    info.overageInUse === true
+  );
+}
+
+/** A rate limit report that blocked the agent, with what it said about the window. */
+function blockedLimit(info: Record<string, unknown>): { type: unknown; resetsAt: string | null } | null {
+  if (info.status !== 'rejected' || overageAllowed(info)) return null;
+  return { type: info.rateLimitType, resetsAt: isoFromSeconds(info.resetsAt) };
+}
+
+/**
+ * Claude's own wording for having used up its plan, as it appears in a result or passed through by
+ * another agent. Only this phrasing is trusted: reading other words for it would turn the model's
+ * prose into the account's state.
+ */
+const LIMIT_TEXT = /^You've hit your [^\n·]*\blimit\b/;
+const LIMIT_RESET = /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/;
+
+/** The reset Claude's limit wording names, when a piece of text is that wording at all. */
+function limitWording(text: string): { resetsAt: string | null } | null {
+  if (!LIMIT_TEXT.test(text.trim())) return null;
+  const found = LIMIT_RESET.exec(text);
+  const parsed = found ? Date.parse(found[1]) : NaN;
+  const resetsAt = Number.isFinite(parsed) && parsed > 0 && parsed < MAX_TIME_MS ? new Date(parsed).toISOString() : null;
+  return { resetsAt };
+}
+
+/** What a result event said: its `result`, or the `errors` an error subtype lists. */
+function resultText(event: Record<string, unknown>): string | null {
+  if (typeof event.result === 'string' && event.result.trim()) return event.result;
+  const errors = Array.isArray(event.errors)
+    ? (event.errors as unknown[]).filter((error): error is string => typeof error === 'string' && error.trim() !== '')
+    : [];
+  return errors.length > 0 ? errors.join('\n') : null;
+}
+
+/** The text of an assistant message's content blocks, when it has any. */
+function messageText(message: Record<string, unknown>): string | null {
+  const content = Array.isArray(message.content) ? message.content : [];
+  const text = (content as Array<Record<string, unknown>>)
+    .filter((block) => block && block.type === 'text' && typeof block.text === 'string' && block.text.trim())
+    .map((block) => block.text as string)
+    .join('\n')
+    .trim();
+  return text || null;
+}
+
 function add(a: number | null, b: number | null): number | null {
   if (a === null) return b;
   if (b === null) return a;
@@ -148,6 +244,54 @@ export function createClaudeParser(): AgentParser {
   let summary: string | null = null;
   let terminal: Terminal | null = null;
   let anonymous = 0;
+  let failure: RunFailure | null = null;
+  /** The window the last blocked limit named, kept for the failure the result finally reports. */
+  let limitWindow: string | null = null;
+  /** The latest reset any limit signal named. */
+  let resetAt: string | null = null;
+
+  function noteLimit(type: unknown, resetsAt: string | null): void {
+    if (typeof type === 'string') limitWindow = type;
+    resetAt = latestReset(resetAt, resetsAt);
+  }
+
+  /** A usage limit in the author's words, with the agent's own text unless that is the wording itself. */
+  function usageLimitFailure(text: string | null): RunFailure {
+    const lead = `Claude's usage limit was reached${windowPhrase(limitWindow)}`;
+    return { kind: 'usage-limit', message: said(lead, text && !limitWording(text) ? text : null), resetsAt: resetAt };
+  }
+
+  /**
+   * What an `assistant` message's top-level `error` says, when it names something outside the
+   * model's work. It is a sibling of `message`, not part of it, and such a message can still carry
+   * content, which the caller reports as usual.
+   */
+  function onAssistantError(event: Record<string, unknown>, message: Record<string, unknown>): RunFailure | null {
+    const error = typeof event.error === 'string' ? event.error : null;
+    if (!error) return null;
+    const text = messageText(message);
+    switch (error) {
+      case 'rate_limit': {
+        const params = (event.api_error_params ?? {}) as Record<string, unknown>;
+        const limit = blockedLimit((params.rate_limit_info ?? {}) as Record<string, unknown>);
+        if (limit) noteLimit(limit.type, limit.resetsAt);
+        return usageLimitFailure(text);
+      }
+      case 'billing_error':
+        return { kind: 'usage-limit', message: said("Claude's usage limit was reached", text), resetsAt: null };
+      case 'authentication_failed':
+      case 'oauth_org_not_allowed':
+      case 'account_on_hold':
+      case 'verification_required':
+      case 'cloud_credential_error':
+        return { kind: 'sign-in', message: said('Claude Code is not signed in, or its sign-in was refused', text), resetsAt: null };
+      case 'overloaded':
+      case 'server_error':
+        return { kind: 'provider-error', message: said('The Claude API failed', text), resetsAt: null };
+      default:
+        return null;
+    }
+  }
 
   function liveUsage(): RunUsage {
     const usage = emptyUsage();
@@ -163,6 +307,8 @@ export function createClaudeParser(): AgentParser {
   function onAssistant(event: Record<string, unknown>): ParsedEvent[] {
     const message = (event.message ?? {}) as Record<string, unknown>;
     const out: ParsedEvent[] = [];
+    const named = onAssistantError(event, message);
+    if (named) failure = named;
     const model = typeof message.model === 'string' ? message.model : 'unknown';
     const usage = message.usage as Record<string, unknown> | undefined;
     if (usage) {
@@ -225,6 +371,31 @@ export function createClaudeParser(): AgentParser {
     if (ok && text) summary = text;
     if (typeof event.session_id === 'string') sessionId ??= event.session_id;
 
+    if (!ok) {
+      // The result is the only place some endings are named, and the last chance to say why.
+      const words = resultText(event);
+      const status = num(event.api_error_status);
+      const reason = typeof event.terminal_reason === 'string' ? event.terminal_reason : null;
+      const wording = words ? limitWording(words) : null;
+      if (status === 429 || reason === 'blocking_limit') {
+        // Its wording can carry the reset time the earlier limit events did not.
+        if (wording) noteLimit(null, wording.resetsAt);
+        failure = usageLimitFailure(words);
+      } else if (status === 401 || status === 403) {
+        failure = {
+          kind: 'sign-in',
+          message: said('Claude Code is not signed in, or its sign-in was refused', words),
+          resetsAt: null,
+        };
+      } else if (status !== null && status >= 500 && status <= 599) {
+        failure = { kind: 'provider-error', message: said('The Claude API failed', words), resetsAt: null };
+      } else if (!failure && wording) {
+        noteLimit(null, wording.resetsAt);
+        failure = usageLimitFailure(words);
+      }
+      // Otherwise the output already said why earlier on, and that stands.
+    }
+
     const usage = emptyUsage();
     usage.costIsEstimate = costIsEstimate;
     const modelUsage = event.modelUsage as Record<string, Record<string, unknown>> | undefined;
@@ -279,6 +450,15 @@ export function createClaudeParser(): AgentParser {
             return [{ kind: 'status', text: `Claude Code${version} started with ${resolvedModel ?? 'its default model'}${mode}` }];
           }
           if (event.subtype === 'compact_boundary') return [{ kind: 'status', text: 'The conversation was compacted' }];
+          if (event.subtype === 'api_retry') {
+            // A retry can still succeed, so this says what is happening, not how the run ends.
+            const what = typeof event.error === 'string' && event.error ? event.error : 'an error';
+            const status = num(event.error_status);
+            const attempt = num(event.attempt);
+            const max = num(event.max_retries);
+            const of = attempt !== null && max !== null ? `, attempt ${attempt} of ${max}` : '';
+            return [{ kind: 'status', text: `The API answered ${what}${status !== null ? ` (${status})` : ''}; retrying${of}` }];
+          }
           return [];
         }
         case 'assistant':
@@ -290,6 +470,18 @@ export function createClaudeParser(): AgentParser {
         case 'rate_limit_event': {
           const info = (event.rate_limit_info ?? {}) as Record<string, unknown>;
           if (info.status === 'allowed' || info.status === undefined) return [];
+          if (info.status === 'rejected') {
+            const limit = blockedLimit(info);
+            // Served from overage: nothing was blocked, so there is nothing to say.
+            if (!limit) return [];
+            noteLimit(limit.type, limit.resetsAt);
+            failure = usageLimitFailure(null);
+            const resets = resetAt ? `, resets ${resetAt}` : '';
+            return [{ kind: 'status', text: `Usage limit reached${windowPhrase(limit.type)}${resets}` }];
+          }
+          if (info.status === 'allowed_warning') {
+            return [{ kind: 'status', text: `Approaching the usage limit${windowPhrase(info.rateLimitType)}` }];
+          }
           return [{ kind: 'status', text: `Usage limit: ${String(info.status)}` }];
         }
         default:
@@ -310,7 +502,9 @@ export function createClaudeParser(): AgentParser {
     get terminal() {
       return terminal;
     },
-    failure: null,
+    get failure() {
+      return failure;
+    },
   };
 }
 
@@ -342,6 +536,7 @@ export function createOpencodeParser(): OpencodeParser {
   let lastText: string | null = null;
   let summaryOverride: string | null = null;
   let terminal: Terminal | null = null;
+  let failure: RunFailure | null = null;
 
   function usage(): RunUsage {
     if (override) return override;
@@ -423,6 +618,23 @@ export function createOpencodeParser(): OpencodeParser {
             (typeof error.name === 'string' && error.name) ||
             'opencode reported an error';
           terminal = { ok: false, message };
+          // A provider that answers through opencode keeps its own name and status; only those
+          // this knows are read, and everything else stays an ordinary agent error.
+          const name = typeof error.name === 'string' ? error.name : null;
+          const status = num(data.statusCode);
+          if (name === 'APIError' && status === 429) {
+            failure = { kind: 'usage-limit', message: said('The usage limit was reached', message), resetsAt: null };
+          } else if (name === 'ProviderAuthError' || (name === 'APIError' && (status === 401 || status === 403))) {
+            failure = { kind: 'sign-in', message: said('opencode is not signed in, or its sign-in was refused', message), resetsAt: null };
+          } else if (name === 'APIError' && status !== null && status >= 500 && status <= 599) {
+            failure = { kind: 'provider-error', message: said('The model provider failed', message), resetsAt: null };
+          } else {
+            // Claude's own limit wording, passed through by opencode.
+            const wording = limitWording(message);
+            if (wording) {
+              failure = { kind: 'usage-limit', message: said('The usage limit was reached', message), resetsAt: wording.resetsAt };
+            }
+          }
           return [{ kind: 'error', text: message, isError: true }];
         }
         default:
@@ -506,7 +718,9 @@ export function createOpencodeParser(): OpencodeParser {
     get terminal() {
       return terminal;
     },
-    failure: null,
+    get failure() {
+      return failure;
+    },
   };
   return parser;
 }

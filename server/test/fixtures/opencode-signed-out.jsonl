@@ -1,0 +1,2 @@
+{"type":"step_start","timestamp":1794589971296,"sessionID":"ses_fixture0003","part":{"id":"prt_2001","sessionID":"ses_fixture0003","messageID":"msg_2002","type":"step-start","snapshot":"snap2001"}}
+{"type":"error","timestamp":1794589971450,"sessionID":"ses_fixture0003","error":{"name":"ProviderAuthError","data":{"providerID":"anthropic","message":"Please run `opencode auth login` to sign in to anthropic."}}}

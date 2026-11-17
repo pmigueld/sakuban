@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { Run, RunStatus, SpecWorkspace, TokenCounts, compileContext, contextDrift } from '../../core';
 import { formatCost, formatExact, formatTokens } from '../../lib/format';
-import { RUN_STATUS_LABEL } from '../../lib/runs';
+import { RUN_STATUS_LABEL, checkState } from '../../lib/runs';
 import { IconButton } from '../../ui/Button';
 import { Meter } from '../../ui/Meter';
 
@@ -26,14 +26,29 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
   );
 }
 
-/** Status as a dot and a word: colour never carries the meaning alone. */
-export function RunStatusBadge({ status }: { status: RunStatus }) {
+/** Status as a dot and a word: colour never carries the meaning alone. `ending` says why a failed run failed. */
+export function RunStatusBadge({ status, ending }: { status: RunStatus; ending?: string | null }) {
   return (
-    <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-2">
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-ink-2">
       <span className="ui-dot" data-run={status} />
       {RUN_STATUS_LABEL[status]}
+      {ending && <span className="text-ink-3">· {ending}</span>}
     </span>
   );
+}
+
+const CHECK_WORDS: Record<'running' | 'passed' | 'failed', { text: string; className: string }> = {
+  running: { text: 'Checking…', className: 'text-ink-3' },
+  passed: { text: 'Check passed', className: 'text-ok' },
+  failed: { text: 'Check failed', className: 'text-bad' },
+};
+
+/** Whether the workspace's check passed, as words. Renders nothing when no check was configured. */
+export function CheckWord({ run }: { run: Run }) {
+  const state = checkState(run);
+  if (state === 'none') return null;
+  const word = CHECK_WORDS[state];
+  return <span className={`text-[11.5px] ${word.className}`}>{word.text}</span>;
 }
 
 const FIGURES: Array<{ key: keyof TokenCounts; label: string; hint: string }> = [

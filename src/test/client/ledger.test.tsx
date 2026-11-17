@@ -170,3 +170,42 @@ describe('LedgerView', () => {
     expect(getState().openRunId).toBe('r1');
   });
 });
+
+describe('LedgerView endings and checks', () => {
+  const check = (passed: boolean) =>
+    ({
+      command: ['npm', 'test'],
+      startedAt: '2026-11-14T01:03:00.000Z',
+      finishedAt: '2026-11-14T01:03:20.000Z',
+      exitCode: passed ? 0 : 1,
+      signal: null,
+      passed,
+      error: null,
+      outputTail: '',
+    }) as Run['check'];
+
+  it('says why each failed run failed, and whether its check passed', () => {
+    setState({
+      runs: [
+        makeRun({ id: 'c1', status: 'failed', endReason: 'usage-limit', createdAt: '2026-11-14T05:00:00.000Z', check: check(true) }),
+        makeRun({ id: 'c2', status: 'succeeded', endReason: 'completed', createdAt: '2026-11-14T04:00:00.000Z', check: check(false) }),
+        makeRun({ id: 'c3', status: 'succeeded', endReason: 'completed', createdAt: '2026-11-14T03:00:00.000Z', check: null }),
+      ],
+    });
+    const view = render(<LedgerView />);
+    expect(rowOf('c1')).toHaveTextContent('· Usage limit');
+    expect(rowOf('c1')).toHaveTextContent('Check passed');
+    expect(rowOf('c2')).toHaveTextContent('Check failed');
+    expect(rowOf('c2')).not.toHaveTextContent('· Usage limit');
+    expect(rowOf('c3')).not.toHaveTextContent('Check');
+    expect(view.getAllByText(/Check/)).toHaveLength(2);
+  });
+
+  it('times a run to when its agent exited', () => {
+    setState({
+      runs: [makeRun({ id: 'c1', startedAt: '2026-11-14T01:00:01.000Z', agentExitedAt: '2026-11-14T01:01:01.000Z', finishedAt: '2026-11-14T01:02:15.000Z' })],
+    });
+    const view = render(<LedgerView />);
+    expect(rowOf('c1').querySelectorAll('td')[4]).toHaveTextContent('1m 00s');
+  });
+});

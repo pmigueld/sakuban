@@ -895,6 +895,15 @@ export async function continueRun(id: string): Promise<void> {
   }
 }
 
+export async function resumeRun(id: string): Promise<void> {
+  try {
+    const { run } = await api.resumeRun(id);
+    setState((s) => ({ runs: s.runs.some((r) => r.id === run.id) ? s.runs : [run, ...s.runs], openRunId: run.id }));
+  } catch (error) {
+    reportError(error, 'The run could not be resumed');
+  }
+}
+
 export async function setVerdict(id: string, verdict: RunVerdict | null): Promise<void> {
   try {
     const run = await api.setVerdict(id, verdict);

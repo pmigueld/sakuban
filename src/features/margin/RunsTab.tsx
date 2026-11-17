@@ -4,14 +4,14 @@ import { AgentInfo, Run, RunTarget, Section, compileContext, getDescendants } fr
 import { openRun, setScope, setView, startRuns, toggleCompare } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatAgo, formatDuration, formatTokens, plural } from '../../lib/format';
-import { isActive, runDurationMs, runLabel, staleness, sumTokens } from '../../lib/runs';
+import { endingLabel, isActive, runDurationMs, runLabel, staleness, sumTokens } from '../../lib/runs';
 import { Button } from '../../ui/Button';
 import { Checkbox } from '../../ui/Checkbox';
 import { Input } from '../../ui/Input';
 import { Segmented } from '../../ui/Segmented';
 import { Select } from '../../ui/Select';
 import { ToggleChip } from '../../ui/Toggle';
-import { RunStatusBadge, TokenLine, costLabel } from '../runs/RunBits';
+import { CheckWord, RunStatusBadge, TokenLine, costLabel } from '../runs/RunBits';
 
 const STORAGE_KEY = 'sakuban_run_targets';
 
@@ -226,13 +226,14 @@ function RunRow({ run, ticked, covering }: { run: Run; ticked: boolean; covering
         <button type="button" className="min-w-0 flex-1 text-left" onClick={() => openRun(run.id)}>
           <div className="flex items-baseline justify-between gap-2">
             <span className="truncate text-[13px] font-semibold text-ink">{runLabel(run)}</span>
-            <RunStatusBadge status={run.status} />
+            <RunStatusBadge status={run.status} ending={endingLabel(run)} />
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11.5px] text-ink-3">
             <span>{run.scope === 'chain' ? 'Chain' : 'Slice'}</span>
             <span>{formatDuration(duration)}</span>
             <span>{formatAgo(run.createdAt)}</span>
-            {run.parentRunId && <span>continuation</span>}
+            {run.parentRunId && <span>{run.continuation === 'resume' ? 'resumed' : 'continuation'}</span>}
+            <CheckWord run={run} />
             {covering && <span>from {covering}</span>}
           </div>
           <div className="mt-1.5">

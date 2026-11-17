@@ -1,0 +1,436 @@
+/* Things that open over the page: menus, popovers, dialogs, confirms and toasts. Rules select UI SDK's
+   `data-slot` and state attributes, so a part looks the same wherever it is used. Every value is a
+   theme's: see src/styles/themes/modern.css for the names. */
+
+@layer components {
+  /* ── Surfaces shared by everything that floats ───────────────────────────────────────────── */
+  [data-slot='menu-content'],
+  [data-slot='popover-content'],
+  [data-slot='dialog-content'],
+  [data-slot='alert-dialog-content'] {
+    border: 1px solid var(--pop-border);
+    border-radius: var(--radius-pop);
+    background: var(--surface-pop);
+    box-shadow: var(--pop-shadow);
+    color: var(--ink);
+  }
+
+  [data-slot='menu-content'],
+  [data-slot='popover-content'] {
+    box-sizing: border-box;
+    max-height: var(--available-height);
+    overflow-y: auto;
+    font-size: 12.5px;
+    transform-origin: var(--transform-origin);
+  }
+
+  /* ── Menus ───────────────────────────────────────────────────────────────────────────────── */
+  [data-slot='menu-trigger'],
+  [data-slot='popover-trigger'] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-3);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+
+  [data-slot='menu-trigger']:hover:not([data-disabled], [data-open]),
+  [data-slot='popover-trigger']:hover:not([data-disabled], [data-open]) {
+    background: var(--quiet-hover);
+    color: var(--ink);
+  }
+
+  [data-slot='menu-trigger'][data-open],
+  [data-slot='popover-trigger'][data-open] {
+    background: var(--quiet-active);
+    color: var(--ink);
+  }
+
+  [data-slot='menu-trigger'][data-variant='button'] {
+    width: auto;
+    height: 30px;
+    padding: 0 0.7rem;
+    border-color: var(--control-border);
+    background: var(--control-bg);
+    box-shadow: var(--control-shadow);
+    color: var(--control-ink);
+    text-shadow: var(--control-text-shadow);
+    white-space: nowrap;
+  }
+
+  [data-slot='menu-trigger'][data-variant='button']:hover:not([data-disabled], [data-open]) {
+    background: var(--control-bg-hover);
+    color: var(--control-ink);
+  }
+
+  [data-slot='menu-trigger'][data-variant='button'][data-open] {
+    background: var(--control-bg-active);
+    color: var(--control-ink);
+  }
+
+  [data-slot='menu-trigger'][data-disabled] {
+    opacity: 0.5;
+  }
+
+  [data-slot='menu-content'] {
+    min-width: 13rem;
+    padding: 4px;
+  }
+
+  [data-slot='menu-item'],
+  [data-slot='menu-checkbox-item'],
+  [data-slot='menu-radio-item'] {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.4rem 0.65rem;
+    border-radius: var(--radius-control);
+    color: var(--ink);
+    line-height: 1.3;
+    cursor: default;
+    user-select: none;
+  }
+
+  [data-slot='menu-item'][data-highlighted],
+  [data-slot='menu-checkbox-item'][data-highlighted],
+  [data-slot='menu-radio-item'][data-highlighted] {
+    background: var(--quiet-hover);
+  }
+
+  [data-slot='menu-item'][data-variant='danger'] {
+    color: var(--bad);
+  }
+
+  [data-slot='menu-item'][data-disabled],
+  [data-slot='menu-checkbox-item'][data-disabled],
+  [data-slot='menu-radio-item'][data-disabled] {
+    opacity: 0.45;
+  }
+
+  [data-slot='menu-label'] {
+    flex: 1;
+    min-width: 0;
+  }
+
+  [data-slot='menu-hint'] {
+    margin-left: auto;
+    padding-left: 0.75rem;
+    color: var(--ink-3);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  [data-slot='menu-item-icon'] {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--ink-3);
+  }
+
+  [data-slot='menu-item-icon'] svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  /* Without an icon, an item still lines its label up with the ones that have one. */
+  [data-slot='menu-content'][data-has-icons] [data-slot='menu-item']:not([data-has-icon]) {
+    padding-inline-start: calc(0.65rem + 16px + 0.5rem);
+  }
+
+  [data-slot='menu-item-indicator'] {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--accent-ink);
+  }
+
+  [data-slot='menu-item-indicator'] svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  [data-slot='menu-item-indicator'][data-unchecked] {
+    visibility: hidden;
+  }
+
+  [data-slot='menu-group'],
+  [data-slot='menu-radio-group'] {
+    display: grid;
+  }
+
+  [data-slot='menu-group-label'] {
+    padding: 0.4rem 0.65rem 0.2rem;
+    color: var(--ink-3);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  [data-slot='menu-separator'] {
+    display: block;
+    height: 1px;
+    margin: 4px 0;
+    background: var(--rule);
+  }
+
+  /* ── Popovers ────────────────────────────────────────────────────────────────────────────── */
+  [data-slot='popover-content'] {
+    padding: 8px;
+  }
+
+  /* ── Dialogs and confirms ────────────────────────────────────────────────────────────────── */
+  [data-slot='dialog-backdrop'],
+  [data-slot='alert-dialog-backdrop'] {
+    position: fixed;
+    inset: 0;
+    background: var(--scrim);
+  }
+
+  [data-slot='dialog-content'],
+  [data-slot='alert-dialog-content'] {
+    position: fixed;
+    inset: 14vh auto auto 50%;
+    translate: -50% 0;
+    margin: 0;
+    box-sizing: border-box;
+    width: min(600px, calc(100vw - 2rem));
+    max-height: calc(100vh - 14vh - 1rem);
+    overflow-y: auto;
+    padding: 1.25rem 1.35rem 1.1rem;
+  }
+
+  [data-slot='alert-dialog-content'] {
+    width: min(420px, calc(100vw - 2rem));
+  }
+
+  [data-slot='dialog-title'],
+  [data-slot='alert-dialog-title'] {
+    margin: 0 0 0.4rem;
+    color: var(--ink);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.005em;
+  }
+
+  [data-slot='dialog-description'],
+  [data-slot='alert-dialog-description'] {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  [data-slot='dialog-actions'],
+  [data-slot='confirm-actions'] {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 1.1rem;
+  }
+
+  [data-slot='dialog-close'],
+  [data-slot='alert-dialog-close'] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 30px;
+    padding: 0 0.8rem;
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-control);
+    background: var(--control-bg);
+    box-shadow: var(--control-shadow);
+    color: var(--control-ink);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    text-shadow: var(--control-text-shadow);
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  [data-slot='dialog-close']:hover:not([data-pending], [data-disabled]),
+  [data-slot='alert-dialog-close']:hover:not([data-pending], [data-disabled]) {
+    background: var(--control-bg-hover);
+  }
+
+  [data-slot='dialog-close']:active:not([data-pending], [data-disabled]),
+  [data-slot='alert-dialog-close']:active:not([data-pending], [data-disabled]) {
+    background: var(--control-bg-active);
+    box-shadow: var(--control-shadow-active);
+  }
+
+  [data-slot='dialog-close'][data-variant='primary'],
+  [data-slot='alert-dialog-close'][data-variant='primary'] {
+    border-color: var(--primary-border);
+    background: var(--primary-bg);
+    box-shadow: var(--primary-shadow);
+    color: var(--on-accent);
+    text-shadow: var(--primary-text-shadow);
+  }
+
+  /* Pressed as well as hovered: from the keyboard there is no pointer over it, and the plain
+     button's pressed face would show under this label. */
+  [data-slot='dialog-close'][data-variant='primary']:is(:hover, :active):not([data-pending], [data-disabled]),
+  [data-slot='alert-dialog-close'][data-variant='primary']:is(:hover, :active):not([data-pending], [data-disabled]) {
+    background: var(--primary-bg-hover);
+  }
+
+  [data-slot='dialog-close'][data-variant='danger'],
+  [data-slot='alert-dialog-close'][data-variant='danger'] {
+    border-color: transparent;
+    background: var(--bad);
+    box-shadow: var(--primary-shadow);
+    color: var(--on-accent);
+    text-shadow: var(--primary-text-shadow);
+  }
+
+  [data-slot='dialog-close'][data-variant='danger']:is(:hover, :active):not([data-pending], [data-disabled]),
+  [data-slot='alert-dialog-close'][data-variant='danger']:is(:hover, :active):not([data-pending], [data-disabled]) {
+    background: color-mix(in oklab, var(--bad) 88%, var(--ink));
+  }
+
+  [data-slot='dialog-close']:is([data-pending], [data-disabled]),
+  [data-slot='alert-dialog-close']:is([data-pending], [data-disabled]) {
+    opacity: 0.5;
+  }
+
+  /* ── Toasts ──────────────────────────────────────────────────────────────────────────────── */
+  /* The region is a popover UI SDK puts in the top layer; it is placed here, not by the library. Toasts
+     stack in a column with the newest at the bottom, all shown expanded. */
+  [data-slot='toast-region'] {
+    inset: auto;
+    bottom: 1.25rem;
+    left: 50%;
+    z-index: 60;
+    translate: -50% 0;
+    box-sizing: border-box;
+    width: min(560px, calc(100vw - 2rem));
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    overflow: visible;
+  }
+
+  [data-slot='toast-list'] {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  [data-slot='toast'] {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid var(--pop-border);
+    border-radius: var(--radius-pop);
+    background: var(--surface-pop);
+    box-shadow: var(--pop-shadow);
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.4;
+    translate: var(--toast-swipe-x, 0px) var(--toast-swipe-y, 0px);
+  }
+
+  [data-slot='toast'][data-type='error'] {
+    border-color: color-mix(in oklab, var(--bad) 55%, var(--rule));
+  }
+
+  [data-slot='toast-title'] {
+    flex: 1;
+    min-width: 0;
+  }
+
+  [data-slot='toast-close'] {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--ink-2);
+  }
+
+  [data-slot='toast-close']:hover {
+    background: var(--quiet-hover);
+    color: var(--ink);
+  }
+
+  [data-slot='toast-close'][data-pending] {
+    opacity: 0.5;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-slot='toast'] {
+      transition: opacity 0.2s, transform 0.2s, translate 0.2s;
+    }
+
+    [data-slot='toast'][data-swiping] {
+      transition: none;
+    }
+
+    [data-slot='toast'][data-starting-style],
+    [data-slot='toast'][data-ending-style] {
+      opacity: 0;
+      transform: translateY(0.5rem);
+    }
+  }
+
+  /* ── Motion: entry and exit, only where it is wanted ─────────────────────────────────────── */
+  @media (prefers-reduced-motion: no-preference) {
+    [data-slot='menu-content'],
+    [data-slot='popover-content'],
+    [data-slot='dialog-content'],
+    [data-slot='alert-dialog-content'],
+    [data-slot='dialog-backdrop'],
+    [data-slot='alert-dialog-backdrop'] {
+      transition: opacity 0.14s, scale 0.14s;
+    }
+
+    [data-slot='menu-content'][data-starting-style],
+    [data-slot='menu-content'][data-ending-style],
+    [data-slot='popover-content'][data-starting-style],
+    [data-slot='popover-content'][data-ending-style],
+    [data-slot='dialog-content'][data-starting-style],
+    [data-slot='dialog-content'][data-ending-style],
+    [data-slot='alert-dialog-content'][data-starting-style],
+    [data-slot='alert-dialog-content'][data-ending-style] {
+      opacity: 0;
+      scale: 0.96;
+    }
+
+    [data-slot='dialog-backdrop'][data-starting-style],
+    [data-slot='dialog-backdrop'][data-ending-style],
+    [data-slot='alert-dialog-backdrop'][data-starting-style],
+    [data-slot='alert-dialog-backdrop'][data-ending-style] {
+      opacity: 0;
+    }
+  }
+}

@@ -53,7 +53,7 @@ describe('Proposals', () => {
     const card = (key: string) => view.container.querySelector<HTMLElement>(`[data-proposal="${key}"]`)!;
     expect(card('03-engine.md#runs').querySelector('ins')!.textContent).toContain('implementing');
 
-    fireEvent.click(card('03-engine.md#runs').querySelector('.btn-primary')!);
+    fireEvent.click(card('03-engine.md#runs').querySelector('[data-variant="primary"]')!);
     await waitFor(() => expect(titles(view.container)).toEqual(['03-engine.md#limits', '03-engine.md#old-idea']));
     // Only that section changed in the author's chapter.
     expect(getState().files[0].content).toBe(BASE.replace('A run is one model.', 'A run is one model implementing one slice.'));
@@ -61,7 +61,7 @@ describe('Proposals', () => {
     expect(api.decideProposal).toHaveBeenCalledWith(RUN.id, '03-engine.md#runs', 'accepted');
 
     // An addition lands where the run had it; a removal asks first.
-    fireEvent.click(card('03-engine.md#limits').querySelector('.btn-primary')!);
+    fireEvent.click(card('03-engine.md#limits').querySelector('[data-variant="primary"]')!);
     await waitFor(() => expect(titles(view.container)).toEqual(['03-engine.md#old-idea']));
     fireEvent.click(view.getByText('Remove it'));
     await waitFor(() => expect(titles(view.container)).toEqual([]));
@@ -81,6 +81,22 @@ describe('Proposals', () => {
     fireEvent.click(view.getByText('1 proposal declined'));
     fireEvent.click(view.getByText('Reconsider'));
     await waitFor(() => expect(titles(view.container)).toHaveLength(3));
+  });
+
+  it('does not remove a section whose chapter changed while the question was open', async () => {
+    const grown = BASE.replace('To be dropped.', 'To be dropped.\n\n### Kept after all\n\nNot seen yet.');
+    vi.mocked(window.confirm).mockImplementation(() => {
+      setFiles([file('03-engine.md', grown)]);
+      return true;
+    });
+    const view = render(<Panel />);
+    await waitFor(() => expect(titles(view.container)).toHaveLength(3));
+    fireEvent.click(view.getByText('Remove it'));
+    await waitFor(() => expect(getState().notices.map((notice) => notice.text).join(' ')).toMatch(/03-engine\.md changed while the question was open/));
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(api.writeFile).not.toHaveBeenCalled();
+    expect(getState().files[0].content).toBe(grown);
+    expect(api.decideProposal).not.toHaveBeenCalled();
   });
 
   it('compares with the author’s text as it is now, and offers nothing to change in reading mode', async () => {

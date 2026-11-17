@@ -3,7 +3,7 @@
  * by splicing the original text. Bytes outside the edited range are never touched, so a chapter
  * that is opened and saved without changes is identical on disk.
  */
-import { WIKILINK_RE, fencedLines, formatHeadingLine, formatMarker, parseHeadingLine, parseMarker } from './parse';
+import { WIKILINK_RE, fencedLines, formatHeadingLine, formatMarker, parseChapter, parseHeadingLine, parseMarker } from './parse';
 import { Chapter, Section, SectionMarker, SectionStatus } from './types';
 
 /**
@@ -217,6 +217,156 @@ export function shiftSectionLevel(chapter: Chapter, section: Section, delta: 1 |
     content = splice(content, start, start + line.length, shifted);
   }
   return content;
+}
+
+/** Where a section is put relative to another: in front of it, after it and its subsections, or as its last subsection. */
+export type Placement = 'before' | 'after' | 'child';
+
+/** Why a section cannot be put somewhere. */
+export type Refusal = 'same-place' | 'into-itself' | 'too-deep' | 'unsafe';
+
+/** One sentence for each refusal, for whoever has to tell the author. */
+export const REFUSAL_TEXT: Record<Refusal, string> = {
+  'same-place': 'The section is already there.',
+  'into-itself': 'A section cannot go inside itself.',
+  'too-deep': 'That would put a heading below level 6, the deepest Markdown has.',
+  'unsafe': 'That move would have changed other sections, so it was not made.',
+};
+
+export interface RelocationPlan {
+  /** The heading level the section takes there. Its subsections keep their depth beneath it. */
+  level: number;
+  /** How far every heading in the section's subtree moves: negative is towards level 1. */
+  delta: number;
+  /** The id of the section it ends up beneath, or null at the top of the chapter. */
+  parentId: string | null;
+}
+
+export interface Relocation extends RelocationPlan {
+  content: string;
+  /** Line index of the moved heading in `content`. */
+  headingLine: number;
+}
+
+/** The line, in the chapter as it is, that a placement puts the section in front of. */
+function insertionLine(target: Section, placement: Placement): number {
+  return placement === 'before' ? target.headingLine : target.subtreeEndLine;
+}
+
+/**
+ * Where a section would land, or why it cannot go there. Nothing is computed but the plan, so it is
+ * cheap enough to ask on every movement of a pointer. `relocateSection` makes the same decision.
+ */
+export function relocationPlan(chapter: Chapter, section: Section, target: Section, placement: Placement): RelocationPlan | { refused: Refusal } {
+  const inside = target.headingLine >= section.headingLine && target.headingLine < section.subtreeEndLine;
+  if (inside) return { refused: target === section && placement !== 'child' ? 'same-place' : 'into-itself' };
+
+  const level = placement === 'child' ? target.level + 1 : target.level;
+  const delta = level - section.level;
+  const subtree = chapter.sections.filter((s) => s.headingLine >= section.headingLine && s.headingLine < section.subtreeEndLine);
+  if (subtree.some((s) => s.level + delta > 6 || s.level + delta < 1)) return { refused: 'too-deep' };
+
+  const line = insertionLine(target, placement);
+  const lands = line >= section.subtreeEndLine ? line - (section.subtreeEndLine - section.headingLine) : line;
+  if (lands === section.headingLine && delta === 0) return { refused: 'same-place' };
+
+  return { level, delta, parentId: placement === 'child' ? target.id : target.parentId };
+}
+
+/**
+ * Moves a section and all its subsections to another place in the same chapter: in front of
+ * `target`, after it and its subsections, or as its last subsection. Every heading in the moved
+ * subtree changes level by the same amount, so the subtree keeps its shape, and the lines move
+ * verbatim, markers and ids with them. The result is parsed again before it is returned: if the
+ * section did not land where the plan says, or any other section changed parent or level, the
+ * move is refused rather than written.
+ */
+export function relocateSection(chapter: Chapter, section: Section, target: Section, placement: Placement): Relocation | { refused: Refusal } {
+  const plan = relocationPlan(chapter, section, target, placement);
+  if ('refused' in plan) return plan;
+
+  const eol = chapter.eol;
+  const shifted = plan.delta === 0 ? chapter.content : shiftLevels(chapter, section, plan.delta);
+  const starts = lineStarts(shifted);
+  const blockStart = starts[section.headingLine];
+  const blockEnd = starts[section.subtreeEndLine];
+  const block = shifted.slice(blockStart, blockEnd).replace(/(\r?\n)+$/, '');
+
+  // Take the subtree out. At the end of the file the blank lines in front of it go too, and the
+  // file keeps the ending it had.
+  let rest = shifted.slice(0, blockStart) + shifted.slice(blockEnd);
+  const endsWithNewline = chapter.content.endsWith('\n');
+  if (blockEnd === shifted.length) rest = rest.replace(/(\r?\n)+$/, '') + (endsWithNewline && rest.trim() !== '' ? eol : '');
+
+  const line = insertionLine(target, placement);
+  const lands = line >= section.subtreeEndLine ? line - (section.subtreeEndLine - section.headingLine) : line;
+  const restStarts = lineStarts(rest);
+  const offset = lands < restStarts.length - 1 ? restStarts[lands] : rest.length;
+  const head = rest.slice(0, offset);
+  const tail = rest.slice(offset);
+
+  let lead = '';
+  if (head.length > 0) {
+    if (!head.endsWith('\n')) lead += eol;
+    if (head.trim() !== '' && !/\n\r?\n$/.test(head + lead)) lead += eol;
+  }
+  let after = '';
+  if (tail.length > 0) {
+    after = eol;
+    if (!/^\r?\n/.test(tail)) after += eol;
+  } else if (endsWithNewline) {
+    after = eol;
+  }
+
+  const content = head + lead + block + after + tail;
+  let headingLine = 0;
+  for (let i = 0, end = head.length + lead.length; i < end; i++) {
+    if (content.charCodeAt(i) === 10) headingLine++;
+  }
+
+  if (!landedAsPlanned(chapter, parseChapter({ path: chapter.path, content }), section, plan, headingLine)) return { refused: 'unsafe' };
+  return { ...plan, content, headingLine };
+}
+
+/** Changes the heading level of a section and its subsections by `delta`, which the caller has checked. */
+function shiftLevels(chapter: Chapter, section: Section, delta: number): string {
+  const subtree = chapter.sections.filter((s) => s.headingLine >= section.headingLine && s.headingLine < section.subtreeEndLine);
+  const starts = lineStarts(chapter.content);
+  let content = chapter.content;
+  for (const s of [...subtree].reverse()) {
+    const line = chapter.lines[s.headingLine];
+    const shifted = line.replace(/^( {0,3})#{1,6}/, (_m, indent: string) => indent + '#'.repeat(s.level + delta));
+    const start = starts[s.headingLine];
+    content = splice(content, start, start + line.length, shifted);
+  }
+  return content;
+}
+
+/**
+ * The moved section sits at `headingLine` with the planned level and parent, its subsections came
+ * with it, and every other section kept its title, level and parent.
+ */
+function landedAsPlanned(before: Chapter, after: Chapter, section: Section, plan: RelocationPlan, headingLine: number): boolean {
+  const moved = after.sections.find((s) => s.headingLine === headingLine);
+  if (!moved || moved.title !== section.title || moved.level !== plan.level) return false;
+  const parentTitle = (chapter: Chapter, id: string | null) => (id === null ? null : (chapter.sections.find((s) => s.id === id)?.title ?? undefined));
+  if (parentTitle(after, moved.parentId) !== parentTitle(before, plan.parentId)) return false;
+  if (after.sections.length !== before.sections.length) return false;
+
+  // Compare everything by title and shape, since a derived id can change when order does.
+  const inSubtree = (s: Section) => s.headingLine >= section.headingLine && s.headingLine < section.subtreeEndLine;
+  const shape = (chapter: Chapter, s: Section) => `${s.title}\u0000${parentTitle(chapter, s.parentId)}`;
+  const movedSubtree = after.sections.filter((s) => s.headingLine >= moved.headingLine && s.headingLine < moved.subtreeEndLine);
+  const wanted = before.sections.filter(inSubtree);
+  if (movedSubtree.length !== wanted.length) return false;
+  if (movedSubtree.some((s, i) => s.title !== wanted[i].title || s.level !== wanted[i].level + plan.delta)) return false;
+
+  const others = (chapter: Chapter, list: Section[]) => list.map((s) => `${shape(chapter, s)}\u0000${s.level}`).sort();
+  const outside = before.sections.filter((s) => !inSubtree(s));
+  const outsideAfter = after.sections.filter((s) => !(s.headingLine >= moved.headingLine && s.headingLine < moved.subtreeEndLine));
+  const a = others(before, outside);
+  const b = others(after, outsideAfter);
+  return a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
 /** Starting content for a new chapter. */

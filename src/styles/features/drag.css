@@ -1,0 +1,131 @@
+/* Dragging a card to move it. The card stays put and is marked; a ghost follows the pointer and says
+   where it lands; the target and the section it would sit beneath are marked in the hierarchy. */
+
+@layer components {
+  /* The grip is there to be seen where a press starts a drag: on hover, and always on the selected card.
+     Hidden by visibility, so the header keeps its height and nothing moves. */
+  .gcard-grip {
+    flex: none;
+    margin: 0.12rem 0 0 -0.2rem;
+    color: var(--ink-3);
+    visibility: hidden;
+  }
+
+  .gcard:hover .gcard-grip,
+  .gcard[data-light='selected'] .gcard-grip {
+    visibility: visible;
+  }
+
+  .gcard-head[data-drag-handle] {
+    cursor: grab;
+  }
+
+  /* From a press until the gesture is over, the whole page keeps text from being selected: a pan or a
+     drag selects nothing on the way, inside the canvas or out of it. The gesture sets the attribute. */
+  :root[data-gesture] {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* While a pan or a drag is under way, the grabbing hand shows everywhere on the page. */
+  :root[data-gesture='panning'] *,
+  :root[data-gesture='dragging'] * {
+    cursor: grabbing;
+  }
+
+  /* The buttons that add a card would sit on top of the bar that says where this one lands. */
+  :root[data-gesture='dragging'] .gcard-add {
+    visibility: hidden;
+  }
+
+  /* The card being moved keeps its place and its text; only its outline says so. */
+  .gcard[data-dragging] {
+    outline: 1.5px dashed var(--accent);
+    outline-offset: -1.5px;
+  }
+
+  /* Where the dragged card would land: a bar along the edge it would be placed against. Drawn inside the
+     card, because the column clips anything that leaves it sideways. */
+  .gcard[data-drop]::after {
+    content: '';
+    position: absolute;
+    z-index: 4;
+    pointer-events: none;
+    background: var(--accent);
+  }
+
+  .gcard[data-drop='before']::after,
+  .gcard[data-drop='after']::after {
+    left: 0;
+    right: 0;
+    height: 3px;
+  }
+
+  .gcard[data-drop='before']::after {
+    top: 0;
+  }
+
+  .gcard[data-drop='after']::after {
+    bottom: 0;
+  }
+
+  .gcard[data-drop='child']::after {
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: 3px;
+  }
+
+  /* The section the dragged card would end up beneath. */
+  .gcard[data-drop-parent] {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .gdrag-ghost {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 1000;
+    display: grid;
+    gap: 0.2rem;
+    min-width: 10rem;
+    max-width: 18rem;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid var(--pop-border);
+    border-radius: var(--radius-pop);
+    background: var(--surface-pop);
+    color: var(--ink);
+    box-shadow: var(--pop-shadow);
+    font-family: var(--font-ui);
+    font-size: 0.8rem;
+    line-height: 1.35;
+    pointer-events: none;
+  }
+
+  .gdrag-title {
+    overflow: hidden;
+    font-family: var(--font-display);
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .gdrag-level {
+    font-family: var(--font-code);
+    font-size: 10.5px;
+    color: var(--ink-2);
+  }
+
+  .gdrag-where {
+    color: var(--ink-2);
+  }
+
+  .gdrag-ghost[data-state='ok'] .gdrag-where {
+    color: var(--ink);
+  }
+
+  .gdrag-ghost[data-state='refused'] .gdrag-where {
+    color: var(--bad);
+  }
+}

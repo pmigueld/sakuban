@@ -5,10 +5,13 @@ import {
   Chapter,
   InsertOptions,
   NavDirection,
+  Placement,
   Proposal,
   ProposalDecision,
   RunScope,
   RunTarget,
+  REFUSAL_TEXT,
+  Refusal,
   RunVerdict,
   Section,
   SectionStatus,
@@ -28,6 +31,7 @@ import {
   newChapterContent,
   parseChapter,
   parseHeadingLine,
+  relocateSection,
   replaceSectionSource,
   sectionInChapter,
   sectionSource,
@@ -40,6 +44,8 @@ import {
 import { LEGACY_HANDLED_KEY, legacyToMarkdown, pendingLegacy } from '../lib/legacy';
 import { columnNeighbor } from '../lib/columns';
 import { sessionMachine } from './sessionMachine';
+import { clearHistory, pushRedo, pushUndo, recordEdit, takeRedo, takeUndo } from './history';
+import type { HistoryEntry } from './history';
 import { AppState, Layout, MarginTab, View, getState, setFiles, setState } from './store';
 
 // ───────────────────────────── Notices ─────────────────────────────
@@ -145,6 +151,9 @@ const sessionLogic = sessionMachine.provide({
       // laid over it first, so that the store changes once, to the newest state. Applying the
       // answer and then the events would take away a chapter that arrived meanwhile and put it
       // back, and in between close the editor and drop the selection the author has in it.
+      // Opening a workspace forgets what was edited in the one before: its undo would write into files
+      // of a different workspace. A later snapshot of the same workspace keeps the history.
+      if (first) clearHistory();
       const files = new Map(snapshot.files.map((f) => [f.path, f]));
       let git = snapshot.git;
       for (const event of replay) {
@@ -357,12 +366,19 @@ export function setSwitcherOpen(open: boolean): void {
 /** Produces new content for a chapter, or null when the edit no longer applies to it. */
 type Edit = (chapter: Chapter) => string | null;
 
+/** Set for an edit the author made, so it can be undone: the selection it was asked for. */
+type Recording = { seq: number; selectedBefore: string | null };
+
+/** Counts edits as they are asked for, so history keeps the order the author made them in. */
+let editsAsked = 0;
+
 /**
  * Applies an edit to a chapter and writes it. The local copy changes first so the document responds
  * at once. If the file changed on disk in the meantime, the edit is tried again on the newer text;
  * when it no longer applies (`edit` returns null) nothing is overwritten and the author is told.
+ * An edit that lands is recorded for undo, unless it is `recording: null`.
  */
-async function writeChapterEdit(key: string, edit: Edit, stale: string): Promise<boolean> {
+async function writeChapterEdit(key: string, edit: Edit, stale: string, recording: Recording | null): Promise<boolean> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const chapter = getState().spec.chapterByKey.get(key);
     if (!chapter) return false;
@@ -377,6 +393,9 @@ async function writeChapterEdit(key: string, edit: Edit, stale: string): Promise
     try {
       const { file } = await api.writeFile({ path: chapter.path, content, baseHash: chapter.hash });
       applyFiles([file], []);
+      if (recording) {
+        recordEdit({ seq: recording.seq, key, path: chapter.path, before: chapter.content, after: file.content, selectedBefore: recording.selectedBefore, selectedAfter: null });
+      }
       return true;
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
@@ -403,10 +422,29 @@ const chapterQueues = new Map<string, Promise<unknown>>();
  * flight, the second based on text the server does not have yet: the server would refuse it, and the
  * author would be told the file kept changing when nobody else had touched it. Taking turns, each
  * edit is applied to the text the one before it left.
+ *
+ * The selection is read now, when the edit is asked for, so that undo can return to it. An edit
+ * that lands is recorded for undo unless `history` is false (undo and redo themselves).
  */
-function editChapter(key: string, edit: Edit, stale: string): Promise<boolean> {
+function editChapter(key: string, edit: Edit, stale: string, options: { history?: boolean } = {}): Promise<boolean> {
+  const recording: Recording | null = options.history === false ? null : { seq: ++editsAsked, selectedBefore: getState().selectedRef };
+  // An undo or redo asked for earlier goes first. Overtaken by this edit, it would find the chapter
+  // changed, refuse, and drop an entry that was still good. The edit waits for exactly the undos
+  // asked before it, and is let into its chapter's queue as the last of them finishes, before
+  // anyone awaiting that undo carries on: an edit asked after that queues behind this one. Undo and
+  // redo write with history off, so their own writes are not held up here.
+  if (recording && historyDone < historyAsked) {
+    const waitFor = historyAsked;
+    return new Promise((resolve, reject) => {
+      waitingEdits.push({ waitFor, admit: () => queueChapterEdit(key, edit, stale, recording).then(resolve, reject) });
+    });
+  }
+  return queueChapterEdit(key, edit, stale, recording);
+}
+
+function queueChapterEdit(key: string, edit: Edit, stale: string, recording: Recording | null): Promise<boolean> {
   const previous = chapterQueues.get(key) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(() => writeChapterEdit(key, edit, stale));
+  const next = previous.catch(() => undefined).then(() => writeChapterEdit(key, edit, stale, recording));
   const tail = next.catch(() => undefined);
   chapterQueues.set(key, tail);
   void tail.then(() => {
@@ -563,6 +601,45 @@ export async function shiftLevel(ref: string, delta: 1 | -1): Promise<void> {
   if (target) await editChapter(target[0], target[1], GONE);
 }
 
+/**
+ * Moves a section, with its subsections, in front of another section of the same chapter, after it,
+ * or into it as its last subsection. Both are found again by id on the text the move is applied to,
+ * so a chapter that changed on disk in the meantime is moved as it now is, or not at all. The moved
+ * section stays selected. Returns whether the chapter changed.
+ */
+export async function dropSection(ref: string, targetRef: string, placement: Placement): Promise<boolean> {
+  const from = splitRef(ref);
+  const to = splitRef(targetRef);
+  if (!from.sectionId || !to.sectionId || from.chapterKey !== to.chapterKey) return false;
+
+  let headingLine = -1;
+  let refusal: Refusal | null = null;
+  const ok = await editChapter(
+    from.chapterKey,
+    (chapter) => {
+      const section = sectionInChapter(chapter, from.sectionId!);
+      const target = sectionInChapter(chapter, to.sectionId!);
+      if (!section || !target) return null;
+      const result = relocateSection(chapter, section, target, placement);
+      if ('refused' in result) {
+        refusal = result.refused;
+        return chapter.content;
+      }
+      refusal = null;
+      headingLine = result.headingLine;
+      return result.content;
+    },
+    GONE
+  );
+  if (refusal && refusal !== 'same-place') notify('info', REFUSAL_TEXT[refusal]);
+  if (!ok || headingLine < 0) return false;
+
+  const landed = getState().spec.chapterByKey.get(from.chapterKey)?.sections.find((s) => s.headingLine === headingLine);
+  if (landed) select(landed.ref);
+  setState((s) => ({ scrollNonce: s.scrollNonce + 1 }));
+  return true;
+}
+
 export function openRawChapter(key: string | null): void {
   setState({ rawChapterKey: key, editingRef: null });
 }
@@ -576,6 +653,110 @@ export async function saveRawChapter(key: string, baseHash: string, content: str
   );
   if (ok && getState().rawChapterKey === key) setState({ rawChapterKey: null });
   return ok;
+}
+
+// ───────────────────────────── Undo and redo ─────────────────────────────
+
+const STALE_UNDO = 'That chapter has changed since, so the edit was not undone. Nothing was overwritten.';
+const STALE_REDO = 'That chapter has changed since, so the edit was not redone. Nothing was overwritten.';
+
+/** Undo and redo take turns, so a held Cmd+Z undoes one edit after another, never two at once. */
+let historyTurns: Promise<unknown> = Promise.resolve();
+/** Undos and redos asked for, and finished. While some are unfinished, a new edit waits for them. */
+let historyAsked = 0;
+let historyDone = 0;
+/** Edits asked for while an undo or redo was unfinished, in the order they were asked, each with how many it waits for. */
+const waitingEdits: Array<{ waitFor: number; admit: () => void }> = [];
+
+function takeHistoryTurn(step: () => Promise<boolean>): Promise<boolean> {
+  historyAsked += 1;
+  const next = historyTurns.then(step).finally(() => {
+    historyDone += 1;
+    // Synchronously, before `next` settles and its callers resume.
+    while (waitingEdits.length > 0 && waitingEdits[0].waitFor <= historyDone) waitingEdits.shift()!.admit();
+  });
+  historyTurns = next.catch(() => undefined);
+  return next;
+}
+
+/** Waits until every chapter edit asked for so far has landed, so that undo sees all of them. */
+async function settleChapterEdits(): Promise<void> {
+  await Promise.all([...chapterQueues.values()].map((tail) => tail.catch(() => undefined)));
+}
+
+/**
+ * Writes `to` over a chapter whose text is `from`, and nothing else. A chapter that has changed since
+ * (or is gone) is left alone and the author is told: that entry can never apply again. A write that
+ * failed for another reason (the server unreachable) has been reported already and changed nothing,
+ * so the entry is still good. Undo and redo are not recorded themselves.
+ */
+async function moveEntry(entry: HistoryEntry, from: string, to: string, stale: string): Promise<'done' | 'stale' | 'failed'> {
+  if (!getState().spec.chapterByKey.has(entry.key)) {
+    notify('error', stale);
+    return 'stale';
+  }
+  let refused = false;
+  const ok = await editChapter(
+    entry.key,
+    (chapter) => {
+      if (chapter.content === from) return to;
+      refused = true;
+      return null;
+    },
+    stale,
+    { history: false }
+  );
+  if (ok) return 'done';
+  if (refused || !getState().spec.chapterByKey.has(entry.key)) return 'stale';
+  return 'failed';
+}
+
+/** Brings the document back to a section, if it still exists, and scrolls to it. */
+function revealSection(ref: string | null): void {
+  if (ref && getState().spec.sectionByRef.has(ref)) select(ref);
+  setState((s) => ({ scrollNonce: s.scrollNonce + 1 }));
+}
+
+/**
+ * Undoes the latest edit to a chapter and selects the section that was selected when it was made.
+ * An edit that cannot be undone (the chapter changed since) is dropped and the author is told; nothing
+ * is overwritten. Returns whether the edit was undone.
+ */
+export function undo(): Promise<boolean> {
+  return takeHistoryTurn(async () => {
+    await settleChapterEdits();
+    const entry = takeUndo();
+    if (!entry) return false;
+    const selectedAfter = entry.selectedAfter;
+    entry.selectedAfter = getState().selectedRef;
+    const outcome = await moveEntry(entry, entry.after, entry.before, STALE_UNDO);
+    if (outcome === 'failed') {
+      entry.selectedAfter = selectedAfter;
+      pushUndo(entry);
+    }
+    if (outcome !== 'done') return false;
+    pushRedo(entry);
+    revealSection(entry.selectedBefore);
+    return true;
+  });
+}
+
+/**
+ * Re-applies the latest undone edit and returns to the section the reader was on when they undid it.
+ * Mirrors undo: the chapter must still hold the text the edit left it at, or the redo is dropped.
+ */
+export function redo(): Promise<boolean> {
+  return takeHistoryTurn(async () => {
+    await settleChapterEdits();
+    const entry = takeRedo();
+    if (!entry) return false;
+    const outcome = await moveEntry(entry, entry.before, entry.after, STALE_REDO);
+    if (outcome === 'failed') pushRedo(entry);
+    if (outcome !== 'done') return false;
+    pushUndo(entry);
+    revealSection(entry.selectedAfter);
+    return true;
+  });
 }
 
 // ───────────────────────────── Chapters ─────────────────────────────
@@ -651,6 +832,21 @@ export async function renameChapter(key: string, newPath: string): Promise<void>
   } catch (error) {
     reportError(error, 'The chapter could not be renamed');
   }
+}
+
+/**
+ * Puts a question about removing text from a chapter, and takes yes for an answer only if the
+ * chapter is still the text the reader was asked about. The question stays open as long as the
+ * reader likes, and an editor, an agent or git may write the file meanwhile: a yes must not reach
+ * text nobody was shown.
+ */
+export async function askAboutChapter(key: string, ask: () => Promise<boolean>): Promise<boolean> {
+  const shown = getState().spec.chapterByKey.get(key);
+  if (!(await ask())) return false;
+  if (!shown) return true;
+  if (getState().spec.chapterByKey.get(key)?.hash === shown.hash) return true;
+  notify('info', `${shown.path} changed while the question was open, so nothing was removed. Look at it again, and ask again if you still mean it.`);
+  return false;
 }
 
 export async function deleteChapter(key: string): Promise<void> {

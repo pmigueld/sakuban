@@ -1,7 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { cleanup, render, screen, fireEvent } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { cleanup, render, screen, fireEvent, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { SpecFileData, hashText } from '../../core';
 import { DocumentView } from '../../features/document/DocumentView';
+import { isInteractive } from '../../features/document/SectionBlock';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
@@ -41,7 +44,10 @@ function load() {
 
 describe('DocumentView', () => {
   beforeEach(load);
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
 
   it('renders every chapter in order as one page, without markers', () => {
     const { container } = render(<DocumentView readOnly={false} />);
@@ -134,5 +140,105 @@ describe('DocumentView', () => {
     render(<DocumentView readOnly={false} />);
     expect(screen.getByText('Start the specification')).toBeTruthy();
     expect(screen.getByText('docs/spec/')).toBeTruthy();
+  });
+});
+
+describe('DocumentView controls', () => {
+  beforeEach(load);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('offers run, edit and more on the selected section, and none of them when reading', () => {
+    const { container, rerender } = render(<DocumentView readOnly={false} />);
+    fireEvent.click(container.querySelector('[data-ref="01-engine#usage"] .sec-title')!);
+    const section = container.querySelector('[data-ref="01-engine#usage"]') as HTMLElement;
+    expect(within(section).getByRole('button', { name: 'Run this section' })).toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: 'Edit this section' })).toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: 'More actions' })).toBeInTheDocument();
+
+    rerender(<DocumentView readOnly />);
+    expect(screen.queryByRole('button', { name: 'Edit this section' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull();
+  });
+
+  it('asks before deleting a section, and keeps it when the answer is no', async () => {
+    const user = userEvent.setup();
+    const asked = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { container } = render(<DocumentView readOnly={false} />);
+    fireEvent.click(container.querySelector('[data-ref="01-engine#usage"] .sec-title')!);
+    const section = container.querySelector('[data-ref="01-engine#usage"]') as HTMLElement;
+
+    await user.click(within(section).getByRole('button', { name: 'More actions' }));
+    await user.click(screen.getByRole('menuitem', { name: /Delete section/ }));
+
+    expect(asked).toHaveBeenCalledTimes(1);
+    const question = String(asked.mock.calls[0][0]);
+    expect(question).toContain('Delete this section?');
+    expect(question).toContain('"Usage"');
+    expect(question).toContain('01-engine.md');
+    expect(getState().spec.sectionByRef.has('01-engine#usage')).toBe(true);
+  });
+
+  it('does not delete a section whose chapter changed while the question was open', async () => {
+    const user = userEvent.setup();
+    const grown = file('01-engine.md', `${ENGINE}\n\n### Added beneath Usage\n\nNot seen yet.\n`);
+    const asked = vi.spyOn(window, 'confirm').mockImplementation(() => {
+      setFiles([grown, ...getState().files.filter((f) => f.path !== '01-engine.md')]);
+      return true;
+    });
+    const { container } = render(<DocumentView readOnly={false} />);
+    fireEvent.click(container.querySelector('[data-ref="01-engine#usage"] .sec-title')!);
+    const section = container.querySelector('[data-ref="01-engine#usage"]') as HTMLElement;
+
+    await user.click(within(section).getByRole('button', { name: 'More actions' }));
+    await user.click(screen.getByRole('menuitem', { name: /Delete section/ }));
+
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(getState().files.find((f) => f.path === '01-engine.md')!.content).toBe(grown.content);
+    expect(getState().spec.sectionByRef.has('01-engine#usage')).toBe(true);
+    expect(getState().notices.map((notice) => notice.text).join(' ')).toMatch(/01-engine\.md changed while the question was open/);
+  });
+
+  it('shows the raw-text toggle as pressed while its chapter is open as raw text', () => {
+    const { container } = render(<DocumentView readOnly={false} />);
+    const chapter = container.querySelector('article[data-chapter="01-engine"]') as HTMLElement;
+    const toggle = within(chapter).getByRole('button', { name: 'Edit this chapter as raw text' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(toggle);
+    expect(getState().rawChapterKey).toBe('01-engine');
+    expect(within(chapter).getByRole('button', { name: 'Edit this chapter as raw text' })).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+describe('isInteractive', () => {
+  function place(html: string): HTMLElement {
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    document.body.appendChild(host);
+    return host;
+  }
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('counts the kit controls and popups, so a press on them never selects a section', () => {
+    const host = place(`
+      <div role="menuitem"><span id="item">Move up</span></div>
+      <span role="checkbox" id="check"></span>
+      <div data-slot="tooltip-content"><b id="tip">Edit</b></div>
+      <div role="tab" id="tab"></div>
+      <p id="plain">Plain words in the section.</p>
+    `);
+    const at = (id: string) => host.querySelector(`#${id}`);
+    expect(isInteractive(at('item'))).toBe(true);
+    expect(isInteractive(at('check'))).toBe(true);
+    expect(isInteractive(at('tip'))).toBe(true);
+    expect(isInteractive(at('tab'))).toBe(true);
+    expect(isInteractive(at('plain'))).toBe(false);
+    expect(isInteractive(null)).toBe(false);
   });
 });

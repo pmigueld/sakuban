@@ -1,13 +1,32 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { Run, RunStatus, WorktreeInfo, splitRef } from '../../core';
 import { api } from '../../api/client';
 import { openRun } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatCost, formatDateTime, formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
 import { RUN_STATUS_LABEL, runDurationMs, runLabel, staleness, sumTokens } from '../../lib/runs';
-import { CopyButton, RunStatusBadge } from '../runs/RunBits';
+import { Select, type SelectOption } from '../../ui/Select';
+import { CopyButton } from '../runs/RunBits';
 
 const STATUSES: RunStatus[] = ['running', 'queued', 'succeeded', 'failed', 'cancelled'];
+
+type StatusFilter = RunStatus | 'all';
+
+const STATUS_OPTIONS: SelectOption<StatusFilter>[] = [
+  { value: 'all', label: 'Any status' },
+  ...STATUSES.map((s) => ({ value: s, label: RUN_STATUS_LABEL[s] })),
+];
+
+/** Enter or Space on the row itself opens its run; keys pressed on a button inside it do not. */
+function activateOn(open: () => void) {
+  return (event: KeyboardEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      open();
+    }
+  };
+}
 
 function Tokens({ value }: { value: number | null }) {
   return (
@@ -26,8 +45,8 @@ export function LedgerView() {
   const spec = useApp((s) => s.spec);
   const available = useApp((s) => s.runsAvailable);
   const root = useApp((s) => s.info?.root ?? '');
-  const [status, setStatus] = useState<RunStatus | ''>('');
-  const [chapter, setChapter] = useState('');
+  const [status, setStatus] = useState<StatusFilter>('all');
+  const [chapter, setChapter] = useState<string>('all');
   const [worktrees, setWorktrees] = useState<WorktreeInfo[] | null>(null);
   const [worktreeError, setWorktreeError] = useState<string | null>(null);
 
@@ -49,10 +68,14 @@ export function LedgerView() {
   }, [runCount, settled]);
 
   const chapters = useMemo(() => [...new Set(runs.map((r) => splitRef(r.sectionRef).chapterKey))].sort(), [runs]);
+  const chapterOptions = useMemo<SelectOption<string>[]>(
+    () => [{ value: 'all', label: 'Any chapter' }, ...chapters.map((key) => ({ value: key, label: spec.chapterByKey.get(key)?.title ?? key }))],
+    [chapters, spec]
+  );
   const shown = useMemo(
     () =>
       runs
-        .filter((r) => (!status || r.status === status) && (!chapter || splitRef(r.sectionRef).chapterKey === chapter))
+        .filter((r) => (status === 'all' || r.status === status) && (chapter === 'all' || splitRef(r.sectionRef).chapterKey === chapter))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [runs, status, chapter]
   );
@@ -61,7 +84,7 @@ export function LedgerView() {
   const anyEstimate = shown.some((r) => r.usage.costUsd !== null && r.usage.costIsEstimate);
 
   return (
-    <div className="min-w-0 flex-1 overflow-auto bg-page">
+    <div className="ledger-view min-w-0 flex-1 overflow-auto">
       <div className="px-6 pb-20 pt-6">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -71,22 +94,8 @@ export function LedgerView() {
             </p>
           </div>
           <div className="flex gap-2">
-            <select className="field !w-auto" aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value as RunStatus | '')}>
-              <option value="">Any status</option>
-              {STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {RUN_STATUS_LABEL[s]}
-                </option>
-              ))}
-            </select>
-            <select className="field !w-auto" aria-label="Filter by chapter" value={chapter} onChange={(e) => setChapter(e.target.value)}>
-              <option value="">Any chapter</option>
-              {chapters.map((key) => (
-                <option key={key} value={key}>
-                  {spec.chapterByKey.get(key)?.title ?? key}
-                </option>
-              ))}
-            </select>
+            <Select label="Filter by status" value={status} onValueChange={setStatus} options={STATUS_OPTIONS} />
+            <Select label="Filter by chapter" value={chapter} onValueChange={setChapter} options={chapterOptions} />
           </div>
         </div>
 
@@ -118,8 +127,9 @@ export function LedgerView() {
               <tbody>
                 {shown.map((run: Run) => {
                   const stale = staleness(spec, run);
+                  const open = () => openRun(run.id);
                   return (
-                    <tr key={run.id} onClick={() => openRun(run.id)}>
+                    <tr key={run.id} tabIndex={0} onClick={open} onKeyDown={activateOn(open)}>
                       <td className="max-w-[16rem]">
                         <div className="truncate font-medium text-ink">{spec.sectionByRef.get(run.sectionRef)?.title ?? run.sectionTitle}</div>
                         <div className="num truncate text-[11px] text-ink-3" title={`${run.sectionRef}, revision ${run.revision}`}>
@@ -132,7 +142,10 @@ export function LedgerView() {
                       </td>
                       <td className="max-w-[13rem] !whitespace-normal break-words">{runLabel(run)}</td>
                       <td>
-                        <RunStatusBadge status={run.status} />
+                        <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-2">
+                          <span className="ui-dot" data-run={run.status} />
+                          {RUN_STATUS_LABEL[run.status]}
+                        </span>
                         {run.verdict && <div className={`text-[11px] ${run.verdict === 'adopted' ? 'text-ok' : 'text-ink-3'}`}>{run.verdict}</div>}
                       </td>
                       <td className="text-ink-2">{formatDateTime(run.startedAt ?? run.createdAt)}</td>
@@ -198,30 +211,27 @@ export function LedgerView() {
         ) : worktrees.length === 0 ? (
           <p className="mt-2 text-[13px] text-ink-3">None. This workspace is not a git repository.</p>
         ) : (
-          <div className="mt-3 overflow-x-auto">
-          <table className="ledger">
-            <thead>
-              <tr>
-                <th>Path</th>
-                <th>Branch</th>
-                <th>Commit</th>
-                <th>Belongs to</th>
-              </tr>
-            </thead>
-            <tbody>
-              {worktrees.map((tree) => {
-                const run = tree.runId ? runs.find((r) => r.id === tree.runId) : undefined;
-                return (
-                  <tr key={tree.path} onClick={() => run && openRun(run.id)} className={run ? '' : '!cursor-default'}>
-                    <td className="!whitespace-normal">
-                      <div className="flex items-start gap-1">
-                        <span className="num break-all text-[11.5px]">{tree.path}</span>
-                        <CopyButton text={tree.path} label="Copy the path" />
-                      </div>
-                    </td>
-                    <td className="num text-[11.5px]">{tree.branch ?? 'detached'}</td>
-                    <td className="num text-[11.5px] text-ink-2">{tree.head?.slice(0, 7) ?? '—'}</td>
-                    <td className="text-ink-2">
+          <ul className="worktrees mt-3">
+            {worktrees.map((tree) => {
+              const run = tree.runId ? runs.find((r) => r.id === tree.runId) : undefined;
+              const open = run ? () => openRun(run.id) : undefined;
+              return (
+                <li
+                  key={tree.path}
+                  className="ui-card worktree"
+                  data-open={run ? 'true' : undefined}
+                  tabIndex={run ? 0 : undefined}
+                  onClick={open}
+                  onKeyDown={open && activateOn(open)}
+                >
+                  <div className="flex items-start gap-1">
+                    <span className="worktree-path">{tree.path}</span>
+                    <CopyButton text={tree.path} label="Copy the path" />
+                  </div>
+                  <div className="worktree-meta">
+                    <span className="num">{tree.branch ?? 'detached'}</span>
+                    <span className="num">{tree.head?.slice(0, 7) ?? '—'}</span>
+                    <span>
                       {tree.path === root
                         ? 'This workspace'
                         : run
@@ -231,13 +241,12 @@ export function LedgerView() {
                             : tree.isMain
                               ? 'The repository’s main checkout'
                               : 'Another checkout, not a Sakuban run'}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          </div>
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
     </div>

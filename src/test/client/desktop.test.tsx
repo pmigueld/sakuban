@@ -196,6 +196,16 @@ describe('the welcome page', () => {
     expect(JSON.stringify(shell.invoke.mock.calls)).not.toContain('/work/');
   });
 
+  it('writes on a sheet laid on the desk, where the page’s inks can be read', () => {
+    render(
+      <Welcome state={{ workspace: null, error: 'It is gone', note: null, session: 1, recent: [{ name: 'alpha', path: '/work/alpha' }] }} />
+    );
+    // The desk may be dark wood; everything set in the page's inks has to sit on page material.
+    for (const written of [screen.getByRole('heading', { name: 'Sakuban' }), screen.getByRole('alert'), screen.getByRole('button', { name: /alpha/ })]) {
+      expect(written.closest('.app-note')).not.toBeNull();
+    }
+  });
+
   it('says why a folder could not be opened', async () => {
     render(<Welcome state={{ workspace: null, recent: [], note: null, session: 1, error: '/gone could not be found' }} />);
     expect(screen.getByRole('alert').textContent).toContain('/gone could not be found');

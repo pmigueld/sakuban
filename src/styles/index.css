@@ -1,0 +1,27 @@
+/* Layer order, lowest first. UI SDK adds the little CSS its behaviours need to `ui-sdk`, so it is
+   declared first and everything of ours wins over it. `looks` sits above `components` so a theme
+   can reshape a component, and below `utilities` so a class on an element still has the last word. */
+@layer ui-sdk, theme, base, components, looks, utilities;
+
+@import "tailwindcss";
+@import "./roles.css";
+@import "./themes/modern.css";
+@import "./themes/modern-catppuccin.css";
+@import "./themes/modern-solarized.css";
+@import "./themes/retro.css";
+@import "./base.css";
+@import "./kit/actions.css";
+@import "./kit/overlays.css";
+@import "./kit/forms.css";
+@import "./kit/structure.css";
+@import "./kit/content.css";
+@import "./kit/gallery.css";
+@import "./features/shell.css";
+@import "./features/contents.css";
+@import "./features/columns.css";
+@import "./features/drag.css";
+@import "./features/document.css";
+@import "./features/margin.css";
+@import "./features/runs.css";
+@import "./features/ledger.css";
+@import "./features/compare.css";

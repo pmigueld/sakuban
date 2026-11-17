@@ -3,11 +3,13 @@ import { ArrowLeft, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { FileChange, Run, TokenCounts, emptyTokenCounts, getSection } from '../../core';
 import { openRun, setVerdict, setView, toggleCompare } from '../../store/actions';
 import { useApp } from '../../store/store';
-import { formatDuration, plural } from '../../lib/format';
+import { formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
 import { runDurationMs, runLabel } from '../../lib/runs';
+import { Button } from '../../ui/Button';
+import { Meter } from '../../ui/Meter';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { RunFileDiff } from '../runs/RunFileDiff';
-import { RunStatusBadge, TokenFigures, costLabel, runDrift } from '../runs/RunBits';
+import { RunStatusBadge, costLabel, runDrift } from '../runs/RunBits';
 
 /** The largest value of each count among the runs, so their bars share one scale. */
 export function peakTokens(runs: Run[]): TokenCounts {
@@ -32,6 +34,32 @@ export function unionFiles(runs: Run[]): Array<{ path: string; byRun: Record<str
     }
   }
   return [...files.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([path, byRun]) => ({ path, byRun }));
+}
+
+const COUNTS: Array<{ key: keyof TokenCounts; label: string; hint: string }> = [
+  { key: 'inputTokens', label: 'Input', hint: 'Uncached tokens sent to the model' },
+  { key: 'outputTokens', label: 'Output', hint: 'Tokens the model produced' },
+  { key: 'cacheReadTokens', label: 'Cache read', hint: 'Input tokens served from the prompt cache' },
+  { key: 'cacheWriteTokens', label: 'Cache write', hint: 'Input tokens written to the prompt cache' },
+];
+
+/** The four token counts, each with a meter scaled to the largest of the compared runs. */
+function TokenMeters({ usage, peak }: { usage: TokenCounts; peak: TokenCounts }) {
+  return (
+    <dl className="compare-counts">
+      {COUNTS.map(({ key, label, hint }) => {
+        const value = usage[key];
+        const max = peak[key] ?? 0;
+        return (
+          <div key={key} className="compare-count" title={`${hint}: ${formatExact(value)}`}>
+            <dt>{label}</dt>
+            <dd className={value === null ? 'is-unknown' : ''}>{formatTokens(value)}</dd>
+            {value !== null && max > 0 && <Meter label={`${label} tokens`} value={value} max={max} />}
+          </div>
+        );
+      })}
+    </dl>
+  );
 }
 
 function FileDiff({ run, path, changed }: { run: Run; path: string; changed: boolean }) {
@@ -66,9 +94,9 @@ export function CompareView() {
         <div className="mx-auto max-w-md px-6 py-24 text-center text-[13.5px] leading-relaxed text-ink-2">
           Tick two or more runs in a section's Runs tab to compare them here.
           <div className="mt-4">
-            <button type="button" className="btn" onClick={() => setView('document')}>
+            <Button onClick={() => setView('document')}>
               <ArrowLeft size={13} /> Back to the document
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -80,11 +108,11 @@ export function CompareView() {
   const columns = `minmax(17rem, 23rem) repeat(${runs.length}, minmax(0, 1fr))`;
   const minWidth = `${19 + runs.length * 22}rem`;
   return (
-    <div className="flex min-w-0 flex-1 flex-col bg-page">
-      <div className="flex items-center gap-3 border-b border-rule px-4 py-2">
-        <button type="button" className="btn btn-quiet btn-sm" onClick={() => setView('document')}>
+    <div className="compare-view flex min-w-0 flex-1 flex-col">
+      <div className="compare-bar flex items-center gap-3 px-4 py-2">
+        <Button variant="quiet" size="sm" onClick={() => setView('document')}>
           <ArrowLeft size={13} /> Document
-        </button>
+        </Button>
         <span className="text-[13px] text-ink-2">
           Comparing {plural(runs.length, 'run')}
           {section ? ' of ' : ''}
@@ -95,8 +123,8 @@ export function CompareView() {
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="grid gap-x-4 px-4 pb-16 pt-4" style={{ gridTemplateColumns: columns, gridTemplateRows: 'auto auto auto', minWidth }}>
           {/* The instruction, pinned. */}
-          <div className="sticky left-0 z-10 self-start bg-page pr-4" style={{ gridRow: '1 / span 3', gridColumn: 1 }}>
-            <div className="label mb-2">The specification</div>
+          <div className="compare-pinned sticky left-0 z-10 self-start pr-4" style={{ gridRow: '1 / span 3', gridColumn: 1 }}>
+            <div className="ui-label mb-2">The specification</div>
             {section && chapter ? (
               <div className="max-h-[42vh] overflow-y-auto rounded-lg border border-rule p-3">
                 <div className="font-serif text-[17px] font-semibold leading-snug text-ink">
@@ -108,30 +136,33 @@ export function CompareView() {
               <p className="text-[12.5px] text-ink-3">The section these runs implemented is no longer in the specification.</p>
             )}
 
-            <div className="label mb-1 mt-5">Files changed by any run</div>
+            <div className="ui-label mb-1 mt-5">Files changed by any run</div>
             {files.length === 0 && <p className="text-[12.5px] text-ink-3">None of these runs changed a file.</p>}
             <div className="max-h-[38vh] overflow-y-auto">
-              {files.map((file) => (
-                <button key={file.path} type="button" className="menu-item !px-1.5" data-active={file.path === activePath} onClick={() => setPath(file.path)}>
-                  <span className="num min-w-0 flex-1 truncate text-[11.5px]" title={file.path}>
-                    {file.path}
-                  </span>
-                  <span className="num shrink-0 text-[10.5px] text-ink-3" title="How many of the compared runs changed this file">
-                    {Object.keys(file.byRun).length}/{runs.length}
-                  </span>
-                </button>
-              ))}
+              {files.map((file) => {
+                const active = file.path === activePath;
+                return (
+                  <button key={file.path} type="button" className="compare-file" aria-pressed={active} onClick={() => setPath(file.path)}>
+                    <span className="num min-w-0 flex-1 truncate text-[11.5px]" title={file.path}>
+                      {file.path}
+                    </span>
+                    <span className="num shrink-0 text-[10.5px] text-ink-3" title="How many of the compared runs changed this file">
+                      {Object.keys(file.byRun).length}/{runs.length}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {runs.map((run, index) => {
             const drift = runDrift(spec, run);
             return (
-              <div key={`head:${run.id}`} className="card min-w-0 p-3" style={{ gridRow: 1, gridColumn: index + 2 }}>
+              <div key={`head:${run.id}`} className="ui-card min-w-0 p-3" style={{ gridRow: 1, gridColumn: index + 2 }}>
                 <div className="flex items-start justify-between gap-2">
-                  <button type="button" className="min-w-0 text-left" title="Open this run" onClick={() => openRun(run.id)}>
+                  <Button variant="quiet" className="compare-open" title="Open this run" onClick={() => openRun(run.id)}>
                     <span className="block truncate text-[14px] font-semibold text-ink">{runLabel(run)}</span>
-                  </button>
+                  </Button>
                   <RunStatusBadge status={run.status} />
                 </div>
                 <div className="mt-0.5 text-[11.5px] text-ink-3">
@@ -139,7 +170,7 @@ export function CompareView() {
                   {run.usage.turns !== null ? ` · ${plural(run.usage.turns, 'turn')}` : ''}
                 </div>
                 <div className="mt-3">
-                  <TokenFigures usage={run.usage} peak={peak} />
+                  <TokenMeters usage={run.usage} peak={peak} />
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-rule pt-2 text-[11.5px] text-ink-3">
                   {run.outcome ? (
@@ -153,25 +184,23 @@ export function CompareView() {
                   {drift.kind !== 'current' && <span className="text-warn" title={drift.text}>spec changed since</span>}
                 </div>
                 <div className="mt-2 flex gap-1.5">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
+                  <Button
+                    size="sm"
                     aria-pressed={run.verdict === 'adopted'}
                     onClick={() => void setVerdict(run.id, run.verdict === 'adopted' ? null : 'adopted')}
                   >
                     <ThumbsUp size={12} className={run.verdict === 'adopted' ? 'text-ok' : ''} /> Adopted
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
+                  </Button>
+                  <Button
+                    size="sm"
                     aria-pressed={run.verdict === 'rejected'}
                     onClick={() => void setVerdict(run.id, run.verdict === 'rejected' ? null : 'rejected')}
                   >
                     <ThumbsDown size={12} className={run.verdict === 'rejected' ? 'text-bad' : ''} /> Rejected
-                  </button>
-                  <button type="button" className="btn btn-quiet btn-sm ml-auto" title="Take this run out of the comparison" onClick={() => toggleCompare(run.id)}>
+                  </Button>
+                  <Button variant="quiet" size="sm" className="ml-auto" title="Take this run out of the comparison" onClick={() => toggleCompare(run.id)}>
                     Remove
-                  </button>
+                  </Button>
                 </div>
               </div>
             );
@@ -179,7 +208,7 @@ export function CompareView() {
 
           {runs.map((run, index) => (
             <div key={`summary:${run.id}`} className="min-w-0 pt-4" style={{ gridRow: 2, gridColumn: index + 2 }}>
-              <div className="label mb-1.5">What it says it did</div>
+              <div className="ui-label mb-1.5">What it says it did</div>
               {run.outcome?.summary ? (
                 <Markdown text={run.outcome.summary} chapterKey={section?.chapterKey ?? ''} className="prose prose-ui" />
               ) : (
@@ -190,7 +219,7 @@ export function CompareView() {
 
           {runs.map((run, index) => (
             <div key={`diff:${run.id}`} className="min-w-0 pt-5" style={{ gridRow: 3, gridColumn: index + 2 }}>
-              <div className="label mb-1.5 truncate" title={activePath ?? undefined}>
+              <div className="ui-label mb-1.5 truncate" title={activePath ?? undefined}>
                 {activePath ?? 'Changes'}
               </div>
               {activePath ? (

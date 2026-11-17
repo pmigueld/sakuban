@@ -4,6 +4,7 @@ import { Chapter, SECTION_STATUSES, Section, sectionSource } from '../../core';
 import {
   addSection,
   addSectionAbove,
+  askAboutChapter,
   openMargin,
   removeSection,
   reorderSection,
@@ -13,7 +14,9 @@ import {
   startEditing,
 } from '../../store/actions';
 import { plural } from '../../lib/format';
-import { Menu, type MenuItem } from '../shell/Menu';
+import { IconButton } from '../../ui/Button';
+import { confirm } from '../../ui/confirm';
+import { Menu, type MenuItem } from '../../ui/Menu';
 import { InlineMarkdown, Markdown } from './Markdown';
 import { SectionEditor } from './SectionEditor';
 
@@ -34,8 +37,26 @@ interface SectionBlockProps {
   runActive: boolean;
 }
 
+/** Controls and popups from the kit: a press on any of them must not select or edit the section. */
+const INTERACTIVE =
+  'a, button, input, textarea, select, [role="menu"], [role="menuitem"], [role="checkbox"], [role="switch"], [role="tab"], [role="option"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-slot="tooltip-content"]';
+
 export function isInteractive(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('a, button, input, textarea, select, [role="menu"]') !== null;
+  return target instanceof Element && target.closest(INTERACTIVE) !== null;
+}
+
+/** Asks before removing a section and everything beneath it; nothing is removed when the answer is no. */
+async function confirmRemoveSection(section: Section): Promise<void> {
+  const beneath = section.childIds.length > 0 ? ' and everything beneath it' : '';
+  const confirmed = await askAboutChapter(section.chapterKey, () =>
+    confirm({
+      title: 'Delete this section?',
+      body: `This removes "${section.title}"${beneath} from ${section.chapterKey}.md.`,
+      confirmLabel: 'Delete section',
+      danger: true,
+    })
+  );
+  if (confirmed) await removeSection(section.ref);
 }
 
 export function sectionMenu(section: Section): MenuItem[] {
@@ -51,7 +72,7 @@ export function sectionMenu(section: Section): MenuItem[] {
     ...SECTION_STATUSES.map(
       (status, index): MenuItem => ({
         label: `Mark ${status}`,
-        icon: <span className="dot" data-status={status} />,
+        icon: <span className="ui-dot" data-status={status} />,
         separated: index === 0,
         hint: section.status === status ? 'current' : undefined,
         onSelect: () => void setStatus(ref, section.status === status ? null : status),
@@ -62,12 +83,7 @@ export function sectionMenu(section: Section): MenuItem[] {
       icon: <Trash2 size={14} />,
       danger: true,
       separated: true,
-      onSelect: () => {
-        const beneath = section.childIds.length > 0 ? ' and everything beneath it' : '';
-        if (window.confirm(`Delete "${section.title}"${beneath}? This removes the text from ${section.chapterKey}.md.`)) {
-          void removeSection(ref);
-        }
-      },
+      onSelect: () => void confirmRemoveSection(section),
     },
   ];
 }
@@ -117,7 +133,7 @@ export const SectionBlock = memo(function SectionBlock({
             <div className="sec-meta">
               {section.status && (
                 <span className="inline-flex items-center gap-1.5" title={`Status: ${section.status}`}>
-                  <span className="dot" data-status={section.status} />
+                  <span className="ui-dot" data-status={section.status} />
                   <span className="status-word">{section.status}</span>
                 </span>
               )}
@@ -131,33 +147,26 @@ export const SectionBlock = memo(function SectionBlock({
                     openMargin('runs');
                   }}
                 >
-                  <span className="dot" data-run={runActive ? 'running' : 'succeeded'} />
+                  <span className="ui-dot" data-run={runActive ? 'running' : 'succeeded'} />
                   {plural(runCount, 'run')}
                 </button>
               )}
               {!readOnly && (
                 <div className="sec-actions">
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="Run this section (R)"
-                    aria-label="Run this section"
+                  <IconButton
+                    label="Run this section"
+                    tooltip="Run this section (R)"
+                    size="sm"
                     onClick={() => {
                       select(section.ref);
                       openMargin('runs');
                     }}
                   >
                     <Play size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="Edit (Enter)"
-                    aria-label="Edit this section"
-                    onClick={() => startEditing(section.ref)}
-                  >
+                  </IconButton>
+                  <IconButton label="Edit this section" tooltip="Edit (Enter)" size="sm" onClick={() => startEditing(section.ref)}>
                     <Pencil size={14} />
-                  </button>
+                  </IconButton>
                   <Menu label="More actions" trigger={<MoreHorizontal size={15} />} items={sectionMenu(section)} />
                 </div>
               )}

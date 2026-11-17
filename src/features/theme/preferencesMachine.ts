@@ -1,35 +1,40 @@
 import { setup, assign, fromCallback } from 'xstate';
-import { CanvasTheme, EffectiveTheme, ActiveHighlightStyle } from './types';
-import { THEME_META_COLORS } from './themeConstants';
+import { Accent, Mode, Palette, Theme } from './types';
+import { themeColor } from './themeConstants';
 
 export interface PreferencesContext {
-  canvasTheme: CanvasTheme;
+  theme: Theme;
+  mode: Mode;
+  palette: Palette;
   systemIsDark: boolean;
-  activeHighlightStyle: ActiveHighlightStyle;
+  accent: Accent;
   readOnly: boolean;
 }
 
 export type PreferencesEvent =
-  | { type: 'SET_THEME'; theme: CanvasTheme }
+  | { type: 'SET_THEME'; theme: Theme }
+  | { type: 'SET_MODE'; mode: Mode }
+  | { type: 'SET_PALETTE'; palette: Palette }
   | { type: 'SYSTEM_DARK_CHANGED'; isDark: boolean }
-  | { type: 'SET_HIGHLIGHT_STYLE'; style: ActiveHighlightStyle }
+  | { type: 'SET_ACCENT'; accent: Accent }
   | { type: 'SET_READ_ONLY'; readOnly: boolean }
   | { type: 'TOGGLE_READ_ONLY' };
 
-const THEME_KEY = 'sakuban_canvas_theme';
-const HIGHLIGHT_KEY = 'sakuban_active_highlight_style';
+const THEME_KEY = 'sakuban_theme';
+const MODE_KEY = 'sakuban_mode';
+const PALETTE_KEY = 'sakuban_palette';
+const ACCENT_KEY = 'sakuban_active_highlight_style';
 const READ_ONLY_KEY = 'sakuban_read_only';
+// Read once to migrate readers from the five-theme build; never written again.
+const LEGACY_THEME_KEY = 'sakuban_canvas_theme';
 
-const CANVAS_THEMES: CanvasTheme[] = [
-  'system',
-  'paper',
-  'ocean',
-  'dark',
-  'solarized-dark',
-  'solarized-light',
-];
+const THEMES: Theme[] = ['modern', 'retro'];
+const MODES: Mode[] = ['system', 'light', 'dark'];
+const PALETTES: Palette[] = ['neutral', 'catppuccin', 'solarized'];
+const ACCENTS: Accent[] = ['blue', 'emerald', 'violet', 'amber'];
 
-const HIGHLIGHT_STYLES: ActiveHighlightStyle[] = ['blue', 'emerald', 'violet', 'amber'];
+const LEGACY_THEME_CLASSES = ['theme-ocean', 'theme-paper', 'theme-dark', 'theme-solarized-dark', 'theme-solarized-light'];
+const PALETTE_CLASSES = ['palette-catppuccin', 'palette-solarized'];
 
 const SYSTEM_THEME_QUERY = '(prefers-color-scheme: dark)';
 
@@ -61,55 +66,62 @@ function systemPrefersDark(): boolean {
   }
 }
 
+/** The mode a reader had under the old five themes, so their choice of light or dark carries over. */
+function modeFromLegacyTheme(legacy: string | null): Mode {
+  if (legacy === 'dark' || legacy === 'solarized-dark') return 'dark';
+  if (legacy === 'paper' || legacy === 'solarized-light' || legacy === 'ocean') return 'light';
+  return 'system';
+}
+
+/** The palette a reader had under the old five themes: Solarized carries over, every other look is Neutral. */
+function paletteFromLegacyTheme(legacy: string | null): Palette {
+  return legacy === 'solarized-dark' || legacy === 'solarized-light' ? 'solarized' : 'neutral';
+}
+
 function readInitialPreferences(): PreferencesContext {
   const storedTheme = readStored(THEME_KEY);
-  const storedHighlight = readStored(HIGHLIGHT_KEY);
+  const storedMode = readStored(MODE_KEY);
+  const storedPalette = readStored(PALETTE_KEY);
+  const storedAccent = readStored(ACCENT_KEY);
+
+  const chosenTheme = THEMES.find((theme) => theme === storedTheme);
+  const chosenMode = MODES.find((mode) => mode === storedMode);
+  const chosenPalette = PALETTES.find((palette) => palette === storedPalette);
 
   return {
-    canvasTheme: CANVAS_THEMES.find((theme) => theme === storedTheme) ?? 'system',
+    theme: chosenTheme ?? 'modern',
+    mode: chosenMode ?? (chosenTheme ? 'system' : modeFromLegacyTheme(readStored(LEGACY_THEME_KEY))),
+    // The old theme speaks only while nothing newer is stored: a palette this build does not know is Neutral.
+    palette: chosenPalette ?? (chosenTheme || storedPalette !== null ? 'neutral' : paletteFromLegacyTheme(readStored(LEGACY_THEME_KEY))),
     systemIsDark: systemPrefersDark(),
-    activeHighlightStyle: HIGHLIGHT_STYLES.find((style) => style === storedHighlight) ?? 'blue',
+    accent: ACCENTS.find((accent) => accent === storedAccent) ?? 'blue',
     readOnly: readStored(READ_ONLY_KEY) === 'true',
   };
 }
 
-export function computeEffectiveTheme(
-  canvasTheme: CanvasTheme,
-  systemIsDark: boolean
-): EffectiveTheme {
-  if (canvasTheme === 'system') {
-    return systemIsDark ? 'dark' : 'paper';
-  }
-  return canvasTheme;
+/** Only modern has a dark look; retro is always a light desk. */
+export function isDark(theme: Theme, mode: Mode, systemIsDark: boolean): boolean {
+  if (theme !== 'modern') return false;
+  return mode === 'dark' || (mode === 'system' && systemIsDark);
 }
 
-export function applyThemeToDOM(effectiveTheme: EffectiveTheme): void {
+export function applyAppearanceToDOM(appearance: { theme: Theme; palette: Palette; dark: boolean; accent: Accent }): void {
   if (typeof document === 'undefined') return;
 
+  const { theme, palette, dark, accent } = appearance;
   const root = document.documentElement;
-  const isDark = effectiveTheme === 'dark' || effectiveTheme === 'solarized-dark';
 
-  root.classList.remove(
-    'dark',
-    'theme-ocean',
-    'theme-paper',
-    'theme-dark',
-    'theme-solarized-dark',
-    'theme-solarized-light'
-  );
-
-  if (isDark) {
-    root.classList.add('dark');
-    root.style.colorScheme = 'dark';
-  } else {
-    root.style.colorScheme = 'light';
-  }
-
-  root.classList.add(`theme-${effectiveTheme}`);
+  root.classList.remove('theme-modern', 'theme-retro', 'dark', ...PALETTE_CLASSES, ...LEGACY_THEME_CLASSES);
+  root.classList.add(`theme-${theme}`);
+  // Retro is one look, so only Modern carries a palette; Neutral is the absence of a class.
+  if (theme === 'modern' && palette !== 'neutral') root.classList.add(`palette-${palette}`);
+  if (dark) root.classList.add('dark');
+  root.style.colorScheme = dark ? 'dark' : 'light';
+  root.dataset.accent = accent;
 
   const metaTheme = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
   if (metaTheme) {
-    metaTheme.content = THEME_META_COLORS[effectiveTheme] || '#09090b';
+    metaTheme.content = themeColor(theme, palette, dark);
   }
 }
 
@@ -146,14 +158,25 @@ export const preferencesMachine = setup({
     systemTheme,
   },
   actions: {
-    applyTheme: ({ context }) => {
-      applyThemeToDOM(computeEffectiveTheme(context.canvasTheme, context.systemIsDark));
+    applyAppearance: ({ context }) => {
+      applyAppearanceToDOM({
+        theme: context.theme,
+        palette: context.palette,
+        dark: isDark(context.theme, context.mode, context.systemIsDark),
+        accent: context.accent,
+      });
     },
     persistTheme: ({ context }) => {
-      writeStored(THEME_KEY, context.canvasTheme);
+      writeStored(THEME_KEY, context.theme);
     },
-    persistHighlightStyle: ({ context }) => {
-      writeStored(HIGHLIGHT_KEY, context.activeHighlightStyle);
+    persistMode: ({ context }) => {
+      writeStored(MODE_KEY, context.mode);
+    },
+    persistPalette: ({ context }) => {
+      writeStored(PALETTE_KEY, context.palette);
+    },
+    persistAccent: ({ context }) => {
+      writeStored(ACCENT_KEY, context.accent);
     },
     persistReadOnly: ({ context }) => {
       writeStored(READ_ONLY_KEY, String(context.readOnly));
@@ -164,7 +187,7 @@ export const preferencesMachine = setup({
   initial: 'active',
   context: () => readInitialPreferences(),
   // Paint the stored preferences once; what was just read needs no writing back.
-  entry: ['applyTheme'],
+  entry: ['applyAppearance'],
   states: {
     active: {
       invoke: { src: 'systemTheme' },
@@ -172,10 +195,32 @@ export const preferencesMachine = setup({
         SET_THEME: {
           actions: [
             assign({
-              canvasTheme: ({ event }) => event.theme,
+              theme: ({ event }) => event.theme,
             }),
-            'applyTheme',
+            'applyAppearance',
             'persistTheme',
+            // A mode or palette carried over from the old themes is only in memory until now; once
+            // a theme is saved it would stop being read, so both are saved with it.
+            'persistMode',
+            'persistPalette',
+          ],
+        },
+        SET_MODE: {
+          actions: [
+            assign({
+              mode: ({ event }) => event.mode,
+            }),
+            'applyAppearance',
+            'persistMode',
+          ],
+        },
+        SET_PALETTE: {
+          actions: [
+            assign({
+              palette: ({ event }) => event.palette,
+            }),
+            'applyAppearance',
+            'persistPalette',
           ],
         },
         SYSTEM_DARK_CHANGED: {
@@ -183,15 +228,16 @@ export const preferencesMachine = setup({
             assign({
               systemIsDark: ({ event }) => event.isDark,
             }),
-            'applyTheme',
+            'applyAppearance',
           ],
         },
-        SET_HIGHLIGHT_STYLE: {
+        SET_ACCENT: {
           actions: [
             assign({
-              activeHighlightStyle: ({ event }) => event.style,
+              accent: ({ event }) => event.accent,
             }),
-            'persistHighlightStyle',
+            'applyAppearance',
+            'persistAccent',
           ],
         },
         SET_READ_ONLY: {

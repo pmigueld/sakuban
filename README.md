@@ -8,7 +8,7 @@
 
 A living specification that agents build from.
 
-You write one flowing markdown document, split across as many files as it needs, and can switch it to a Gingko-style tree of cards in columns when you want to work on its shape. Models implement sections of it in the background, each in its own git worktree. You read their work side by side and keep what is good. The specification is the only input a model gets, so the same section can be handed to several models and the results compared.
+You write one markdown document, split across as many files as it needs. It opens as a Gingko-style tree of cards in columns, for working on its shape, and switches to one flowing page for reading through. Models implement sections of it in the background, each in its own git worktree. You read their work side by side and keep what is good. The specification is the only input a model gets, so the same section can be handed to several models and the results compared.
 
 The design is written down in [`spec/`](spec/), in the format Sakuban itself reads. Start with [`spec/00-vision.md`](spec/00-vision.md).
 

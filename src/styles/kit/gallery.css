@@ -1,0 +1,46 @@
+/* The development page that lays the kit out on each material. */
+
+@layer components {
+  .gallery {
+    height: 100dvh;
+    overflow-y: auto;
+    background: var(--surface-desk);
+  }
+
+  .gallery-bar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.5rem 1rem;
+    background: var(--surface-chrome);
+    box-shadow: var(--chrome-shadow);
+    border-bottom: 1px solid var(--chrome-rule);
+    font-size: 13px;
+    text-shadow: var(--chrome-text-shadow);
+  }
+
+  .gallery-surface {
+    max-width: 64rem;
+    margin: 1.5rem auto;
+    padding: 1.25rem 1.5rem;
+    border-radius: var(--radius-card);
+  }
+
+  .gallery-surface.is-page {
+    background: var(--surface-page);
+    box-shadow: var(--sheet-shadow);
+  }
+
+  .gallery-surface.is-chrome {
+    background: var(--surface-chrome);
+    box-shadow: var(--chrome-shadow);
+  }
+
+  .gallery-surface.is-panel {
+    background: var(--surface-panel);
+    border: 1px solid var(--rule);
+  }
+}

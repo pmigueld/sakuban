@@ -1,11 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Eye, EyeOff, GitCommitHorizontal } from 'lucide-react';
+import { GitCommitHorizontal } from 'lucide-react';
 import { ContextRole, Section, compileContext, resolveLink, sectionSource, shortRevision } from '../../core';
 import { api } from '../../api/client';
 import { checkpoint, select, setScope, toggleContextHighlight } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatAgo, formatTokens, plural } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
+import { Button } from '../../ui/Button';
+import { Input } from '../../ui/Input';
+import { Segmented } from '../../ui/Segmented';
+import { Switch } from '../../ui/Switch';
 import { TextDiff } from '../runs/DiffView';
 import { CopyButton } from '../runs/RunBits';
 
@@ -30,26 +34,21 @@ export function ContextTab({ section }: { section: Section }) {
   return (
     <div className="space-y-4 p-3">
       <div className="flex items-center justify-between gap-2">
-        <div className="seg" role="group" aria-label="Scope">
-          <button type="button" aria-pressed={scope === 'slice'} onClick={() => setScope('slice')}>
-            Slice
-          </button>
-          <button type="button" aria-pressed={scope === 'chain'} onClick={() => setScope('chain')}>
-            Chain
-          </button>
-        </div>
-        <button
-          type="button"
-          className="btn btn-sm"
-          aria-pressed={highlight}
-          title="Dim everything in the document that would not be sent (X)"
-          onClick={toggleContextHighlight}
-        >
-          {highlight ? <EyeOff size={13} /> : <Eye size={13} />} {highlight ? 'Stop highlighting' : 'Show in document'}
-        </button>
+        <Segmented
+          label="Scope"
+          value={scope}
+          onValueChange={setScope}
+          options={[
+            { value: 'slice', label: 'Slice' },
+            { value: 'chain', label: 'Chain' },
+          ]}
+        />
+        <Switch checked={highlight} onCheckedChange={() => toggleContextHighlight()}>
+          Show in document
+        </Switch>
       </div>
 
-      <div className="card p-3 text-[12.5px]">
+      <div className="ui-card p-3 text-[12.5px]">
         <div className="flex items-baseline justify-between">
           <span className="text-ink-2">
             ≈<span className="num text-ink">{formatTokens(context.tokensEstimate)}</span> tokens
@@ -64,7 +63,7 @@ export function ContextTab({ section }: { section: Section }) {
           if (parts.length === 0) return null;
           return (
             <div key={heading} className="mt-3">
-              <div className="label" title={hint}>
+              <div className="ui-label" title={hint}>
                 {heading}
               </div>
               {parts.map((part) => {
@@ -73,7 +72,7 @@ export function ContextTab({ section }: { section: Section }) {
                   <button
                     key={`${part.role}:${part.ref}`}
                     type="button"
-                    className="menu-item !px-0 !py-1"
+                    className="margin-row !px-0 !py-1"
                     disabled={!target}
                     title={part.ref}
                     onClick={() => target && select(target.ref, { scroll: true })}
@@ -93,10 +92,10 @@ export function ContextTab({ section }: { section: Section }) {
 
       <div>
         <div className="mb-1.5 flex items-center justify-between">
-          <span className="label">Full text</span>
+          <span className="ui-label">Full text</span>
           <CopyButton text={context.text} label="Copy the context" />
         </div>
-        <pre className="mono-block max-h-[60vh] overflow-y-auto">{context.text}</pre>
+        <pre className="ui-mono max-h-[60vh] overflow-y-auto">{context.text}</pre>
       </div>
     </div>
   );
@@ -109,7 +108,7 @@ function Checkpoint({ dirty }: { dirty: string[] }) {
   const [saving, setSaving] = useState(false);
   return (
     <form
-      className="card p-3"
+      className="ui-card p-3"
       onSubmit={async (event) => {
         event.preventDefault();
         setSaving(true);
@@ -122,16 +121,16 @@ function Checkpoint({ dirty }: { dirty: string[] }) {
         <span className="num text-[11.5px] text-ink-3">{dirty.slice(0, 4).join(', ')}{dirty.length > 4 ? ` and ${dirty.length - 4} more` : ''}</span>
       </p>
       <div className="mt-2 flex gap-1.5">
-        <input
-          className="field !h-7 !text-[12.5px]"
+        <Input
+          size="sm"
           placeholder="What changed in the specification"
           aria-label="Checkpoint message"
           value={message}
           onChange={(event) => setMessage(event.target.value)}
         />
-        <button type="submit" className="btn btn-sm shrink-0" disabled={saving} title="Commit the specification folder, and only that folder">
+        <Button variant="primary" size="sm" type="submit" className="shrink-0" disabled={saving} title="Commit the specification folder, and only that folder">
           <GitCommitHorizontal size={13} /> {saving ? 'Saving…' : 'Checkpoint'}
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -142,9 +141,9 @@ function ChapterCommits({ path, head }: { path: string; head: string | null }) {
   const [open, setOpen] = useState(false);
   return (
     <div>
-      <button type="button" className="btn btn-quiet btn-sm -ml-1.5" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <Button variant="quiet" size="sm" className="-ml-1.5" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? 'Hide' : 'Show'} every commit to {path}
-      </button>
+      </Button>
       {open && <ChapterCommitList path={path} head={head} />}
     </div>
   );
@@ -197,7 +196,7 @@ function SectionVersions({ sectionRef, head, source }: { sectionRef: string; hea
         const previous = all[index + 1];
         const expanded = open === index;
         return (
-          <div key={version.commit?.sha ?? 'working'} className="card overflow-hidden">
+          <div key={version.commit?.sha ?? 'working'} className="ui-card overflow-hidden">
             <button type="button" className="block w-full px-3 py-2 text-left" aria-expanded={expanded} onClick={() => setOpen(expanded ? -1 : index)}>
               <div className="flex items-baseline justify-between gap-2">
                 <span className="min-w-0 truncate text-[12.5px] font-medium text-ink">
@@ -216,7 +215,7 @@ function SectionVersions({ sectionRef, head, source }: { sectionRef: string; hea
                 ) : (
                   <>
                     <p className="mb-1.5 px-1 text-[11.5px] text-ink-3">The section as first written.</p>
-                    <pre className="mono-block">{version.source}</pre>
+                    <pre className="ui-mono">{version.source}</pre>
                   </>
                 )}
               </div>
@@ -259,7 +258,7 @@ function LinkRow({ refId, note }: { refId: string; note?: string }) {
   const section = useApp((s) => s.spec.sectionByRef.get(refId));
   if (!section) return null;
   return (
-    <button type="button" className="menu-item !px-1.5" title={refId} onClick={() => select(refId, { scroll: true })}>
+    <button type="button" className="margin-row !px-1.5" title={refId} onClick={() => select(refId, { scroll: true })}>
       <span className="min-w-0 flex-1 truncate">{section.title}</span>
       <span className="num max-w-[45%] truncate text-[11px] text-ink-3">{note ?? section.chapterKey}</span>
     </button>
@@ -275,10 +274,10 @@ export function LinksTab({ section }: { section: Section }) {
   return (
     <div className="space-y-4 p-3">
       <div>
-        <div className="label mb-1">Links from this section</div>
+        <div className="ui-label mb-1">Links from this section</div>
         {section.links.length === 0 && (
           <p className="text-[12.5px] leading-relaxed text-ink-3">
-            None. Type <span className="kbd">[[</span> while editing to link to another section. Linked sections are sent as context when this one
+            None. Type <span className="ui-kbd">[[</span> while editing to link to another section. Linked sections are sent as context when this one
             is run.
           </p>
         )}
@@ -291,7 +290,7 @@ export function LinksTab({ section }: { section: Section }) {
             return first ? <LinkRow key={written} refId={first.ref} note="whole chapter" /> : null;
           }
           return (
-            <div key={written} className="menu-item !px-1.5 text-bad">
+            <div key={written} className="margin-row !px-1.5 text-bad">
               <span className="num min-w-0 flex-1 truncate text-[11.5px]">[[{written}]]</span>
               <span className="text-[11px]">{resolved.kind === 'ambiguous' ? 'ambiguous' : 'not found'}</span>
             </div>
@@ -299,7 +298,7 @@ export function LinksTab({ section }: { section: Section }) {
         })}
       </div>
       <div>
-        <div className="label mb-1">Sections linking here</div>
+        <div className="ui-label mb-1">Sections linking here</div>
         {incoming.length === 0 && <p className="text-[12.5px] text-ink-3">Nothing links to this section.</p>}
         {incoming.map((ref) => (
           <LinkRow key={ref} refId={ref} />

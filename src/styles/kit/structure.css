@@ -1,0 +1,302 @@
+/* The parts that organise a screen: tabs, a contents tree, collapsible sections, a meter and the
+   command palette. The palette's own rules are scoped by data-variant, since the dialog it uses is
+   shared with every other dialog. */
+
+@layer components {
+  [data-slot='tabs-list'] {
+    display: flex;
+    gap: 0.15rem;
+    padding: 0 0.75rem;
+    border-bottom: 1px solid var(--rule);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  [data-slot='tabs-list']::-webkit-scrollbar {
+    display: none;
+  }
+
+  [data-slot='tabs-tab'] {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    height: 34px;
+    padding: 0 0.6rem;
+    border: 0;
+    background: transparent;
+    color: var(--ink-3);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  [data-slot='tabs-tab']:hover:not([data-disabled]) {
+    color: var(--ink);
+  }
+
+  [data-slot='tabs-tab'][data-selected] {
+    color: var(--ink);
+  }
+
+  /* The list clips what it overflows, so the line sits on the tab's bottom edge, just above the rule. */
+  [data-slot='tabs-tab'][data-selected]::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--accent);
+  }
+
+  [data-slot='tabs-tab'][data-disabled] {
+    opacity: 0.5;
+  }
+
+  [data-slot='tree-group'] {
+    margin-inline-start: 0.85rem;
+  }
+
+  [data-slot='tree-label'] {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 26px;
+    padding: 0 0.5rem;
+    border-radius: var(--radius-control);
+    color: var(--ink-2);
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+
+  [data-slot='tree-label']:hover {
+    background: var(--quiet-hover);
+    color: var(--ink);
+  }
+
+  [data-slot='tree-label'][data-selected] {
+    /* The fill is darker than a sheet: tertiary text inside takes the secondary colour to stay readable. */
+    --ink-3: var(--ink-2);
+    background: var(--quiet-active);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  /* Focus lands on the item, which wraps its children, so the outline goes on its row. */
+  [data-slot='tree-item']:focus-visible {
+    outline: none;
+  }
+
+  [data-slot='tree-item']:focus-visible > [data-slot='tree-label'] {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  [data-slot='tree-indicator'] {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--ink-3);
+  }
+
+  [data-slot='tree-indicator'] > svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  [data-slot='tree-indicator'][data-expanded] > svg {
+    transform: rotate(90deg);
+  }
+
+  [data-slot='collapsible-header'] {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 26px;
+  }
+
+  [data-slot='collapsible-trigger'] {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink-3);
+    font: inherit;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+  }
+
+  [data-slot='collapsible-trigger']:hover {
+    color: var(--ink-2);
+  }
+
+  [data-slot='collapsible-trigger'] > svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+  }
+
+  [data-slot='collapsible-trigger'][data-open] > svg {
+    transform: rotate(90deg);
+  }
+
+  [data-slot='collapsible-actions'] {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-inline-start: auto;
+  }
+
+  [data-slot='meter-track'] {
+    position: relative;
+    display: block;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--surface-track);
+  }
+
+  /* Square where the bar starts, rounded where it reads. The minimum keeps a small value visible. */
+  [data-slot='meter-indicator'] {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    min-width: min(2px, var(--meter-value));
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    border-start-end-radius: 2px;
+    border-end-end-radius: 2px;
+    background: var(--viz);
+  }
+
+  [data-slot='dialog-backdrop'][data-variant='palette'] {
+    position: fixed;
+    inset: 0;
+    background: var(--scrim);
+  }
+
+  [data-slot='dialog-content'][data-variant='palette'] {
+    position: fixed;
+    inset: 14vh auto auto 50%;
+    translate: -50% 0;
+    width: min(600px, calc(100vw - 2rem));
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--pop-border);
+    border-radius: var(--radius-pop);
+    background: var(--surface-pop);
+    box-shadow: var(--pop-shadow);
+    color: var(--ink);
+  }
+
+  [data-variant='palette'] [data-slot='palette-search'] {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    height: 44px;
+    padding: 0 0.85rem;
+    border-bottom: 1px solid var(--rule);
+    color: var(--ink-3);
+  }
+
+  [data-variant='palette'] [data-slot='palette-search'] > svg {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+  }
+
+  [data-variant='palette'] [data-slot='command-input'] {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: 14px;
+  }
+
+  [data-variant='palette'] [data-slot='command-input']::placeholder {
+    color: var(--ink-3);
+    opacity: 1;
+  }
+
+  [data-variant='palette'] [data-slot='command-empty'] {
+    padding: 1rem 0.75rem;
+    color: var(--ink-3);
+    font-size: 13px;
+    text-align: center;
+  }
+
+  /* It is a live region, so it stays in the page while there are results; it only takes no room. */
+  [data-variant='palette'] [data-slot='command-empty']:empty {
+    padding: 0;
+  }
+
+  /* The palette is its input: the dialog's own edge shows where the focus is. */
+  [data-variant='palette'] [data-slot='command-input']:focus-visible {
+    outline: none;
+  }
+
+  [data-variant='palette'] [data-slot='command-list'] {
+    max-height: 50vh;
+    padding: 6px;
+    overflow-y: auto;
+  }
+
+  [data-variant='palette'] [data-slot='command-item'] {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: var(--radius-control);
+    color: var(--ink-2);
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  [data-variant='palette'] [data-slot='command-item'][data-highlighted] {
+    background: var(--quiet-hover);
+    color: var(--ink);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    [data-slot='tabs-tab'] {
+      transition: color 0.12s;
+    }
+
+    [data-slot='tree-label'] {
+      transition:
+        background 0.12s,
+        color 0.12s;
+    }
+
+    [data-slot='tree-indicator'] > svg,
+    [data-slot='collapsible-trigger'] > svg {
+      transition: transform 0.15s;
+    }
+
+    [data-slot='dialog-backdrop'][data-variant='palette'],
+    [data-slot='dialog-content'][data-variant='palette'] {
+      transition:
+        opacity 0.12s,
+        scale 0.12s;
+    }
+
+    [data-slot='dialog-backdrop'][data-variant='palette'][data-starting-style],
+    [data-slot='dialog-backdrop'][data-variant='palette'][data-ending-style],
+    [data-slot='dialog-content'][data-variant='palette'][data-starting-style],
+    [data-slot='dialog-content'][data-variant='palette'][data-ending-style] {
+      opacity: 0;
+      scale: 0.98;
+    }
+  }
+}

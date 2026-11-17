@@ -1,20 +1,29 @@
-export type CanvasTheme =
-  | 'paper'
-  | 'ocean'
-  | 'dark'
-  | 'solarized-dark'
-  | 'solarized-light'
-  | 'system';
+export type Theme = 'modern' | 'retro';
 
-export type EffectiveTheme = 'paper' | 'ocean' | 'dark' | 'solarized-dark' | 'solarized-light';
+export type Mode = 'system' | 'light' | 'dark';
 
-export type ActiveHighlightStyle = 'blue' | 'emerald' | 'violet' | 'amber';
+export type Accent = 'blue' | 'emerald' | 'violet' | 'amber';
+
+/** Modern's set of colours. Neutral is its own greys; the others are a second set of values for the colour names. */
+export type Palette = 'neutral' | 'catppuccin' | 'solarized';
 
 export interface ThemeOption {
-  id: CanvasTheme;
+  id: Theme;
   name: string;
-  category: 'adaptive' | 'dark' | 'light';
-  tag: string;
   desc: string;
-  swatches: string[];
+}
+
+export interface ModeOption {
+  id: Mode;
+  name: string;
+}
+
+export interface PaletteOption {
+  id: Palette;
+  name: string;
+}
+
+export interface AccentOption {
+  id: Accent;
+  name: string;
 }

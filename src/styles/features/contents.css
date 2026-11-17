@@ -1,0 +1,95 @@
+@layer components {
+  /* Not `contents`: that is a Tailwind utility (display: contents), and a utility beats a component. */
+  .toc {
+    display: flex;
+    flex-direction: column;
+    width: 256px;
+    flex-shrink: 0;
+    min-height: 0;
+    background: var(--surface-sidebar);
+    border-right: 1px solid var(--chrome-rule);
+  }
+
+  .contents-chapter {
+    position: relative;
+    margin-top: 0.25rem;
+  }
+
+  .contents-chapter-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    padding-right: 1.75rem;
+  }
+
+  .contents-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-left: auto;
+    font-family: var(--font-code);
+    font-size: 10.5px;
+    color: var(--ink-3);
+  }
+
+  /* A mark on the row: an ancestor of the selection, or the section at the top of the view. */
+  [data-slot='tree-label'][data-lineage='true'] {
+    color: var(--ink);
+  }
+
+  [data-slot='tree-label'][data-here='true'] {
+    box-shadow: inset 2px 0 0 var(--ink-3);
+    color: var(--ink);
+  }
+
+  /* The chapter's menu sits on its row and appears when the row is hovered or holds focus. */
+  .contents-actions {
+    position: absolute;
+    top: 1px;
+    right: 4px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Its own hover is in the list: the pointer leaves the row's label as it arrives on the button. */
+  [data-slot='tree-label']:hover + .contents-actions,
+  .contents-actions:hover,
+  .contents-chapter:focus-visible > .contents-actions,
+  .contents-actions:focus-within {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* Nothing hovers on a touch screen, so there the menu is always in reach. */
+  @media (hover: none) {
+    .contents-actions {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+
+  .contents-menu {
+    width: 24px;
+    height: 24px;
+  }
+
+  .contents-rename {
+    padding: 2px 0.25rem;
+  }
+
+  .contents-legacy {
+    margin: 0.5rem;
+    padding: 0.625rem;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-card);
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--ink-2);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .contents-actions {
+      transition: opacity 0.12s;
+    }
+  }
+}

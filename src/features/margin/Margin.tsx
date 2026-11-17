@@ -2,6 +2,8 @@ import { X } from 'lucide-react';
 import { getSection } from '../../core';
 import { setMarginTab, toggleMargin } from '../../store/actions';
 import { MarginTab, useApp } from '../../store/store';
+import { IconButton } from '../../ui/Button';
+import { Tabs, TabsList, TabsPanel, TabsTab } from '../../ui/Tabs';
 import { ContextTab, HistoryTab, LinksTab } from './OtherTabs';
 import { RunDetail } from './RunDetail';
 import { RunsTab } from './RunsTab';
@@ -25,6 +27,11 @@ export function Margin({ readOnly }: { readOnly: boolean }) {
   const runs = useApp((s) => s.runs);
   const section = getSection(spec, selectedRef);
   const openRun = openRunId ? runs.find((r) => r.id === openRunId) : undefined;
+  const invitation = (
+    <p className="p-4 text-[13px] leading-relaxed text-ink-3">
+      Select a section in the document to see its runs, the context a model would be given, its history and its links.
+    </p>
+  );
 
   return (
     <aside className="margin" aria-label="Margin">
@@ -32,43 +39,42 @@ export function Margin({ readOnly }: { readOnly: boolean }) {
         <div className="min-w-0 flex-1">
           {section ? (
             <>
-              <div className="truncate font-serif text-[15px] font-semibold text-ink">{section.title}</div>
+              <div className="margin-title truncate text-[15px] font-semibold text-ink">{section.title}</div>
               <div className="num truncate text-[11px] text-ink-3">{section.ref}</div>
             </>
           ) : (
             <div className="text-[13px] text-ink-3">No section selected</div>
           )}
         </div>
-        <button type="button" className="icon-btn !h-6 !w-6" title="Close the margin ( ] )" aria-label="Close the margin" onClick={toggleMargin}>
+        <IconButton label="Close the margin" tooltip="Close the margin ( ] )" size="sm" onClick={toggleMargin}>
           <X size={14} />
-        </button>
+        </IconButton>
       </div>
 
-      <div className="tabs" role="tablist">
-        {TABS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" className="tab" aria-selected={tab === id} onClick={() => setMarginTab(id)}>
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs value={tab} onValueChange={(value) => setMarginTab(value as MarginTab)} className="flex min-h-0 flex-1 flex-col">
+        <TabsList aria-label="About this section">
+          {TABS.map(([id, label]) => (
+            <TabsTab key={id} value={id}>
+              {label}
+            </TabsTab>
+          ))}
+        </TabsList>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {openRun && tab === 'runs' ? (
-          <RunDetail run={openRun} readOnly={readOnly} />
-        ) : !section ? (
-          <p className="p-4 text-[13px] leading-relaxed text-ink-3">
-            Select a section in the document to see its runs, the context a model would be given, its history and its links.
-          </p>
-        ) : tab === 'runs' ? (
-          <RunsTab section={section} readOnly={readOnly} />
-        ) : tab === 'context' ? (
-          <ContextTab section={section} />
-        ) : tab === 'history' ? (
-          <HistoryTab section={section} />
-        ) : (
-          <LinksTab section={section} />
-        )}
-      </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <TabsPanel value="runs">
+            {openRun ? (
+              <RunDetail run={openRun} readOnly={readOnly} />
+            ) : !section ? (
+              invitation
+            ) : (
+              <RunsTab section={section} readOnly={readOnly} />
+            )}
+          </TabsPanel>
+          <TabsPanel value="context">{section ? <ContextTab section={section} /> : invitation}</TabsPanel>
+          <TabsPanel value="history">{section ? <HistoryTab section={section} /> : invitation}</TabsPanel>
+          <TabsPanel value="links">{section ? <LinksTab section={section} /> : invitation}</TabsPanel>
+        </div>
+      </Tabs>
     </aside>
   );
 }

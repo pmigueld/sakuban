@@ -7,6 +7,9 @@ import { useApp } from '../../store/store';
 import { formatCost, formatDateTime, formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
 import { isActive, runDurationMs, runLabel } from '../../lib/runs';
+import { Button } from '../../ui/Button';
+import { confirm } from '../../ui/confirm';
+import { Tabs, TabsList, TabsPanel, TabsTab } from '../../ui/Tabs';
 import { Markdown } from '../document/Markdown';
 import { RunFileDiff } from '../runs/RunFileDiff';
 import { CopyButton, RunStatusBadge, TokenFigures, runDrift } from '../runs/RunBits';
@@ -53,7 +56,7 @@ function FileList({ runId, files, scope }: { runId: string; files: FileChange[];
     <div className="space-y-1">
       {files.map((file) => (
         <div key={file.path}>
-          <button type="button" className="menu-item !px-1.5" data-active={open === file.path} onClick={() => toggle(file.path)}>
+          <button type="button" className="margin-row" data-active={open === file.path} onClick={() => toggle(file.path)}>
             <span className="num min-w-0 flex-1 truncate text-[11.5px]" title={file.path}>
               {file.path}
             </span>
@@ -127,7 +130,7 @@ function ContextText({ runId }: { runId: string }) {
         <span>Exactly what this run was given.</span>
         <CopyButton text={text} label="Copy the context" />
       </div>
-      <pre className="mono-block">{text}</pre>
+      <pre className="ui-mono">{text}</pre>
     </div>
   );
 }
@@ -164,9 +167,9 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
 
   return (
     <div className="p-3">
-      <button type="button" className="btn btn-quiet btn-sm -ml-1.5 mb-2" onClick={() => openRun(null)}>
+      <Button variant="quiet" size="sm" className="-ml-1.5 mb-2" onClick={() => openRun(null)}>
         <ArrowLeft size={13} /> All runs
-      </button>
+      </Button>
 
       <div className="flex items-start justify-between gap-2">
         <h3 className="text-[15px] font-semibold leading-snug text-ink">{runLabel(run)}</h3>
@@ -177,12 +180,10 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
         {run.resolvedModel && run.resolvedModel !== run.model ? ` · ran as ${run.resolvedModel}` : ''}
       </p>
       {(run.error || (run.endReason && END_REASON[run.endReason])) && (
-        <p className="mt-2 rounded-md bg-code px-2.5 py-2 text-[12.5px] leading-snug text-bad">
-          {run.error ?? END_REASON[run.endReason ?? '']}
-        </p>
+        <p className="run-note mt-2 text-[12.5px] leading-snug text-bad">{run.error ?? END_REASON[run.endReason ?? '']}</p>
       )}
 
-      <div className="card mt-3 p-3">
+      <div className="ui-card mt-3 p-3">
         <TokenFigures usage={run.usage} />
         <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 border-t border-rule pt-2 text-[11.5px] text-ink-3">
           <span title={run.usage.costIsEstimate ? 'Priced at list rates. On a subscription this is not what you were charged.' : 'As reported by the agent'}>
@@ -261,122 +262,132 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
       {!readOnly && (
         <div className="mt-3 flex flex-wrap gap-1.5">
           {active && (
-            <button type="button" className="btn btn-sm" onClick={() => void cancelRun(run.id)}>
+            <Button size="sm" onClick={() => void cancelRun(run.id)}>
               <Square size={12} /> Stop
-            </button>
+            </Button>
           )}
           {canContinue && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
+            <Button
+              variant="primary"
+              size="sm"
               title="Carry on in the same worktree and session, giving the agent only what changed in the specification"
               onClick={() => void continueRun(run.id)}
             >
               <CornerDownRight size={12} /> Continue with spec changes
-            </button>
+            </Button>
           )}
           {!active && (
             <>
-              <button
-                type="button"
-                className="btn btn-sm"
+              <Button
+                size="sm"
                 aria-pressed={run.verdict === 'adopted'}
                 title="Record that you kept this run's work"
                 onClick={() => void setVerdict(run.id, run.verdict === 'adopted' ? null : 'adopted')}
               >
                 <ThumbsUp size={12} className={run.verdict === 'adopted' ? 'text-ok' : ''} /> Adopted
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
+              </Button>
+              <Button
+                size="sm"
                 aria-pressed={run.verdict === 'rejected'}
                 title="Record that you set this run's work aside"
                 onClick={() => void setVerdict(run.id, run.verdict === 'rejected' ? null : 'rejected')}
               >
                 <ThumbsDown size={12} className={run.verdict === 'rejected' ? 'text-bad' : ''} /> Rejected
-              </button>
+              </Button>
               {!run.worktreeRemoved && run.worktreePath && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
+                <Button
+                  size="sm"
                   title="Delete the worktree folder. The branch and this record are kept."
-                  onClick={() => {
-                    if (window.confirm('Remove this run’s worktree folder? Its branch and record are kept.')) void removeRunWorktree(run.id);
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: 'Remove this run’s worktree?',
+                      body: 'The folder is removed. Its branch and record are kept.',
+                      confirmLabel: 'Remove worktree',
+                    });
+                    if (ok) void removeRunWorktree(run.id);
                   }}
                 >
                   <FolderX size={12} /> Remove worktree
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
-                className="btn btn-sm btn-danger"
-                onClick={() => {
-                  if (window.confirm(`Delete this run? Its worktree, its branch ${run.branch ?? ''} and its record are removed. This cannot be undone.`)) {
-                    void deleteRun(run.id);
-                  }
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: 'Delete this run?',
+                    body: `Its worktree, its branch${run.branch ? ` ${run.branch}` : ''} and its record are removed; this cannot be undone.`,
+                    confirmLabel: 'Delete run',
+                    danger: true,
+                  });
+                  if (ok) void deleteRun(run.id);
                 }}
               >
                 <Trash2 size={12} /> Delete
-              </button>
+              </Button>
             </>
           )}
         </div>
       )}
 
-      <div className="tabs -mx-3 mt-4 !px-3" role="tablist">
-        {tabs.map(([id, label]) => (
-          <button key={id} type="button" role="tab" className="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
-            {label}
-          </button>
-        ))}
-      </div>
-      <div className="pt-3">
-        {tab === 'summary' &&
-          (run.outcome?.summary ? (
+      <Tabs value={tab} onValueChange={(next) => next && setTab(next as DetailTab)} className="mt-4">
+        <TabsList aria-label="Run">
+          {tabs.map(([id, label]) => (
+            <TabsTab key={id} value={id}>
+              {label}
+            </TabsTab>
+          ))}
+        </TabsList>
+
+        <TabsPanel value="summary" className="pt-3">
+          {run.outcome?.summary ? (
             <Markdown text={run.outcome.summary} chapterKey={section?.chapterKey ?? ''} className="prose prose-ui" />
           ) : (
             <p className="text-[12.5px] text-ink-3">{active ? 'The agent has not finished yet. The log shows what it is doing.' : 'The agent left no closing summary.'}</p>
-          ))}
-        {tab === 'changes' && (
-          <>
-            {run.outcome && (
-              <p className="mb-2 text-[12px] text-ink-3">
-                {plural(run.outcome.commits.length, 'commit')} since <span className="num">{run.baseCommit?.slice(0, 7)}</span>,{' '}
-                <span className="num text-ok">+{run.outcome.added}</span> <span className="num text-bad">−{run.outcome.removed}</span>
-              </p>
-            )}
-            {!readOnly && !active && files.length > 0 && (
-              <div className="mb-2.5 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  className={`btn btn-sm ${run.appliedAt ? '' : 'btn-primary'}`}
-                  disabled={applying}
-                  title="Copies these changes into your own checkout and stages them. Nothing is committed, and nothing is changed unless every file applies."
-                  onClick={() => {
-                    setApplying(true);
-                    void applyRunCode(run.id).finally(() => setApplying(false));
-                  }}
-                >
-                  <Download size={12} /> {run.appliedAt ? 'Apply again' : `Apply to ${branch ?? 'my checkout'}`}
-                </button>
-                <span className="text-[11.5px] leading-snug text-ink-3">
-                  {run.appliedAt ? `Applied and staged ${formatDateTime(run.appliedAt)}.` : 'Staged for you to review; not committed.'}
-                </span>
-              </div>
-            )}
-            {run.outcome ? <FileList runId={run.id} files={files} scope="code" /> : <p className="text-[12.5px] text-ink-3">Changes are measured when the run ends.</p>}
-          </>
-        )}
-        {tab === 'proposals' && (
-          <>
+          )}
+        </TabsPanel>
+        <TabsPanel value="changes" className="pt-3">
+          {run.outcome && (
+            <p className="mb-2 text-[12px] text-ink-3">
+              {plural(run.outcome.commits.length, 'commit')} since <span className="num">{run.baseCommit?.slice(0, 7)}</span>,{' '}
+              <span className="num text-ok">+{run.outcome.added}</span> <span className="num text-bad">−{run.outcome.removed}</span>
+            </p>
+          )}
+          {!readOnly && !active && files.length > 0 && (
+            <div className="mb-2.5 flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant={run.appliedAt ? 'default' : 'primary'}
+                disabled={applying}
+                title="Copies these changes into your own checkout and stages them. Nothing is committed, and nothing is changed unless every file applies."
+                onClick={() => {
+                  setApplying(true);
+                  void applyRunCode(run.id).finally(() => setApplying(false));
+                }}
+              >
+                <Download size={12} /> {run.appliedAt ? 'Apply again' : `Apply to ${branch ?? 'my checkout'}`}
+              </Button>
+              <span className="text-[11.5px] leading-snug text-ink-3">
+                {run.appliedAt ? `Applied and staged ${formatDateTime(run.appliedAt)}.` : 'Staged for you to review; not committed.'}
+              </span>
+            </div>
+          )}
+          {run.outcome ? <FileList runId={run.id} files={files} scope="code" /> : <p className="text-[12.5px] text-ink-3">Changes are measured when the run ends.</p>}
+        </TabsPanel>
+        {specFiles.length > 0 && (
+          <TabsPanel value="proposals" className="pt-3">
             <Proposals run={run} readOnly={readOnly} />
             <h4 className="mb-1 mt-4 border-t border-rule pt-3 text-[12px] text-ink-3">Files the run changed</h4>
             <FileList runId={run.id} files={specFiles} scope="spec" />
-          </>
+          </TabsPanel>
         )}
-        {tab === 'log' && <Log run={run} />}
-        {tab === 'context' && <ContextText runId={run.id} />}
-      </div>
+        <TabsPanel value="log" className="pt-3">
+          <Log run={run} />
+        </TabsPanel>
+        <TabsPanel value="context" className="pt-3">
+          <ContextText runId={run.id} />
+        </TabsPanel>
+      </Tabs>
     </div>
   );
 }

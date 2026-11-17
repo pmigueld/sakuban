@@ -87,7 +87,7 @@ export function wordChanges(before: string, after: string): WordChange[] {
 export function TextDiff({ before, after }: { before: string; after: string }) {
   if (before === after) return <p className="text-[12.5px] text-ink-3">No difference.</p>;
   return (
-    <pre className="mono-block wdiff">
+    <pre className="ui-mono wdiff">
       {wordChanges(before, after).map((change, index) =>
         change.kind === 'add' ? (
           <ins key={index}>{change.text}</ins>

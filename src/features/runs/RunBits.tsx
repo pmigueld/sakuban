@@ -3,15 +3,16 @@ import { Check, Copy } from 'lucide-react';
 import { Run, RunStatus, SpecWorkspace, TokenCounts, compileContext, contextDrift } from '../../core';
 import { formatCost, formatExact, formatTokens } from '../../lib/format';
 import { RUN_STATUS_LABEL } from '../../lib/runs';
+import { IconButton } from '../../ui/Button';
+import { Meter } from '../../ui/Meter';
 
 export function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <button
-      type="button"
-      className="icon-btn !h-6 !w-6 shrink-0"
-      title={copied ? 'Copied' : label}
-      aria-label={label}
+    <IconButton
+      size="sm"
+      label={label}
+      tooltip={copied ? 'Copied' : label}
       onClick={(event) => {
         event.stopPropagation();
         void navigator.clipboard.writeText(text).then(() => {
@@ -21,7 +22,7 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
       }}
     >
       {copied ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
-    </button>
+    </IconButton>
   );
 }
 
@@ -29,7 +30,7 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
 export function RunStatusBadge({ status }: { status: RunStatus }) {
   return (
     <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-2">
-      <span className="dot" data-run={status} />
+      <span className="ui-dot" data-run={status} />
       {RUN_STATUS_LABEL[status]}
     </span>
   );
@@ -56,11 +57,12 @@ export function TokenFigures({ usage, peak }: { usage: TokenCounts; peak?: Token
           <div key={key} className="figure" title={`${hint}: ${formatExact(value)}`}>
             <dt>{label}</dt>
             <dd className={value === null ? 'is-unknown' : ''}>{formatTokens(value)}</dd>
-            {peak && (
-              <div className="meter mt-1" aria-hidden>
-                {value !== null && max ? <span style={{ width: `${Math.max(2, (value / max) * 100)}%` }} /> : null}
-              </div>
-            )}
+            {peak &&
+              (value !== null && max ? (
+                <Meter label={`${label} against the largest among the compared runs`} value={value} max={max} className="mt-1" />
+              ) : (
+                <div className="meter mt-1" aria-hidden />
+              ))}
           </div>
         );
       })}

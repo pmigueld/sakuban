@@ -34,3 +34,24 @@ if (typeof window !== 'undefined') {
     };
   }
 }
+
+// What UI SDK popups, lists and focus management reach for and jsdom leaves out or leaves hollow.
+// Assigned rather than defaulted: jsdom has some of these without the parts that matter.
+if (typeof window !== 'undefined') {
+  HTMLElement.prototype.showPopover = function () {};
+  HTMLElement.prototype.hidePopover = function () {};
+  Element.prototype.getAnimations = () => [];
+  Element.prototype.scrollIntoView = function () {};
+  Element.prototype.checkVisibility = () => true;
+  Element.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  document.elementFromPoint = () => null;
+  document.elementsFromPoint = () => [];
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  document.head.append(
+    Object.assign(document.createElement('style'), { textContent: '[popover] { display: block !important }' })
+  );
+}

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { clearHistory } from './history';
 import {
   AgentInfo,
   GitState,
@@ -76,9 +77,9 @@ function wideEnough(px: number): boolean {
 
 function readLayout(): Layout {
   try {
-    return localStorage.getItem('sakuban_layout') === 'columns' ? 'columns' : 'page';
+    return localStorage.getItem('sakuban_layout') === 'page' ? 'page' : 'columns';
   } catch {
-    return 'page';
+    return 'columns';
   }
 }
 
@@ -147,8 +148,9 @@ export function useApp<T>(selector: (state: AppState) => T): T {
   return useSyncExternalStore(subscribe, () => selector(state));
 }
 
-/** Test helper: restore the initial state. */
+/** Test helper: restore the initial state, with no edits to undo. */
 export function resetState(overrides: Partial<AppState> = {}): void {
+  clearHistory();
   state = { ...initialState, ...overrides };
   for (const listener of listeners) listener();
 }

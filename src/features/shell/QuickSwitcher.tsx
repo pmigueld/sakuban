@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { SpecWorkspace } from '../../core';
 import { select, setSwitcherOpen } from '../../store/actions';
 import { useApp } from '../../store/store';
+import { CommandPalette } from '../../ui/CommandPalette';
 
 export interface SwitcherHit {
   ref: string;
@@ -76,75 +76,37 @@ export function QuickSwitcher() {
   const open = useApp((s) => s.switcherOpen);
   const spec = useApp((s) => s.spec);
   const [query, setQuery] = useState('');
-  const [picked, setPicked] = useState(0);
-  const input = useRef<HTMLInputElement>(null);
   const hits = useMemo(() => (open ? searchSpec(spec, query) : []), [open, spec, query]);
 
+  // Each opening starts from an empty query, so the last search does not hide what is in the spec.
   useEffect(() => {
-    if (open) {
-      setQuery('');
-      setPicked(0);
-      requestAnimationFrame(() => input.current?.focus());
-    }
+    if (open) setQuery('');
   }, [open]);
 
-  if (!open) return null;
-
-  const go = (hit: SwitcherHit | undefined) => {
-    if (!hit) return;
-    setSwitcherOpen(false);
-    select(hit.ref, { scroll: true });
-  };
-
   return (
-    <div className="scrim" onMouseDown={() => setSwitcherOpen(false)}>
-      <div className="dialog" role="dialog" aria-label="Find a chapter or section" onMouseDown={(event) => event.stopPropagation()}>
-        <div className="flex items-center gap-2 border-b border-rule px-3">
-          <Search size={15} className="text-ink-3" />
-          <input
-            ref={input}
-            className="h-11 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-3"
-            placeholder="Find a chapter, a section, or some text"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setPicked(0);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                setSwitcherOpen(false);
-              } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                event.preventDefault();
-                if (hits.length > 0) setPicked((i) => (i + (event.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length);
-              } else if (event.key === 'Enter') {
-                event.preventDefault();
-                go(hits[picked]);
-              }
-            }}
-          />
-        </div>
-        <div className="max-h-[50vh] overflow-y-auto p-1.5" role="listbox">
-          {hits.length === 0 && <div className="px-3 py-6 text-center text-[13px] text-ink-3">Nothing in the specification matches.</div>}
-          {hits.map((hit, index) => (
-            <button
-              key={`${hit.kind}:${hit.ref}`}
-              type="button"
-              role="option"
-              aria-selected={index === picked}
-              data-active={index === picked}
-              className="menu-item !py-2"
-              onMouseEnter={() => setPicked(index)}
-              onClick={() => go(hit)}
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{hit.title}</span>
-                <span className={`block truncate text-[11.5px] text-ink-3 ${hit.kind === 'text' ? '' : 'font-mono'}`}>{hit.context}</span>
-              </span>
-              <span className="label shrink-0">{hit.kind === 'chapter' ? 'Chapter' : hit.chapter}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
+    <CommandPalette
+      open={open}
+      onOpenChange={setSwitcherOpen}
+      label="Find a chapter or section"
+      placeholder="Find a chapter, a section, or some text"
+      query={query}
+      onQueryChange={setQuery}
+      items={hits}
+      itemKey={(hit) => `${hit.kind}:${hit.ref}`}
+      renderItem={(hit) => (
+        <>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{hit.title}</span>
+            <span className={`block truncate text-[11.5px] text-ink-3 ${hit.kind === 'text' ? '' : 'font-mono'}`}>{hit.context}</span>
+          </span>
+          <span className="ui-label shrink-0">{hit.kind === 'chapter' ? 'Chapter' : hit.chapter}</span>
+        </>
+      )}
+      onSelect={(hit) => {
+        setSwitcherOpen(false);
+        select(hit.ref, { scroll: true });
+      }}
+      empty="Nothing in the specification matches."
+    />
   );
 }

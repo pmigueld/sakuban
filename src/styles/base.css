@@ -1,0 +1,98 @@
+/* What every screen stands on: the faces, the page, and the two scopes that say which inks apply. */
+
+:root {
+  --face-sans: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --face-serif: 'Source Serif 4 Variable', 'Source Serif 4', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+  --face-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --accent-wash: color-mix(in oklab, var(--accent) 11%, var(--page));
+
+  /* A custom property is resolved where it is declared, so these keep the page's own values for
+     `.on-page` to hand back inside a region that has swapped them. */
+  --page-ink: var(--ink);
+  --page-ink-2: var(--ink-2);
+  --page-ink-3: var(--ink-3);
+  --page-rule: var(--rule);
+  --page-rule-strong: var(--rule-strong);
+  --page-quiet-hover: var(--quiet-hover);
+  --page-quiet-active: var(--quiet-active);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    font-family: var(--font-ui);
+    color: var(--ink);
+    background: var(--desk);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  code,
+  pre,
+  kbd {
+    font-family: var(--font-code);
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  [data-disabled] {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--accent) 28%, transparent);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--rule-strong) transparent;
+  }
+
+  /* The header and the contents column are another material with inks of their own. Inside this
+     scope the ordinary roles take those values, so a control needs no second set of rules. Both
+     scopes are in the base layer so that a component's own colour still wins over theirs. */
+  .on-chrome {
+    --ink: var(--chrome-ink);
+    --ink-2: var(--chrome-ink-2);
+    --ink-3: var(--chrome-ink-3);
+    --rule: var(--chrome-rule);
+    --rule-strong: var(--chrome-rule);
+    --quiet-hover: var(--chrome-hover);
+    --quiet-active: var(--chrome-active);
+    color: var(--ink);
+  }
+
+  /* A menu or dialog opened from the header is page material again. */
+  .on-page {
+    --ink: var(--page-ink);
+    --ink-2: var(--page-ink-2);
+    --ink-3: var(--page-ink-3);
+    --rule: var(--page-rule);
+    --rule-strong: var(--page-rule-strong);
+    --quiet-hover: var(--page-quiet-hover);
+    --quiet-active: var(--page-quiet-active);
+    color: var(--ink);
+  }
+}
+
+.num {
+  font-family: var(--font-code);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'zero' 0;
+}

@@ -4,6 +4,8 @@ import { Chapter, compileContext, getDescendants, getLineage, getSection } from 
 import { addFirstSection, createChapter, openRawChapter } from '../../store/actions';
 import { getState, setState, useApp } from '../../store/store';
 import { groupRunsByRef, isActive } from '../../lib/runs';
+import { Button, IconButton } from '../../ui/Button';
+import { Input } from '../../ui/Input';
 import { Seal } from '../shell/Seal';
 import { Markdown } from './Markdown';
 import { SectionBlock, sectionDomId, type SectionMark } from './SectionBlock';
@@ -14,10 +16,10 @@ function EmptyWorkspace({ specDir }: { specDir: string }) {
   return (
     <div className="mx-auto max-w-md px-6 py-24 text-center">
       <Seal className="mx-auto mb-5 !h-11 !w-11" />
-      <h1 className="font-serif text-2xl font-semibold text-ink">Start the specification</h1>
+      <h1 className="doc-invite-title text-2xl font-semibold text-ink">Start the specification</h1>
       <p className="mt-2 text-sm leading-relaxed text-ink-2">
-        There are no chapters in <code className="rounded bg-code px-1 py-0.5 text-[12px]">{specDir}/</code> yet. Each chapter is a markdown
-        file; together they read as one document.
+        There are no chapters in <code className="doc-path">{specDir}/</code> yet. Each chapter is a markdown file; together they read as one
+        document.
       </p>
       <form
         className="mt-6 flex gap-2"
@@ -26,10 +28,10 @@ function EmptyWorkspace({ specDir }: { specDir: string }) {
           void createChapter(title);
         }}
       >
-        <input className="field" placeholder="Title of the first chapter" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
-        <button type="submit" className="btn btn-primary" disabled={!title.trim()}>
+        <Input placeholder="Title of the first chapter" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+        <Button type="submit" variant="primary" disabled={!title.trim()}>
           Create
-        </button>
+        </Button>
       </form>
     </div>
   );
@@ -49,16 +51,15 @@ function ChapterBlock({ chapter, readOnly, raw, children }: ChapterBlockProps) {
         <span title={`${chapter.path}`}>{chapter.path}</span>
         {!readOnly && (
           <span className="chapter-actions">
-            <button
-              type="button"
-              className="icon-btn !h-6 !w-6"
-              title={raw ? 'Close the raw text' : 'Edit this chapter as raw text'}
-              aria-label="Edit this chapter as raw text"
-              aria-pressed={raw}
+            <IconButton
+              label="Edit this chapter as raw text"
+              tooltip={raw ? 'Close the raw text' : 'Edit this chapter as raw text'}
+              size="sm"
+              pressed={raw}
               onClick={() => openRawChapter(raw ? null : chapter.key)}
             >
               <FileCode2 size={13} />
-            </button>
+            </IconButton>
           </span>
         )}
       </div>
@@ -74,9 +75,9 @@ function ChapterBlock({ chapter, readOnly, raw, children }: ChapterBlockProps) {
           {children}
           {chapter.sections.length === 0 && !readOnly && (
             <div className="px-14 py-2">
-              <button type="button" className="btn btn-sm" onClick={() => void addFirstSection(chapter.key)}>
+              <Button size="sm" onClick={() => void addFirstSection(chapter.key)}>
                 <Plus size={13} /> Add a section
-              </button>
+              </Button>
             </div>
           )}
         </>

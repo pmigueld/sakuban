@@ -177,6 +177,8 @@ export function loadUserConfig(home: string): UserConfig {
 
 /** The time limits, in minutes, a command written as a list alone gets. Checks may run longer than setups. */
 const SCRIPT_DEFAULTS = { setup: 15, check: 30 } as const;
+/** The longest time limit a timer can keep: 2^31 - 1 milliseconds, in whole minutes. */
+const MAX_SCRIPT_MINUTES = 35_791;
 
 type ScriptKind = keyof typeof SCRIPT_DEFAULTS;
 
@@ -202,8 +204,9 @@ function readScript(value: unknown, kind: ScriptKind, where: string): ScriptConf
     console.warn(`[sakuban] config.json: ${where}: ${kind} ${problem}, so it was left out.`);
     return null;
   }
-  if (typeof timeoutMinutes !== 'number' || !Number.isFinite(timeoutMinutes) || timeoutMinutes <= 0) {
-    console.warn(`[sakuban] config.json: ${where}: ${kind} timeoutMinutes must be a number of minutes greater than 0, so it was left out.`);
+  // A timer cannot wait longer than about 24 days; asked to, it fires at once and would stop the command as it starts.
+  if (typeof timeoutMinutes !== 'number' || !Number.isFinite(timeoutMinutes) || timeoutMinutes <= 0 || timeoutMinutes > MAX_SCRIPT_MINUTES) {
+    console.warn(`[sakuban] config.json: ${where}: ${kind} timeoutMinutes must be a number of minutes greater than 0 and at most ${MAX_SCRIPT_MINUTES}, so it was left out.`);
     return null;
   }
   return { command: [...(command as string[])], timeoutMinutes };

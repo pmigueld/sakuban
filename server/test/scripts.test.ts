@@ -177,9 +177,22 @@ describe('stopping a command', () => {
 
     const finished = script('process.exit(0)');
     const done = await finished.handle.done;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     finished.handle.stop('cancelled');
+    expect(warn).not.toHaveBeenCalled(); // not even the complaint of a stopped actor
+    warn.mockRestore();
     expect(done.passed).toBe(true);
     expect(done.error).toBeNull();
+  });
+
+  it('gives out what it was when it started, which does not change when it ends', async () => {
+    const { handle } = script('process.exit(0)');
+    const started = handle.started;
+    expect(started.finishedAt).toBeNull();
+    const result = await handle.done;
+    expect(result.finishedAt).not.toBeNull();
+    expect(started).toMatchObject({ finishedAt: null, passed: false, exitCode: null });
+    expect(handle.started.finishedAt).toBeNull();
   });
 });
 
@@ -368,6 +381,7 @@ describe('the workspace commands in the author’s settings', () => {
       ['bun\0'], // a NUL in the program
       { command: ['bun', 'install'], timeoutMinutes: 0 },
       { command: ['bun', 'install'], timeoutMinutes: 'fifteen' },
+      { command: ['bun', 'install'], timeoutMinutes: 100_000 }, // longer than a timer can wait
       { timeoutMinutes: 5 }, // no command at all
     ];
     for (const setup of broken) {

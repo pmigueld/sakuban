@@ -307,14 +307,18 @@ export function startScript(options: ScriptOptions): ScriptHandle {
       actions: {
         signal: ({ context }) => signalGroup(context.pid, 'SIGTERM'),
         kill: ({ context }) => killGroup(context.pid),
+        // A new object: whoever holds `started` must not see it end before they are told it did.
         finish: ({ context }) => {
-          result.finishedAt = new Date().toISOString();
-          result.exitCode = context.exitCode;
-          result.signal = context.signal;
-          result.error = context.failure ?? stopMessage(context.stopBecause, options.config.timeoutMinutes);
-          result.passed = result.exitCode === 0 && result.error === null;
-          result.outputTail = outputTail(options.logFile, context.outputOffset);
-          settle(result);
+          const error = context.failure ?? stopMessage(context.stopBecause, options.config.timeoutMinutes);
+          settle({
+            ...result,
+            finishedAt: new Date().toISOString(),
+            exitCode: context.exitCode,
+            signal: context.signal,
+            error,
+            passed: context.exitCode === 0 && error === null,
+            outputTail: outputTail(options.logFile, context.outputOffset),
+          });
         },
       },
     }),
@@ -323,12 +327,11 @@ export function startScript(options: ScriptOptions): ScriptHandle {
   actor.start();
 
   return {
-    get started() {
-      return result;
-    },
+    started: { ...result, command: [...result.command] },
     done,
     stop(reason) {
-      actor.send({ type: 'STOP', reason });
+      // Once it has ended there is nothing to stop, and a stopped actor would only complain.
+      if (actor.getSnapshot().status === 'active') actor.send({ type: 'STOP', reason });
     },
   };
 }

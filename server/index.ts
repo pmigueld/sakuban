@@ -24,6 +24,16 @@ async function loadModules(): Promise<RouteModule[]> {
   return modules;
 }
 
+/** The longest a stop waits for the run engine: a command's grace period, its kill, and some room. */
+const SHUTDOWN_LIMIT_MS = 10_000;
+
+/** Closes the run engine, when this build has one. */
+async function closeRuns(ctx: ReturnType<typeof createContext>): Promise<void> {
+  if (!existsSync(join(appRoot, 'server', 'runs/routes.ts'))) return;
+  const { engineFor } = (await import('./runs/routes.ts')) as typeof import('./runs/routes.ts');
+  await engineFor(ctx)?.close();
+}
+
 async function main(): Promise<void> {
   const built = existsSync(join(appRoot, 'dist', 'index.html'));
   // Without a build there is nothing to serve but the source, so fall back to development mode.
@@ -78,10 +88,16 @@ async function main(): Promise<void> {
     console.log(`\n  策 Sakuban  http://localhost:${port}\n  workspace   ${ctx.root}${stepped}\n  spec        ${ctx.specDir}/\n`);
   });
 
+  let stopping = false;
   const shutdown = () => {
+    if (stopping) return;
+    stopping = true;
     close();
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 1500).unref();
+    // A setup or check command stops with the server; the engine says when it is gone, which can
+    // take its grace period. Agents carry on by themselves.
+    void closeRuns(ctx).finally(() => server.close(() => process.exit(0)));
+    server.closeAllConnections?.(); // the event stream never ends on its own
+    setTimeout(() => process.exit(0), SHUTDOWN_LIMIT_MS).unref();
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

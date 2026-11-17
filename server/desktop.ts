@@ -150,14 +150,15 @@ async function serve(args: string[]): Promise<void> {
     if (stopping) return;
     stopping = true;
     close();
-    engineFor(ctx)?.close();
     const exit = () => {
       if (socket) rmSync(socket, { force: true });
       process.exit(0);
     };
-    server.close(exit);
+    // A setup or check command stops with the helper; the engine says when it is gone, which can
+    // take its grace period. Agents carry on by themselves.
+    void (engineFor(ctx)?.close() ?? Promise.resolve()).finally(() => server.close(exit));
     server.closeAllConnections?.(); // the event stream never ends on its own
-    setTimeout(exit, 1500).unref();
+    setTimeout(exit, 10_000).unref();
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

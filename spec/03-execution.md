@@ -127,7 +127,9 @@ The author can give a workspace two commands, in their own settings folder and n
 - **Setup** runs once a run has a slot, before its agent starts, so models do not spend tokens installing dependencies. If it fails, the agent is not started and the run ends as setup failed. A continued or resumed run works in a worktree that was already set up, so setup does not run again. What it creates should be ignored by git, as installed dependencies usually are; anything else becomes part of the run's changes.
 - **Check** runs after an agent that succeeded, such as the project's tests, so runs can be compared by whether they pass. Its result is kept with the run and does not change how the run ended. Whatever it changes in the worktree, other than ignored files, is undone afterwards, so a later continuation does not commit it.
 
-While either runs, the run holds its slot and can be cancelled. Their output is kept with the run's files, and the last lines are shown with the run. A command still running when the server stops is stopped too, and recorded as interrupted.
+While either runs, the run holds its slot and can be cancelled. Their output is kept with the run's files, and the last lines are shown with the run. A command has finished only when nothing it started is left: when it ends, by itself or because it was stopped, whatever it left running is stopped too, asked first and killed after a grace period.
+
+A command still running when the server stops is stopped with it, and the server lets go of the workspace only once the command is gone, so the next server never tidies a worktree something is still writing in. A server that dies cannot stop its command; the next one stops what it left behind before recording it as interrupted and undoing what a check changed.
 
 ## Proposals <!-- section:id="proposals" status="done" -->
 

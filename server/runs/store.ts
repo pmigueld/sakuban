@@ -95,6 +95,17 @@ export interface ProcInfo {
   stderrOffset: number;
 }
 
+/**
+ * The setup or check command running in a run's worktree. Kept with the agent's process record, where
+ * a workspace cannot write, so a server that starts after one that died can stop what it left.
+ */
+export interface ScriptProcInfo {
+  kind: 'setup' | 'check';
+  pid: number;
+  /** As for `ProcInfo`: tells the process apart from a later one reusing its pid. */
+  startTime: string | null;
+}
+
 export interface ExitInfo {
   code: number | null;
   signal: string | null;
@@ -111,6 +122,8 @@ export interface RunPaths {
   stderr: string;
   events: string;
   proc: string;
+  /** The setup or check command running now, see `ScriptProcInfo`. */
+  scriptProc: string;
   exit: string;
   /** Output of the workspace's setup command. */
   setupLog: string;
@@ -170,6 +183,7 @@ export class RunStore {
       stderr: `${base}.stderr.log`,
       events: `${base}.events.jsonl`,
       proc: join(this.options.stateDir, `${id}.proc.json`),
+      scriptProc: join(this.options.stateDir, `${id}.script.json`),
       exit: `${base}.exit.json`,
       setupLog: `${base}.setup.log`,
       checkLog: `${base}.check.log`,
@@ -289,6 +303,19 @@ export class RunStore {
 
   removeProc(id: string): void {
     rmSync(this.paths(id).proc, { force: true });
+  }
+
+  readScriptProc(id: string): ScriptProcInfo | null {
+    return readJson<ScriptProcInfo>(this.paths(id).scriptProc);
+  }
+
+  writeScriptProc(id: string, proc: ScriptProcInfo): void {
+    this.ensureDir();
+    writeAtomic(this.paths(id).scriptProc, JSON.stringify(proc));
+  }
+
+  removeScriptProc(id: string): void {
+    rmSync(this.paths(id).scriptProc, { force: true });
   }
 
   readExit(id: string): ExitInfo | null {

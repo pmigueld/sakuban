@@ -304,7 +304,11 @@ export interface ScriptResult {
   signal: string | null;
   /** True when it exited with code 0. */
   passed: boolean;
-  /** Why it did not finish by itself: stopped, past its time limit, or could not be started. */
+  /**
+   * Why it did not finish by itself: stopped, past its time limit, or could not be started. Also
+   * set when something it started could not be stopped after it ended, or when what a check changed
+   * in the worktree could not all be undone.
+   */
   error: string | null;
   /** The last lines of what it printed; the whole output is kept with the run's files. */
   outputTail: string;

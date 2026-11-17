@@ -143,7 +143,10 @@ export function LedgerView() {
                       <td className="max-w-[13rem] !whitespace-normal break-words">{runLabel(run)}</td>
                       <td>
                         <RunStatusBadge status={run.status} ending={endingLabel(run)} />
-                        <CheckWord run={run} />
+                        {/* Its own line, as the verdict below: beside the badge it ran into the status. */}
+                        <div>
+                          <CheckWord run={run} />
+                        </div>
                         {run.verdict && <div className={`text-[11px] ${run.verdict === 'adopted' ? 'text-ok' : 'text-ink-3'}`}>{run.verdict}</div>}
                       </td>
                       <td className="text-ink-2">{formatDateTime(run.startedAt ?? run.createdAt)}</td>

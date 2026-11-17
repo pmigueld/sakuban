@@ -1,11 +1,11 @@
 // @vitest-environment node
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Run } from '../../src/core/types.ts';
 import { createRunEngine, type RunEngine } from '../runs/engine.ts';
-import { INTRO, OTHER, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
+import { FIXTURES, INTRO, OTHER, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
 
 const OPTIONS = { pollMs: 40, killGraceMs: 800 };
 
@@ -179,13 +179,85 @@ describe('the check command', () => {
     const first = await engineOf(ws);
     const run = await startOne(first, 'ok');
     await waitFor(() => first.store.get(run.id)?.check?.startedAt && existsSync(join(run.worktreePath!, 'junk.txt')), 'the check to start');
-    first.close();
+    await first.close(); // the workspace is let go once the check is gone
 
     const second = await engineOf(ws, ws.newContext());
     const end = second.store.get(run.id)!;
     expect(end.status).toBe('succeeded');
     expect(end.check).toMatchObject({ passed: false, error: 'Sakuban stopped while it was running' });
     expect(end.check!.finishedAt).not.toBeNull();
+    expect(worktreeStatus(end)).toBe('');
+  });
+
+  /** A check that ignores being asked to stop and writes `late.txt` until it is killed. */
+  const stubborn = node(`process.on('SIGTERM',()=>{});setInterval(()=>require('fs').appendFileSync('late.txt','x'),30)`);
+  const size = (file: string) => (existsSync(file) ? statSync(file).size : 0);
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('stops with a closing server, which lets the workspace go only once the check is gone', async () => {
+    const ws = setup({ check: stubborn });
+    const first = await engineOf(ws);
+    const run = await startOne(first, 'ok');
+    const late = join(run.worktreePath!, 'late.txt');
+    await waitFor(() => size(late) > 0, 'the check to start writing');
+
+    const closing = first.close();
+    const second = await engineOf(ws, ws.newContext());
+    expect((await second.availability()).available).toBe(false); // the first still holds the workspace
+    await closing;
+    const settledSize = size(late);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(size(late)).toBe(settledSize); // nothing writes any more
+
+    expect((await second.availability()).available).toBe(true);
+    const end = second.store.get(run.id)!;
+    expect(end.check).toMatchObject({ passed: false, error: 'Sakuban stopped while it was running' });
+    expect(worktreeStatus(end)).toBe('');
+    expect(existsSync(second.store.paths(run.id).scriptProc)).toBe(false);
+  });
+
+  it('left behind by a server that died is stopped by the next one before it tidies the worktree', async () => {
+    const ws = setup({ check: stubborn });
+    const host = spawn(process.execPath, ['--import', 'tsx', join(FIXTURES, 'engine-host.ts'), ws.root, ws.home, 'ok'], {
+      env: { ...process.env, FAKE_AGENT_LOG: ws.log },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    cleanups.push(() => host.kill('SIGKILL'));
+    let output = '';
+    host.stdout!.on('data', (chunk) => (output += chunk));
+    const id = (await waitFor(() => /ready (\S+)/.exec(output)?.[1], 'the host to run a check', 30_000))!;
+    const left = JSON.parse(readFileSync(join(ws.ctx.stateDir, `${id}.script.json`), 'utf8')) as { pid: number };
+    host.kill('SIGKILL');
+    await new Promise((resolve) => host.once('exit', resolve));
+    expect(alive(left.pid)).toBe(true); // the server is gone, its check is not
+
+    const next = await engineOf(ws, ws.newContext());
+    expect(alive(left.pid)).toBe(false);
+    const end = next.store.get(id)!;
+    expect(end.check).toMatchObject({ passed: false, error: 'Sakuban stopped while it was running' });
+    const late = join(end.worktreePath!, 'late.txt');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(existsSync(late)).toBe(false);
+    expect(worktreeStatus(end)).toBe('');
+  }, 40_000);
+
+  it('removes a repository it made inside the worktree, so a continuation cannot commit it', async () => {
+    const git = ['-c', 'user.name=Check', '-c', 'user.email=check@example.com', '-c', 'commit.gpgsign=false'];
+    const makeRepo = node(
+      `const {execFileSync:x}=require('child_process');const fs=require('fs');fs.mkdirSync('check-fixture');x('git',['init','-q'],{cwd:'check-fixture'});fs.writeFileSync('check-fixture/a.txt','a');x('git',${JSON.stringify(git)}.concat(['-C','check-fixture','add','-A']));x('git',${JSON.stringify(git)}.concat(['-C','check-fixture','commit','-q','-m','fixture']))`
+    );
+    const ws = setup({ check: makeRepo });
+    const engine = await engineOf(ws);
+    const end = await settled(engine, (await startOne(engine, 'ok')).id);
+    expect(end.check).toMatchObject({ passed: true, error: null });
+    expect(existsSync(join(end.worktreePath!, 'check-fixture'))).toBe(false);
     expect(worktreeStatus(end)).toBe('');
   });
 });

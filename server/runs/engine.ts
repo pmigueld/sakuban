@@ -178,6 +178,16 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
+/** Whether anything is left in the process group `pid` leads. */
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 function readFrom(file: string, offset: number): Buffer {
   let fd: number;
   try {
@@ -373,6 +383,8 @@ export class RunEngine {
    * half-made worktree.
    */
   private readonly lives = new Map<string, Life>();
+  /** The setup and check commands running now, by run. */
+  private readonly commands = new Map<string, ScriptHandle>();
   private readonly lifecycle = runLifecycle.provide({
     actions: {
       launch: ({ context }) => this.startAgent(context.id),
@@ -430,15 +442,24 @@ export class RunEngine {
     this.timer.unref();
   }
 
-  /** Stops following runs and releases the lock. Agents keep running; the next server picks them up. */
-  close(): void {
+  /**
+   * Stops following runs. Agents keep running and the next server picks them up. A setup or check
+   * command is stopped with the server, and the workspace is let go only once it is gone, so the
+   * next server never tidies a worktree something is still writing in. Settles then.
+   */
+  close(): Promise<void> {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
-    // Stopping a lifecycle drops its pending kill and lets whoever is waiting on the run go.
+    const commands = [...this.commands.values()].map((handle) => handle.done);
+    // Stopping a lifecycle drops its pending kill, stops its command, and lets whoever is waiting on the run go.
     for (const life of [...this.lives.values()]) life.actor.stop();
     this.lives.clear();
     this.active.clear();
-    this.releaseLock();
+    if (commands.length === 0) {
+      this.releaseLock();
+      return Promise.resolve();
+    }
+    return Promise.allSettled(commands).then(() => this.releaseLock());
   }
 
   get isOwner(): boolean {
@@ -1328,34 +1349,29 @@ export class RunEngine {
       env: agentEnv(id, cwd),
       logFile: this.store.paths(id)[kind === 'setup' ? 'setupLog' : 'checkLog'],
       killGraceMs: this.killGraceMs,
+      onSpawn: (pid) => this.store.writeScriptProc(id, { kind, pid, startTime: processStartTime(pid) }),
     });
+    this.commands.set(id, handle);
     receive(() => handle.stop('cancelled'));
     this.recordScript(id, kind, handle.started);
     this.status(id, `${label}: ${config.command.join(' ')}`);
-    // Cleared when the server stops following the run: from then on its next server records it.
-    let following = true;
     void handle.done
       .then(async (result) => {
-        if (kind === 'check' && following) {
-          try {
-            await this.undoCheck(run);
-          } catch (error) {
-            this.status(id, `What the check changed in the worktree could not be undone: ${(error as Error).message}`, true);
-          }
-        }
-        if (!following) return;
+        // Nothing of the command is left now, so neither is its process record.
+        this.commands.delete(id);
+        this.store.removeScriptProc(id);
+        // A server that is closing writes nothing more: its next server records the command as interrupted.
+        if (this.closed) return;
+        if (kind === 'check') result = await this.undoCheck(run, result);
         this.recordScript(id, kind, result);
         this.status(id, describeScript(label, result), !result.passed);
         sendBack({ type: 'SCRIPT_DONE', passed: result.passed, error: result.passed ? null : (result.error ?? describeScript(label, result)) });
       })
       .catch((error) => {
         console.error(`[sakuban] run ${id}: the ${kind} command could not be recorded:`, error);
-        if (following) sendBack({ type: 'SCRIPT_DONE', passed: false, error: `The ${kind} command could not be recorded` });
+        if (!this.closed) sendBack({ type: 'SCRIPT_DONE', passed: false, error: `The ${kind} command could not be recorded` });
       });
-    return () => {
-      following = false;
-      handle.stop('shutdown'); // nothing, once it has ended
-    };
+    return () => handle.stop('shutdown'); // nothing, once it has ended
   }
 
   private recordScript(id: string, kind: 'setup' | 'check', result: ScriptResult): void {
@@ -1368,16 +1384,28 @@ export class RunEngine {
 
   /**
    * Puts a run's worktree back as the run left it. What its check changed, outside ignored files,
-   * would otherwise be committed by a later continuation as if the agent had written it.
+   * would otherwise be committed by a later continuation as if the agent had written it. The force
+   * is given twice so a repository the check made inside the worktree goes too. Answers the check's
+   * result, with an error added when something could not be undone.
    */
-  private async undoCheck(run: Run): Promise<void> {
+  private async undoCheck(run: Run, result: ScriptResult): Promise<ScriptResult> {
     const wt = run.worktreePath;
-    if (!wt || run.worktreeRemoved || !existsSync(wt)) return;
-    const repo = await repoInfo(wt);
-    await withRepoLock(repo?.commonDir ?? wt, async () => {
-      await gitRetry(wt, ['reset', '--hard', '--quiet', run.outcome?.headCommit ?? 'HEAD']);
-      await gitRetry(wt, ['clean', '-d', '--force', '--quiet']);
-    });
+    if (!wt || run.worktreeRemoved || !existsSync(wt)) return result;
+    let left: string;
+    try {
+      const repo = await repoInfo(wt);
+      left = await withRepoLock(repo?.commonDir ?? wt, async () => {
+        await gitRetry(wt, ['reset', '--hard', '--quiet', run.outcome?.headCommit ?? 'HEAD']);
+        await gitRetry(wt, ['clean', '-d', '--force', '--force', '--quiet']);
+        return gitOk(wt, ['status', '--porcelain=v1', '--untracked-files=all']);
+      });
+    } catch (error) {
+      left = (error as Error).message;
+    }
+    if (!left.trim()) return result;
+    const what = `What the check changed in the worktree could not all be undone: ${left.trim().split('\n').slice(0, 5).join('; ')}`;
+    this.status(run.id, what, true);
+    return { ...result, passed: false, error: result.error ? `${result.error}. ${what}` : what };
   }
 
   /** Kills what is still in a run's process group after the grace period: something that ignored the request to stop. */
@@ -1517,24 +1545,36 @@ export class RunEngine {
    * is recorded as interrupted, and what a check had changed in the worktree is undone.
    */
   private async settleScripts(run: Run): Promise<void> {
+    // A server that died could not stop its command: stop what is left of it before tidying up after it.
+    const proc = this.store.readScriptProc(run.id);
+    if (proc) {
+      await this.stopLeftBehind(proc.pid, proc.startTime);
+      this.store.removeScriptProc(run.id);
+    }
     let changed = false;
     for (const kind of ['setup', 'check'] as const) {
       const script = run[kind];
       if (!script || script.finishedAt !== null) continue;
-      run[kind] = { ...script, finishedAt: now(), passed: false, error: 'Sakuban stopped while it was running' };
+      let result: ScriptResult = { ...script, finishedAt: now(), passed: false, error: 'Sakuban stopped while it was running' };
+      if (kind === 'check') result = await this.undoCheck(run, result);
+      run[kind] = result;
       changed = true;
-      if (kind === 'check') {
-        try {
-          await this.undoCheck(run);
-        } catch (error) {
-          this.status(run.id, `What the check changed in the worktree could not be undone: ${(error as Error).message}`, true);
-        }
-      }
     }
     if (changed) {
       this.store.save(run);
       this.publish(run);
     }
+  }
+
+  /** Stops a command's process group that outlived its server: asked first, killed after the grace period. */
+  private async stopLeftBehind(pid: number, startTime: string | null): Promise<void> {
+    if (!processAlive(pid, startTime)) return;
+    signalGroup(pid, 'SIGTERM');
+    const deadline = Date.now() + this.killGraceMs;
+    while (Date.now() < deadline && groupAlive(pid)) await pause(50).done;
+    if (groupAlive(pid)) signalGroup(pid, 'SIGKILL');
+    const end = Date.now() + 2000;
+    while (Date.now() < end && groupAlive(pid)) await pause(50).done;
   }
 
   private async recoverRunning(run: Run): Promise<void> {

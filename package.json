@@ -19,7 +19,9 @@
     "lint": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
     "test": "vitest run",
     "test:desktop": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "verify": "vitest run --config verify/vitest.config.ts",
+    "verify:tla": "sh verify/undo/tlc.sh"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.0",

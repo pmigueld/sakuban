@@ -6,7 +6,7 @@
  * which this engine tails. A Sakuban restart therefore never stops a run: on startup a run whose
  * process is still alive is followed again, and one whose process is gone is finalised.
  */
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -32,7 +32,16 @@ import type {
 } from '../../src/core/types.ts';
 import { emptyUsage } from '../../src/core/types.ts';
 import { buildWorkspace, resolveStoredRef } from '../../src/core/workspace.ts';
-import { agentEnv, agentSpecs, buildLaunch, getAgent, validateEffort, validateModel, type ParserKind } from '../agents.ts';
+import {
+  agentEnv,
+  agentSpecs,
+  buildLaunch,
+  getAgent,
+  validateEffort,
+  validateModel,
+  type AgentAdapter,
+  type ParserKind,
+} from '../agents.ts';
 import { HttpError, ensureDataDir, type ServerContext } from '../context.ts';
 import {
   SAKUBAN_COMMIT_CONFIG,
@@ -61,7 +70,7 @@ import {
   type StopReason,
   type Unstarted,
 } from './lifecycle.ts';
-import { createParser, type AgentParser, type OpencodeParser, type ParsedEvent } from './parsers.ts';
+import { createParser, type AgentParser, type ParsedEvent } from './parsers.ts';
 import { startScript, type ScriptHandle } from './scripts.ts';
 import { RunStore, assertRunId, newRunId, type ExitInfo } from './store.ts';
 
@@ -737,8 +746,8 @@ export class RunEngine {
       resolvedModel: null,
       effort: target.effort,
       command: [],
-      // Claude Code takes the session id we choose; opencode reports its own once it starts.
-      sessionId: target.agent.spec.builtin === 'claude' ? randomUUID() : null,
+      // Sakuban picks the session id only for an agent that takes one; the others report their own.
+      sessionId: target.agent.spec.adapter.capabilities.presetSessionId ? randomUUID() : null,
       parentRunId: null,
       continuation: null,
       revision: compiled.revision,
@@ -865,9 +874,9 @@ export class RunEngine {
   }
 
   private parserKind(agentId: string): ParserKind {
-    const spec = agentSpecs(this.ctx).find((s) => s.id === agentId);
-    if (spec) return spec.parser;
-    return agentId === 'claude' ? 'claude-stream-json' : agentId === 'opencode' ? 'opencode-json' : 'text';
+    // Read with the parser this agent's spec names. An agent no longer configured is read as plain
+    // text: its own format is no longer known.
+    return agentSpecs(this.ctx).find((s) => s.id === agentId)?.adapter.parser ?? 'text';
   }
 
   /** Starts a run's agent. Throws when it could not be started; `LaunchRefused` says why in the author's words. */
@@ -1170,10 +1179,11 @@ export class RunEngine {
       if (!run) return false;
       const exit = this.store.readExit(id) ?? active.exited;
 
-      // Only opencode itself keeps a session record to read back; a custom agent that merely prints
-      // the same format must not be run a second time with opencode's arguments.
-      const builtin = agentSpecs(this.ctx).find((spec) => spec.id === run.agentId)?.builtin;
-      if (builtin === 'opencode' && active.parser.kind === 'opencode-json') await this.opencodeReadback(active, run);
+      // Its own record of the session, when its adapter says it keeps one. A custom agent that
+      // merely prints the same output format declares none, so it is never run a second time with
+      // another agent's arguments.
+      const adapter = agentSpecs(this.ctx).find((spec) => spec.id === run.agentId)?.adapter;
+      if (adapter?.capabilities.readBack) await this.readSessionRecord(adapter, active, run);
       // Anything the agent left running in its group (a dev server, a watcher) goes with it. Only
       // for a group known to be ours: after a restart the pid of a long-dead wrapper may be reused.
       if (active.child || processAlive(active.pid, active.startTime)) {
@@ -1382,29 +1392,27 @@ export class RunEngine {
     timer.unref();
   }
 
-  private async opencodeReadback(active: Active, run: Run): Promise<void> {
-    const sessionId = active.parser.sessionId ?? run.sessionId;
-    if (!sessionId || !/^[\w-]{1,200}$/.test(sessionId)) return;
+  /**
+   * Reads the agent's own record of the session it ran, when its adapter says it keeps one, so the
+   * counts are the agent's final ones rather than what its output happened to carry. What is read
+   * and how is the adapter's business; what could not be read is said in the run's log.
+   */
+  private async readSessionRecord(adapter: AgentAdapter, active: Active, run: Run): Promise<void> {
+    if (!adapter.readBack) return;
     const agent = await getAgent(this.ctx, run.agentId).catch(() => null);
     if (!agent?.executable || !run.worktreePath) return;
     const cwd = existsSync(run.worktreePath) ? run.worktreePath : this.ctx.root;
-    const output = await new Promise<string | null>((resolve) => {
-      const child = execFile(
-        agent.executable!,
-        ['session', 'export', '--standalone', sessionId],
-        { cwd, timeout: 60_000, maxBuffer: 64 * 1024 * 1024, env: agentEnv(run.id, cwd) },
-        (error, stdout) => resolve(error ? null : stdout)
-      );
-      child.stdin?.end();
+    const outcome = await adapter.readBack({
+      executable: agent.executable,
+      cwd,
+      env: agentEnv(run.id, cwd),
+      sessionId: active.parser.sessionId ?? run.sessionId,
+      sinceMs: run.parentRunId && run.startedAt ? Date.parse(run.startedAt) - 250 : null,
+      parser: active.parser,
     });
-    if (!output) {
+    if (outcome === 'unreadable') {
       this.status(run.id, 'opencode’s session record could not be read; token counts are from its output only');
-      return;
-    }
-    try {
-      const since = run.parentRunId && run.startedAt ? Date.parse(run.startedAt) - 250 : null;
-      (active.parser as OpencodeParser).applyExport(JSON.parse(output), since);
-    } catch {
+    } else if (outcome === 'unparsable') {
       this.status(run.id, 'opencode’s session record could not be parsed; token counts are from its output only');
     }
   }
@@ -1584,7 +1592,9 @@ export class RunEngine {
     if (!SESSION_ID_RE.test(parent.sessionId)) throw new HttpError(409, 'The session this run reported cannot be resumed.');
     const agent = await getAgent(this.ctx, parent.agentId).catch(() => null);
     if (!agent) throw new HttpError(409, `${parent.agentLabel} is no longer configured.`);
-    if (!agent.spec.canResume) throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be continued.`);
+    if (!agent.spec.adapter.capabilities.resumeSession) {
+      throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be continued.`);
+    }
     if (!agent.info.available) throw new HttpError(409, `${agent.info.label} is not available: ${agent.info.reason ?? ''}`.trim());
     if (this.store.all().some((r) => r.sessionId === parent.sessionId && isActive(r))) {
       throw new HttpError(409, 'Another run is using this agent session.');
@@ -1704,7 +1714,7 @@ export class RunEngine {
     if (!SESSION_ID_RE.test(parent.sessionId)) throw new HttpError(409, 'The session this run reported cannot be resumed.');
     const agent = await getAgent(this.ctx, parent.agentId).catch(() => null);
     if (!agent) throw new HttpError(409, `${parent.agentLabel} is no longer configured.`);
-    if (!agent.spec.canResume) throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be resumed.`);
+    if (!agent.spec.adapter.capabilities.resumeSession) throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be resumed.`);
     if (!agent.info.available) throw new HttpError(409, `${agent.info.label} is not available: ${agent.info.reason ?? ''}`.trim());
     if (this.store.all().some((r) => r.sessionId === parent.sessionId && isActive(r))) {
       throw new HttpError(409, 'Another run is using this agent session.');

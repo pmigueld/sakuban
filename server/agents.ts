@@ -2,30 +2,17 @@ import { execFile } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import type { AgentInfo, AgentModel } from '../src/core/types.ts';
-import { HttpError, type AgentConfig, type ServerContext } from './context.ts';
+import { claudeAdapter, CLAUDE_EFFORTS, CLAUDE_MODELS } from './agents/claude.ts';
+import { customAdapter } from './agents/custom.ts';
+import { opencodeAdapter } from './agents/opencode.ts';
+import type { AgentSpec, LaunchInput, LaunchPlan } from './agents/types.ts';
+import { HttpError, type ServerContext } from './context.ts';
+
+export { CLAUDE_DEFAULT_DISALLOWED, CLAUDE_EFFORTS, CLAUDE_MODELS } from './agents/claude.ts';
+export type { AgentAdapter, AgentCapabilities, AgentSpec, LaunchInput, LaunchPlan } from './agents/types.ts';
 
 export type ParserKind = 'claude-stream-json' | 'opencode-json' | 'text';
 export type PromptMode = 'stdin' | 'arg' | 'file';
-
-/** Everything needed to start one agent, resolved from built-in defaults and the author's config. */
-export interface AgentSpec {
-  id: string;
-  label: string;
-  builtin: 'claude' | 'opencode' | null;
-  /** Executable name (looked up on PATH) or absolute path. */
-  program: string;
-  parser: ParserKind;
-  prompt: PromptMode;
-  /** Whether a finished run can be continued in the same agent session. */
-  canResume: boolean;
-  staticModels: string[];
-  efforts: string[];
-  config: AgentConfig;
-}
-
-export const CLAUDE_MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
-export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-export const CLAUDE_DEFAULT_DISALLOWED = ['Bash(git push *)'];
 
 /** Built-in agents, then the author's custom agents. Built-in ids in the config override flags only. */
 export function agentSpecs(ctx: ServerContext): AgentSpec[] {
@@ -34,11 +21,9 @@ export function agentSpecs(ctx: ServerContext): AgentSpec[] {
     {
       id: 'claude',
       label: user.claude?.label ?? 'Claude Code',
-      builtin: 'claude',
       program: 'claude',
-      parser: 'claude-stream-json',
+      adapter: claudeAdapter,
       prompt: 'stdin',
-      canResume: true,
       staticModels: CLAUDE_MODELS,
       efforts: CLAUDE_EFFORTS,
       config: user.claude ?? {},
@@ -46,11 +31,9 @@ export function agentSpecs(ctx: ServerContext): AgentSpec[] {
     {
       id: 'opencode',
       label: user.opencode?.label ?? 'opencode',
-      builtin: 'opencode',
       program: 'opencode',
-      parser: 'opencode-json',
+      adapter: opencodeAdapter,
       prompt: 'arg',
-      canResume: true,
       staticModels: [],
       efforts: [],
       config: user.opencode ?? {},
@@ -66,11 +49,9 @@ export function agentSpecs(ctx: ServerContext): AgentSpec[] {
     specs.push({
       id,
       label: typeof config.label === 'string' && config.label.trim() ? config.label.trim() : id,
-      builtin: null,
       program: command[0],
-      parser,
+      adapter: customAdapter(parser),
       prompt,
-      canResume: false,
       staticModels: Array.isArray(config.models) ? config.models.filter((m) => typeof m === 'string') : [],
       efforts: [],
       config: { ...config, command },
@@ -115,9 +96,7 @@ interface Detected {
 }
 
 const VERSION_TTL_MS = 60_000;
-const MODELS_TTL_MS = 10 * 60_000;
 const detectCache = new WeakMap<ServerContext, Map<string, { at: number; value: Promise<Detected> }>>();
-let opencodeModels: { at: number; executable: string; value: Promise<string[]> } | null = null;
 
 async function detect(spec: AgentSpec): Promise<Detected> {
   const executable = findExecutable(spec.program);
@@ -127,37 +106,25 @@ async function detect(spec: AgentSpec): Promise<Detected> {
     efforts: spec.efforts,
   };
   if (!executable) {
-    const reason = spec.builtin
-      ? `\`${spec.program}\` was not found on PATH. Install it, or start Sakuban from a shell where it is available.`
-      : `\`${spec.program}\` (from your Sakuban config) was not found.`;
     return {
       spec,
       executable: null,
-      info: { ...base, available: false, version: null, reason, models: toModels(spec.staticModels), defaultModel: null },
+      info: {
+        ...base,
+        available: false,
+        version: null,
+        reason: spec.adapter.notFound(spec.program),
+        models: toModels(spec.staticModels),
+        defaultModel: null,
+      },
     };
   }
 
-  let version: string | null = null;
-  let models = spec.staticModels;
-  if (spec.builtin) {
-    const out = await run(executable, ['--version'], 10_000);
-    version = out?.match(/\d+\.\d+\.\d+[\w.+-]*/)?.[0] ?? null;
-  }
-  if (spec.builtin === 'opencode') {
-    if (!opencodeModels || opencodeModels.executable !== executable || Date.now() - opencodeModels.at > MODELS_TTL_MS) {
-      opencodeModels = {
-        at: Date.now(),
-        executable,
-        value: run(executable, ['models'], 30_000).then((out) =>
-          (out ?? '')
-            .split('\n')
-            .map((line) => line.trim())
-            .filter((line) => /^[\w.@-]+\/\S+$/.test(line))
-        ),
-      };
-    }
-    models = await opencodeModels.value;
-  }
+  // What the agent says about itself is its adapter's business; an agent that says nothing gets
+  // the models its config names.
+  const runWith = (args: string[], timeoutMs: number) => run(executable, args, timeoutMs);
+  const version = spec.adapter.probeVersion ? await spec.adapter.probeVersion(executable, runWith) : null;
+  const models = spec.adapter.listModels ? await spec.adapter.listModels(executable, runWith) : spec.staticModels;
   return {
     spec,
     executable,
@@ -167,7 +134,7 @@ async function detect(spec: AgentSpec): Promise<Detected> {
       version,
       reason: null,
       models: toModels(models),
-      defaultModel: spec.builtin ? null : (models[0] ?? null),
+      defaultModel: spec.adapter.defaultModel(spec),
     },
   };
 }
@@ -220,95 +187,12 @@ export function validateEffort(spec: AgentSpec, effort: unknown): string | null 
   return effort;
 }
 
-export interface LaunchInput {
-  model: string | null;
-  effort: string | null;
-  /** Session to create (Claude Code) or continue. */
-  sessionId: string | null;
-  /** True to continue `sessionId` instead of starting a session. */
-  resume: boolean;
-  /** Absolute path of the file holding what the agent is given. */
-  promptFile: string;
-  /** What the agent is given: the compiled context, or a continuation note. */
-  prompt: string;
-}
-
-export interface LaunchPlan {
-  /** Program and arguments, exactly as spawned. */
-  argv: string[];
-  /** The same, with the prompt replaced by a placeholder: what is recorded on the run. */
-  display: string[];
-  /** Feed the prompt file on standard input. */
-  stdin: boolean;
-}
-
-const PROMPT_PLACEHOLDER = '<context>';
-
 /**
  * Builds the command line for one run. Arguments are always separate argv elements (there is never
  * a shell), and placeholders are substituted inside elements only.
  */
 export function buildLaunch(spec: AgentSpec, input: LaunchInput): LaunchPlan {
-  const config = spec.config;
-  const extra = Array.isArray(config.extraArgs) ? config.extraArgs.filter((a) => typeof a === 'string') : [];
-
-  if (spec.builtin === 'claude') {
-    const allowed = Array.isArray(config.allowedTools) ? config.allowedTools : [];
-    const disallowed = Array.isArray(config.disallowedTools) ? config.disallowedTools : CLAUDE_DEFAULT_DISALLOWED;
-    if (!input.sessionId) throw new Error('Claude Code runs need a session id');
-    const argv = [
-      spec.program,
-      '-p',
-      '--output-format',
-      'stream-json',
-      '--verbose',
-      '--permission-mode',
-      typeof config.permissionMode === 'string' && config.permissionMode ? config.permissionMode : 'auto',
-      '--permission-prompts',
-      'none',
-      ...(allowed.length > 0 ? ['--allowedTools', ...allowed] : []),
-      ...(disallowed.length > 0 ? ['--disallowedTools', ...disallowed] : []),
-      ...(input.resume ? ['--resume', input.sessionId] : ['--session-id', input.sessionId]),
-      ...(input.model ? ['--model', input.model] : []),
-      ...(input.effort ? ['--effort', input.effort] : []),
-      ...extra,
-    ];
-    return { argv, display: [...argv], stdin: true };
-  }
-
-  if (spec.builtin === 'opencode') {
-    const argv = [
-      spec.program,
-      'run',
-      '--format',
-      'json',
-      ...(config.autoApprove === false ? [] : ['--auto']),
-      // A private server per run: parallel runs never share one, and each runs in its own worktree.
-      '--standalone',
-      ...(input.resume && input.sessionId ? ['--session', input.sessionId] : []),
-      ...(input.model ? ['-m', input.model] : []),
-      ...extra,
-    ];
-    // No message argument: `opencode run` then reads its message from standard input, which is how
-    // the context goes in, as it does for Claude Code. As an argument it would be limited by the
-    // operating system (about 128 KB for one argument on Linux) and readable in the process list.
-    return { argv, display: [...argv], stdin: true };
-  }
-
-  // Custom agent.
-  const template = config.command ?? [spec.program];
-  const model = input.model ?? spec.staticModels[0] ?? null;
-  if (model === null && template.some((part) => part.includes('{model}'))) {
-    throw new HttpError(400, `${spec.label} needs a model`);
-  }
-  const fill = (part: string) => part.split('{model}').join(model ?? '').split('{promptFile}').join(input.promptFile);
-  const argv = template.map(fill);
-  const display = [...argv];
-  if (spec.prompt === 'arg') {
-    argv.push(input.prompt);
-    display.push(PROMPT_PLACEHOLDER);
-  }
-  return { argv: [...argv, ...extra], display: [...display, ...extra], stdin: spec.prompt === 'stdin' };
+  return spec.adapter.buildLaunch(spec, input);
 }
 
 /**

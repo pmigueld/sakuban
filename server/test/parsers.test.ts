@@ -453,4 +453,17 @@ describe('text parser', () => {
     expect(parser.usage().inputTokens).toBeNull();
     expect(parser.usage().complete).toBe(false);
   });
+
+  it('keeps a usage limit when only a subagent goes on working', () => {
+    const lines = fixture('claude-usage-limit.jsonl').trim().split('\n');
+    const subagent = JSON.stringify({
+      type: 'assistant',
+      message: { id: 'child', model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'Background task finished.' }], usage: { input_tokens: 1, output_tokens: 1 } },
+      parent_tool_use_id: 'toolu_background',
+    });
+    const withResult = parseAll('claude-stream-json', [...lines.slice(0, -1), subagent, lines.at(-1)!].join('\n')).parser;
+    expect(withResult.failure).toMatchObject({ kind: 'usage-limit', resetsAt: new Date(1790000000 * 1000).toISOString() });
+    const olderResult = JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true });
+    expect(parseAll('claude-stream-json', [...lines.slice(0, -1), subagent, olderResult].join('\n')).parser.failure).toMatchObject({ kind: 'usage-limit' });
+  });
 });

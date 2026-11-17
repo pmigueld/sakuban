@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Run } from '../../src/core/types.ts';
@@ -260,4 +260,72 @@ describe('the check command', () => {
     expect(existsSync(join(end.worktreePath!, 'check-fixture'))).toBe(false);
     expect(worktreeStatus(end)).toBe('');
   });
+
+  it('closing during its cleanup lets the workspace go only once the worktree is put back', async () => {
+    const ws = setup({ check: node(`require('fs').writeFileSync('junk.txt','x')`) });
+    const first = await engineOf(ws);
+    const engine = first as unknown as { undoCheck: (...args: unknown[]) => Promise<unknown> };
+    const undo = engine.undoCheck.bind(first);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let entered = false;
+    engine.undoCheck = async (...args) => {
+      entered = true;
+      await gate;
+      return undo(...args);
+    };
+    const run = await startOne(first, 'ok');
+    await waitFor(() => entered, 'the cleanup to begin');
+
+    let closed = false;
+    const closing = first.close().then(() => (closed = true));
+    const second = await engineOf(ws, ws.newContext());
+    expect((await second.availability()).available).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(closed).toBe(false); // still putting the worktree back
+    release();
+    await closing;
+
+    expect((await second.availability()).available).toBe(true);
+    const end = second.store.get(run.id)!;
+    expect(end.check).toMatchObject({ passed: true, error: null }); // it finished, and that was recorded
+    expect(worktreeStatus(end)).toBe('');
+  });
+
+  it('left behind by a server that died, after its leader exited, is stopped with everything it started', async () => {
+    const ws = setup({});
+    const ready = join(ws.log, 'child.ready');
+    const child = `const fs=require('fs');process.on('SIGTERM',()=>{});fs.writeFileSync(${JSON.stringify(ready)},String(process.pid));setInterval(()=>fs.appendFileSync('late.txt','x'),20)`;
+    const leader = `const fs=require('fs');require('child_process').spawn(${JSON.stringify(process.execPath)},['-e',${JSON.stringify(child)}],{stdio:'ignore'});setInterval(()=>{if(fs.existsSync(${JSON.stringify(ready)}))process.exit(0)},5)`;
+    const settings = JSON.parse(readFileSync(join(ws.home, 'config.json'), 'utf8'));
+    settings.workspaces = { [ws.root]: { check: node(leader) } };
+    writeFileSync(join(ws.home, 'config.json'), JSON.stringify(settings));
+
+    const host = spawn(process.execPath, ['--import', 'tsx', join(FIXTURES, 'engine-host.ts'), ws.root, ws.home, 'ok'], {
+      env: { ...process.env, FAKE_AGENT_LOG: ws.log },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    let orphan = 0;
+    cleanups.push(() => {
+      host.kill('SIGKILL');
+      if (orphan) process.kill(orphan, 'SIGKILL');
+    });
+    let output = '';
+    host.stdout!.on('data', (chunk) => (output += chunk));
+    const id = (await waitFor(() => /ready (\S+)/.exec(output)?.[1], 'the host to run a check', 30_000))!;
+    const left = JSON.parse(readFileSync(join(ws.ctx.stateDir, `${id}.script.json`), 'utf8')) as { pid: number };
+    await waitFor(() => existsSync(ready), 'the child to start');
+    orphan = Number(readFileSync(ready, 'utf8'));
+    await waitFor(() => !alive(left.pid), 'the leader to exit');
+    host.kill('SIGKILL'); // while its runner waits for the child
+    await new Promise((resolve) => host.once('exit', resolve));
+    expect(alive(orphan)).toBe(true);
+
+    const next = await engineOf(ws, ws.newContext());
+    expect(alive(orphan)).toBe(false);
+    const end = next.store.get(id)!;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(existsSync(join(end.worktreePath!, 'late.txt'))).toBe(false);
+    expect(worktreeStatus(end)).toBe('');
+  }, 40_000);
 });

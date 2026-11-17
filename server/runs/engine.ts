@@ -383,8 +383,11 @@ export class RunEngine {
    * half-made worktree.
    */
   private readonly lives = new Map<string, Life>();
-  /** The setup and check commands running now, by run. */
-  private readonly commands = new Map<string, ScriptHandle>();
+  /**
+   * The setup and check commands running now, by run: each settles once its command is gone and,
+   * for a check, its changes are undone and its result recorded.
+   */
+  private readonly commands = new Map<string, Promise<void>>();
   private readonly lifecycle = runLifecycle.provide({
     actions: {
       launch: ({ context }) => this.startAgent(context.id),
@@ -450,7 +453,7 @@ export class RunEngine {
   close(): Promise<void> {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
-    const commands = [...this.commands.values()].map((handle) => handle.done);
+    const commands = [...this.commands.values()];
     // Stopping a lifecycle drops its pending kill, stops its command, and lets whoever is waiting on the run go.
     for (const life of [...this.lives.values()]) life.actor.stop();
     this.lives.clear();
@@ -1351,26 +1354,28 @@ export class RunEngine {
       killGraceMs: this.killGraceMs,
       onSpawn: (pid) => this.store.writeScriptProc(id, { kind, pid, startTime: processStartTime(pid) }),
     });
-    this.commands.set(id, handle);
     receive(() => handle.stop('cancelled'));
     this.recordScript(id, kind, handle.started);
     this.status(id, `${label}: ${config.command.join(' ')}`);
-    void handle.done
+    // Tidying up after the command runs to its end even while the server closes: `close()` waits
+    // for it before letting the workspace go, so nothing else can be using the worktree meanwhile.
+    const work = handle.done
       .then(async (result) => {
         // Nothing of the command is left now, so neither is its process record.
-        this.commands.delete(id);
         this.store.removeScriptProc(id);
-        // A server that is closing writes nothing more: its next server records the command as interrupted.
-        if (this.closed) return;
         if (kind === 'check') result = await this.undoCheck(run, result);
         this.recordScript(id, kind, result);
         this.status(id, describeScript(label, result), !result.passed);
-        sendBack({ type: 'SCRIPT_DONE', passed: result.passed, error: result.passed ? null : (result.error ?? describeScript(label, result)) });
+        if (!this.closed) {
+          sendBack({ type: 'SCRIPT_DONE', passed: result.passed, error: result.passed ? null : (result.error ?? describeScript(label, result)) });
+        }
       })
       .catch((error) => {
         console.error(`[sakuban] run ${id}: the ${kind} command could not be recorded:`, error);
         if (!this.closed) sendBack({ type: 'SCRIPT_DONE', passed: false, error: `The ${kind} command could not be recorded` });
-      });
+      })
+      .finally(() => this.commands.delete(id));
+    this.commands.set(id, work);
     return () => handle.stop('shutdown'); // nothing, once it has ended
   }
 
@@ -1566,9 +1571,16 @@ export class RunEngine {
     }
   }
 
-  /** Stops a command's process group that outlived its server: asked first, killed after the grace period. */
+  /**
+   * Stops a command's process group that outlived its server: asked first, killed after the grace
+   * period. Its leader may be gone while what it started lives on. A process id is not handed out
+   * again while a group of that id exists, so a group whose leader is gone is still the command's;
+   * a leader that is there but started at another time is something else, and is left alone.
+   */
   private async stopLeftBehind(pid: number, startTime: string | null): Promise<void> {
-    if (!processAlive(pid, startTime)) return;
+    const leader = processAlive(pid, null);
+    if (leader && !processAlive(pid, startTime)) return;
+    if (!leader && !groupAlive(pid)) return;
     signalGroup(pid, 'SIGTERM');
     const deadline = Date.now() + this.killGraceMs;
     while (Date.now() < deadline && groupAlive(pid)) await pause(50).done;

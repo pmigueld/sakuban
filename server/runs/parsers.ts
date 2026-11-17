@@ -322,9 +322,10 @@ export function createClaudeParser(): AgentParser {
     const named = onAssistantError(event, message);
     if (named) {
       failure = named;
-    } else if (model !== '<synthetic>' && event.error == null) {
-      // The model itself answered again, so whatever stopped it earlier has passed. Synthetic
-      // messages are Claude talking about itself, not the model working.
+    } else if (model !== '<synthetic>' && event.error == null && event.parent_tool_use_id == null) {
+      // The model itself answered again in the main conversation, so whatever stopped it earlier
+      // has passed. Synthetic messages are Claude talking about itself, not the model working, and
+      // a subagent's message says nothing about the request that was blocked in the main one.
       forgetFailure();
     }
     const usage = message.usage as Record<string, unknown> | undefined;

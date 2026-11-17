@@ -129,7 +129,7 @@ The author can give a workspace two commands, in their own settings folder and n
 
 While either runs, the run holds its slot and can be cancelled. Their output is kept with the run's files, and the last lines are shown with the run. A command has finished only when nothing it started is left: when it ends, by itself or because it was stopped, whatever it left running is stopped too, asked first and killed after a grace period.
 
-A command still running when the server stops is stopped with it, and the server lets go of the workspace only once the command is gone, so the next server never tidies a worktree something is still writing in. A server that dies cannot stop its command; the next one stops what it left behind before recording it as interrupted and undoing what a check changed.
+A command still running when the server stops is stopped with it, and the server lets go of the workspace only once the command is gone and what a check changed is undone, so the next server never finds a worktree something is still writing in. A server that dies cannot stop its command; the next one stops what it left behind, its leader or whatever the leader started, before recording it as interrupted and undoing what a check changed.
 
 ## Proposals <!-- section:id="proposals" status="done" -->
 

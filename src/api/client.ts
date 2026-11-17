@@ -118,6 +118,7 @@ export const api = {
     request<RunDiff>('GET', `/api/runs/${encodeURIComponent(id)}/diff${q({ path: options.path, scope: options.scope })}`),
   cancelRun: (id: string) => request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/cancel`),
   continueRun: (id: string) => request<{ run: Run }>('POST', `/api/runs/${encodeURIComponent(id)}/continue`),
+  resumeRun: (id: string) => request<{ run: Run }>('POST', `/api/runs/${encodeURIComponent(id)}/resume`),
   setVerdict: (id: string, verdict: RunVerdict | null) =>
     request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/verdict`, { verdict }),
   applyRun: (id: string) => request<{ run: Run; files: number; branch: string | null }>('POST', `/api/runs/${encodeURIComponent(id)}/apply`),

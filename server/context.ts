@@ -32,6 +32,24 @@ export interface WorkspaceConfig {
   maxParallelRuns: number;
 }
 
+/**
+ * A command Sakuban runs in a run's worktree: program and arguments, never through a shell. Like
+ * agents it is executable configuration, so it only ever comes from the author's own settings.
+ */
+export interface ScriptConfig {
+  command: string[];
+  /** Minutes it may take before it is stopped. */
+  timeoutMinutes: number;
+}
+
+/** The commands for one workspace. */
+export interface WorkspaceScripts {
+  /** Run in a new run's worktree before its agent starts, such as installing dependencies. */
+  setup: ScriptConfig | null;
+  /** Run in the worktree after an agent that succeeded, such as the project's tests. */
+  check: ScriptConfig | null;
+}
+
 /** `config.json` in the author's Sakuban folder (`~/.sakuban` unless SAKUBAN_HOME is set). */
 export interface UserConfig {
   agents: Record<string, AgentConfig>;
@@ -39,6 +57,11 @@ export interface UserConfig {
   worktreeRoot: string | null;
   /** Minutes a run may take before it is stopped. */
   runTimeoutMinutes: number;
+  /**
+   * Commands per workspace, keyed by the workspace folder as it is written in the settings: an
+   * absolute path, with `~/` expanded to the author's home. Only entries that were valid are kept.
+   */
+  workspaces: Record<string, WorkspaceScripts>;
 }
 
 export type Listener = (event: ServerEvent) => void;
@@ -69,6 +92,8 @@ export interface ServerContext {
   home: string;
   config: WorkspaceConfig;
   user: UserConfig;
+  /** This workspace's setup and check commands, from the author's settings. */
+  scripts: WorkspaceScripts;
   bus: EventBus;
   /** Whether runs can be started. Replaced by the run engine once it is loaded. */
   runsAvailability: () => Promise<{ available: boolean; reason: string | null }>;
@@ -134,7 +159,7 @@ export function loadWorkspaceConfig(root: string): WorkspaceConfig {
 }
 
 export function loadUserConfig(home: string): UserConfig {
-  const defaults: UserConfig = { agents: {}, worktreeRoot: null, runTimeoutMinutes: 90 };
+  const defaults: UserConfig = { agents: {}, worktreeRoot: null, runTimeoutMinutes: 90, workspaces: {} };
   const input = readJson(join(home, 'config.json'), `${join(home, 'config.json')}`);
   if (!input) return defaults;
   const agents =
@@ -147,7 +172,85 @@ export function loadUserConfig(home: string): UserConfig {
     typeof input.runTimeoutMinutes === 'number' && input.runTimeoutMinutes > 0
       ? input.runTimeoutMinutes
       : defaults.runTimeoutMinutes;
-  return { agents, worktreeRoot, runTimeoutMinutes };
+  return { agents, worktreeRoot, runTimeoutMinutes, workspaces: readWorkspaces(input) };
+}
+
+/** The time limits, in minutes, a command written as a list alone gets. Checks may run longer than setups. */
+const SCRIPT_DEFAULTS = { setup: 15, check: 30 } as const;
+/** The longest time limit a timer can keep: 2^31 - 1 milliseconds, in whole minutes. */
+const MAX_SCRIPT_MINUTES = 35_791;
+
+type ScriptKind = keyof typeof SCRIPT_DEFAULTS;
+
+/** What is wrong with a command, or null when it can be run. */
+function commandProblem(command: unknown): string | null {
+  if (!Array.isArray(command) || command.length === 0) return 'must be a non-empty list of strings';
+  if (!command.every((part) => typeof part === 'string' && part !== '')) return 'must be a list of non-empty strings';
+  if (command.some((part) => part.includes('\0') || /[\r\n]/.test(part))) return 'must not contain a NUL or a line break';
+  if ((command[0] as string).startsWith('-')) return 'must start with the program, not with an option';
+  return null;
+}
+
+/**
+ * One command from the settings, either written as the list alone or as `{ command, timeoutMinutes }`.
+ * A command that cannot be run is left out and said so once, with the workspace it belongs to.
+ */
+function readScript(value: unknown, kind: ScriptKind, where: string): ScriptConfig | null {
+  const entry = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  const command = entry ? entry.command : value;
+  const timeoutMinutes = entry && entry.timeoutMinutes !== undefined ? entry.timeoutMinutes : SCRIPT_DEFAULTS[kind];
+  const problem = commandProblem(command);
+  if (problem) {
+    console.warn(`[sakuban] config.json: ${where}: ${kind} ${problem}, so it was left out.`);
+    return null;
+  }
+  // A timer cannot wait longer than about 24 days; asked to, it fires at once and would stop the command as it starts.
+  if (typeof timeoutMinutes !== 'number' || !Number.isFinite(timeoutMinutes) || timeoutMinutes <= 0 || timeoutMinutes > MAX_SCRIPT_MINUTES) {
+    console.warn(`[sakuban] config.json: ${where}: ${kind} timeoutMinutes must be a number of minutes greater than 0 and at most ${MAX_SCRIPT_MINUTES}, so it was left out.`);
+    return null;
+  }
+  return { command: [...(command as string[])], timeoutMinutes };
+}
+
+/** The folder a workspace key names: an absolute path, or one starting with `~/`. Null for anything else. */
+function workspaceFolder(key: string): string | null {
+  if (key.startsWith('~/')) return resolve(join(homedir(), key.slice(2)));
+  return isAbsolute(key) ? resolve(key) : null;
+}
+
+/** The `workspaces` of the settings: commands per folder, only the entries that hold a command that can run. */
+function readWorkspaces(input: Record<string, unknown>): Record<string, WorkspaceScripts> {
+  const workspaces: Record<string, WorkspaceScripts> = {};
+  const raw = input.workspaces;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return workspaces;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const where = JSON.stringify(key);
+    const folder = workspaceFolder(key);
+    if (!folder) {
+      console.warn(`[sakuban] config.json: ${where} is not a workspace folder: write an absolute path or one starting with ~/, so the entry was left out.`);
+      continue;
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      console.warn(`[sakuban] config.json: ${where} must hold setup and check commands, so the entry was left out.`);
+      continue;
+    }
+    const entry = value as Record<string, unknown>;
+    const setup = entry.setup == null ? null : readScript(entry.setup, 'setup', where);
+    const check = entry.check == null ? null : readScript(entry.check, 'check', where);
+    if (setup || check) workspaces[folder] = { setup, check };
+  }
+  return workspaces;
+}
+
+/** The setup and check commands configured for the workspace at `root`. Neither when none matches. */
+export function scriptsFor(user: UserConfig, root: string): WorkspaceScripts {
+  // The author may reach the same folder by another way, or spell its name another way on a disk
+  // that ignores case: the folder is compared as it really is, never as it was typed.
+  const here = physical(root);
+  for (const [folder, scripts] of Object.entries(user.workspaces)) {
+    if (physical(folder) === here) return scripts;
+  }
+  return { setup: null, check: null };
 }
 
 /**
@@ -260,6 +363,7 @@ export function createContext(rootArg: string, options: ContextOptions = {}): Se
     home,
     config,
     user,
+    scripts: scriptsFor(user, root),
     bus: createBus(),
     runsAvailability: async () => ({ available: false, reason: 'Runs are not available in this build.' }),
     onChapterRenamed: async () => {},

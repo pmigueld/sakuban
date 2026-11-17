@@ -53,11 +53,19 @@ Configuration is split by whether it can run a command.
       "parser": "text",
       "models": ["small", "large"]
     }
+  },
+  "workspaces": {
+    "~/code/my-project": {
+      "setup": { "command": ["bun", "install"], "timeoutMinutes": 15 },
+      "check": { "command": ["bun", "run", "test"], "timeoutMinutes": 30 }
+    }
   }
 }
 ```
 
 `prompt` is how a custom agent receives the context: `stdin`, `arg` (appended as the last argument) or `file` (a path substituted for `{promptFile}`). `parser` is `text`, `claude-stream-json` or `opencode-json`.
+
+`workspaces` gives a workspace its [[03-execution#scripts|setup and check commands]], keyed by the workspace folder: an absolute path, or one starting with `~/`. It matches the folder as it really is on disk, links followed. A command is a list of a program and its arguments; there is no shell, so a pipeline or `&&` needs one named explicitly, such as `["sh", "-c", "…"]`. A command may also be written as the list alone, which takes the default time limit: 15 minutes for setup, 30 for check. An entry that is not valid is left out and reported once in the server's output.
 
 ## Storage <!-- section:id="storage" status="done" -->
 
@@ -69,11 +77,14 @@ Configuration is split by whether it can run a command.
 | `.sakuban/runs/<id>.context.txt` | Compiled context given to the run | No |
 | `.sakuban/runs/<id>.stdout.jsonl` | The agent's output, exactly as written | No |
 | `.sakuban/runs/<id>.events.jsonl` | The parsed log | No |
+| `.sakuban/runs/<id>.exit.json` | How the agent's process ended, and when | No |
+| `.sakuban/runs/<id>.setup.log`, `<id>.check.log` | Output of the setup and check commands | No |
 | `~/.sakuban/config.json` | The author's agent settings | No |
 | `~/.sakuban/desktop.json` | Folders opened recently in the desktop app | No |
 | `~/.sakuban/worktrees/<workspace>/<id>/` | Run worktree | No |
 | `~/.sakuban/state/<workspace>/<id>.run` | Marks a run this machine created | No |
 | `~/.sakuban/state/<workspace>/<id>.proc.json` | The process behind a run in progress | No |
+| `~/.sakuban/state/<workspace>/<id>.script.json` | The setup or check command running in a run's worktree | No |
 
 `.sakuban/` contains its own ignore file so nothing in it is ever staged. Chapters are written through a temporary file, so a reader never sees half a chapter. Changes to the specification folder made through the server take turns: a write is accepted only if the chapter is still what the author saw, and no other change can come between that check and the write.
 
@@ -122,6 +133,7 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 | `GET /runs/:id/diff` | Unified diff of the run's branch against its starting commit, optionally for one `path`, and for code, specification or both. |
 | `POST /runs/:id/cancel` | Stop a queued or running run. |
 | `POST /runs/:id/continue` | Continue a finished run with what changed in the specification. |
+| `POST /runs/:id/resume` | Resume a run that stopped before it finished, with the same specification. |
 | `POST /runs/:id/verdict` | Record the author's verdict. |
 | `POST /runs/:id/apply` | Apply the run's changes outside the specification to the author's checkout, staged. All or nothing; 409 with the reason when they do not apply. |
 | `GET /runs/:id/proposals` | Each specification file the run changed, as it was where the run started and as the run left it. |

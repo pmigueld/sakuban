@@ -1,7 +1,9 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
-import { AgentInfo, Run, SpecFileData, compileContext, hashText } from '../../core';
+import userEvent from '@testing-library/user-event';
+import { AgentInfo, Run, ScriptResult, SpecFileData, compileContext, hashText } from '../../core';
+import { formatDateTime } from '../../lib/format';
 import { api } from '../../api/client';
 import { RunsTab } from '../../features/margin/RunsTab';
 import { RunDetail } from '../../features/margin/RunDetail';
@@ -11,7 +13,7 @@ vi.mock('../../api/client', async (original) => {
   const actual = await original<typeof import('../../api/client')>();
   return {
     ...actual,
-    api: { ...actual.api, runEvents: vi.fn(), runContext: vi.fn(), deleteRun: vi.fn(), startRuns: vi.fn(), runProposals: vi.fn() },
+    api: { ...actual.api, runEvents: vi.fn(), runContext: vi.fn(), deleteRun: vi.fn(), startRuns: vi.fn(), runProposals: vi.fn(), resumeRun: vi.fn() },
   };
 });
 
@@ -88,6 +90,21 @@ function makeRun(id: string, overrides: Partial<Run> = {}): Run {
 }
 
 const section = () => getState().spec.sectionByRef.get(REF)!;
+
+/** A finished workspace check, as the server records it. */
+function check(overrides: Partial<ScriptResult> = {}): ScriptResult {
+  return {
+    command: ['npm', 'test'],
+    startedAt: '2026-11-14T06:20:03.000Z',
+    finishedAt: '2026-11-14T06:20:33.000Z',
+    exitCode: 0,
+    signal: null,
+    passed: true,
+    error: null,
+    outputTail: 'all green',
+    ...overrides,
+  };
+}
 
 beforeEach(() => {
   localStorage.clear();
@@ -186,5 +203,118 @@ describe('RunDetail', () => {
   it('finds a copy button by its name', () => {
     const view = render(<RunDetail run={makeRun('run-1')} readOnly={false} />);
     expect(view.getByRole('button', { name: 'Copy the branch name' })).toBeInTheDocument();
+  });
+});
+
+describe('RunDetail ending and resume', () => {
+  const LIMITED = { status: 'failed', endReason: 'usage-limit', sessionId: 'session-1', resetsAt: '2026-11-14T09:00:00.000Z' } as const;
+
+  it('says the run stopped on a usage limit, and when the limit resets', () => {
+    setState({ runs: [] });
+    const view = render(<RunDetail run={makeRun('run-1', LIMITED)} readOnly={false} />);
+    expect(view.getByText('· Usage limit')).toBeInTheDocument();
+    expect(view.getByText(`The limit resets ${formatDateTime(LIMITED.resetsAt)}.`)).toBeInTheDocument();
+  });
+
+  it('says so when the agent did not say when the limit resets', () => {
+    const view = render(<RunDetail run={makeRun('run-1', { ...LIMITED, resetsAt: null })} readOnly={false} />);
+    expect(view.getByText('The agent did not say when the limit resets.')).toBeInTheDocument();
+  });
+
+  it('offers Resume for a run that stopped and whose specification has not changed, and opens the run it makes', async () => {
+    const run = makeRun('run-1', LIMITED);
+    const resumed = makeRun('run-2', { parentRunId: 'run-1', continuation: 'resume', status: 'running', endReason: null } as never);
+    vi.mocked(api.resumeRun).mockResolvedValue({ run: resumed });
+    setState({ runs: [run] });
+    const view = render(<RunDetail run={run} readOnly={false} />);
+
+    fireEvent.click(view.getByRole('button', { name: 'Resume' }));
+    await waitFor(() => expect(getState().openRunId).toBe('run-2'));
+    expect(api.resumeRun).toHaveBeenCalledWith('run-1');
+    expect(view.queryByRole('button', { name: 'Continue with spec changes' })).toBeNull();
+  });
+
+  it('offers Continue, and not Resume, once the specification has changed', () => {
+    const view = render(<RunDetail run={makeRun('run-1', { ...LIMITED, revision: 'an-older-revision' })} readOnly={false} />);
+    expect(view.getByRole('button', { name: 'Continue with spec changes' })).toBeInTheDocument();
+    expect(view.queryByRole('button', { name: 'Resume' })).toBeNull();
+  });
+
+  it('offers neither for a cancelled run whose worktree was removed', () => {
+    const view = render(
+      <RunDetail run={makeRun('run-1', { status: 'cancelled', endReason: 'cancelled', sessionId: 'session-1', worktreeRemoved: true })} readOnly={false} />
+    );
+    expect(view.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'Continue with spec changes' })).toBeNull();
+  });
+
+  it('offers no Resume in read-only mode', () => {
+    const view = render(<RunDetail run={makeRun('run-1', LIMITED)} readOnly />);
+    expect(view.queryByRole('button', { name: 'Resume' })).toBeNull();
+  });
+
+  it('shows Stop and no verdict while the check runs, and says it is running', () => {
+    const run = makeRun('run-1', { status: 'succeeded', endReason: 'completed', check: check({ finishedAt: null, exitCode: null, passed: false }) });
+    const view = render(<RunDetail run={run} readOnly={false} />);
+    expect(view.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+    expect(view.getByText('Running…')).toBeInTheDocument();
+    expect(view.queryByRole('button', { name: 'Adopted' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'Delete' })).toBeNull();
+  });
+
+  it('measures the duration to when the agent exited, not to when the run was finished', () => {
+    const run = makeRun('run-1', {
+      status: 'succeeded',
+      endReason: 'completed',
+      startedAt: '2026-11-14T01:00:01.000Z',
+      agentExitedAt: '2026-11-14T01:01:01.000Z',
+      finishedAt: '2026-11-14T01:02:15.000Z',
+    } as never);
+    const view = render(<RunDetail run={run} readOnly={false} />);
+    expect(view.getByText(/Slice · 1m 00s/)).toBeInTheDocument();
+  });
+
+  it('shows the setup and check results, with their output on request', async () => {
+    const user = userEvent.setup();
+    const run = makeRun('run-1', { status: 'succeeded', endReason: 'completed', setup: check({ command: ['npm', 'ci'], outputTail: 'installed' }), check: check() });
+    const view = render(<RunDetail run={run} readOnly={false} />);
+    expect(view.getByText('Setup')).toBeInTheDocument();
+    expect(view.getByText('npm ci')).toBeInTheDocument();
+    expect(view.getAllByText('Passed')).toHaveLength(2);
+    expect(view.queryByText('all green')).toBeNull();
+
+    await user.click(view.getAllByRole('button', { name: 'Show output' })[1]);
+    expect(view.getByText('all green')).toBeInTheDocument();
+  });
+
+  it('says what a failed check exited with', () => {
+    const run = makeRun('run-1', { status: 'succeeded', endReason: 'completed', check: check({ passed: false, exitCode: 2 }) });
+    expect(render(<RunDetail run={run} readOnly={false} />).getByText('Failed (exit 2)')).toBeInTheDocument();
+  });
+
+  it('calls a continuation that resumes its parent "Resumes"', () => {
+    const parent = makeRun('run-1', LIMITED);
+    const child = makeRun('run-2', { parentRunId: 'run-1', continuation: 'resume', status: 'succeeded', endReason: 'completed' } as never);
+    setState({ runs: [parent, child] });
+    const view = render(<RunDetail run={child} readOnly={false} />);
+    expect(view.getByText('Resumes')).toBeInTheDocument();
+    expect(view.queryByText('Continues')).toBeNull();
+  });
+});
+
+describe('RunsTab ending and check', () => {
+  it('lists why a failed run failed, and its check as words', () => {
+    setState({
+      runs: [
+        makeRun('run-1', { status: 'failed', endReason: 'usage-limit', sessionId: 'session-1', check: check() }),
+        makeRun('run-2', { status: 'succeeded', endReason: 'completed', check: check({ passed: false, exitCode: 1 }), createdAt: '2026-11-14T07:00:00.000Z' }),
+        makeRun('run-3', { status: 'succeeded', endReason: 'completed', check: check({ finishedAt: null, exitCode: null }), createdAt: '2026-11-14T08:00:00.000Z' }),
+      ],
+    });
+    const view = render(<RunsTab section={section()} readOnly={false} />);
+    expect(view.getByText('· Usage limit')).toBeInTheDocument();
+    expect(view.getByText('Check passed')).toBeInTheDocument();
+    expect(view.getByText('Check failed')).toBeInTheDocument();
+    expect(view.getByText('Checking…')).toBeInTheDocument();
   });
 });

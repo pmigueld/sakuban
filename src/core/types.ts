@@ -266,7 +266,53 @@ export interface RunOutcome {
   headCommit: string | null;
 }
 
-export type RunEndReason = 'completed' | 'agent-error' | 'cancelled' | 'timeout' | 'interrupted' | 'spawn-failed';
+export type RunEndReason =
+  | 'completed'
+  /** The agent ran and reported an error, or exited without finishing. */
+  | 'agent-error'
+  /** The account behind the agent ran out of usage. `Run.resetsAt` says when it comes back, when the agent said. */
+  | 'usage-limit'
+  /** The agent is not signed in, or its sign-in was refused. */
+  | 'sign-in'
+  /** The model provider failed: overloaded, a server error, or the connection to it. */
+  | 'provider-error'
+  /** The workspace's setup command failed, so the agent was never started. */
+  | 'setup-failed'
+  | 'cancelled'
+  | 'timeout'
+  | 'interrupted'
+  | 'spawn-failed';
+
+/**
+ * Endings that say nothing about the quality of the model's work: the account, the sign-in, the
+ * provider, the machine or the setup stopped it. A tally of how a model's runs turn out leaves
+ * these out, and such a run can be resumed as it stands.
+ */
+export const OUTSIDE_ENDINGS: readonly RunEndReason[] = ['usage-limit', 'sign-in', 'provider-error', 'setup-failed', 'interrupted', 'spawn-failed'];
+
+/** Why a run continues another: the specification changed, or the run is picked up where it stopped. */
+export type ContinuationKind = 'changes' | 'resume';
+
+/** One run of the workspace's setup or check command, see the author's configuration. */
+export interface ScriptResult {
+  /** The command exactly as it was started: program and arguments, no shell. */
+  command: string[];
+  startedAt: string;
+  /** null while it is still running. */
+  finishedAt: string | null;
+  exitCode: number | null;
+  signal: string | null;
+  /** True when it exited with code 0. */
+  passed: boolean;
+  /**
+   * Why it did not finish by itself: stopped, past its time limit, or could not be started. Also
+   * set when something it started could not be stopped after it ended, or when what a check changed
+   * in the worktree could not all be undone.
+   */
+  error: string | null;
+  /** The last lines of what it printed; the whole output is kept with the run's files. */
+  outputTail: string;
+}
 
 export type RunVerdict = 'adopted' | 'rejected';
 
@@ -291,6 +337,8 @@ export interface Run {
   sessionId: string | null;
   /** Set on a continuation: the run whose worktree, branch and session this one carries on. */
   parentRunId: string | null;
+  /** On a continuation, why it continues its parent. Records made before resuming existed have none: read that as `changes`. */
+  continuation?: ContinuationKind | null;
   revision: string;
   contextChars: number;
   contextTokensEstimate: number;
@@ -299,8 +347,23 @@ export interface Run {
   status: RunStatus;
   endReason: RunEndReason | null;
   createdAt: string;
+  /** When the agent's process was started. */
   startedAt: string | null;
+  /**
+   * When the agent's process ended, as recorded beside it at that moment, also when no server was
+   * watching; for a process killed together with that record keeper, the last time it wrote
+   * output. A run's duration is measured from `startedAt` to here. null while it runs, for a run
+   * that never started an agent, and on records made before this was kept.
+   */
+  agentExitedAt?: string | null;
+  /** When Sakuban had finished recording the run: leftovers committed, changes measured. */
   finishedAt: string | null;
+  /** For a run that ended on a usage limit: when the agent said the limit resets. */
+  resetsAt?: string | null;
+  /** The workspace's setup command, run in the worktree before the agent. Absent when none is configured. */
+  setup?: ScriptResult | null;
+  /** The workspace's check command, run in the worktree after an agent that succeeded. Absent when none is configured. */
+  check?: ScriptResult | null;
   /** The author's HEAD and branch when the run was created. */
   startCommit: string | null;
   startBranch: string | null;

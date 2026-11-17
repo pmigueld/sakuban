@@ -51,6 +51,8 @@ export interface WorkspaceOptions {
   files?: Record<string, string>;
   /** Create the repository without any commit. */
   noCommit?: boolean;
+  /** This workspace's setup and check commands, as the author's settings give them. */
+  scripts?: { setup?: unknown; check?: unknown };
 }
 
 export function makeWorkspace(options: WorkspaceOptions = {}): TestWorkspace {
@@ -87,6 +89,7 @@ export function makeWorkspace(options: WorkspaceOptions = {}): TestWorkspace {
       agents: options.agents ?? {
         fake: { label: 'Fake agent', command: [process.execPath, FAKE_AGENT, '{model}'], prompt: 'stdin', parser: 'claude-stream-json', models: ['ok'] },
       },
+      ...(options.scripts ? { workspaces: { [root]: options.scripts } } : {}),
     })
   );
   process.env.FAKE_AGENT_LOG = log;

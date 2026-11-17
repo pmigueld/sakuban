@@ -4,9 +4,9 @@ import { api } from '../../api/client';
 import { openRun } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatCost, formatDateTime, formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
-import { RUN_STATUS_LABEL, runDurationMs, runLabel, staleness, sumTokens } from '../../lib/runs';
+import { RUN_STATUS_LABEL, endingLabel, runDurationMs, runLabel, staleness, sumTokens } from '../../lib/runs';
 import { Select, type SelectOption } from '../../ui/Select';
-import { CopyButton } from '../runs/RunBits';
+import { CheckWord, CopyButton, RunStatusBadge } from '../runs/RunBits';
 
 const STATUSES: RunStatus[] = ['running', 'queued', 'succeeded', 'failed', 'cancelled'];
 
@@ -142,10 +142,11 @@ export function LedgerView() {
                       </td>
                       <td className="max-w-[13rem] !whitespace-normal break-words">{runLabel(run)}</td>
                       <td>
-                        <span className="inline-flex items-center gap-1.5 text-[12px] text-ink-2">
-                          <span className="ui-dot" data-run={run.status} />
-                          {RUN_STATUS_LABEL[run.status]}
-                        </span>
+                        <RunStatusBadge status={run.status} ending={endingLabel(run)} />
+                        {/* Its own line, as the verdict below: beside the badge it ran into the status. */}
+                        <div>
+                          <CheckWord run={run} />
+                        </div>
                         {run.verdict && <div className={`text-[11px] ${run.verdict === 'adopted' ? 'text-ok' : 'text-ink-3'}`}>{run.verdict}</div>}
                       </td>
                       <td className="text-ink-2">{formatDateTime(run.startedAt ?? run.createdAt)}</td>

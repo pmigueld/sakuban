@@ -102,11 +102,11 @@ The margin belongs to the selected section and has four tabs.
 
 The launcher sits at the top: scope (slice or chain), the models of each installed agent as chips to tick, the size of the context that will be sent, and one button that starts a run per ticked model. The choice of models is remembered. When runs cannot be started, the launcher says why.
 
-Below it are the section's runs, newest first. Each shows the model, status, duration, the four token counts as figures, lines added and removed, whether it proposes changes to the specification, the verdict, and a mark when the specification has changed since. Runs of a chain higher up that cover this section are listed beneath. Ticking two or more runs enables [[#compare|Compare]].
+Below it are the section's runs, newest first. Each shows the model, status and, for a failed run, [[03-execution#endings|why it failed]], duration, the four token counts as figures, lines added and removed, whether it proposes changes to the specification, whether its check passed, the verdict, and a mark when the specification has changed since. Runs of a chain higher up that cover this section are listed beneath. Ticking two or more runs enables [[#compare|Compare]].
 
 Token counts are shown as figures rather than a proportional bar: cache reads are routinely a hundred times larger than everything else, and a bar would hide the numbers that matter.
 
-Opening a run shows its detail: the token counts, cost and turns; what it started from, its branch and worktree with copy buttons, and the command that started it; its revision and what has changed since; the model's closing summary; the changed files with their diffs, and a button that [[03-execution#adopting|applies them]] to the author's checkout, staged; its [[03-execution#proposals|proposals]], each compared with the author's text and accepted or declined on its own; the live log; and the exact context it was given. From here a run can be stopped, [[03-execution#continuing|continued]], given a verdict, have its worktree removed, or be deleted.
+Opening a run shows its detail: how it ended and, after a usage limit, when the limit resets; the token counts, cost and turns; what it started from, its branch and worktree with copy buttons, and the command that started it; its revision and what has changed since; the result of the workspace's [[03-execution#scripts|setup and check commands]], with the last lines of their output; the model's closing summary; the changed files with their diffs, and a button that [[03-execution#adopting|applies them]] to the author's checkout, staged; its [[03-execution#proposals|proposals]], each compared with the author's text and accepted or declined on its own; the live log; and the exact context it was given. From here a run can be stopped, [[03-execution#continuing|continued]] or [[03-execution#resuming|resumed]], given a verdict, have its worktree removed, or be deleted. Only one of continue and resume is offered at a time: continue when the specification has changed, resume when it has not and the run stopped before it finished.
 
 ### Context <!-- section:id="context-tab" status="done" -->
 
@@ -124,11 +124,11 @@ The sections this one links to, with broken and ambiguous links called out, and 
 
 Compare lays runs side by side as columns, with the section's text pinned as the first column: the instruction on the left, the answers to its right.
 
-Each run column shows the model, status, duration, cost, the four token counts with a bar scaled to the largest among the compared runs, files and lines changed, the verdict, and the closing summary. The first column lists every file changed by any of the runs; choosing a file shows each run's diff of that file in its column, so the same change can be read across models. Runs made against different revisions can be compared; each says so.
+Each run column shows the model, status and why a failed run failed, duration, cost, the four token counts with a bar scaled to the largest among the compared runs, files and lines changed, whether its check passed, the verdict, and the closing summary. The first column lists every file changed by any of the runs; choosing a file shows each run's diff of that file in its column, so the same change can be read across models. Runs made against different revisions can be compared; each says so.
 
 ## Ledger view <!-- section:id="ledger-view" status="done" -->
 
-The ledger view replaces the document with a table of every run in the workspace: section, model, status and verdict, when, duration, the four token counts, cost, lines changed, revision and branch. It totals the token counts and cost, can be filtered by status and by chapter, and each row opens its run.
+The ledger view replaces the document with a table of every run in the workspace: section, model, status with why a failed run failed and whether its check passed, verdict, when, duration, the four token counts, cost, lines changed, revision and branch. It totals the token counts and cost, can be filtered by status and by chapter, and each row opens its run.
 
 Beneath the table, the worktrees currently on disk are listed with their branches and the runs they belong to.
 

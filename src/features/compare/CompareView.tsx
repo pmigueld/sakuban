@@ -4,12 +4,12 @@ import { FileChange, Run, TokenCounts, emptyTokenCounts, getSection } from '../.
 import { openRun, setVerdict, setView, toggleCompare } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
-import { runDurationMs, runLabel } from '../../lib/runs';
+import { endingLabel, runDurationMs, runLabel } from '../../lib/runs';
 import { Button } from '../../ui/Button';
 import { Meter } from '../../ui/Meter';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { RunFileDiff } from '../runs/RunFileDiff';
-import { RunStatusBadge, costLabel, runDrift } from '../runs/RunBits';
+import { CheckWord, RunStatusBadge, costLabel, runDrift } from '../runs/RunBits';
 
 /** The largest value of each count among the runs, so their bars share one scale. */
 export function peakTokens(runs: Run[]): TokenCounts {
@@ -163,7 +163,7 @@ export function CompareView() {
                   <Button variant="quiet" className="compare-open" title="Open this run" onClick={() => openRun(run.id)}>
                     <span className="block truncate text-[14px] font-semibold text-ink">{runLabel(run)}</span>
                   </Button>
-                  <RunStatusBadge status={run.status} />
+                  <RunStatusBadge status={run.status} ending={endingLabel(run)} />
                 </div>
                 <div className="mt-0.5 text-[11.5px] text-ink-3">
                   {run.scope === 'chain' ? 'Chain' : 'Slice'} · {formatDuration(runDurationMs(run))} · {costLabel(run)}
@@ -182,6 +182,7 @@ export function CompareView() {
                     <span>Changes not measured yet</span>
                   )}
                   {drift.kind !== 'current' && <span className="text-warn" title={drift.text}>spec changed since</span>}
+                  <CheckWord run={run} />
                 </div>
                 <div className="mt-2 flex gap-1.5">
                   <Button

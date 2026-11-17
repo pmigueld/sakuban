@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, CornerDownRight, Download, FolderX, Square, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
-import { FileChange, Run, RunEvent, shortRevision } from '../../core';
+import { ArrowLeft, CornerDownRight, Download, FolderX, RotateCw, Square, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
+import { FileChange, Run, RunEvent, ScriptResult, shortRevision } from '../../core';
 import { api } from '../../api/client';
-import { applyRunCode, cancelRun, continueRun, deleteRun, openRun, removeRunWorktree, setVerdict } from '../../store/actions';
+import { applyRunCode, cancelRun, continueRun, deleteRun, openRun, removeRunWorktree, resumeRun, setVerdict } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatCost, formatDateTime, formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
-import { isActive, runDurationMs, runLabel } from '../../lib/runs';
+import { canResume, checkState, endingLabel, isActive, runDurationMs, runLabel, scriptDurationMs, staleness } from '../../lib/runs';
 import { Button } from '../../ui/Button';
 import { confirm } from '../../ui/confirm';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '../../ui/Tabs';
@@ -19,6 +19,10 @@ type DetailTab = 'summary' | 'changes' | 'proposals' | 'log' | 'context';
 
 const END_REASON: Record<string, string> = {
   'agent-error': 'The agent reported an error.',
+  'usage-limit': 'Stopped by the account’s usage limit.',
+  'sign-in': 'The agent is not signed in, or its sign-in was refused. Sign in again in the agent’s own tool.',
+  'provider-error': 'The model provider failed.',
+  'setup-failed': 'The setup command failed, so the agent was not started.',
   cancelled: 'Cancelled before it finished.',
   timeout: 'Stopped because it ran past the time limit.',
   interrupted: 'The Sakuban server stopped while this run was in progress.',
@@ -33,6 +37,37 @@ function useTick(active: boolean): void {
     const timer = setInterval(() => setTick((n) => n + 1), 1000);
     return () => clearInterval(timer);
   }, [active]);
+}
+
+/** A setup or check command: its result in words, how long it ran, the command, and its output on request. */
+function ScriptRow({ label, script }: { label: string; script: ScriptResult }) {
+  const [showOutput, setShowOutput] = useState(false);
+  const duration = scriptDurationMs(script);
+  const word =
+    script.finishedAt === null
+      ? { text: 'Running…', className: 'text-ink-3' }
+      : script.passed
+        ? { text: 'Passed', className: 'text-ok' }
+        : {
+            text: `Failed (${script.exitCode !== null ? `exit ${script.exitCode}` : (script.signal ?? 'no exit code')})`,
+            className: 'text-bad',
+          };
+  return (
+    <Row label={label}>
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-baseline gap-x-2 text-[12px]">
+          <span className={word.className}>{word.text}</span>
+          <span className="num text-ink-3">{formatDuration(duration)}</span>
+          {script.error && <span className="text-bad">{script.error}</span>}
+        </div>
+        <div className="num break-all text-[11px] text-ink-2">{script.command.join(' ')}</div>
+        <Button variant="quiet" size="sm" className="-ml-1.5" aria-expanded={showOutput} onClick={() => setShowOutput((open) => !open)}>
+          Show output
+        </Button>
+        {showOutput && <pre className="ui-mono">{script.outputTail || 'The command printed nothing.'}</pre>}
+      </div>
+    </Row>
+  );
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -143,7 +178,10 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const [applying, setApplying] = useState(false);
   const branch = useApp((s) => s.git?.branch ?? null);
   const active = isActive(run);
-  useTick(active);
+  const checkRunning = checkState(run) === 'running';
+  // Stop, the verdict and deletion wait for the check too: it is still working in the worktree.
+  const busy = active || checkRunning;
+  useTick(busy);
 
   useEffect(() => setTab(isActive(run) ? 'log' : 'summary'), [run.id]);
 
@@ -154,7 +192,10 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const files = run.outcome?.files ?? [];
   const specFiles = run.outcome?.specFiles ?? [];
   const models = Object.entries(run.usage.byModel);
-  const canContinue = !readOnly && !active && drift.kind === 'stale' && run.sessionId !== null && !run.worktreeRemoved && !hasChild;
+  // Continue and resume exclude each other: continue only once the specification has changed, resume only while it has not.
+  const stale = staleness(spec, run);
+  const canContinue = !readOnly && !busy && drift.kind === 'stale' && run.sessionId !== null && !run.worktreeRemoved && !hasChild;
+  const showResume = !readOnly && canResume(run, runs, stale);
 
   const tabs: Array<[DetailTab, string]> = [
     ['summary', 'Summary'],
@@ -173,7 +214,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
 
       <div className="flex items-start justify-between gap-2">
         <h3 className="text-[15px] font-semibold leading-snug text-ink">{runLabel(run)}</h3>
-        <RunStatusBadge status={run.status} />
+        <RunStatusBadge status={run.status} ending={endingLabel(run)} />
       </div>
       <p className="mt-0.5 text-[12px] text-ink-3">
         {run.scope === 'chain' ? 'Chain' : 'Slice'} · {formatDuration(runDurationMs(run))} · started {formatDateTime(run.startedAt ?? run.createdAt)}
@@ -181,6 +222,11 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
       </p>
       {(run.error || (run.endReason && END_REASON[run.endReason])) && (
         <p className="run-note mt-2 text-[12.5px] leading-snug text-bad">{run.error ?? END_REASON[run.endReason ?? '']}</p>
+      )}
+      {run.endReason === 'usage-limit' && (
+        <p className="mt-1 text-[12.5px] leading-snug text-ink-2">
+          {run.resetsAt ? `The limit resets ${formatDateTime(run.resetsAt)}.` : 'The agent did not say when the limit resets.'}
+        </p>
       )}
 
       <div className="ui-card mt-3 p-3">
@@ -245,7 +291,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
           </Row>
         )}
         {parent && (
-          <Row label="Continues">
+          <Row label={run.continuation === 'resume' ? 'Resumes' : 'Continues'}>
             <button type="button" className="wikilink text-left" onClick={() => openRun(parent.id)}>
               {runLabel(parent)}, {formatDateTime(parent.createdAt)}
             </button>
@@ -257,13 +303,25 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
             <CopyButton text={run.command.join(' ')} label="Copy the command" />
           </Row>
         )}
+        {run.setup && <ScriptRow label="Setup" script={run.setup} />}
+        {run.check && <ScriptRow label="Check" script={run.check} />}
       </dl>
 
       {!readOnly && (
         <div className="mt-3 flex flex-wrap gap-1.5">
-          {active && (
+          {busy && (
             <Button size="sm" onClick={() => void cancelRun(run.id)}>
               <Square size={12} /> Stop
+            </Button>
+          )}
+          {showResume && (
+            <Button
+              variant="primary"
+              size="sm"
+              title="Pick up where it stopped, in the same worktree and session. The specification has not changed."
+              onClick={() => void resumeRun(run.id)}
+            >
+              <RotateCw size={12} /> Resume
             </Button>
           )}
           {canContinue && (
@@ -276,7 +334,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
               <CornerDownRight size={12} /> Continue with spec changes
             </Button>
           )}
-          {!active && (
+          {!busy && (
             <>
               <Button
                 size="sm"
@@ -353,7 +411,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
               <span className="num text-ok">+{run.outcome.added}</span> <span className="num text-bad">−{run.outcome.removed}</span>
             </p>
           )}
-          {!readOnly && !active && files.length > 0 && (
+          {!readOnly && !busy && files.length > 0 && (
             <div className="mb-2.5 flex flex-wrap items-center gap-2">
               <Button
                 size="sm"

@@ -101,6 +101,227 @@ describe('Claude Code stream-json parser', () => {
     expect(usage.outputTokens).toBeNull();
     expect(usage.complete).toBe(false);
   });
+
+  describe('failures outside the model’s work', () => {
+    const reset = new Date(1790000000 * 1000).toISOString();
+
+    it('reports a rejected rate limit as a usage limit with its reset', () => {
+      const { parser, events } = parseAll('claude-stream-json', fixture('claude-usage-limit.jsonl'));
+      expect(parser.failure).toEqual({
+        kind: 'usage-limit',
+        message: "Claude's usage limit was reached (five-hour window).",
+        resetsAt: reset,
+      });
+      expect(parser.terminal).toEqual({ ok: false, message: "You've hit your 5-hour limit · resets 3pm" });
+      // The synthetic message names the model <synthetic>; it must not become the run's model.
+      expect(parser.resolvedModel).toBe('claude-haiku-5-5');
+      const statuses = events.filter((e) => e.kind === 'status').map((e) => e.text);
+      expect(statuses[0]).toContain('claude-haiku-5-5');
+      expect(statuses).toContain(`Usage limit reached (five-hour window), resets ${reset}`);
+    });
+
+    it('lets a rejected limit served from overage pass', () => {
+      const { parser, events } = parseAll('claude-stream-json', fixture('claude-overage-allowed.jsonl'));
+      expect(parser.failure).toBeNull();
+      expect(parser.terminal).toEqual({ ok: true, message: null });
+      expect(events.some((e) => e.kind === 'status' && e.text.includes('Usage limit'))).toBe(false);
+    });
+
+    it('warns as the limit approaches without failing the run', () => {
+      const { parser, events } = parseAll(
+        'claude-stream-json',
+        JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'seven_day', resetsAt: 1790000000 } })
+      );
+      expect(parser.failure).toBeNull();
+      expect(events).toEqual([{ kind: 'status', text: 'Approaching the usage limit (seven-day window)' }]);
+    });
+
+    it('stops counting a limit once the agent works past it', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        [
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }),
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour' } }),
+          JSON.stringify({ type: 'assistant', message: { model: 'claude-test', content: [{ type: 'text', text: 'Carrying on.' }] } }),
+          JSON.stringify({ type: 'assistant', error: 'max_output_tokens', message: { model: '<synthetic>', content: [] } }),
+          JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, num_turns: 20 }),
+        ].join('\n')
+      );
+      expect(parser.terminal).toEqual({ ok: false, message: 'error_max_turns' });
+      expect(parser.failure).toBeNull();
+    });
+
+    it('forgets an outside cause once the model answers again', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        [
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }),
+          JSON.stringify({ type: 'assistant', message: { model: 'claude-test', content: [{ type: 'text', text: 'Carrying on.' }] } }),
+        ].join('\n')
+      );
+      expect(parser.failure).toBeNull();
+    });
+
+    it('leaves no outside cause when the run is killed after the limit let it through', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        [
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }),
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour' } }),
+          JSON.stringify({ type: 'assistant', message: { model: 'claude-test', content: [{ type: 'text', text: 'Carrying on.' }] } }),
+        ].join('\n')
+      );
+      // Nothing here says how the run ended, and the limit is not what stopped it.
+      expect(parser.terminal).toBeNull();
+      expect(parser.failure).toBeNull();
+    });
+
+    it('forgets a limit as soon as a warning replaces the rejection', () => {
+      const parser = createClaudeParser();
+      parser.feed(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }));
+      parser.feed(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'seven_day' } }));
+      expect(parser.failure).toBeNull();
+    });
+
+    it('keeps a limit only a synthetic message names, even when nothing follows', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        [
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }),
+          JSON.stringify({ type: 'assistant', message: { model: '<synthetic>', content: [] }, error: 'rate_limit' }),
+        ].join('\n')
+      );
+      expect(parser.failure).toMatchObject({ kind: 'usage-limit', resetsAt: new Date(1790000000 * 1000).toISOString() });
+    });
+
+    it('lets the result name a limit the agent had worked past', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        [
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }),
+          JSON.stringify({ type: 'assistant', message: { model: 'claude-test', content: [{ type: 'text', text: 'Carrying on.' }] } }),
+          JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, api_error_status: 429 }),
+        ].join('\n')
+      );
+      // The old reset went with the signal; the result names the limit, not a time.
+      expect(parser.failure).toMatchObject({ kind: 'usage-limit', resetsAt: null });
+    });
+
+    it('keeps the latest reset when several limits report one', () => {
+      const parser = createClaudeParser();
+      parser.feed(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }));
+      parser.feed(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'seven_day', resetsAt: 1790500000 } }));
+      expect(parser.failure).toEqual({
+        kind: 'usage-limit',
+        message: "Claude's usage limit was reached (seven-day window).",
+        resetsAt: new Date(1790500000 * 1000).toISOString(),
+      });
+    });
+
+    it('ignores a reset time a date cannot hold', () => {
+      for (const resetsAt of [0, -1790000000, 1e300, 'tomorrow']) {
+        const { parser } = parseAll(
+          'claude-stream-json',
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt } })
+        );
+        expect(parser.failure).toMatchObject({ kind: 'usage-limit', resetsAt: null });
+      }
+    });
+
+    it('reports a refused sign-in', () => {
+      const { parser } = parseAll('claude-stream-json', fixture('claude-signed-out.jsonl'));
+      expect(parser.failure).toEqual({
+        kind: 'sign-in',
+        message: 'Claude Code is not signed in, or its sign-in was refused: Invalid API key · Please run /login',
+        resetsAt: null,
+      });
+    });
+
+    it('reports an overloaded API as a provider error, after saying it is retrying', () => {
+      const { parser, events } = parseAll('claude-stream-json', fixture('claude-provider-error.jsonl'));
+      expect(parser.failure).toMatchObject({ kind: 'provider-error', resetsAt: null });
+      expect(parser.failure!.message).toMatch(/^The Claude API failed: API Error: 529/);
+      expect(events.map((e) => e.text)).toContain('The API answered overloaded (529); retrying, attempt 1 of 10');
+    });
+
+    it('leaves a plain agent error to the model', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        [
+          JSON.stringify({ type: 'system', subtype: 'init', session_id: 's', model: 'm' }),
+          JSON.stringify({ type: 'assistant', message: { model: '<synthetic>', content: [] }, error: 'max_output_tokens' }),
+          JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 1 }),
+        ].join('\n')
+      );
+      expect(parser.failure).toBeNull();
+      expect(parser.terminal).toEqual({ ok: false, message: 'error_during_execution' });
+    });
+
+    it('keeps the failure an assistant error named when the result does not name one', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        [
+          JSON.stringify({
+            type: 'assistant',
+            message: { model: '<synthetic>', content: [{ type: 'text', text: 'OAuth token has expired' }] },
+            error: 'authentication_failed',
+          }),
+          JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true }),
+        ].join('\n')
+      );
+      expect(parser.failure).toMatchObject({ kind: 'sign-in' });
+      expect(parser.failure!.message).toContain('OAuth token has expired');
+    });
+
+    it('reads the error an assistant message names', () => {
+      const cases: Array<[string, string | null]> = [
+        ['rate_limit', 'usage-limit'],
+        ['billing_error', 'usage-limit'],
+        ['authentication_failed', 'sign-in'],
+        ['oauth_org_not_allowed', 'sign-in'],
+        ['account_on_hold', 'sign-in'],
+        ['verification_required', 'sign-in'],
+        ['cloud_credential_error', 'sign-in'],
+        ['overloaded', 'provider-error'],
+        ['server_error', 'provider-error'],
+        ['max_output_tokens', null],
+        ['invalid_request', null],
+      ];
+      for (const [error, kind] of cases) {
+        const { parser } = parseAll(
+          'claude-stream-json',
+          JSON.stringify({ type: 'assistant', message: { model: '<synthetic>', content: [] }, error })
+        );
+        expect([error, parser.failure?.kind ?? null]).toEqual([error, kind]);
+      }
+    });
+
+    it('reads Claude’s own limit wording in a result, with the reset it names', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        JSON.stringify({
+          type: 'result',
+          subtype: 'error_during_execution',
+          is_error: true,
+          result: "You've hit your 5-hour limit · Resets at 2026-11-17T15:00:00.000Z.",
+        })
+      );
+      expect(parser.failure).toEqual({
+        kind: 'usage-limit',
+        message: "Claude's usage limit was reached.",
+        resetsAt: '2026-11-17T15:00:00.000Z',
+      });
+    });
+
+    it('gives the same result for the same output', () => {
+      const first = parseAll('claude-stream-json', fixture('claude-usage-limit.jsonl')).parser;
+      const second = parseAll('claude-stream-json', fixture('claude-usage-limit.jsonl')).parser;
+      expect(second.failure).toEqual(first.failure);
+      expect(second.terminal).toEqual(first.terminal);
+      expect(second.usage()).toEqual(first.usage());
+      expect(second.summary).toBe(first.summary);
+    });
+  });
 });
 
 describe('opencode json parser', () => {
@@ -155,6 +376,50 @@ describe('opencode json parser', () => {
     );
     expect(parser.terminal).toEqual({ ok: false, message: 'model not found' });
     expect(events).toEqual([{ kind: 'error', text: 'model not found', isError: true }]);
+    // Nothing says why beyond the model: it stays the model's own error.
+    expect(parser.failure).toBeNull();
+  });
+
+  it('reports a 429 as a usage limit', () => {
+    const { parser, events } = parseAll('opencode-json', fixture('opencode-usage-limit.jsonl'));
+    expect(parser.failure).toMatchObject({ kind: 'usage-limit', resetsAt: null });
+    expect(parser.failure!.message).toMatch(/^The usage limit was reached: 429 /);
+    expect(parser.terminal).toMatchObject({ ok: false });
+    expect(events.at(-1)).toMatchObject({ kind: 'error', isError: true });
+    expect(parser.summary).toBe("I'll run the tests.");
+  });
+
+  it('reports a refused provider sign-in', () => {
+    const { parser } = parseAll('opencode-json', fixture('opencode-signed-out.jsonl'));
+    expect(parser.failure).toEqual({
+      kind: 'sign-in',
+      message: 'opencode is not signed in, or its sign-in was refused: Please run `opencode auth login` to sign in to anthropic.',
+      resetsAt: null,
+    });
+  });
+
+  it('reports a server error as the provider failing', () => {
+    const { parser } = parseAll(
+      'opencode-json',
+      JSON.stringify({ type: 'error', sessionID: 'ses_x', error: { name: 'APIError', data: { message: '503 Service Unavailable', statusCode: 503, isRetryable: true } } })
+    );
+    expect(parser.failure).toMatchObject({ kind: 'provider-error' });
+  });
+
+  it('reads Claude’s limit wording passed through opencode', () => {
+    const { parser } = parseAll(
+      'opencode-json',
+      JSON.stringify({
+        type: 'error',
+        sessionID: 'ses_x',
+        error: { name: 'ProviderResponseError', data: { message: "You've hit your 5-hour limit · Resets at 2026-11-17T15:00:00.000Z." } },
+      })
+    );
+    expect(parser.failure).toEqual({
+      kind: 'usage-limit',
+      message: "The usage limit was reached: You've hit your 5-hour limit · Resets at 2026-11-17T15:00:00.000Z.",
+      resetsAt: '2026-11-17T15:00:00.000Z',
+    });
   });
 
   it('marks a turn that ended with stop as complete', () => {
@@ -162,6 +427,20 @@ describe('opencode json parser', () => {
     parser.feed(JSON.stringify({ type: 'step_finish', part: { reason: 'stop', cost: 0.01, tokens: { input: 1, output: 2, reasoning: 3, cache: { read: 4, write: 5 } } } }));
     expect(parser.usage()).toMatchObject({ inputTokens: 1, outputTokens: 2, reasoningTokens: 3, complete: true });
     expect(parser.terminal).toEqual({ ok: true, message: null });
+  });
+
+  it('drops an error once opencode completes a step after it', () => {
+    const { parser } = parseAll(
+      'opencode-json',
+      [
+        JSON.stringify({ type: 'step_start', sessionID: 'ses_x', part: { type: 'step-start' } }),
+        JSON.stringify({ type: 'error', sessionID: 'ses_x', error: { name: 'APIError', data: { message: '503 Service Unavailable', statusCode: 503 } } }),
+        JSON.stringify({ type: 'step_start', sessionID: 'ses_x', part: { type: 'step-start' } }),
+        JSON.stringify({ type: 'step_finish', sessionID: 'ses_x', part: { reason: 'tool-calls', cost: 0, tokens: { input: 4, output: 2 } } }),
+      ].join('\n')
+    );
+    expect(parser.failure).toBeNull();
+    expect(parser.usage().inputTokens).toBe(4);
   });
 });
 
@@ -173,5 +452,18 @@ describe('text parser', () => {
     expect(parser.summary).toBe('Built the thing.\nTests pass.');
     expect(parser.usage().inputTokens).toBeNull();
     expect(parser.usage().complete).toBe(false);
+  });
+
+  it('keeps a usage limit when only a subagent goes on working', () => {
+    const lines = fixture('claude-usage-limit.jsonl').trim().split('\n');
+    const subagent = JSON.stringify({
+      type: 'assistant',
+      message: { id: 'child', model: 'claude-haiku-5-5', content: [{ type: 'text', text: 'Background task finished.' }], usage: { input_tokens: 1, output_tokens: 1 } },
+      parent_tool_use_id: 'toolu_background',
+    });
+    const withResult = parseAll('claude-stream-json', [...lines.slice(0, -1), subagent, lines.at(-1)!].join('\n')).parser;
+    expect(withResult.failure).toMatchObject({ kind: 'usage-limit', resetsAt: new Date(1790000000 * 1000).toISOString() });
+    const olderResult = JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true });
+    expect(parseAll('claude-stream-json', [...lines.slice(0, -1), subagent, olderResult].join('\n')).parser.failure).toMatchObject({ kind: 'usage-limit' });
   });
 });

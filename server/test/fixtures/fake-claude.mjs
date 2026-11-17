@@ -1,5 +1,6 @@
 // A stand-in for the `claude` executable, installed on PATH by the tests as `claude`.
 // Answers --version, records its arguments and input, appends to work.txt, and speaks stream-json.
+// The model `limit` stops on a usage limit unless the session is resumed.
 // Remembers created sessions in $FAKE_AGENT_LOG/sessions so --resume of an unknown id fails.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,6 +32,14 @@ writeFileSync(join(log, 'sessions', session), 'x');
 const model = option('--model') ?? 'claude-default';
 emit({ type: 'system', subtype: 'init', session_id: session, model: `claude-${model}-test`, permissionMode: option('--permission-mode'), apiKeySource: 'none', claude_code_version: '9.9.9' });
 appendFileSync('work.txt', `${resume ? 'continued' : 'started'} ${runId}\n`);
+// The model "limit" runs into the five-hour usage limit on its first turn, as Claude Code reports it,
+// and leaves its work uncommitted; resumed, it carries on.
+if (model === 'limit' && !resume) {
+  emit({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1790000000, rateLimitType: 'five_hour' }, session_id: session });
+  emit({ type: 'assistant', message: { id: `msg_${runId}_limit`, model: '<synthetic>', content: [{ type: 'text', text: "You've hit your 5-hour limit · resets 3pm" }], usage: { input_tokens: 0, output_tokens: 0 } }, parent_tool_use_id: null, error: 'rate_limit', session_id: session });
+  emit({ type: 'result', subtype: 'success', is_error: true, api_error_status: 429, terminal_reason: 'api_error', num_turns: 1, result: "You've hit your 5-hour limit · resets 3pm", total_cost_usd: 0, modelUsage: {}, session_id: session });
+  process.exit(1);
+}
 emit({ type: 'assistant', message: { id: `msg_${runId}`, model: `claude-${model}-test`, content: [{ type: 'text', text: 'Done.' }], usage: { input_tokens: 1, output_tokens: 2 } }, session_id: session });
 emit({
   type: 'result',

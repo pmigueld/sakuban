@@ -141,3 +141,30 @@ describe('CompareView', () => {
     expect(getState().view).toBe('document');
   });
 });
+
+describe('CompareView endings and checks', () => {
+  const check = (passed: boolean) =>
+    ({
+      command: ['npm', 'test'],
+      startedAt: '2026-11-14T01:03:00.000Z',
+      finishedAt: '2026-11-14T01:03:20.000Z',
+      exitCode: passed ? 0 : 1,
+      signal: null,
+      passed,
+      error: null,
+      outputTail: '',
+    }) as Run['check'];
+
+  it('says why a failed run failed, and whether each check passed', () => {
+    setState({
+      runs: [
+        { ...FABLE, check: check(true) },
+        { ...OPUS, status: 'failed', endReason: 'usage-limit', check: check(false) },
+      ],
+    });
+    const view = render(<CompareView />);
+    expect(view.getByText('· Usage limit')).toBeInTheDocument();
+    expect(view.getByText('Check passed')).toBeInTheDocument();
+    expect(view.getByText('Check failed')).toBeInTheDocument();
+  });
+});

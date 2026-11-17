@@ -18,7 +18,8 @@ A run records:
 - the agent, its version, the model asked for and the model the agent says it used, the effort, and the exact command line;
 - the revision, a hash of each part of the context, and the full context it was given;
 - the commit and branch it started from, its own branch and its worktree path;
-- its status, how it ended, and timestamps;
+- its status, how it ended (see [[#endings]]), and timestamps, among them when the agent's process ended, apart from when Sakuban finished recording the run;
+- what the workspace's setup and check commands did in its worktree, see [[#scripts]];
 - its usage, see [[#usage]];
 - its outcome: the model's closing summary, the commits it made, the files it changed with lines added and removed, and separately the specification files it changed;
 - the author's verdict on it, see [[#verdict]].
@@ -36,6 +37,10 @@ An agent is a command-line coding harness installed on the machine. Sakuban does
 The context never travels on a command line. There it would be capped by the operating system, at about 128 KB for one argument on Linux, which a large chain can exceed, and it would be readable in the machine's process list. A custom agent can still ask for it as an argument, and then carries that limit.
 
 Agents that are not installed are shown as unavailable, with the reason. Each agent offers a list of models; any other model name can be typed in and is passed through unchanged.
+
+### Adapters <!-- section:id="adapters" status="done" -->
+
+Each agent is one adapter: how it is found and started, how its output is read, and what it can do. What it can do is declared, not inferred from its name: whether a run can be carried on in the same session, whether Sakuban chooses the session id before the agent starts or the agent reports its own, whether it reports token usage, and whether it keeps its own record of a session to read back once it exits. The engine asks those questions and never which agent it is, so adding an agent is adding an adapter.
 
 ### Bring your own subscription <!-- section:id="sign-in" status="done" -->
 
@@ -67,13 +72,16 @@ A run is `queued`, then `running`, then one of `succeeded`, `failed` or `cancell
 
 1. The specification is snapshotted and the context is compiled from the snapshot. If the result is not the revision the author was shown, nothing is started.
 2. The branch and worktree are created at once, for every model chosen, so all of them start from the same place.
-3. The agent is started when a slot is free. At most a configured number of runs execute at once; the rest wait as `queued`.
+3. When a slot is free, the workspace's setup command runs in the worktree, if there is one, and then the agent is started. At most a configured number of runs execute at once; the rest wait as `queued`.
 4. The agent's output is written to a file as it arrives, parsed line by line into events (text, tool calls, usage), and appended to the run's log.
-5. When the agent exits, the run is finalised: anything it left uncommitted is committed on its branch, the diff against the starting commit is measured, changes to specification files are set apart as proposals, and the closing summary is kept.
+5. When the agent exits, the run is finalised: the time it exited is kept, anything it left uncommitted is committed on its branch, the diff against the starting commit is measured, changes to specification files are set apart as proposals, and the closing summary is kept.
+6. If the agent succeeded and the workspace has a check command, it runs in the worktree, and its result is kept with the run.
 
 A run is `succeeded` when the agent exited cleanly and, where it reports one, said it finished without error. Every other ending is `failed` or `cancelled`, with the reason recorded. Finalising happens for every ending, so a cancelled or failed run still shows what it had written.
 
-Cancelling stops the agent and everything it started. A run that exceeds the time limit is stopped the same way.
+A run's duration is the agent's: from when its process started to when it exited. Committing, measuring and checking afterwards are Sakuban's work and are not counted in it, and a run that ended while the server was stopped is not made longer by the wait.
+
+Cancelling stops the agent and everything it started. A run that exceeds the time limit is stopped the same way. Cancelling a run whose setup or check command is running stops that command the same way.
 
 Between `queued` and its ending a run passes through phases its record does not name: its worktree is being made, it waits for a slot, its agent is being started, the agent runs, it has been asked to stop, it is being finalised. The server keeps these as one state machine per run, and a request means what it means in the phase the run is in. A cancel ends a waiting run without starting it. One that arrives while the agent is being started takes effect as soon as there is a process to stop. Once the agent has exited by itself a cancel changes nothing, so a run that finished is never recorded as cancelled. A run does not end while git is still making its worktree, so deleting it always finds the worktree and the branch to remove. Finalising one run never holds up following the others.
 
@@ -87,7 +95,41 @@ A finished run can be continued once the specification has changed since its rev
 
 This is how a run that is nearly right gets finished without starting over, and without a prompt box. The correction is written into the specification, where the next model will read it too.
 
-A run cannot be continued while it is in progress, after its worktree is removed, when its agent cannot resume a session, or when nothing in its context has changed.
+A run cannot be continued while it is in progress, after its worktree is removed, when its agent cannot resume a session, or when nothing in its context has changed. When the run being continued did not finish, the note says so as well, and how it ended.
+
+## Resuming a run <!-- section:id="resuming" status="done" -->
+
+A run that stopped before it finished can be resumed: picked up in the same worktree, on the same branch, in the same agent session, with the same specification. This is for a run cut short by something other than its own work, such as a usage limit, a sign-in that expired, the provider failing, the time limit, a cancel, or the machine stopping.
+
+Like a continuation, a resumed run is a new run, and its input is not a message from the author. It is a fixed note from Sakuban: the previous turn on this run ended before it was finished, how it ended, and to carry on with the same task from where the worktree stands.
+
+A run can be resumed when it ended as `failed` or `cancelled`, its agent was started and can resume a session, its worktree is still there, it has not already been continued or resumed, and nothing in its context has changed. When the context has changed, the run is [[#continuing|continued]] instead, which gives the agent the change as well. A run that ended on a usage limit can be resumed at any time; the interface says when the limit resets, where the agent said.
+
+## Why a run failed <!-- section:id="endings" status="done" -->
+
+A failed run says why, from what its agent reported, never guessed from wording the agent does not use for it:
+
+| Ending | Meaning |
+| --- | --- |
+| Agent error | The agent ran and reported an error, or exited without finishing. |
+| Usage limit | The account behind the agent ran out of usage. When the agent reports when the limit resets, the run keeps that time. |
+| Signed out | The agent is not signed in, or its sign-in was refused. Signing in again is done in the agent's own tool. |
+| Provider error | The model provider failed: it was overloaded, answered with a server error, or could not be reached. |
+| Setup failed | The workspace's setup command failed, so the agent was never started. |
+| Time limit, cancelled, interrupted, could not start | As in [[#lifecycle]]. |
+
+Only an agent error says something about the model's work. The others are the account's, the provider's, the machine's or the workspace's, so a tally of how a model's runs turned out leaves them out, and such a run can be [[#resuming|resumed]] as it stands. A run stopped at the time limit while its agent waited on a usage limit ended on the usage limit.
+
+## Setup and check <!-- section:id="scripts" status="done" -->
+
+The author can give a workspace two commands, in their own settings folder and never in the repository, see [[05-server#config|Configuration]]. Each is a program and its arguments, run without a shell in the run's worktree, in the same folder and with the same environment the agent gets, and stopped after its own time limit.
+
+- **Setup** runs once a run has a slot, before its agent starts, so models do not spend tokens installing dependencies. If it fails, the agent is not started and the run ends as setup failed. A continued or resumed run works in a worktree that was already set up, so setup does not run again. What it creates should be ignored by git, as installed dependencies usually are; anything else becomes part of the run's changes.
+- **Check** runs after an agent that succeeded, such as the project's tests, so runs can be compared by whether they pass. Its result is kept with the run and does not change how the run ended. Whatever it changes in the worktree, other than ignored files, is undone afterwards, so a later continuation does not commit it.
+
+While either runs, the run holds its slot and can be cancelled. Their output is kept with the run's files, and the last lines are shown with the run. A command has finished only when nothing it started is left: when it ends, by itself or because it was stopped, whatever it left running is stopped too, asked first and killed after a grace period.
+
+A command still running when the server stops is stopped with it, and the server lets go of the workspace only once the command is gone and what a check changed is undone, so the next server never finds a worktree something is still writing in. A server that dies cannot stop its command; the next one stops what it left behind, its leader or whatever the leader started, before recording it as interrupted and undoing what a check changed.
 
 ## Proposals <!-- section:id="proposals" status="done" -->
 
@@ -145,9 +187,7 @@ This action is the only way Sakuban writes to the author's files outside the spe
 
 Ideas that fit the principles and are not designed yet.
 
-- A command run in every worktree after the agent finishes, such as the project's tests, so Compare can show which runs pass.
-- A command run in every worktree before the agent starts, such as installing dependencies, so models do not spend tokens on setup.
 - Comments on lines of a run's diff, sent to the agent when the run is continued.
 - A direct diff between two runs of the same file.
-- A Codex adapter: its command-line tool signs in with a ChatGPT plan and reports events as JSON, so it can be a third built-in agent with token counts and continuation. Planned for the next version.
+- A Codex adapter: its command-line tool signs in with a ChatGPT plan and reports events as JSON, so it can be a third built-in agent with token counts and continuation. Planned for the next version, as an [[#adapters|adapter]].
 - Running each agent inside a container, such as Docker, with only its worktree mounted. Agents run unattended and are trusted to stay in their worktree; a container would enforce that instead of relying on the agent's own permission mode.

@@ -245,7 +245,7 @@ describe('configuration', () => {
     const ws = makeWorkspace({ files: { 'spec/a.md': '# A\n' } });
     cleanups.push(ws.cleanup);
     expect(loadWorkspaceConfig(ws.root)).toEqual({ specDir: 'spec', maxParallelRuns: 3 });
-    expect(loadUserConfig(join(ws.home, 'nowhere'))).toEqual({ agents: {}, worktreeRoot: null, runTimeoutMinutes: 90 });
+    expect(loadUserConfig(join(ws.home, 'nowhere'))).toEqual({ agents: {}, worktreeRoot: null, runTimeoutMinutes: 90, workspaces: {} });
     ws.write('sakuban.config.json', '{ not json');
     expect(() => loadWorkspaceConfig(ws.root)).toThrow(/not valid JSON/);
   });

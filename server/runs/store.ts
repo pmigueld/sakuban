@@ -14,6 +14,7 @@
  *
  * - `<id>.run`           marks a run this machine created; a record without it is never read
  * - `<id>.proc.json`     process id, start time and how far the output was read
+ * - `<id>.life.json`     the run's lifecycle while it has an agent, for the next server to carry on with
  */
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -109,6 +110,7 @@ export interface RunPaths {
   stderr: string;
   events: string;
   proc: string;
+  life: string;
   exit: string;
 }
 
@@ -164,6 +166,7 @@ export class RunStore {
       stderr: `${base}.stderr.log`,
       events: `${base}.events.jsonl`,
       proc: join(this.options.stateDir, `${id}.proc.json`),
+      life: join(this.options.stateDir, `${id}.life.json`),
       exit: `${base}.exit.json`,
     };
   }
@@ -281,6 +284,20 @@ export class RunStore {
 
   removeProc(id: string): void {
     rmSync(this.paths(id).proc, { force: true });
+  }
+
+  /** The persisted snapshot of a run's lifecycle. What it holds is the lifecycle's to check when it is restored. */
+  readLife(id: string): unknown {
+    return readJson<unknown>(this.paths(id).life);
+  }
+
+  writeLife(id: string, snapshot: unknown): void {
+    this.ensureDir();
+    writeAtomic(this.paths(id).life, JSON.stringify(snapshot));
+  }
+
+  removeLife(id: string): void {
+    rmSync(this.paths(id).life, { force: true });
   }
 
   readExit(id: string): ExitInfo | null {

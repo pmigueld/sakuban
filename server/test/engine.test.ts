@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildWorkspace, compileContext, listProposals } from '../../src/core/index.ts';
@@ -316,6 +316,52 @@ describe('restarts', () => {
     expect(end.usage.complete).toBe(true);
     expect(second.events(run.id).some((e) => e.text.includes('following this run again'))).toBe(true);
   });
+
+  it('keeps a cancel that was under way when the server stopped', async () => {
+    const ws = setup();
+    const first = await engineOf(ws);
+    const run = await startOne(first, 'stubborn');
+    killLater(first, run.id);
+    await waitFor(() => first.store.get(run.id)!.status === 'running' && existsSync(join(run.worktreePath!, 'partial.txt')), 'the agent to start');
+    const pid = first.store.readProc(run.id)!.pid;
+
+    // The agent is asked to stop and ignores it. The server goes before the grace period is over,
+    // so it never kills it.
+    void first.cancel(run.id);
+    await waitFor(() => first.events(run.id).some((e) => e.text === 'Cancelling'), 'the cancel to begin');
+    first.close();
+    expect(processAlive(pid, null)).toBe(true);
+
+    // The next server finishes what the last one began: the agent is killed and the run is cancelled.
+    const second = await engineOf(ws, ws.newContext());
+    const end = await waitFor(() => finished(second.store.get(run.id)), 'the run to end', 5000);
+    expect(end).toMatchObject({ status: 'cancelled', endReason: 'cancelled' });
+    await waitFor(() => !processAlive(pid, null), 'the agent to be killed', 5000);
+    expect(second.events(run.id).filter((e) => e.text === 'Cancelling')).toHaveLength(1);
+    // Once the run has ended there is no lifecycle left to carry on with.
+    expect(existsSync(second.store.paths(run.id).life)).toBe(false);
+  }, 20_000);
+
+  for (const kept of [true, false]) {
+    it(`stops a run at its time limit, not a whole limit after a restart${kept ? '' : ', when no lifecycle was kept'}`, async () => {
+      const ws = setup({ runTimeoutMinutes: 0.05 }); // 3 seconds
+      const first = await engineOf(ws);
+      const run = await startOne(first, 'sleep');
+      killLater(first, run.id);
+      const started = await waitFor(() => first.store.get(run.id)!.startedAt, 'the agent to start');
+      await new Promise((r) => setTimeout(r, Math.max(0, Date.parse(started) + 1500 - Date.now())));
+      first.close();
+      // A run started by an earlier version has no lifecycle kept: it has its record and its start.
+      if (!kept) rmSync(first.store.paths(run.id).life);
+      expect(existsSync(first.store.paths(run.id).life)).toBe(kept);
+
+      const second = await engineOf(ws, ws.newContext());
+      const end = await waitFor(() => finished(second.store.get(run.id)), 'the run to end', 10_000);
+      expect(end).toMatchObject({ status: 'failed', endReason: 'timeout' });
+      // Three seconds after it started, give or take the stopping; a whole limit after the restart would be four and a half.
+      expect(Date.parse(end.finishedAt!) - Date.parse(end.startedAt!)).toBeLessThan(4000);
+    }, 20_000);
+  }
 
   it('a second server on the same workspace leaves the first one’s runs alone', async () => {
     const ws = setup();

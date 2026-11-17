@@ -8,6 +8,7 @@
 //   fail        reports an error result and exits 1
 //   sleep       writes partial.txt, then waits a minute (to be cancelled, timed out or killed)
 //   sleep-short waits 1.5 s, then behaves like ok
+//   stubborn    like sleep, but ignores a request to stop: only a kill ends it
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -69,6 +70,10 @@ if (scenario === 'fail') {
   emit({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 1, session_id: session });
   process.exit(1);
 } else if (scenario === 'sleep') {
+  writeFileSync('partial.txt', 'half done\n');
+  setTimeout(() => process.exit(0), 60_000);
+} else if (scenario === 'stubborn') {
+  process.on('SIGTERM', () => {});
   writeFileSync('partial.txt', 'half done\n');
   setTimeout(() => process.exit(0), 60_000);
 } else if (scenario === 'sleep-short') {

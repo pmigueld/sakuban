@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
-import { createActor } from 'xstate';
+import { createActor, createAsyncLogic, types, type Actor } from 'xstate-v6';
 import { compileContext, contextDrift } from '../../src/core/context.ts';
 import { hashText } from '../../src/core/hash.ts';
 import { chapterKeyOf } from '../../src/core/parse.ts';
@@ -47,14 +47,16 @@ import {
 } from '../git.ts';
 import { buildContinuationNote } from './continuation.ts';
 import {
+  hasAgent,
   holdsSlot,
   isFollowed,
   quietClock,
+  restoreLifecycle,
   runLifecycle,
-  type Lifecycle,
-  type LifecycleContext,
+  type FinishInput,
   type LifecycleEvent,
   type LifecycleInput,
+  type LifecycleSnapshot,
   type StopReason,
   type Unstarted,
 } from './lifecycle.ts';
@@ -92,16 +94,17 @@ interface Active {
   stdoutRest: Buffer;
   stderrRest: Buffer;
   stderrEvents: number;
-  deadline: number;
   /** When the process behind `pid` was last confirmed to be the one this run started. */
   identityCheckedAt: number;
   lastSaved: number;
   dirty: boolean;
 }
 
+type LifeActor = Actor<typeof runLifecycle>;
+
 /** A run this server has taken up, see `lifecycle.ts`. */
 interface Life {
-  actor: Lifecycle;
+  actor: LifeActor;
   /** Resolves once the run has ended, or this server has stopped following it. */
   ended: Promise<void>;
 }
@@ -340,11 +343,13 @@ export class RunEngine {
   private readonly lives = new Map<string, Life>();
   private readonly lifecycle = runLifecycle.provide({
     actions: {
-      launch: ({ context }) => this.startAgent(context.id),
-      announceStop: ({ context }) => this.announceStop(context),
-      signalStop: ({ context }) => this.signal(context.id, 'SIGTERM'),
-      kill: ({ context }) => this.signal(context.id, 'SIGKILL'),
-      finish: ({ context }) => this.finish(context),
+      launch: (id) => this.startAgent(id),
+      announceStop: ({ id, reason }) => this.announceStop(id, reason),
+      signalStop: (id) => this.signal(id, 'SIGTERM'),
+      kill: (id) => this.signal(id, 'SIGKILL'),
+    },
+    actors: {
+      finish: createAsyncLogic({ schemas: { input: types<FinishInput>() }, run: ({ input }) => this.finish(input) }),
     },
   });
   /** Set while the runs the last server left are being picked up. */
@@ -741,8 +746,16 @@ export class RunEngine {
   // ── Lifecycles.
 
   /** Takes up a run: from here until it has ended, its lifecycle says where it is. */
-  private begin(id: string, from: LifecycleInput['from']): Life {
-    const actor = createActor(this.lifecycle, { input: { id, from, killGraceMs: this.killGraceMs }, clock: quietClock });
+  private begin(id: string, from: LifecycleInput['from'], timeLimitMs = this.timeLimitMs()): Life {
+    const input = { id, from, killGraceMs: this.killGraceMs, timeLimitMs };
+    return this.follow(id, createActor(this.lifecycle, { input, clock: quietClock }));
+  }
+
+  /**
+   * Follows a run's lifecycle until it has ended. While the run has an agent, the lifecycle's
+   * snapshot is kept beside it, so the next server can carry on where this one stopped.
+   */
+  private follow(id: string, actor: LifeActor): Life {
     let settle = () => {};
     const life: Life = { actor, ended: new Promise<void>((resolve) => (settle = resolve)) };
     const leave = () => {
@@ -752,6 +765,7 @@ export class RunEngine {
       this.pump();
     };
     actor.subscribe({
+      next: (snapshot) => this.keep(id, actor, snapshot),
       complete: leave,
       error: (error) => {
         console.error(`[sakuban] run ${id} is no longer followed:`, error);
@@ -761,6 +775,22 @@ export class RunEngine {
     this.lives.set(id, life);
     actor.start();
     return life;
+  }
+
+  /**
+   * Writes a lifecycle's snapshot down once the run has an agent, and removes it once the run has
+   * ended. A lifecycle stopped by a closing server is left as it was last written: that is the one
+   * the next server carries on with.
+   */
+  private keep(id: string, actor: LifeActor, snapshot: LifecycleSnapshot): void {
+    this.attempt(id, 'keeping its lifecycle', () => {
+      if (snapshot.status === 'done') this.store.removeLife(id);
+      else if (snapshot.status === 'active' && hasAgent(snapshot)) this.store.writeLife(id, actor.getPersistedSnapshot());
+    });
+  }
+
+  private timeLimitMs(): number {
+    return this.ctx.user.runTimeoutMinutes * 60_000;
   }
 
   private tell(id: string, event: LifecycleEvent): void {
@@ -881,7 +911,6 @@ export class RunEngine {
       child,
       stdoutOffset,
       stderrOffset,
-      deadline: Date.now() + this.ctx.user.runTimeoutMinutes * 60_000,
     });
     child.on('exit', (code, signal) => {
       active.exited ??= { code, signal };
@@ -900,7 +929,7 @@ export class RunEngine {
 
   private track(
     id: string,
-    init: Pick<Active, 'parser' | 'pid' | 'startTime' | 'child' | 'stdoutOffset' | 'stderrOffset' | 'deadline'>
+    init: Pick<Active, 'parser' | 'pid' | 'startTime' | 'child' | 'stdoutOffset' | 'stderrOffset'>
   ): Active {
     const active: Active = {
       id,
@@ -931,8 +960,8 @@ export class RunEngine {
   }
 
   /**
-   * Reads what a run's agent has written and tells its lifecycle when the process is gone or has
-   * taken too long. What happens next is the lifecycle's decision, and one run being finalised
+   * Reads what a run's agent has written and tells its lifecycle when the process is gone. What
+   * happens next is the lifecycle's decision (its time limit included), and one run being finalised
    * never keeps the others from being followed.
    */
   private service(active: Active): void {
@@ -953,7 +982,6 @@ export class RunEngine {
       ended = false;
     }
     if (ended) life.actor.send({ type: 'EXITED' });
-    else if (Date.now() > active.deadline) life.actor.send({ type: 'TIMEOUT' });
   }
 
   /** Reads whatever the agent has written since last time and turns complete lines into events. */
@@ -1012,9 +1040,9 @@ export class RunEngine {
 
   // ── Stopping.
 
-  private announceStop(context: LifecycleContext): void {
-    const text = context.stopReason === 'timeout' ? `Stopping: the run exceeded ${this.ctx.user.runTimeoutMinutes} minutes` : 'Cancelling';
-    this.attempt(context.id, 'writing to its log', () => this.status(context.id, text));
+  private announceStop(id: string, reason: StopReason): void {
+    const text = reason === 'timeout' ? `Stopping: the run exceeded ${this.ctx.user.runTimeoutMinutes} minutes` : 'Cancelling';
+    this.attempt(id, 'writing to its log', () => this.status(id, text));
   }
 
   /** Signals a run's process group: a request to stop, or the kill for what ignored the request. */
@@ -1048,19 +1076,16 @@ export class RunEngine {
 
   // ── Finishing.
 
-  /** Makes a run's record final, then lets its lifecycle end. */
-  private finish(context: LifecycleContext): void {
-    const { id } = context;
+  /** Makes a run's record final. When that fails the run is abandoned: its lifecycle ends either way. */
+  private async finish({ id, stopReason, unstarted }: FinishInput): Promise<void> {
     const active = this.active.get(id);
     const run = this.store.get(id);
-    const work = active
-      ? this.finalize(active, context.stopReason)
-      : run
-        ? this.finishUnstarted(run, context.unstarted ?? { status: 'failed', endReason: 'interrupted', error: null })
-        : Promise.resolve();
-    void work
-      .catch((error) => this.abandon(id, `This run could not be finalised: ${(error as Error).message}`, error))
-      .finally(() => this.tell(id, { type: 'FINISHED' }));
+    try {
+      if (active) await this.finalize(active, stopReason);
+      else if (run) await this.finishUnstarted(run, unstarted ?? { status: 'failed', endReason: 'interrupted', error: null });
+    } catch (error) {
+      this.abandon(id, `This run could not be finalised: ${(error as Error).message}`, error);
+    }
   }
 
   /**
@@ -1328,7 +1353,6 @@ export class RunEngine {
     const seen = replayLines(paths.stdout, proc ? proc.stdoutOffset : null, (line) => parser.feed(line));
     const stdoutOffset = proc ? proc.stdoutOffset : seen;
     const stderrOffset = proc ? proc.stderrOffset : existsSync(paths.stderr) ? fstatSize(paths.stderr) : 0;
-    const started = run.startedAt ? Date.parse(run.startedAt) : Date.now();
     this.track(run.id, {
       parser,
       pid: proc?.pid ?? -1,
@@ -1336,13 +1360,27 @@ export class RunEngine {
       child: null,
       stdoutOffset,
       stderrOffset,
-      deadline: started + this.ctx.user.runTimeoutMinutes * 60_000,
     });
-    if (proc && processAlive(proc.pid, proc.startTime)) {
-      this.status(run.id, 'Sakuban restarted; following this run again');
-      this.begin(run.id, 'running');
-    } else {
+    const alive = proc !== null && processAlive(proc.pid, proc.startTime);
+    if (alive) this.status(run.id, 'Sakuban restarted; following this run again');
+
+    // The lifecycle carries on where the last server left it: a stop it had begun, its pending kill
+    // and the time limit included.
+    const restored = await restoreLifecycle(this.lifecycle, this.store.readLife(run.id), run.id, quietClock);
+    if (restored) {
+      const life = this.follow(run.id, restored);
+      if (alive) return;
       // It ended while no server was watching: finalise it before anything else is answered.
+      restored.send({ type: 'EXITED' });
+      return life.ended;
+    }
+
+    // A run with no lifecycle kept, such as one started by an earlier version: it is taken up as
+    // running, with what is left of its time limit.
+    if (alive) {
+      const started = run.startedAt ? Date.parse(run.startedAt) : Date.now();
+      this.begin(run.id, 'running', Math.max(0, started + this.timeLimitMs() - Date.now()));
+    } else {
       await this.begin(run.id, 'exited').ended;
     }
   }

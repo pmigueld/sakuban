@@ -255,6 +255,17 @@ export function createClaudeParser(): AgentParser {
     resetAt = latestReset(resetAt, resetsAt);
   }
 
+  /**
+   * Drops a signal the output has since contradicted: a limit that let the agent through, a
+   * sign-in that came back, a provider that recovered. The reset goes with it — an old limit does
+   * not name why a later, unrelated failure stopped the run.
+   */
+  function forgetFailure(): void {
+    failure = null;
+    limitWindow = null;
+    resetAt = null;
+  }
+
   /** A usage limit in the author's words, with the agent's own text unless that is the wording itself. */
   function usageLimitFailure(text: string | null): RunFailure {
     const lead = `Claude's usage limit was reached${windowPhrase(limitWindow)}`;
@@ -307,9 +318,15 @@ export function createClaudeParser(): AgentParser {
   function onAssistant(event: Record<string, unknown>): ParsedEvent[] {
     const message = (event.message ?? {}) as Record<string, unknown>;
     const out: ParsedEvent[] = [];
-    const named = onAssistantError(event, message);
-    if (named) failure = named;
     const model = typeof message.model === 'string' ? message.model : 'unknown';
+    const named = onAssistantError(event, message);
+    if (named) {
+      failure = named;
+    } else if (model !== '<synthetic>' && event.error == null) {
+      // The model itself answered again, so whatever stopped it earlier has passed. Synthetic
+      // messages are Claude talking about itself, not the model working.
+      forgetFailure();
+    }
     const usage = message.usage as Record<string, unknown> | undefined;
     if (usage) {
       const id = typeof message.id === 'string' ? message.id : `anonymous-${anonymous++}`;
@@ -469,7 +486,12 @@ export function createClaudeParser(): AgentParser {
           return onResult(event);
         case 'rate_limit_event': {
           const info = (event.rate_limit_info ?? {}) as Record<string, unknown>;
-          if (info.status === 'allowed' || info.status === undefined) return [];
+          if (info.status === 'allowed') {
+            // The limit let the agent through: it is not what the run ends on.
+            forgetFailure();
+            return [];
+          }
+          if (info.status === undefined) return [];
           if (info.status === 'rejected') {
             const limit = blockedLimit(info);
             // Served from overage: nothing was blocked, so there is nothing to say.
@@ -480,6 +502,7 @@ export function createClaudeParser(): AgentParser {
             return [{ kind: 'status', text: `Usage limit reached${windowPhrase(limit.type)}${resets}` }];
           }
           if (info.status === 'allowed_warning') {
+            forgetFailure();
             return [{ kind: 'status', text: `Approaching the usage limit${windowPhrase(info.rateLimitType)}` }];
           }
           return [{ kind: 'status', text: `Usage limit: ${String(info.status)}` }];
@@ -589,6 +612,9 @@ export function createOpencodeParser(): OpencodeParser {
           return out;
         }
         case 'step_finish': {
+          // A step that ran to its end after an error means opencode carried on past it, so the
+          // error no longer names why the run stops. A run that stops at the error has no later step.
+          failure = null;
           const tokens = (part.tokens ?? {}) as Record<string, unknown>;
           const cache = (tokens.cache ?? {}) as Record<string, unknown>;
           addCounts(counts, {

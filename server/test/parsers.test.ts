@@ -136,6 +136,77 @@ describe('Claude Code stream-json parser', () => {
       expect(events).toEqual([{ kind: 'status', text: 'Approaching the usage limit (seven-day window)' }]);
     });
 
+    it('stops counting a limit once the agent works past it', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        [
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }),
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour' } }),
+          JSON.stringify({ type: 'assistant', message: { model: 'claude-test', content: [{ type: 'text', text: 'Carrying on.' }] } }),
+          JSON.stringify({ type: 'assistant', error: 'max_output_tokens', message: { model: '<synthetic>', content: [] } }),
+          JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, num_turns: 20 }),
+        ].join('\n')
+      );
+      expect(parser.terminal).toEqual({ ok: false, message: 'error_max_turns' });
+      expect(parser.failure).toBeNull();
+    });
+
+    it('forgets an outside cause once the model answers again', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        [
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }),
+          JSON.stringify({ type: 'assistant', message: { model: 'claude-test', content: [{ type: 'text', text: 'Carrying on.' }] } }),
+        ].join('\n')
+      );
+      expect(parser.failure).toBeNull();
+    });
+
+    it('leaves no outside cause when the run is killed after the limit let it through', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        [
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }),
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour' } }),
+          JSON.stringify({ type: 'assistant', message: { model: 'claude-test', content: [{ type: 'text', text: 'Carrying on.' }] } }),
+        ].join('\n')
+      );
+      // Nothing here says how the run ended, and the limit is not what stopped it.
+      expect(parser.terminal).toBeNull();
+      expect(parser.failure).toBeNull();
+    });
+
+    it('forgets a limit as soon as a warning replaces the rejection', () => {
+      const parser = createClaudeParser();
+      parser.feed(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }));
+      parser.feed(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', rateLimitType: 'seven_day' } }));
+      expect(parser.failure).toBeNull();
+    });
+
+    it('keeps a limit only a synthetic message names, even when nothing follows', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        [
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }),
+          JSON.stringify({ type: 'assistant', message: { model: '<synthetic>', content: [] }, error: 'rate_limit' }),
+        ].join('\n')
+      );
+      expect(parser.failure).toMatchObject({ kind: 'usage-limit', resetsAt: new Date(1790000000 * 1000).toISOString() });
+    });
+
+    it('lets the result name a limit the agent had worked past', () => {
+      const { parser } = parseAll(
+        'claude-stream-json',
+        [
+          JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }),
+          JSON.stringify({ type: 'assistant', message: { model: 'claude-test', content: [{ type: 'text', text: 'Carrying on.' }] } }),
+          JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, api_error_status: 429 }),
+        ].join('\n')
+      );
+      // The old reset went with the signal; the result names the limit, not a time.
+      expect(parser.failure).toMatchObject({ kind: 'usage-limit', resetsAt: null });
+    });
+
     it('keeps the latest reset when several limits report one', () => {
       const parser = createClaudeParser();
       parser.feed(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1790000000 } }));
@@ -356,6 +427,20 @@ describe('opencode json parser', () => {
     parser.feed(JSON.stringify({ type: 'step_finish', part: { reason: 'stop', cost: 0.01, tokens: { input: 1, output: 2, reasoning: 3, cache: { read: 4, write: 5 } } } }));
     expect(parser.usage()).toMatchObject({ inputTokens: 1, outputTokens: 2, reasoningTokens: 3, complete: true });
     expect(parser.terminal).toEqual({ ok: true, message: null });
+  });
+
+  it('drops an error once opencode completes a step after it', () => {
+    const { parser } = parseAll(
+      'opencode-json',
+      [
+        JSON.stringify({ type: 'step_start', sessionID: 'ses_x', part: { type: 'step-start' } }),
+        JSON.stringify({ type: 'error', sessionID: 'ses_x', error: { name: 'APIError', data: { message: '503 Service Unavailable', statusCode: 503 } } }),
+        JSON.stringify({ type: 'step_start', sessionID: 'ses_x', part: { type: 'step-start' } }),
+        JSON.stringify({ type: 'step_finish', sessionID: 'ses_x', part: { reason: 'tool-calls', cost: 0, tokens: { input: 4, output: 2 } } }),
+      ].join('\n')
+    );
+    expect(parser.failure).toBeNull();
+    expect(parser.usage().inputTokens).toBe(4);
   });
 });
 

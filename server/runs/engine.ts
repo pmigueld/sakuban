@@ -1438,6 +1438,11 @@ export class RunEngine {
     return this.store.get(runId)!;
   }
 
+  /** Picks up a run that stopped before it finished, in the same worktree and session. */
+  async resume(_id: unknown): Promise<Run> {
+    throw new HttpError(501, 'Resuming a run is not available yet.');
+  }
+
   // ── Adopting.
 
   /** The commit a finished run's work ends at. */

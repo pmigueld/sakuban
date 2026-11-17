@@ -34,6 +34,10 @@ export async function registerRuns(app: Express, ctx: ServerContext, options: En
     '/api/runs/:id/continue',
     route(async (req) => ({ run: await engine.cont(req.params.id) }))
   );
+  app.post(
+    '/api/runs/:id/resume',
+    route(async (req) => ({ run: await engine.resume(req.params.id) }))
+  );
   app.post('/api/runs/:id/verdict', route((req) => engine.setVerdict(req.params.id, req.body)));
   app.post('/api/runs/:id/apply', route((req) => engine.applyCode(req.params.id)));
   app.get('/api/runs/:id/proposals', route((req) => engine.proposals(req.params.id)));

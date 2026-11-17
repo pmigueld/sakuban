@@ -19,6 +19,18 @@ export interface Terminal {
   message: string | null;
 }
 
+/**
+ * A failure the agent's own output names as coming from outside the model's work. Only what the
+ * agent says is used: a parser never guesses from wording it does not know.
+ */
+export interface RunFailure {
+  kind: 'usage-limit' | 'sign-in' | 'provider-error';
+  /** In the author's words, from what the agent said. */
+  message: string;
+  /** ISO 8601, for a usage limit whose reset the agent reported; otherwise null. */
+  resetsAt: string | null;
+}
+
 export interface AgentParser {
   readonly kind: ParserKind;
   /** A successful run must end with a terminal success event (only agents that always emit one). */
@@ -31,6 +43,12 @@ export interface AgentParser {
   readonly resolvedModel: string | null;
   readonly summary: string | null;
   readonly terminal: Terminal | null;
+  /**
+   * Set when the output shows the run was stopped by the account, the sign-in or the provider
+   * rather than by the model's work. The latest such failure wins; a run that went on to succeed
+   * keeps it here, and the engine ignores it then.
+   */
+  readonly failure: RunFailure | null;
 }
 
 const DETAIL_LIMIT = 4000;
@@ -292,6 +310,7 @@ export function createClaudeParser(): AgentParser {
     get terminal() {
       return terminal;
     },
+    failure: null,
   };
 }
 
@@ -487,6 +506,7 @@ export function createOpencodeParser(): OpencodeParser {
     get terminal() {
       return terminal;
     },
+    failure: null,
   };
   return parser;
 }
@@ -519,6 +539,7 @@ export function createTextParser(): AgentParser {
       return text ? truncate(text) : null;
     },
     terminal: null,
+    failure: null,
   };
 }
 

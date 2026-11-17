@@ -32,6 +32,24 @@ export interface WorkspaceConfig {
   maxParallelRuns: number;
 }
 
+/**
+ * A command Sakuban runs in a run's worktree: program and arguments, never through a shell. Like
+ * agents it is executable configuration, so it only ever comes from the author's own settings.
+ */
+export interface ScriptConfig {
+  command: string[];
+  /** Minutes it may take before it is stopped. */
+  timeoutMinutes: number;
+}
+
+/** The commands for one workspace. */
+export interface WorkspaceScripts {
+  /** Run in a new run's worktree before its agent starts, such as installing dependencies. */
+  setup: ScriptConfig | null;
+  /** Run in the worktree after an agent that succeeded, such as the project's tests. */
+  check: ScriptConfig | null;
+}
+
 /** `config.json` in the author's Sakuban folder (`~/.sakuban` unless SAKUBAN_HOME is set). */
 export interface UserConfig {
   agents: Record<string, AgentConfig>;
@@ -39,6 +57,11 @@ export interface UserConfig {
   worktreeRoot: string | null;
   /** Minutes a run may take before it is stopped. */
   runTimeoutMinutes: number;
+  /**
+   * Commands per workspace, keyed by the workspace folder as the author wrote it (absolute, or
+   * starting with `~/`). Only entries that were valid are kept.
+   */
+  workspaces: Record<string, WorkspaceScripts>;
 }
 
 export type Listener = (event: ServerEvent) => void;
@@ -69,6 +92,8 @@ export interface ServerContext {
   home: string;
   config: WorkspaceConfig;
   user: UserConfig;
+  /** This workspace's setup and check commands, from the author's settings. */
+  scripts: WorkspaceScripts;
   bus: EventBus;
   /** Whether runs can be started. Replaced by the run engine once it is loaded. */
   runsAvailability: () => Promise<{ available: boolean; reason: string | null }>;
@@ -134,7 +159,7 @@ export function loadWorkspaceConfig(root: string): WorkspaceConfig {
 }
 
 export function loadUserConfig(home: string): UserConfig {
-  const defaults: UserConfig = { agents: {}, worktreeRoot: null, runTimeoutMinutes: 90 };
+  const defaults: UserConfig = { agents: {}, worktreeRoot: null, runTimeoutMinutes: 90, workspaces: {} };
   const input = readJson(join(home, 'config.json'), `${join(home, 'config.json')}`);
   if (!input) return defaults;
   const agents =
@@ -147,7 +172,14 @@ export function loadUserConfig(home: string): UserConfig {
     typeof input.runTimeoutMinutes === 'number' && input.runTimeoutMinutes > 0
       ? input.runTimeoutMinutes
       : defaults.runTimeoutMinutes;
-  return { agents, worktreeRoot, runTimeoutMinutes };
+  // TODO(scripts coder): read `input.workspaces`, see WorkspaceScripts.
+  return { agents, worktreeRoot, runTimeoutMinutes, workspaces: {} };
+}
+
+/** The setup and check commands configured for the workspace at `root`. Neither when none matches. */
+export function scriptsFor(_user: UserConfig, _root: string): WorkspaceScripts {
+  // TODO(scripts coder): match the workspace folder as it really is on disk.
+  return { setup: null, check: null };
 }
 
 /**
@@ -260,6 +292,7 @@ export function createContext(rootArg: string, options: ContextOptions = {}): Se
     home,
     config,
     user,
+    scripts: scriptsFor(user, root),
     bus: createBus(),
     runsAvailability: async () => ({ available: false, reason: 'Runs are not available in this build.' }),
     onChapterRenamed: async () => {},

@@ -99,6 +99,8 @@ export interface ExitInfo {
   code: number | null;
   signal: string | null;
   error?: string;
+  /** When the agent's process ended (ISO 8601). The wrapper writes it; older exit files have none. */
+  at?: string;
 }
 
 export interface RunPaths {
@@ -110,6 +112,10 @@ export interface RunPaths {
   events: string;
   proc: string;
   exit: string;
+  /** Output of the workspace's setup command. */
+  setupLog: string;
+  /** Output of the workspace's check command. */
+  checkLog: string;
 }
 
 function writeAtomic(file: string, content: string): void {
@@ -165,6 +171,8 @@ export class RunStore {
       events: `${base}.events.jsonl`,
       proc: join(this.options.stateDir, `${id}.proc.json`),
       exit: `${base}.exit.json`,
+      setupLog: `${base}.setup.log`,
+      checkLog: `${base}.check.log`,
     };
   }
 

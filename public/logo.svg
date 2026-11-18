@@ -1,32 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 960" role="img" aria-label="Sakuban">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Sakuban">
 <title>Sakuban</title>
-<rect width="960" height="960" rx="160" fill="#f7f1e4"/>
-<g transform="translate(35 155)"><g transform="translate(-190 -190)">
-  <!-- Inactive cards: one in the left column, two in the middle. -->
-  <g fill="#2b2d34">
-    <rect x="204" y="595" width="245" height="124" rx="28"/>
-    <rect x="504" y="412" width="248" height="123" rx="28"/>
-    <rect x="504" y="700" width="248" height="123" rx="28"/>
-  </g>
-  <!-- The ivory clearance keeps the agent's route distinct from the card behind it. -->
-  <path d="M665 400V565" fill="none" stroke="#f7f1e4" stroke-width="46"/>
-  <g fill="none" stroke="#df4035" stroke-width="30">
-    <path d="M334 458V428C334 366 382 318 444 318H588C631 318 665 353 665 400V572"/>
-    <path d="M738 625C811 625 789 733 850 733"/>
-  </g>
-  <!-- Selected cards form a continuous path through the hierarchy. -->
-  <g fill="#df4035">
-    <rect x="204" y="446" width="245" height="124" rx="28"/>
-    <rect x="504" y="559" width="248" height="118" rx="28"/>
-    <rect x="834" y="672" width="232" height="118" rx="28"/>
-    <!-- The agent is part of the connection, with two eyes and an antenna. -->
-    <rect x="460" y="266" width="127" height="99" rx="29"/>
-    <rect x="519" y="224" width="10" height="51"/>
-    <circle cx="524" cy="223" r="18"/>
-  </g>
-  <g fill="#f7f1e4">
-    <rect x="490" y="295" width="22" height="38" rx="11"/>
-    <rect x="535" y="295" width="22" height="38" rx="11"/>
-  </g>
-</g></g>
+<rect width="64" height="64" rx="13" fill="#d83c2d"/>
+<!-- Three cards share one route. The upper card doubles as the agent's face. -->
+<path d="M40 12H23a10 10 0 0 0 0 20h18a10 10 0 0 1 0 20H17"
+      fill="none" stroke="#fff4da" stroke-width="8"/>
+<g fill="#fff4da">
+  <rect x="31" y="4" width="28" height="17" rx="4"/>
+  <rect x="20" y="25" width="25" height="14" rx="3"/>
+  <rect x="5" y="44" width="29" height="16" rx="4"/>
+</g>
+<g fill="#242329">
+  <rect x="36" y="8" width="6" height="8" rx="1.5"/>
+  <rect x="48" y="8" width="6" height="8" rx="1.5"/>
+</g>
 </svg>

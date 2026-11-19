@@ -989,6 +989,10 @@ export class RunEngine {
 
     const paths = this.store.paths(id);
     const prompt = this.store.readText(id, 'context') ?? '';
+    // Where an agent that keeps sessions of its own puts them, with or without isolation: never a
+    // folder the workspace could choose through its own settings.
+    const sessionDir = join(this.ctx.stateDir, 'pi-sessions');
+    if (!place) mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
     let plan;
     try {
       plan = buildLaunch(agent.spec, {
@@ -998,7 +1002,7 @@ export class RunEngine {
         resume: run.parentRunId !== null,
         promptFile: paths.context,
         prompt,
-        isolation: place?.isolation ?? { mode: 'off' },
+        isolation: place?.isolation ?? { mode: 'off', sessionDir },
       });
     } catch (error) {
       throw new LaunchRefused((error as Error).message);
@@ -1164,6 +1168,9 @@ export class RunEngine {
     if (!run) return;
     run.usage = active.parser.usage();
     run.sessionId ??= active.parser.sessionId;
+    // An id is allocated before the agent starts; only its output says the session was saved. A
+    // continuation reuses its parent's session, which was saved before the parent could be continued.
+    if (active.parser.sessionSaved !== null && run.parentRunId === null) run.sessionSaved = active.parser.sessionSaved;
     run.resolvedModel = active.parser.resolvedModel ?? run.resolvedModel;
     active.dirty = true;
     if (Date.now() - active.lastSaved > 1000 || flush) {
@@ -1292,6 +1299,9 @@ export class RunEngine {
       const parser = active.parser;
       run.usage = parser.usage();
       run.sessionId ??= parser.sessionId;
+      // An id is allocated before the agent starts; only its output says the session was saved.
+      // A continuation reuses its parent's session, which was saved before it could be continued.
+      if (parser.sessionSaved !== null && run.parentRunId === null) run.sessionSaved = parser.sessionSaved;
       run.resolvedModel = parser.resolvedModel ?? run.resolvedModel;
       run.exitCode = exit?.code ?? null;
       // The wrapper writes down when the agent ended, also when no server was watching. A process
@@ -1735,7 +1745,13 @@ export class RunEngine {
     if (parent.worktreeRemoved || !parent.worktreePath || !existsSync(parent.worktreePath)) {
       throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to continue.');
     }
+    if (!parent.startedAt || parent.endReason === 'setup-failed' || parent.endReason === 'spawn-failed') {
+      throw new HttpError(409, 'This run’s agent never started, so there is no session to continue. Start a new run instead.');
+    }
     if (!parent.sessionId) throw new HttpError(409, 'The agent did not report a session for this run, so it cannot be continued.');
+    // The id was allocated before the agent started; a run that ended before its first message
+    // never wrote a session, so there is nothing to open.
+    if (parent.sessionSaved === false) throw new HttpError(409, 'The agent never saved a session for this run, so it cannot be continued.');
     // The session id came from the agent's output and goes back onto its command line.
     if (!SESSION_ID_RE.test(parent.sessionId)) throw new HttpError(409, 'The session this run reported cannot be resumed.');
     const agent = await getAgent(this.ctx, parent.agentId).catch(() => null);
@@ -1876,6 +1892,9 @@ export class RunEngine {
       throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to resume.');
     }
     if (!parent.sessionId) throw new HttpError(409, 'The agent did not report a session for this run, so it cannot be resumed.');
+    // The id was allocated before the agent started; a run that ended before its first message
+    // never wrote a session, so there is nothing to open.
+    if (parent.sessionSaved === false) throw new HttpError(409, 'The agent never saved a session for this run, so it cannot be resumed.');
     if (!SESSION_ID_RE.test(parent.sessionId)) throw new HttpError(409, 'The session this run reported cannot be resumed.');
     const agent = await getAgent(this.ctx, parent.agentId).catch(() => null);
     if (!agent) throw new HttpError(409, `${parent.agentLabel} is no longer configured.`);

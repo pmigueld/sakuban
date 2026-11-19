@@ -240,6 +240,20 @@ describe('RunDetail ending and resume', () => {
     expect(view.queryByRole('button', { name: 'Resume' })).toBeNull();
   });
 
+  it('offers neither for a run whose session was never saved, or whose agent never started', () => {
+    const unsaved = render(
+      <RunDetail run={makeRun('run-1', { ...LIMITED, sessionSaved: false, revision: 'an-older-revision' })} readOnly={false} />
+    );
+    expect(unsaved.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(unsaved.queryByRole('button', { name: 'Continue with spec changes' })).toBeNull();
+    unsaved.unmount();
+    const neverStarted = render(
+      <RunDetail run={makeRun('run-2', { ...LIMITED, startedAt: null, revision: 'an-older-revision' })} readOnly={false} />
+    );
+    expect(neverStarted.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(neverStarted.queryByRole('button', { name: 'Continue with spec changes' })).toBeNull();
+  });
+
   it('offers neither for a cancelled run whose worktree was removed', () => {
     const view = render(
       <RunDetail run={makeRun('run-1', { status: 'cancelled', endReason: 'cancelled', sessionId: 'session-1', worktreeRemoved: true })} readOnly={false} />

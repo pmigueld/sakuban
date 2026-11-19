@@ -30,7 +30,11 @@ export interface AgentCapabilities {
  * adapter only adds what its agent needs to be told on its command line.
  */
 export type LaunchIsolation =
-  | { mode: 'off' }
+  /**
+   * `sessionDir`, when given, is where an agent that keeps sessions of its own must put them,
+   * outside the workspace: a workspace's settings must never choose that folder.
+   */
+  | { mode: 'off'; sessionDir?: string }
   /** The agent stays on the machine and loads `extensionFile`, which sends its tools into the run's container. */
   | { mode: 'container'; extensionFile: string; sessionDir: string }
   /** The command line is run inside the run's sandbox, where the agent's program is its plain name. */

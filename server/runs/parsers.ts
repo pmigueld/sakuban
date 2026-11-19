@@ -40,6 +40,12 @@ export interface AgentParser {
   finish(): ParsedEvent[];
   usage(): RunUsage;
   readonly sessionId: string | null;
+  /**
+   * Whether the agent has saved the session it was given, as its output shows; null when its
+   * format cannot say. Sakuban allocates the id before the agent starts, but Pi and Claude Code
+   * write the session only once it holds a message, so an allocated id can be nothing to resume.
+   */
+  readonly sessionSaved: boolean | null;
   readonly resolvedModel: string | null;
   readonly summary: string | null;
   readonly terminal: Terminal | null;
@@ -240,6 +246,8 @@ export function createClaudeParser(): AgentParser {
   let final: RunUsage | null = null;
   let costIsEstimate = false;
   let sessionId: string | null = null;
+  // The init event names a session that may still be empty; a message is what it writes.
+  let sessionSaved = false;
   let resolvedModel: string | null = null;
   let summary: string | null = null;
   let terminal: Terminal | null = null;
@@ -480,8 +488,10 @@ export function createClaudeParser(): AgentParser {
           return [];
         }
         case 'assistant':
+          sessionSaved = true;
           return onAssistant(event);
         case 'user':
+          sessionSaved = true;
           return onUser(event);
         case 'result':
           return onResult(event);
@@ -516,6 +526,9 @@ export function createClaudeParser(): AgentParser {
     usage: () => final ?? liveUsage(),
     get sessionId() {
       return sessionId;
+    },
+    get sessionSaved() {
+      return sessionSaved;
     },
     get resolvedModel() {
       return resolvedModel;
@@ -734,6 +747,8 @@ export function createOpencodeParser(): OpencodeParser {
     get sessionId() {
       return sessionId;
     },
+    // opencode reports the session it made; an id in its output is a session already written.
+    sessionSaved: null,
     get resolvedModel() {
       return resolvedModel;
     },
@@ -866,6 +881,9 @@ export function createPiParser(): AgentParser {
   let costIsEstimate = false;
   let complete = false;
   let sessionId: string | null = null;
+  // Pi writes the session file only once it holds a user or assistant message
+  // (core/session-manager.ts, _hasConversation), not when it prints the session header.
+  let sessionSaved = false;
   let resolvedModel: string | null = null;
   let summary: string | null = null;
   let lastStop: string | null = null;
@@ -960,6 +978,7 @@ export function createPiParser(): AgentParser {
           return [];
         case 'message_end': {
           const message = (event.message ?? {}) as Record<string, unknown>;
+          if (message.role === 'user' || message.role === 'assistant') sessionSaved = true;
           return message.role === 'assistant' ? onAssistant(message) : [];
         }
         case 'tool_execution_start': {
@@ -1022,6 +1041,9 @@ export function createPiParser(): AgentParser {
     get sessionId() {
       return sessionId;
     },
+    get sessionSaved() {
+      return sessionSaved;
+    },
     get resolvedModel() {
       return resolvedModel;
     },
@@ -1056,6 +1078,7 @@ export function createTextParser(): AgentParser {
     finish: () => [],
     usage: () => emptyUsage(),
     sessionId: null,
+    sessionSaved: null,
     resolvedModel: null,
     get summary() {
       const lines = [...tail];

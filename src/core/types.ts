@@ -371,6 +371,12 @@ export interface Run {
   command: string[];
   /** The agent's own session id, used to continue the run. */
   sessionId: string | null;
+  /**
+   * Whether the agent saved that session. Sakuban allocates an id before the agent starts, and
+   * some agents write the session only once it holds a message, so an allocated id is not by
+   * itself something to continue. Absent on records made before this was kept: read as saved.
+   */
+  sessionSaved?: boolean;
   /** Set on a continuation: the run whose worktree, branch and session this one carries on. */
   parentRunId: string | null;
   /** On a continuation, why it continues its parent. Records made before resuming existed have none: read that as `changes`. */

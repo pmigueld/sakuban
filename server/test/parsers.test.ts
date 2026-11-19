@@ -93,6 +93,17 @@ describe('Claude Code stream-json parser', () => {
     expect(events.at(-1)).toMatchObject({ kind: 'error', isError: true });
   });
 
+  it('counts the init event alone as no saved session, and a message as one', () => {
+    const init = JSON.stringify({ type: 'system', subtype: 'init', session_id: 's', model: 'm' });
+    expect(parseAll('claude-stream-json', init).parser.sessionSaved).toBe(false);
+    const answered = JSON.stringify({
+      type: 'assistant',
+      message: { id: 'msg_1', model: 'm', content: [{ type: 'text', text: 'hi' }], usage: { input_tokens: 1, output_tokens: 1 } },
+    });
+    expect(parseAll('claude-stream-json', [init, answered].join('\n')).parser.sessionSaved).toBe(true);
+    expect(parseAll('claude-stream-json', output).parser.sessionSaved).toBe(true);
+  });
+
   it('leaves counts null when nothing was reported', () => {
     const parser = createClaudeParser();
     parser.feed('not json at all');
@@ -325,6 +336,10 @@ describe('Claude Code stream-json parser', () => {
 });
 
 describe('opencode json parser', () => {
+  it('leaves the saved-session question to the agent that reports its own ids', () => {
+    expect(parseAll('opencode-json', fixture('opencode-probe.jsonl')).parser.sessionSaved).toBeNull();
+  });
+
   it('sums step_finish tokens and keeps reasoning separate', () => {
     const { parser, events } = parseAll('opencode-json', fixture('opencode-probe.jsonl'));
     const usage = parser.usage();

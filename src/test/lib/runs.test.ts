@@ -171,6 +171,14 @@ describe('canResume', () => {
     expect(canResume(run, alone(run), 'current')).toBe(false);
   });
 
+  it('needs that session to have been saved, not merely allocated', () => {
+    const unsaved = makeRun({ id: 'r', sessionSaved: false });
+    expect(canResume(unsaved, alone(unsaved), 'current')).toBe(false);
+    // Records made before the field was kept have no answer, and are read as saved.
+    const older = makeRun({ id: 'r' });
+    expect(canResume(older, alone(older), 'current')).toBe(true);
+  });
+
   it('needs its worktree, and refuses one that was removed', () => {
     const removed = makeRun({ id: 'r', worktreeRemoved: true });
     const gone = makeRun({ id: 'r', worktreePath: null });

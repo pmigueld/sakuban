@@ -201,7 +201,17 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const models = Object.entries(run.usage.byModel);
   // Continue and resume exclude each other: continue only once the specification has changed, resume only while it has not.
   const stale = staleness(spec, run);
-  const canContinue = mayChange && !busy && drift.kind === 'stale' && run.sessionId !== null && !run.worktreeRemoved && !hasChild;
+  const canContinue =
+    mayChange &&
+    !busy &&
+    drift.kind === 'stale' &&
+    run.startedAt !== null &&
+    run.endReason !== 'setup-failed' &&
+    run.endReason !== 'spawn-failed' &&
+    run.sessionId !== null &&
+    run.sessionSaved !== false &&
+    !run.worktreeRemoved &&
+    !hasChild;
   const showResume = mayChange && canResume(run, runs, stale);
 
   const tabs: Array<[DetailTab, string]> = [

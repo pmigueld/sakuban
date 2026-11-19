@@ -115,9 +115,15 @@ describe('Pi', () => {
       '--session-id',
       'sess-pi-0001',
     ]);
-    const off = buildLaunch(specOf('pi'), input({ isolation: { mode: 'off' } }));
+    // With isolation off, Sakuban still chooses the session folder, so a workspace's own Pi
+    // settings cannot.
+    const off = buildLaunch(specOf('pi'), input({ isolation: { mode: 'off', sessionDir: '/state/pi-sessions' } }));
     expect(off.argv.slice(1)).not.toContain('-e');
-    expect(off.argv.slice(1)).not.toContain('--session-dir');
+    const at = off.argv.indexOf('--session-dir');
+    expect(off.argv.slice(at, at + 2)).toEqual(['--session-dir', '/state/pi-sessions']);
+    // Without a folder from Sakuban the adapter invents none.
+    const bare = buildLaunch(specOf('pi'), input({ isolation: { mode: 'off' } }));
+    expect(bare.argv.slice(1)).not.toContain('--session-dir');
   });
 
   it('keeps the author’s extra arguments, and needs a session id', () => {
@@ -267,11 +273,20 @@ describe('Pi JSON parser', () => {
     expect(Object.keys(usage.byModel)).toEqual(['fake/fake-model']);
     expect(usage.byModel['fake/fake-model'].inputTokens).toBe(totals.input);
     expect(parser.sessionId).toBe('01a1f1de-ab82-708e-988f-45c3d026c47b');
+    expect(parser.sessionSaved).toBe(true);
     expect(parser.resolvedModel).toBe('fake/fake-model');
     expect(parser.summary).toBe('DONE: the scripted steps ran.');
     expect(parser.terminal).toEqual({ ok: true, message: null });
     expect(parser.failure).toBeNull();
     expect(parser.expectsTerminal).toBe(true);
+  });
+
+  it('does not count the session header as a saved session', () => {
+    const { parser } = parseAll('pi-json', fixture('pi-no-session.jsonl'));
+    expect(parser.sessionId).toBe('01a1f1de-0000-7000-8000-000000000006');
+    // Pi printed where the session would be, then ended before recording anything in it.
+    expect(parser.sessionSaved).toBe(false);
+    expect(parser.terminal).toBeNull();
   });
 
   it('does not count the cumulative message_update usage or the message turn_end repeats', () => {
@@ -482,16 +497,24 @@ describe('Pi JSON parser', () => {
 });
 
 describe('fake pi', () => {
-  function runFakePi(args: string[], stdin: string) {
+  function runFakePi(args: string[], stdin: string, allowFailure = false) {
     const dir = mkdtempSync(join(tmpdir(), 'sakuban-fake-pi-'));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-    const output = execFileSync(process.execPath, [join(FIXTURES, 'fake-pi.mjs'), ...args], {
+    const options = {
       cwd: dir,
       input: stdin,
-      encoding: 'utf8',
+      encoding: 'utf8' as const,
+      // The failing behaviours write to stderr; the test reads only the JSON stream.
+      stdio: ['pipe', 'pipe', 'ignore'] as ('pipe' | 'ignore')[],
       env: { ...process.env, FAKE_AGENT_LOG: dir },
-    });
-    return { dir, output };
+    };
+    try {
+      return { dir, output: execFileSync(process.execPath, [join(FIXTURES, 'fake-pi.mjs'), ...args], options) };
+    } catch (error) {
+      // A run that fails before its first message exits non-zero; its stream is still readable.
+      if (!allowFailure) throw error;
+      return { dir, output: String((error as { stdout?: unknown }).stdout ?? '') };
+    }
   }
 
   it('speaks a stream that parses to a successful terminal', () => {
@@ -500,8 +523,17 @@ describe('fake pi', () => {
     expect(parser.terminal).toEqual({ ok: true, message: null });
     expect(parser.summary).toBe('Done.');
     expect(parser.sessionId).toBe('sess-fake');
+    expect(parser.sessionSaved).toBe(true);
     expect(parser.resolvedModel).toBe('fake/fake-model');
     expect(parser.usage()).toMatchObject({ inputTokens: 12, outputTokens: 5, reasoningTokens: 1, turns: 1, complete: true });
+  });
+
+  it('has no saved session when it dies before its first message', () => {
+    const { output } = runFakePi(['--mode', 'json', '--session-id', 'sess-fake', '--model', 'die'], 'Build it.', true);
+    const { parser } = parseAll('pi-json', output);
+    expect(parser.sessionId).toBe('sess-fake');
+    expect(parser.sessionSaved).toBe(false);
+    expect(parser.terminal).toBeNull();
   });
 
   it('exits 0 after a provider error, leaving the stop reason to end the run', () => {

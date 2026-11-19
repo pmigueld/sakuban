@@ -106,9 +106,14 @@ export const piAdapter: AgentAdapter = {
       PI_TOOLS,
       // In a container run Pi itself stays on the machine and this extension sends its tools into
       // the run's container. An explicit extension still loads under --no-extensions.
+      ...(input.isolation.mode === 'container' ? ['-e', input.isolation.extensionFile] : []),
+      // Always chosen by Sakuban: left out, Pi would take the folder from its startup settings,
+      // which include the workspace's .pi/settings.json.
       ...(input.isolation.mode === 'container'
-        ? ['-e', input.isolation.extensionFile, '--session-dir', input.isolation.sessionDir]
-        : []),
+        ? ['--session-dir', input.isolation.sessionDir]
+        : input.isolation.mode === 'off' && input.isolation.sessionDir
+          ? ['--session-dir', input.isolation.sessionDir]
+          : []),
       ...(input.resume ? ['--session', input.sessionId] : ['--session-id', input.sessionId]),
       ...(input.model ? ['--model', input.model] : []),
       ...(input.effort ? ['--thinking', input.effort] : []),

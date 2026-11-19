@@ -73,6 +73,8 @@ export function canResume(run: Run, runs: Run[], stale: Staleness): boolean {
   if (run.status !== 'failed' && run.status !== 'cancelled') return false;
   if (run.endReason === 'setup-failed' || run.endReason === 'spawn-failed') return false;
   if (!run.startedAt || !run.sessionId) return false;
+  // An allocated session id is not a saved session: the agent may have stopped before writing one.
+  if (run.sessionSaved === false) return false;
   if (!run.worktreePath || run.worktreeRemoved) return false;
   if (runs.some((r) => r.parentRunId === run.id)) return false;
   if (stale !== 'current') return false;

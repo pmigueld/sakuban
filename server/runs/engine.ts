@@ -22,6 +22,7 @@ import type {
   RunDiff,
   RunEndReason,
   RunEvent,
+  RunIsolation,
   RunOutcome,
   RunScope,
   RunStatus,
@@ -71,6 +72,7 @@ import {
   type Unstarted,
 } from './lifecycle.ts';
 import { createParser, type AgentParser, type ParsedEvent } from './parsers.ts';
+import { collectPlace, makePlace, placeExists, placeName, preparePlace, removePlace, type PlaceLaunch } from './places.ts';
 import { startScript, type ScriptHandle } from './scripts.ts';
 import { RunStore, assertRunId, newRunId, type ExitInfo } from './store.ts';
 
@@ -804,15 +806,47 @@ export class RunEngine {
     this.store.writeText(id, 'context', compiled.text);
     this.store.save(run);
     this.publish(run);
-    const life = this.begin(id, 'preparing', this.ctx.scripts.setup !== null);
+    const isolation = target.agent.spec.isolation;
+    // The workspace's setup command would run on the author's machine, outside an isolated run's boundary.
+    const life = this.begin(id, 'preparing', this.ctx.scripts.setup !== null && isolation === 'off');
     const problem = await this.createWorktree(repo, run);
-    if (problem === null) {
-      life.actor.send({ type: 'READY' });
-    } else {
+    if (problem !== null) {
       life.actor.send({ type: 'FAILED', error: problem });
       await life.ended; // so the answer already says it did not start
+    } else if (isolation === 'off') {
+      life.actor.send({ type: 'READY' });
+    } else {
+      if (this.ctx.scripts.setup || this.ctx.scripts.check) {
+        this.status(id, 'The workspace’s setup and check commands are not run for an isolated run: they would run its code on your machine');
+      }
+      // Pulling an image or making a sandbox can take a while: the run waits in `preparing`, where a
+      // cancel is held until this settles, and the request that started it is answered meanwhile.
+      void this.makeIsolated(repo, id, isolation, target.agent.spec.program).then(
+        (failure) => this.tell(id, failure === null ? { type: 'READY' } : { type: 'FAILED', error: failure }),
+        (error: unknown) => this.tell(id, { type: 'FAILED', error: (error as Error).message })
+      );
     }
     return this.store.get(id) ?? run;
+  }
+
+  /**
+   * Makes an isolated run's container volume or sandbox from its branch. Answers what went wrong,
+   * or null. Whatever was half made is removed, so a failed run leaves nothing behind.
+   */
+  private async makeIsolated(repo: RepoInfo, id: string, mode: RunIsolation['mode'], agentProgram: string): Promise<string | null> {
+    const run = this.store.get(id);
+    if (!run) return 'The run’s record is gone.';
+    const name = placeName(id);
+    try {
+      run.isolation = await makePlace(this.ctx, repo, run, mode, agentProgram, (text) => this.status(id, text));
+      this.store.save(run);
+      this.publish(run);
+      return null;
+    } catch (error) {
+      const half: RunIsolation = mode === 'container' ? { mode, volume: name, image: this.ctx.user.container.image } : { mode, sandbox: name };
+      await removePlace(this.ctx, half).catch(() => undefined);
+      return `The run’s ${mode === 'container' ? 'container' : 'sandbox'} could not be made: ${(error as Error).message}`;
+    }
   }
 
   /** Makes a run's branch and worktree. Returns what went wrong, or null. */
@@ -922,6 +956,18 @@ export class RunEngine {
     const cwd = run.worktreePath ? join(run.worktreePath, repo?.prefix ?? '') : null;
     if (!cwd || run.worktreeRemoved || !existsSync(cwd)) throw new LaunchRefused('The run’s worktree is missing.');
 
+    // An isolated run's agent is started for its container or sandbox, never in the worktree,
+    // which only Sakuban writes in, and never without its boundary.
+    let place: PlaceLaunch | null = null;
+    if (run.isolation) {
+      if (!repo) throw new LaunchRefused('The repository is missing.');
+      try {
+        place = await preparePlace(this.ctx, repo, run, run.isolation, agent.executable, repo.prefix);
+      } catch (error) {
+        throw new LaunchRefused(`The run’s ${run.isolation.mode} could not be started: ${(error as Error).message}`);
+      }
+    }
+
     const paths = this.store.paths(id);
     const prompt = this.store.readText(id, 'context') ?? '';
     let plan;
@@ -933,12 +979,14 @@ export class RunEngine {
         resume: run.parentRunId !== null,
         promptFile: paths.context,
         prompt,
-        isolation: { mode: 'off' },
+        isolation: place?.isolation ?? { mode: 'off' },
       });
     } catch (error) {
       throw new LaunchRefused((error as Error).message);
     }
-    plan.argv[0] = agent.executable;
+    const display = place ? place.wrap(plan.display) : [agent.executable, ...plan.display.slice(1)];
+    plan.argv = place ? place.wrap(plan.argv) : [agent.executable, ...plan.argv.slice(1)];
+    const agentCwd = place?.cwd ?? cwd;
 
     rmSync(paths.exit, { force: true });
     const out = openSync(paths.stdout, 'a');
@@ -948,10 +996,10 @@ export class RunEngine {
     try {
       const [wrapperProgram, ...wrapperArgs] = this.wrapper;
       child = spawn(wrapperProgram, [...wrapperArgs, paths.exit, ...plan.argv], {
-        cwd,
+        cwd: agentCwd,
         detached: true,
         stdio: [input, out, err],
-        env: agentEnv(id, cwd),
+        env: { ...agentEnv(id, agentCwd), ...place?.env },
       });
     } catch (error) {
       throw new LaunchRefused(`The agent could not be started: ${(error as Error).message}`);
@@ -989,9 +1037,9 @@ export class RunEngine {
 
     run.status = 'running';
     run.startedAt = now();
-    run.command = plan.display.map((part, i) => (i === 0 ? agent.executable! : part));
+    run.command = display;
     this.store.save(run);
-    this.status(id, `Started ${run.agentLabel}${run.model ? ` (${run.model})` : ''} in ${cwd}`);
+    this.status(id, `Started ${run.agentLabel}${run.model ? ` (${run.model})` : ''} ${place ? place.where : `in ${cwd}`}`);
     this.publish(run);
   }
 
@@ -1281,7 +1329,9 @@ export class RunEngine {
         }
       }
 
-      if (run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath)) {
+      if (run.isolation) {
+        await this.bringOut(run);
+      } else if (run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath)) {
         try {
           if (await this.commitLeftovers(run)) this.status(id, 'Committed the changes the agent left uncommitted');
         } catch (e) {
@@ -1310,6 +1360,24 @@ export class RunEngine {
     }
   }
 
+  /**
+   * Brings an isolated run's work out of its container or sandbox and onto its branch. What cannot
+   * be brought out stays where it is, and the log says so: the run's ending is still the agent's.
+   */
+  private async bringOut(run: Run): Promise<void> {
+    const isolation = run.isolation!;
+    const where = isolation.mode === 'container' ? 'its container' : 'its sandbox';
+    try {
+      const repo = await repoInfo(this.ctx.root);
+      if (!repo) throw new Error('the repository is missing');
+      const { head, committed } = await collectPlace(this.ctx, repo, run, isolation);
+      if (committed) this.status(run.id, `Committed the changes the agent left uncommitted, in ${where}`);
+      this.status(run.id, `Brought the work out of ${where}: ${run.branch} is at ${head.slice(0, 8)}`);
+    } catch (error) {
+      this.status(run.id, `The work could not be brought out of ${where}: ${(error as Error).message}. It is still there.`, true);
+    }
+  }
+
   /** The last time a run's agent wrote any output, or null. */
   private lastOutputAt(id: string): string | null {
     const paths = this.store.paths(id);
@@ -1323,6 +1391,8 @@ export class RunEngine {
    * agent's work with it.
    */
   private async checkable(run: Run): Promise<boolean> {
+    // It would run the agent's code on the author's machine, outside the run's boundary.
+    if (run.isolation) return false;
     if (!this.ctx.scripts.check || !this.workdir(run)) return false;
     const status = await git(run.worktreePath!, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
     if (status.code === 0 && status.stdout === '') return true;
@@ -1658,6 +1728,7 @@ export class RunEngine {
     if (this.store.all().some((r) => r.sessionId === parent.sessionId && isActive(r))) {
       throw new HttpError(409, 'Another run is using this agent session.');
     }
+    await this.requireSamePlace(parent, agent.spec.isolation, agent.info.label, 'continue');
 
     const snapshot = await this.snapshot(repo, false);
     const ws = buildWorkspace(snapshot.files);
@@ -1708,6 +1779,22 @@ export class RunEngine {
     this.begin(runId, 'waiting');
     this.pump();
     return this.store.get(runId)!;
+  }
+
+  /**
+   * Refuses to carry on a run whose work is not where its agent would look for it, or whose agent
+   * is now set to run elsewhere: continuing must never run an agent without the boundary its
+   * author now asks for, nor move a run's work between places.
+   */
+  private async requireSamePlace(parent: Run, isolation: RunIsolation['mode'] | 'off', label: string, what: 'continue' | 'resume'): Promise<void> {
+    const ran = parent.isolation?.mode ?? 'off';
+    if (ran !== isolation) {
+      const words = { off: 'on your machine', container: 'with its tools in a container', sandbox: 'in a sandbox' };
+      throw new HttpError(409, `This run ran ${words[ran]}, and ${label} is now set to run ${words[isolation]}, so it cannot ${what} this run. Start a new run instead.`);
+    }
+    if (parent.isolation && !(await placeExists(this.ctx, parent.isolation))) {
+      throw new HttpError(409, `This run’s ${parent.isolation.mode} has been removed, so there is nothing to ${what}.`);
+    }
   }
 
   /**
@@ -1778,6 +1865,7 @@ export class RunEngine {
     if (this.store.all().some((r) => r.sessionId === parent.sessionId && isActive(r))) {
       throw new HttpError(409, 'Another run is using this agent session.');
     }
+    await this.requireSamePlace(parent, agent.spec.isolation, agent.info.label, 'resume');
 
     // Resuming gives the agent nothing new, so it is only for a specification that has not changed.
     const snapshot = await this.snapshot(repo, false);
@@ -1946,6 +2034,7 @@ export class RunEngine {
     const sharing = this.store.all().filter((r) => r.worktreePath === run.worktreePath);
     if (sharing.some((r) => this.inUse(r))) throw new HttpError(409, 'A continuation of this run is still using the worktree.');
     await this.dropWorktree(run.worktreePath);
+    if (run.isolation) await removePlace(this.ctx, run.isolation);
     for (const r of sharing) {
       r.worktreeRemoved = true;
       this.store.save(r);
@@ -1986,6 +2075,7 @@ export class RunEngine {
         }
       }
       if (run.worktreePath && !run.worktreeRemoved) await this.dropWorktree(run.worktreePath);
+      if (run.isolation) await removePlace(this.ctx, run.isolation);
       if (repo && run.branch && (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).code === 0) {
         await withRepoLock(repo.commonDir, () => gitRetry(repo.toplevel, ['branch', '-D', run.branch!]));
       }

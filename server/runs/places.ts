@@ -1,0 +1,513 @@
+/**
+ * Where an isolated run's agent works, see spec/03-execution.md#isolation: a Docker volume with a
+ * container for its tools, or a Docker Sandbox. Each is made from the run's branch, the agent's
+ * work is committed inside it, and the result comes back to the author's machine as git objects
+ * that are checked before they are put on the run's branch.
+ *
+ * One rule runs through this file: git is never run on the author's machine in a folder the agent
+ * could write to. A folder's own git settings can name programs to run (`core.fsmonitor`, hooks,
+ * filters), so everything the agent touched is read from inside, and only packed objects cross.
+ */
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import type { IsolationMode, Run, RunIsolation } from '../../src/core/types.ts';
+import type { LaunchIsolation } from '../agents.ts';
+import type { ServerContext } from '../context.ts';
+import { git, gitOk, withRepoLock, type RepoInfo } from '../git.ts';
+import { dockerProgram, forgetIsolationReadiness, sbxProgram } from '../isolation.ts';
+
+/** The folder inside a container where the run's clone lives. */
+export const CONTAINER_WORKSPACE = '/work/repo';
+/** An ordinary user in the default image (`node`); the tools never run as root. */
+const CONTAINER_USER = '1000:1000';
+/** The options every container Sakuban starts gets: no network, nothing added, nothing kept. */
+const LOCKED_DOWN = ['--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--init'];
+
+const PLACE_NAME_RE = /^sakuban-\d{8}-\d{9}-[0-9a-z]{6}$/;
+
+/** The name of a run's volume, container or sandbox: derived from its id, never from anything else. */
+export function placeName(runId: string): string {
+  const name = `sakuban-${runId}`;
+  if (!PLACE_NAME_RE.test(name)) throw new Error(`Not a run id: ${runId}`);
+  return name;
+}
+
+/** The name a record carries, checked: a record names the place its commands go to. */
+function storedName(isolation: RunIsolation): string {
+  const name = isolation.mode === 'container' ? isolation.volume : isolation.sandbox;
+  if (!PLACE_NAME_RE.test(name)) throw new Error(`The run record names an unexpected ${isolation.mode}: ${name}`);
+  return name;
+}
+
+// ───────────────────────────── Running docker and sbx ─────────────────────────────
+
+interface Ran {
+  code: number;
+  stdout: Buffer;
+  stderr: string;
+}
+
+/**
+ * The environment the docker and sbx programs get: enough to find their own settings and daemon,
+ * nothing of the author's session beyond that.
+ */
+function toolEnv(): NodeJS.ProcessEnv {
+  const keep = ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'TMPDIR', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR'];
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of keep) if (process.env[key] !== undefined) env[key] = process.env[key];
+  return env;
+}
+
+/** Runs a program with arguments, never through a shell. Never rejects on a non-zero exit. */
+function run(file: string, args: string[], options: { input?: string | Buffer; timeoutMs?: number } = {}): Promise<Ran> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      file,
+      args,
+      { env: toolEnv(), encoding: 'buffer', maxBuffer: 512 * 1024 * 1024, timeout: options.timeoutMs ?? 120_000 },
+      (error, stdout, stderr) => {
+        if (error && typeof (error as NodeJS.ErrnoException).code === 'string' && !('killed' in error && error.killed)) {
+          reject(error); // the program itself could not be started
+          return;
+        }
+        const code = error ? (typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : 1) : 0;
+        resolve({ code, stdout: stdout as Buffer, stderr: (stderr as Buffer).toString('utf8') });
+      }
+    );
+    child.stdin?.end(options.input ?? '');
+  });
+}
+
+/** Runs a program and throws, with its own words, when it fails. */
+async function runOk(file: string, args: string[], what: string, options: { input?: string | Buffer; timeoutMs?: number } = {}): Promise<Buffer> {
+  const ran = await run(file, args, options);
+  if (ran.code !== 0) {
+    const said = ran.stderr.split('\n').map((l) => l.trim()).filter(Boolean).slice(-3).join('; ');
+    throw new Error(`${what} failed${said ? `: ${said}` : ` (exit ${ran.code})`}`);
+  }
+  return ran.stdout;
+}
+
+function requireDocker(ctx: ServerContext): string {
+  const docker = dockerProgram(ctx);
+  if (!docker) throw new Error('`docker` was not found');
+  return docker;
+}
+
+function requireSbx(ctx: ServerContext): string {
+  const sbx = sbxProgram(ctx);
+  if (!sbx) throw new Error('`sbx` was not found');
+  return sbx;
+}
+
+// ───────────────────────────── Git, on the author's side ─────────────────────────────
+
+/**
+ * The identity Sakuban's own commit inside a container or sandbox carries: the author's, as their
+ * git settings say, since there are no settings inside.
+ */
+async function identityEnv(repoTop: string): Promise<Record<string, string>> {
+  const [name, email] = await Promise.all([git(repoTop, ['config', '--get', 'user.name']), git(repoTop, ['config', '--get', 'user.email'])]);
+  const who = name.code === 0 && name.stdout.trim() ? name.stdout.trim() : 'Sakuban';
+  const where = email.code === 0 && email.stdout.trim() ? email.stdout.trim() : 'sakuban@localhost';
+  return { GIT_AUTHOR_NAME: who, GIT_AUTHOR_EMAIL: where, GIT_COMMITTER_NAME: who, GIT_COMMITTER_EMAIL: where };
+}
+
+/** The message on Sakuban's commit of what the agent left uncommitted, as `commitLeftovers` writes it. */
+export function leftoversMessage(run: Run): string {
+  const model = run.resolvedModel ?? run.model ?? 'default';
+  return [
+    `Sakuban: work ${run.agentLabel} left uncommitted`,
+    '',
+    `Sakuban-Run: ${run.id}`,
+    `Sakuban-Section: ${run.sectionRef}`,
+    `Sakuban-Revision: ${run.revision}`,
+    `Sakuban-Model: ${model}`,
+    '',
+  ].join('\n');
+}
+
+/**
+ * The script that commits what the agent left, run inside the container or sandbox with the
+ * message on standard input. It is fixed text: nothing from the run is put into it. Hooks and the
+ * file-system monitor the agent may have configured are turned off for each command, and a lock a
+ * killed agent left behind is cleared. It prints `committed` when it made a commit.
+ */
+const COMMIT_INSIDE = [
+  'set -e',
+  'G="git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false"',
+  'rm -f "$($G rev-parse --git-path index.lock)"',
+  '$G add -A',
+  'if ! $G diff --cached --quiet; then $G commit --no-verify -q -F - && echo committed; fi',
+].join('\n');
+
+/**
+ * Puts a commit that came out of a container or sandbox on the run's branch: the objects are
+ * fetched from a checked bundle or a staging repository into the author's repository, and the
+ * run's worktree, which only Sakuban writes in, is moved to them. Answers the new head.
+ */
+async function landResult(repo: RepoInfo, run: Run, from: { bundle: string } | { repo: string; ref: string }): Promise<string> {
+  const incoming = `refs/sakuban/incoming/${run.id}`;
+  return withRepoLock(repo.commonDir, async () => {
+    if ('bundle' in from) await gitOk(repo.toplevel, ['bundle', 'verify', '--quiet', from.bundle]);
+    const source = 'bundle' in from ? from.bundle : from.repo;
+    const refspec = 'bundle' in from ? `+HEAD:${incoming}` : `+${from.ref}:${incoming}`;
+    await gitOk(repo.toplevel, ['-c', 'core.hooksPath=/dev/null', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', source, refspec]);
+    try {
+      const head = await gitOk(repo.toplevel, ['rev-parse', '--verify', `${incoming}^{commit}`]);
+      if (run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath)) {
+        await gitOk(run.worktreePath, ['-c', 'core.hooksPath=/dev/null', 'reset', '--hard', '--quiet', head]);
+      } else if (run.branch) {
+        await gitOk(repo.toplevel, ['update-ref', `refs/heads/${run.branch}`, head]);
+      }
+      return head;
+    } finally {
+      await git(repo.toplevel, ['update-ref', '-d', incoming]);
+    }
+  });
+}
+
+// ───────────────────────────── The Pi extension ─────────────────────────────
+
+/** Set by the desktop helper's build to the extension's source, which is not on disk beside it. */
+declare const SAKUBAN_PI_EXTENSION: string | undefined;
+
+function extensionSource(): string {
+  if (typeof SAKUBAN_PI_EXTENSION === 'string') return SAKUBAN_PI_EXTENSION;
+  return readFileSync(join(import.meta.dirname, '..', 'agents', 'pi-container-tools.ts'), 'utf8');
+}
+
+/**
+ * The extension that sends Pi's tools into a run's container, written to the author's own folder
+ * under a name made from its content, so Pi always loads the copy that matches this Sakuban.
+ */
+export function piExtensionFile(ctx: ServerContext): string {
+  const source = extensionSource();
+  const dir = join(ctx.home, 'pi');
+  const file = join(dir, `container-tools-${createHash('sha256').update(source).digest('hex').slice(0, 16)}.ts`);
+  if (!existsSync(file) || readFileSync(file, 'utf8') !== source) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const temp = `${file}.${process.pid}.tmp`;
+    writeFileSync(temp, source, { mode: 0o600 });
+    renameSync(temp, file);
+    chmodSync(file, 0o600);
+  }
+  return file;
+}
+
+// ───────────────────────────── Containers ─────────────────────────────
+
+/** Makes sure the image is there, pulling it once on the author's machine: the container has no network. */
+async function ensureImage(docker: string, image: string, say: (text: string) => void): Promise<void> {
+  if ((await run(docker, ['image', 'inspect', '--format', '{{.Id}}', image], { timeoutMs: 30_000 })).code === 0) return;
+  say(`Pulling the image ${image} for the run's container; this happens once`);
+  await runOk(docker, ['pull', '--quiet', image], `Pulling ${image}`, { timeoutMs: 30 * 60_000 });
+}
+
+/**
+ * Makes a container run's volume: a clone of the run's branch, owned by the ordinary user the
+ * tools run as. The branch travels as a bundle on standard input, so no folder of the author's is
+ * ever mounted.
+ */
+async function makeContainerPlace(ctx: ServerContext, repo: RepoInfo, run: Run, say: (text: string) => void): Promise<RunIsolation> {
+  const docker = requireDocker(ctx);
+  const image = ctx.user.container.image;
+  const volume = placeName(run.id);
+  await ensureImage(docker, image, say);
+  const bundle = (await runGitBuffer(repo.toplevel, ['bundle', 'create', '-', `refs/heads/${run.branch!}`])).stdout;
+  await runOk(docker, ['volume', 'create', '--label', `sakuban.run=${run.id}`, volume], 'Making the volume');
+  // The volume's root belongs to root when it is made. This one step runs as root, with no network,
+  // to hand it to the tools' user; nothing of the run's is run by it.
+  await runOk(docker, ['run', '--rm', '--network', 'none', '-v', `${volume}:/work`, '--entrypoint', 'chown', image, CONTAINER_USER, '/work'], 'Preparing the volume');
+  const seed = 'set -e; cat > /tmp/base.bundle; git clone -q --branch "$1" /tmp/base.bundle /work/repo; git -C /work/repo remote remove origin';
+  await runOk(
+    docker,
+    ['run', '--rm', '-i', ...LOCKED_DOWN, '--user', CONTAINER_USER, '-e', 'HOME=/tmp', '-v', `${volume}:/work`, '--entrypoint', 'sh', image, '-c', seed, 'sh', run.branch!],
+    'Cloning the run’s branch into its volume',
+    { input: bundle, timeoutMs: 10 * 60_000 }
+  );
+  say(`Made the volume ${volume} with a clone of ${run.branch}; its tools will run in ${image}, with no network`);
+  return { mode: 'container', volume, image };
+}
+
+function runGitBuffer(cwd: string, args: string[]): Promise<Ran> {
+  return run('git', ['-C', cwd, ...args], { timeoutMs: 10 * 60_000 }).then((ran) => {
+    if (ran.code !== 0) throw new Error(`git ${args[0]} failed: ${ran.stderr.trim()}`);
+    return ran;
+  });
+}
+
+/** Starts the container a container run's tools run in, replacing one a stopped run left. Answers its id. */
+async function startContainer(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: Extract<RunIsolation, { mode: 'container' }>): Promise<string> {
+  const docker = requireDocker(ctx);
+  const name = storedName(isolation);
+  await run_(docker, ['rm', '--force', name]);
+  const identity = await identityEnv(repo.toplevel);
+  const env = Object.entries({ HOME: '/tmp', ...identity }).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
+  const id = await runOk(
+    docker,
+    [
+      'run', '--detach', '--name', name, '--label', `sakuban.run=${run.id}`,
+      ...LOCKED_DOWN, '--user', CONTAINER_USER, ...env,
+      '-v', `${name}:/work`, '-w', CONTAINER_WORKSPACE,
+      '--entrypoint', 'sleep', isolation.image, 'infinity',
+    ],
+    'Starting the run’s container'
+  );
+  return id.toString('utf8').trim();
+}
+
+/** `run` without caring how it went: for removals of what may not be there. */
+function run_(file: string, args: string[]): Promise<Ran> {
+  return run(file, args, { timeoutMs: 60_000 }).catch(() => ({ code: 1, stdout: Buffer.alloc(0), stderr: '' }));
+}
+
+/**
+ * Brings a container run's work out: its container is removed first, which stops whatever the
+ * agent left running there; what it left uncommitted is committed in a fresh container on the same
+ * volume; and its head comes out as a bundle on standard output, to be checked and landed.
+ */
+async function collectContainer(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: Extract<RunIsolation, { mode: 'container' }>): Promise<{ head: string; committed: boolean }> {
+  const docker = requireDocker(ctx);
+  const name = storedName(isolation);
+  await run_(docker, ['rm', '--force', name]);
+  const identity = await identityEnv(repo.toplevel);
+  const env = Object.entries({ HOME: '/tmp', ...identity }).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
+  const inside = ['run', '--rm', '-i', ...LOCKED_DOWN, '--user', CONTAINER_USER, ...env, '-v', `${name}:/work`, '-w', CONTAINER_WORKSPACE];
+  const said = await runOk(docker, [...inside, '--entrypoint', 'sh', isolation.image, '-c', COMMIT_INSIDE], 'Committing what the agent left', {
+    input: leftoversMessage(run),
+  });
+  const bundle = await runOk(
+    docker,
+    [...inside, '--entrypoint', 'git', isolation.image, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', 'bundle', 'create', '-', 'HEAD'],
+    'Bundling the run’s work',
+    { timeoutMs: 10 * 60_000 }
+  );
+  const file = join(ctx.stateDir, `${run.id}.result.bundle`);
+  mkdirSync(ctx.stateDir, { recursive: true });
+  writeFileSync(file, bundle, { mode: 0o600 });
+  try {
+    const head = await landResult(repo, run, { bundle: file });
+    return { head, committed: said.toString('utf8').includes('committed') };
+  } finally {
+    rmSync(file, { force: true });
+  }
+}
+
+// ───────────────────────────── Sandboxes ─────────────────────────────
+
+/** The hosts of a repository's remotes, which a sandbox run may not reach, with GitHub always among them. */
+export async function remoteHosts(repoTop: string): Promise<string[]> {
+  const urls = (await git(repoTop, ['remote', '-v'])).stdout
+    .split('\n')
+    .map((line) => line.split(/\s+/)[1])
+    .filter((url): url is string => Boolean(url));
+  const hosts = new Set<string>(['github.com']);
+  for (const url of urls) {
+    const host = hostOf(url);
+    if (host) hosts.add(host);
+  }
+  return [...hosts].sort();
+}
+
+/** The host a git remote URL names: `https://host/…`, `ssh://user@host:port/…` or `user@host:path`. */
+export function hostOf(url: string): string | null {
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?(\[[^\]]+\]|[^/:]+)/i.exec(url);
+  const scp = /^(?:[^@/]+@)?([^/:]+):(?!\/\/)/.exec(url);
+  const host = (withScheme?.[1] ?? scp?.[1] ?? '').toLowerCase();
+  return /^[a-z0-9.-]+$/.test(host) && host.includes('.') ? host : null;
+}
+
+/** The folder a sandbox run's branch is copied to, alone, for its sandbox to be made from. */
+export function stagingFolder(ctx: ServerContext, name: string): string {
+  return join(ctx.stateDir, `${name}.stage`);
+}
+
+/**
+ * Makes a sandbox run's sandbox from a copy of its branch alone, so nothing else of the author's
+ * repository, and no file git does not track, is inside. The repository's remotes are blocked for
+ * it, and it gets no shared skills and no MCP servers. It is left running, for the agent.
+ */
+async function makeSandboxPlace(ctx: ServerContext, repo: RepoInfo, run: Run, agentProgram: string, say: (text: string) => void): Promise<RunIsolation> {
+  const sbx = requireSbx(ctx);
+  const name = placeName(run.id);
+  const stage = stagingFolder(ctx, name);
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(stage, { recursive: true });
+  await gitOk(stage, ['init', '--quiet', `--initial-branch=${run.branch!}`]);
+  await gitOk(stage, ['-c', 'core.hooksPath=/dev/null', 'fetch', '--quiet', '--no-tags', repo.toplevel, `refs/heads/${run.branch!}`]);
+  await gitOk(stage, ['-c', 'core.hooksPath=/dev/null', 'reset', '--hard', '--quiet', 'FETCH_HEAD']);
+  const deny = (await remoteHosts(repo.toplevel)).flatMap((host) => ['--deny-network', host, '--deny-network', `**.${host}`]);
+  const size = [
+    ...(ctx.user.sandbox.memory ? ['--memory', ctx.user.sandbox.memory] : []),
+    ...(ctx.user.sandbox.cpus ? ['--cpus', String(ctx.user.sandbox.cpus)] : []),
+  ];
+  say(`Making the sandbox ${name} from a copy of ${run.branch}`);
+  await runOk(
+    sbx,
+    ['create', '--no-input', '--no-progress', '--name', name, '--clone', '--skills', 'off', '--static-mcp', 'none', ...size, ...deny, agentProgram, stage],
+    'Making the sandbox',
+    { timeoutMs: 15 * 60_000 }
+  );
+  return { mode: 'sandbox', sandbox: name };
+}
+
+/**
+ * Keeps a sandbox running with no session attached: started any other way, it stops itself soon
+ * after the last session ends, and an agent whose session was lost would be stopped with it.
+ */
+async function startSandbox(ctx: ServerContext, isolation: Extract<RunIsolation, { mode: 'sandbox' }>): Promise<void> {
+  await runOk(requireSbx(ctx), ['run', '--detach', '--no-progress', '--name', storedName(isolation)], 'Starting the sandbox', { timeoutMs: 5 * 60_000 });
+}
+
+/**
+ * Brings a sandbox run's work out. The sandbox is stopped first, which ends whatever the agent left
+ * running, then started again to commit what it left and to be fetched from: through its staging
+ * copy, which only Sakuban writes in, into the author's repository. It is stopped again after,
+ * and kept, so the run can be continued.
+ */
+async function collectSandbox(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: Extract<RunIsolation, { mode: 'sandbox' }>): Promise<{ head: string; committed: boolean }> {
+  const sbx = requireSbx(ctx);
+  const name = storedName(isolation);
+  await runOk(sbx, ['stop', name], 'Stopping the sandbox', { timeoutMs: 5 * 60_000 });
+  await startSandbox(ctx, isolation);
+  try {
+    const identity = await identityEnv(repo.toplevel);
+    const env = Object.entries(identity).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
+    const said = await runOk(sbx, ['exec', '-i', ...env, name, '--', 'sh', '-c', COMMIT_INSIDE], 'Committing what the agent left', {
+      input: leftoversMessage(run),
+    });
+    const stage = stagingFolder(ctx, name);
+    const result = 'refs/sakuban/result';
+    await gitOk(stage, ['-c', 'core.hooksPath=/dev/null', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', `sandbox-${name}`, `+HEAD:${result}`]);
+    const head = await landResult(repo, run, { repo: stage, ref: result });
+    return { head, committed: said.toString('utf8').includes('committed') };
+  } finally {
+    await run_(sbx, ['stop', name]);
+  }
+}
+
+// ───────────────────────────── What the engine uses ─────────────────────────────
+
+/** Makes an isolated run's place, from its branch. `say` writes to the run's log. */
+export function makePlace(
+  ctx: ServerContext,
+  repo: RepoInfo,
+  run: Run,
+  mode: Exclude<IsolationMode, 'off'>,
+  agentProgram: string,
+  say: (text: string) => void
+): Promise<RunIsolation> {
+  forgetIsolationReadiness();
+  return mode === 'container' ? makeContainerPlace(ctx, repo, run, say) : makeSandboxPlace(ctx, repo, run, agentProgram, say);
+}
+
+/** What an isolated run's launch needs: where the agent starts, what it is told, and what wraps it. */
+export interface PlaceLaunch {
+  isolation: LaunchIsolation;
+  /** The folder the agent's process starts in. */
+  cwd: string;
+  /** Environment added to the agent's. */
+  env: Record<string, string>;
+  /** The command line, given the agent's own: what to run instead. */
+  wrap(argv: string[]): string[];
+  /** Where the work happens, for the run's log. */
+  where: string;
+}
+
+/**
+ * Readies an isolated run's place for its agent and says how to start it. A container run's agent
+ * stays on the machine, in an empty folder of its own, and is given the extension and the
+ * container; a sandbox run's command line runs inside its sandbox.
+ */
+export async function preparePlace(
+  ctx: ServerContext,
+  repo: RepoInfo,
+  run: Run,
+  isolation: RunIsolation,
+  executable: string,
+  /** Where the workspace sits inside its repository: the agent works in that folder of the clone. */
+  prefix: string
+): Promise<PlaceLaunch> {
+  const sub = prefix.replace(/\/+$/, '');
+  if (isolation.mode === 'container') {
+    const container = await startContainer(ctx, repo, run, isolation);
+    const cwd = join(ctx.stateDir, `${storedName(isolation)}.pi`);
+    const sessionDir = join(ctx.stateDir, 'pi-sessions');
+    mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
+    return {
+      isolation: { mode: 'container', extensionFile: piExtensionFile(ctx), sessionDir },
+      cwd,
+      env: { SAKUBAN_TOOLS_CONTAINER: container, SAKUBAN_DOCKER: requireDocker(ctx), SAKUBAN_TOOLS_WORKSPACE: sub ? posix.join(CONTAINER_WORKSPACE, sub) : CONTAINER_WORKSPACE },
+      wrap: (argv) => [executable, ...argv.slice(1)],
+      where: `with its tools in the container ${storedName(isolation)}`,
+    };
+  }
+  const sbx = requireSbx(ctx);
+  await startSandbox(ctx, isolation);
+  mkdirSync(ctx.stateDir, { recursive: true });
+  const name = storedName(isolation);
+  return {
+    isolation: { mode: 'sandbox' },
+    cwd: ctx.stateDir,
+    env: {},
+    // Inside, the agent's program is its own plain name, started in the workspace's folder of the clone.
+    wrap: (argv) => (sub ? [sbx, 'exec', '-i', name, '--', 'sh', '-c', 'cd "$1" && shift && exec "$@"', 'sh', join(stagingFolder(ctx, name), sub), ...argv] : [sbx, 'exec', '-i', name, '--', ...argv]),
+    where: `in the sandbox ${name}`,
+  };
+}
+
+/** Brings an isolated run's work out and onto its branch. Answers the new head and whether Sakuban committed anything. */
+export function collectPlace(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: RunIsolation): Promise<{ head: string; committed: boolean }> {
+  return isolation.mode === 'container' ? collectContainer(ctx, repo, run, isolation) : collectSandbox(ctx, repo, run, isolation);
+}
+
+/** Whether an isolated run's place is still there, so the run can be continued. */
+export async function placeExists(ctx: ServerContext, isolation: RunIsolation): Promise<boolean> {
+  const name = storedName(isolation);
+  if (isolation.mode === 'container') {
+    const docker = dockerProgram(ctx);
+    return docker !== null && (await run_(docker, ['volume', 'inspect', name])).code === 0;
+  }
+  const sbx = sbxProgram(ctx);
+  if (!sbx) return false;
+  const listed = await run_(sbx, ['ls', '--json']);
+  if (listed.code !== 0) return false;
+  try {
+    const rows = JSON.parse(listed.stdout.toString('utf8')) as Array<{ name?: unknown }>;
+    return Array.isArray(rows) && rows.some((row) => row?.name === name);
+  } catch {
+    return false;
+  }
+}
+
+/** Removes an isolated run's place: the container and its volume, or the sandbox and its staging copy. */
+export async function removePlace(ctx: ServerContext, isolation: RunIsolation): Promise<void> {
+  const name = storedName(isolation);
+  if (isolation.mode === 'container') {
+    const docker = dockerProgram(ctx);
+    if (!docker) return;
+    await run_(docker, ['rm', '--force', name]);
+    await run_(docker, ['volume', 'rm', '--force', name]);
+    rmSync(join(ctx.stateDir, `${name}.pi`), { recursive: true, force: true });
+    return;
+  }
+  const sbx = sbxProgram(ctx);
+  if (sbx) await run_(sbx, ['rm', '--force', name]);
+  rmSync(stagingFolder(ctx, name), { recursive: true, force: true });
+}
+
+/** Stops whatever an isolated run's agent left running in its place, without bringing anything out. */
+export async function stopPlace(ctx: ServerContext, isolation: RunIsolation): Promise<void> {
+  const name = storedName(isolation);
+  if (isolation.mode === 'container') {
+    const docker = dockerProgram(ctx);
+    if (docker) await run_(docker, ['rm', '--force', name]);
+    return;
+  }
+  const sbx = sbxProgram(ctx);
+  if (sbx) await run_(sbx, ['stop', name]);
+}

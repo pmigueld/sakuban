@@ -499,7 +499,10 @@ async function remoteUrls(repoTop: string, name: string, pushing: boolean): Prom
 const WITH_SCHEME = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//;
 /** `[user@]host:path`, the scp-like form git reads for ssh; the host may be a bracketed IPv6 address. */
 const SCP_LIKE = /^(?:[^@/]*@)?(\[[^\]]*\]|[^/:]*):/;
-/** A drive letter, as in `C:\repo`, which is a local path and not a host. */
+/**
+ * A drive letter, as in `C:\repo`, which is a local path on Windows only. On other systems git reads `g:/repo` as
+ * scp-style ssh to the host `g`, so it has to be a host there.
+ */
 const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/;
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 
@@ -509,9 +512,9 @@ const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
  *
  * Throws for a URL that reaches the network but whose host cannot be named exactly: a transport helper, a
  * percent-escape or other character in the name, or a number a resolver might read as an address. The error says
- * why, and never echoes the URL.
+ * why, and never echoes the URL. `platform` is the system the URLs are read on, which only decides drive letters.
  */
-export function hostOf(url: string): string | null {
+export function hostOf(url: string, platform: NodeJS.Platform = process.platform): string | null {
   if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(url)) throw new Error('it uses a transport helper');
   const scheme = WITH_SCHEME.exec(url);
   if (scheme) {
@@ -519,7 +522,7 @@ export function hostOf(url: string): string | null {
     const authority = url.slice(scheme[0].length).split(/[/?#]/, 1)[0];
     return authorityHost(authority.slice(authority.lastIndexOf('@') + 1));
   }
-  if (WINDOWS_DRIVE.test(url)) return null;
+  if (platform === 'win32' && WINDOWS_DRIVE.test(url)) return null;
   const scp = SCP_LIKE.exec(url);
   if (!scp) return null;
   return authorityHost(scp[1]);

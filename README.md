@@ -73,6 +73,8 @@ Where a run's agent works is its **isolation**, set per agent in `~/.sakuban/con
 
 Pi's runs use `container` unless you choose otherwise, since Pi never asks before an action; every other agent's use `off`. An agent whose isolation cannot be used is shown unavailable with the reason, and its runs are refused rather than started without their boundary. The work of an isolated run comes back to its branch as git objects when the agent ends.
 
+A `container` run keeps file contents and commands inside the container, but not whether a path exists on your machine: Pi itself stays on your machine and still checks some paths there. A timeout or an abort stops the command and what is in its process group; a process that starts its own session keeps running until the run's container is removed when the run ends.
+
 ```json
 {
   "agents": { "claude": { "isolation": "sandbox" }, "pi": { "isolation": "container" } },

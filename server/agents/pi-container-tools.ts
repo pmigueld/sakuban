@@ -265,9 +265,10 @@ async function runInContainer(sandbox: Sandbox, argv: string[], options: StartOp
  *
  * The claim comes before the start. A stop that reaches the container first takes the claim, and this command
  * then exits without running anything: a slow `docker exec` cannot start a command that a stop has already
- * reported as stopped. A command that makes its own session (setsid, a daemon) leaves the group, as it would
- * under Pi's own bash on a host. Everything in the container stops when the container is removed at the end
- * of the run.
+ * reported as stopped. A command that makes its own session (setsid, a daemon) leaves the group, so a timeout or
+ * an abort does not stop it: it keeps running in the container until the container is removed at the end of the
+ * run. What a timeout or an abort stops is the command and the processes still in its group, not everything the
+ * command started.
  */
 export const RUN_COMMAND = [
   // The shell's own notices ("Done", "Terminated") are not the command's output: they are dropped, and only
@@ -388,8 +389,10 @@ async function* streamFromContainer(
 }
 
 /**
- * Starts the command and streams its output. Abort and timeout both stop the job inside the container and wait
- * for that stop to finish before they report, so the result never describes a command still running.
+ * Starts the command and streams its output. Abort and timeout both stop the command's process group inside the
+ * container and wait for that stop to finish before they report, so the result never describes that group still
+ * running. A process that detached into its own session is outside the group: it is not stopped here, and it runs
+ * until the container is removed at the end of the run.
  */
 async function runBash(
   sandbox: Sandbox,
@@ -512,8 +515,9 @@ export default function containerTools(pi: ExtensionAPI): void {
   const ops = createOperations(config, localCwd);
 
   // The file tools get the container path before Pi resolves it, and no context: Pi then resolves against the
-  // workspace and never looks at the host folder with the caller's path. Pi's probe of the workspace path
-  // (path-utils.ts resolveReadPathAsync) remains; see the report for what it can and cannot change.
+  // workspace, not the host folder. Pi still runs on the host, and its read probe (path-utils.ts
+  // resolveReadPathAsync) checks on the host whether a workspace path exists, and may use a variant of its name if
+  // one does. So the boundary covers file contents and commands; it does not hide whether a host path exists.
   const read = createReadTool(config.workspace, { operations: ops.read });
   pi.registerTool({
     ...read,

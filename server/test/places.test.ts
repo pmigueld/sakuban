@@ -74,8 +74,19 @@ describe('the hosts a sandbox may not reach', () => {
     expect(hostOf('gitserver:me/repo.git')).toBe('gitserver');
     expect(hostOf('https://10.0.0.5/me/repo.git')).toBe('10.0.0.5');
     expect(hostOf('https://GitHub.com/me/repo.git')).toBe('github.com');
-    expect(hostOf('C:\\repos\\me')).toBeNull();
     expect(hostOf('./odd:name')).toBeNull();
+  });
+
+  it('reads a one-letter host as a host on POSIX, where git reads g:/repo as ssh to g', () => {
+    expect(hostOf('g:/repo', 'linux')).toBe('g');
+    expect(hostOf('g:/repo', 'darwin')).toBe('g');
+    expect(denyRules(hostOf('g:/repo', 'linux')!)).toEqual(['g']);
+  });
+
+  it('reads a drive letter as a local path on Windows only', () => {
+    expect(hostOf('C:\\repos\\me', 'win32')).toBeNull();
+    expect(hostOf('c:/repos/me', 'win32')).toBeNull();
+    expect(hostOf('C:\\repos\\me', 'linux')).toBe('c');
   });
 
   it('refuses a URL whose host cannot be named exactly, and never says what the URL was', () => {

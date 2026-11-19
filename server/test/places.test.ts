@@ -190,3 +190,76 @@ describe.skipIf(!withDocker)('a container run, with Docker', () => {
     5 * 60_000
   );
 });
+
+describe.skipIf(!withDocker)('a container run whose volume is gone, with Docker', () => {
+  const docker = withDocker ? dockerProgram({ user: { container: { docker: null } } } as never)! : '';
+  const newRunId = () => `20261119-${String(Date.now()).slice(-9)}-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}`;
+  /** The names of containers and volumes of this name that Docker still has. */
+  const leftovers = (name: string) => ({
+    containers: execFileSync(docker, ['ps', '-a', '--filter', `name=^${name}$`, '--format', '{{.Names}}'], { encoding: 'utf8' }).trim(),
+    volumes: execFileSync(docker, ['volume', 'ls', '-q', '--filter', `name=^${name}$`], { encoding: 'utf8' }).trim(),
+  });
+
+  it(
+    'refuses to start when the volume was removed after the run was made, and leaves no volume of that name',
+    async () => {
+      const ws = makeWorkspace();
+      cleanups.push(ws.cleanup);
+      const id = newRunId();
+      const run = runOf(ws, id);
+      const repo = (await repoInfo(ws.root))!;
+      const isolation = (await makePlace(ws.ctx, repo, run, 'container', 'pi', () => {})) as Extract<RunIsolation, { mode: 'container' }>;
+      cleanups.push(() => removePlace(ws.ctx, isolation));
+      run.isolation = isolation;
+      await removePlace(ws.ctx, isolation);
+
+      await expect(preparePlace(ws.ctx, repo, run, isolation, '/usr/local/bin/pi', '')).rejects.toThrow('the run’s volume has been removed');
+      expect(await placeExists(ws.ctx, isolation)).toBe(false);
+      expect(leftovers(isolation.volume)).toEqual({ containers: '', volumes: '' });
+    },
+    2 * 60_000
+  );
+
+  it(
+    'refuses a volume that is there but holds no clone, and removes it rather than run the agent on nothing',
+    async () => {
+      const ws = makeWorkspace();
+      cleanups.push(ws.cleanup);
+      const id = newRunId();
+      const run = runOf(ws, id);
+      const repo = (await repoInfo(ws.root))!;
+      const name = placeName(id);
+      execFileSync(docker, ['volume', 'create', name], { stdio: 'ignore' });
+      cleanups.push(() => removePlace(ws.ctx, { mode: 'container', volume: name, image: 'node:24-bookworm' }));
+      run.isolation = { mode: 'container', volume: name, image: 'node:24-bookworm' };
+
+      await expect(preparePlace(ws.ctx, repo, run, run.isolation, '/usr/local/bin/pi', '')).rejects.toThrow('does not hold the run’s work');
+      expect(leftovers(name)).toEqual({ containers: '', volumes: '' });
+    },
+    2 * 60_000
+  );
+
+  it(
+    'refuses a volume whose clone is on another branch, and keeps the volume, since it holds work',
+    async () => {
+      const ws = makeWorkspace();
+      cleanups.push(ws.cleanup);
+      const id = newRunId();
+      const run = runOf(ws, id);
+      const repo = (await repoInfo(ws.root))!;
+      const isolation = (await makePlace(ws.ctx, repo, run, 'container', 'pi', () => {})) as Extract<RunIsolation, { mode: 'container' }>;
+      cleanups.push(() => removePlace(ws.ctx, isolation));
+      run.isolation = isolation;
+      execFileSync(
+        docker,
+        ['run', '--rm', '--network', 'none', '--user', '1000:1000', '-e', 'HOME=/tmp', '-v', `${isolation.volume}:/work`, '--entrypoint', 'git', isolation.image, '-C', '/work/repo', 'checkout', '-q', '-b', 'elsewhere'],
+        { stdio: 'ignore' }
+      );
+
+      await expect(preparePlace(ws.ctx, repo, run, isolation, '/usr/local/bin/pi', '')).rejects.toThrow('does not hold the run’s work');
+      expect(await placeExists(ws.ctx, isolation)).toBe(true);
+      expect(leftovers(isolation.volume).containers).toBe('');
+    },
+    2 * 60_000
+  );
+});

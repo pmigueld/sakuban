@@ -906,6 +906,21 @@ export async function resumeRun(id: string): Promise<void> {
   }
 }
 
+/**
+ * Brings an ended isolated run's work out again, after an earlier attempt failed. Answers whether it
+ * came out; either way the answer is the run's new state, with its agent's ending or the reason.
+ */
+export async function bringOutAgain(id: string): Promise<boolean> {
+  try {
+    const run = await api.bringOutRun(id);
+    setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
+    return run.endReason !== 'bring-out-failed';
+  } catch (error) {
+    reportError(error, 'The work could not be brought out');
+    return false;
+  }
+}
+
 export async function setVerdict(id: string, verdict: RunVerdict | null): Promise<void> {
   try {
     const run = await api.setVerdict(id, verdict);

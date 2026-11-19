@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMachine } from '@xstate/react';
 import { ArrowLeft, CornerDownRight, Download, FolderX, RotateCw, Square, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
 import { FileChange, Run, RunEvent, ScriptResult, shortRevision } from '../../core';
 import { api } from '../../api/client';
-import { applyRunCode, cancelRun, continueRun, deleteRun, openRun, removeRunWorktree, resumeRun, setVerdict } from '../../store/actions';
+import { applyRunCode, bringOutAgain, cancelRun, continueRun, deleteRun, openRun, removeRunWorktree, resumeRun, setVerdict } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatCost, formatDateTime, formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
@@ -14,6 +15,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from '../../ui/Tabs';
 import { Markdown } from '../document/Markdown';
 import { RunFileDiff } from '../runs/RunFileDiff';
 import { CopyButton, RunStatusBadge, TokenFigures, runDrift } from '../runs/RunBits';
+import { bringOutMachine } from './bringOutMachine';
 import { Proposals } from './Proposals';
 
 type DetailTab = 'summary' | 'changes' | 'proposals' | 'log' | 'context';
@@ -186,6 +188,14 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   // Stop, the verdict and deletion wait for the check too: it is still working in the worktree.
   const busy = active || checkRunning;
   useTick(busy);
+  // One attempt to bring stranded work out: idle, under way, or after one that did not work. The
+  // newest action is always called, whichever run is open.
+  const latestBringOut = useRef<() => Promise<boolean>>(async () => false);
+  latestBringOut.current = () => bringOutAgain(run.id);
+  const [bringOut, sendBringOut] = useMachine(bringOutMachine, { input: { bring: () => latestBringOut.current() } });
+  const bringingOut = bringOut.matches('bringingOut');
+  // The attempt was made for one run; opening another starts from idle.
+  useEffect(() => sendBringOut({ type: 'RESET' }), [run.id, sendBringOut]);
 
   useEffect(() => setTab(isActive(run) ? 'log' : 'summary'), [run.id]);
 
@@ -196,6 +206,8 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const section = spec.sectionByRef.get(run.sectionRef);
   const parent = run.parentRunId ? runs.find((r) => r.id === run.parentRunId) : undefined;
   const hasChild = runs.some((r) => r.parentRunId === run.id);
+  // A continuation that started holds the run's place: it is the one to bring the work out from.
+  const placeHolder = runs.some((r) => r.parentRunId === run.id && (isActive(r) || r.startedAt !== null));
   const files = run.outcome?.files ?? [];
   const specFiles = run.outcome?.specFiles ?? [];
   const models = Object.entries(run.usage.byModel);
@@ -204,6 +216,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const canContinue =
     mayChange &&
     !busy &&
+    !bringingOut &&
     drift.kind === 'stale' &&
     run.startedAt !== null &&
     run.endReason !== 'setup-failed' &&
@@ -212,7 +225,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
     run.sessionSaved !== false &&
     !run.worktreeRemoved &&
     !hasChild;
-  const showResume = mayChange && canResume(run, runs, stale);
+  const showResume = mayChange && !bringingOut && canResume(run, runs, stale);
 
   const tabs: Array<[DetailTab, string]> = [
     ['summary', 'Summary'],
@@ -244,6 +257,23 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
         <p className="mt-1 text-[12.5px] leading-snug text-ink-2">
           {run.resetsAt ? `The limit resets ${formatDateTime(run.resetsAt)}.` : 'The agent did not say when the limit resets.'}
         </p>
+      )}
+      {mayChange && run.endReason === 'bring-out-failed' && run.isolation && run.agentEnding && !placeHolder && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={bringOut.matches('failed') ? 'default' : 'primary'}
+            disabled={bringingOut}
+            title="Reads the work out of its container or sandbox again, keeping what it left there. The run’s own ending comes back when the work does."
+            onClick={() => sendBringOut({ type: 'BRING_OUT' })}
+          >
+            <Download size={12} />{' '}
+            {bringingOut ? 'Bringing the work out…' : bringOut.matches('failed') ? 'Try bringing it out again' : 'Bring the work out again'}
+          </Button>
+          {bringOut.matches('failed') && bringOut.context.error && (
+            <span className="text-[11.5px] leading-snug text-bad">{bringOut.context.error}</span>
+          )}
+        </div>
       )}
 
       <div className="ui-card mt-3 p-3">

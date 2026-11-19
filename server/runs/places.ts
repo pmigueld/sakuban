@@ -400,17 +400,28 @@ async function remainingContainer(docker: string, name: string): Promise<string 
   return null;
 }
 
+/** What bringing a run's work out gave: its head, whether Sakuban committed for it, and anything to say after. */
+export interface PlaceCollected {
+  head: string;
+  committed: boolean;
+  /** Something that went wrong after the work came out, for the run's log: a final stop that failed. */
+  warning?: string | null;
+}
+
 /**
  * Brings a container run's work out: its container is removed first, which stops whatever the
  * agent left running there; what it left uncommitted is committed in a fresh container on the same
  * volume; and its head comes out as a bundle on standard output, to be checked and landed. Nothing
  * is committed or read until the container is confirmed gone, since it may still be writing.
  */
-async function collectContainer(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: Extract<RunIsolation, { mode: 'container' }>): Promise<{ head: string; committed: boolean }> {
+async function collectContainer(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: Extract<RunIsolation, { mode: 'container' }>): Promise<PlaceCollected> {
   const docker = requireDocker(ctx);
   const name = storedName(isolation);
   // The volume is read next: a container that is still there may still be writing into it.
   await stopPlace(ctx, isolation);
+  // Docker makes a volume named on a container's command line if it is gone, empty. Stopping the
+  // container does not, so this is asked once nothing of the run is left running.
+  if (!(await volumeExists(docker, name))) throw new Error(VOLUME_GONE);
   const identity = await identityEnv(repo.toplevel);
   const env = Object.entries({ HOME: '/tmp', ...identity }).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
   const inside = ['run', '--rm', '-i', ...LOCKED_DOWN, '--user', CONTAINER_USER, ...env, '-v', `${name}:/work`, '-w', CONTAINER_WORKSPACE];
@@ -611,12 +622,14 @@ async function startSandbox(ctx: ServerContext, isolation: Extract<RunIsolation,
  * copy, which only Sakuban writes in, into the author's repository. It is stopped again after,
  * and kept, so the run can be continued.
  */
-async function collectSandbox(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: Extract<RunIsolation, { mode: 'sandbox' }>): Promise<{ head: string; committed: boolean }> {
+async function collectSandbox(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: Extract<RunIsolation, { mode: 'sandbox' }>): Promise<PlaceCollected> {
   const sbx = requireSbx(ctx);
   const name = storedName(isolation);
   // It is stopped first, so nothing the agent left is still writing when its work is read.
   await stopPlace(ctx, isolation);
   await startSandbox(ctx, isolation);
+  let collected: { head: string; committed: boolean } | null = null;
+  let failed: unknown = null;
   try {
     const identity = await identityEnv(repo.toplevel);
     const env = Object.entries(identity).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
@@ -627,10 +640,18 @@ async function collectSandbox(ctx: ServerContext, repo: RepoInfo, run: Run, isol
     const result = 'refs/sakuban/result';
     await gitOk(stage, ['-c', 'core.hooksPath=/dev/null', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', `sandbox-${name}`, `+HEAD:${result}`]);
     const head = await landResult(repo, run, { repo: stage, ref: result });
-    return { head, committed: said.toString('utf8').includes('committed') };
-  } finally {
-    await run_(sbx, ['stop', name]);
+    collected = { head, committed: said.toString('utf8').includes('committed') };
+  } catch (error) {
+    failed = error;
   }
+  // The final stop runs either way: its failure never fails the run, but it is always said, since
+  // the sandbox may still be running what the agent left.
+  const remaining = await stopSandbox(sbx, name).catch((error: unknown) => (error as Error).message);
+  if (failed !== null || collected === null) {
+    const said = failed instanceof Error ? failed.message : String(failed);
+    throw new Error(remaining === null ? said : `${said}; the sandbox could not be stopped after that: ${remaining}`);
+  }
+  return { ...collected, warning: remaining === null ? null : `The sandbox could not be stopped after its work was read: ${remaining}` };
 }
 
 // ───────────────────────────── What the engine uses ─────────────────────────────
@@ -704,8 +725,8 @@ export async function preparePlace(
   };
 }
 
-/** Brings an isolated run's work out and onto its branch. Answers the new head and whether Sakuban committed anything. */
-export function collectPlace(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: RunIsolation): Promise<{ head: string; committed: boolean }> {
+/** Brings an isolated run's work out and onto its branch. Answers the new head, whether Sakuban committed anything, and what to say after. */
+export function collectPlace(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: RunIsolation): Promise<PlaceCollected> {
   return isolation.mode === 'container' ? collectContainer(ctx, repo, run, isolation) : collectSandbox(ctx, repo, run, isolation);
 }
 
@@ -738,7 +759,11 @@ export async function removePlace(ctx: ServerContext, isolation: RunIsolation): 
   const name = storedName(isolation);
   if (isolation.mode === 'container') {
     const docker = dockerProgram(ctx);
-    if (!docker) return; // nothing can be reached, and nothing can be confirmed either
+    // Without the program the place cannot be reached, so it cannot be confirmed gone either: a
+    // record that is dropped now would be the last pointer to a volume that may still be there.
+    if (!docker) {
+      throw new Error('Docker is not available, so the run’s container and volume could not be removed. Start Docker and try again.');
+    }
     await run_(docker, ['rm', '--force', name]);
     await run_(docker, ['volume', 'rm', '--force', name]);
     rmSync(join(ctx.stateDir, `${name}.pi`), { recursive: true, force: true });
@@ -747,7 +772,9 @@ export async function removePlace(ctx: ServerContext, isolation: RunIsolation): 
     return;
   }
   const sbx = sbxProgram(ctx);
-  if (!sbx) return; // nothing can be reached, so neither the sandbox nor its staging copy is touched
+  if (!sbx) {
+    throw new Error('The sandbox tool is not available, so the run’s sandbox could not be removed. Install it, then try again.');
+  }
   await run_(sbx, ['rm', '--force', name]);
   const remaining = await remainingSandbox(sbx, name);
   if (remaining !== null) throw new Error(`The run’s sandbox could not be removed: ${remaining}`);

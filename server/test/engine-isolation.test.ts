@@ -4,14 +4,19 @@
  * agent is started through the place, its work is brought out when it ends, the workspace's
  * commands are not run, and a run is never carried on somewhere its author no longer asks for.
  */
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Run, RunIsolation } from '../../src/core/types.ts';
-import type { ServerContext } from '../context.ts';
+import { createApp } from '../app.ts';
+import { createContext, type ServerContext } from '../context.ts';
 import { git, gitOk, type RepoInfo } from '../git.ts';
-import { createRunEngine, type PlaceOps, type RunEngine } from '../runs/engine.ts';
-import { placeName, type PlaceLaunch } from '../runs/places.ts';
+import { createRunEngine, READ_ONLY_REASON, type PlaceOps, type RunEngine } from '../runs/engine.ts';
+import { placeName, removePlace, type PlaceLaunch } from '../runs/places.ts';
+import { engineFor, register as registerRuns } from '../runs/routes.ts';
 import { newRunId } from '../runs/store.ts';
 import { finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
 
@@ -256,6 +261,65 @@ describe('a server that stops owning the workspace', () => {
     expect(calls.removed).not.toContain(placeName(parent.id));
   });
 
+  it('waits for the work being brought out before letting go', async () => {
+    let releaseCollect = () => {};
+    const collecting = new Promise<void>((resolve) => (releaseCollect = resolve));
+    const { engine, calls } = await setUpWith((places) => {
+      places.collectPlace = async (_ctx, _repo, run) => {
+        calls.collected.push(run.id);
+        await collecting;
+        const wt = run.worktreePath!;
+        await gitOk(wt, ['add', '-A']);
+        const changed = (await git(wt, ['diff', '--cached', '--quiet'])).code !== 0;
+        if (changed) await gitOk(wt, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Sakuban: work left uncommitted, in the sandbox']);
+        return { head: await gitOk(wt, ['rev-parse', 'HEAD']), committed: changed };
+      };
+    });
+    calls.release();
+    const [run] = await start(engine);
+    await waitFor(() => calls.collected.length === 1, 'the collect to begin');
+
+    let closed = false;
+    const closing = engine.close().then(() => {
+      closed = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(closed).toBe(false); // still bringing the work out
+    releaseCollect();
+    await closing;
+    expect(closed).toBe(true);
+    expect(engine.get(run.id)?.status).toBe('succeeded');
+  });
+
+  it('recovers a queued record with a process record as running, and keeps its place', async () => {
+    const { ws, engine, calls } = await setUp();
+    calls.release();
+    const [run] = await start(engine);
+    await waitFor(() => finished(engine.get(run.id)), 'the run to end');
+
+    // A live process, as the agent would be had the server stopped between writing the process
+    // record and writing the run as running.
+    const sleeper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
+    cleanups.push(() => {
+      try {
+        process.kill(sleeper.pid!, 'SIGKILL');
+      } catch {
+        // Already gone.
+      }
+    });
+    const spawnedAt = '2026-11-19T10:00:00.000Z';
+    engine.store.writeProc(run.id, { pid: sleeper.pid!, startTime: null, spawnedAt, stdoutOffset: 0, stderrOffset: 0 });
+    engine.store.save({ ...engine.get(run.id)!, status: 'queued', startedAt: null, finishedAt: null, endReason: null, outcome: null });
+    await engine.close();
+
+    const fresh = await createRunEngine(ws.newContext(), { pollMs: 50, places: standInPlaces(calls) });
+    cleanups.push(() => fresh.close());
+    const followed = await waitFor(() => (fresh.get(run.id)?.status === 'running' ? fresh.get(run.id) : undefined), 'the run to be followed again');
+    expect(followed.startedAt).toBe(spawnedAt);
+    expect(fresh.events(run.id).some((e) => e.text.includes('restarted; following this run again'))).toBe(true);
+    expect(calls.removed).not.toContain(placeName(run.id));
+  });
+
   it('does not start an agent when it lets go while the place is being readied', async () => {
     let ready = () => {};
     const readied = new Promise<void>((resolve) => (ready = resolve));
@@ -270,9 +334,11 @@ describe('a server that stops owning the workspace', () => {
     calls.release(); // the place is made
     await waitFor(() => calls.prepared.length === 1, 'the agent to be readied');
 
-    await engine.close(); // the server lets go while the place is being readied
+    // The server lets go while the place is being readied; it waits for that to settle, so the stop
+    // it asks for is done before the workspace is let go.
+    const closing = engine.close();
     ready();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await closing;
 
     // No agent was started, and what had been started of the place was stopped.
     expect(existsSync(join(ws.log, `${run.id}.args.json`))).toBe(false);
@@ -296,12 +362,102 @@ describe('bringing the work out', () => {
     expect(ended.status).toBe('failed');
     expect(ended.endReason).toBe('bring-out-failed');
     expect(ended.error).toBe(
-      'The work could not be brought out of its sandbox: the daemon said no. It is kept there; continuing the run tries again.'
+      'The work could not be brought out of its sandbox: the daemon said no. It is kept there; continuing the run, or bringing it out again, tries again.'
     );
     // The branch's old head is not presented as its work, and nothing removed its place.
     expect(ended.outcome).toBeNull();
     expect(calls.removed).toEqual([]);
     expect(engine.events(run.id).some((e) => e.text.startsWith('Brought the work out'))).toBe(false);
+  });
+
+  it('brings the work out again when asked, and restores the agent’s own ending', async () => {
+    let attempts = 0;
+    const { engine, calls } = await setUpWith((places) => {
+      places.collectPlace = async (_ctx, _repo, run) => {
+        attempts++;
+        calls.collected.push(run.id);
+        if (attempts === 1) throw new Error('the daemon said no');
+        const wt = run.worktreePath!;
+        await gitOk(wt, ['add', '-A']);
+        const changed = (await git(wt, ['diff', '--cached', '--quiet'])).code !== 0;
+        if (changed) await gitOk(wt, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Sakuban: work left uncommitted, in the sandbox']);
+        return { head: await gitOk(wt, ['rev-parse', 'HEAD']), committed: changed };
+      };
+    });
+    calls.release();
+    const [run] = await start(engine);
+    const failed = await waitFor(() => finished(engine.get(run.id)), 'the run to end');
+    expect(failed.endReason).toBe('bring-out-failed');
+    expect(failed.agentEnding).toMatchObject({ status: 'succeeded', endReason: 'completed', error: null });
+
+    const restored = await engine.bringOutAgain(run.id);
+    expect(restored.status).toBe('succeeded');
+    expect(restored.endReason).toBe('completed');
+    expect(restored.error).toBeNull();
+    expect(restored.agentEnding).toBeNull();
+    // The work it brought out is now its outcome.
+    expect(restored.outcome?.files.map((f) => f.path)).toContain('work.txt');
+    const log = engine.events(run.id).map((e) => e.text);
+    expect(log.some((text) => text.startsWith('Brought the work out of its sandbox again'))).toBe(true);
+    expect(log.some((text) => text.startsWith('The run’s own ending is back'))).toBe(true);
+  });
+
+  it('does not delete or remove the worktree while the work is being brought out', async () => {
+    let attempts = 0;
+    let releaseCollect = () => {};
+    const blocked = new Promise<void>((resolve) => (releaseCollect = resolve));
+    const { engine, calls } = await setUpWith((places) => {
+      places.collectPlace = async (_ctx, _repo, run) => {
+        attempts++;
+        if (attempts === 1) throw new Error('the daemon said no');
+        await blocked;
+        const wt = run.worktreePath!;
+        await gitOk(wt, ['add', '-A']);
+        const changed = (await git(wt, ['diff', '--cached', '--quiet'])).code !== 0;
+        if (changed) await gitOk(wt, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Sakuban: work left uncommitted, in the sandbox']);
+        return { head: await gitOk(wt, ['rev-parse', 'HEAD']), committed: changed };
+      };
+    });
+    calls.release();
+    const [run] = await start(engine);
+    await waitFor(() => finished(engine.get(run.id)), 'the run to end');
+
+    const bringing = engine.bringOutAgain(run.id);
+    await waitFor(() => attempts === 2, 'the bring-out to begin');
+    await expect(engine.deleteRun(run.id)).rejects.toThrow(/being brought out/);
+    await expect(engine.removeWorktree(run.id)).rejects.toThrow(/being brought out/);
+    releaseCollect();
+    expect((await bringing).endReason).toBe('completed');
+  });
+
+  it('restores a stranded parent’s ending when its continuation brings the work out', async () => {
+    let attempts = 0;
+    const { ws, engine, calls } = await setUpWith((places) => {
+      places.collectPlace = async (_ctx, _repo, run) => {
+        attempts++;
+        if (run.parentRunId === null && attempts === 1) throw new Error('the daemon said no');
+        const wt = run.worktreePath!;
+        await gitOk(wt, ['add', '-A']);
+        const changed = (await git(wt, ['diff', '--cached', '--quiet'])).code !== 0;
+        if (changed) await gitOk(wt, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Sakuban: work left uncommitted, in the sandbox']);
+        return { head: await gitOk(wt, ['rev-parse', 'HEAD']), committed: changed };
+      };
+    });
+    calls.release();
+    const [parent] = await start(engine);
+    const stranded = await waitFor(() => finished(engine.get(parent.id)), 'the run to end');
+    expect(stranded.endReason).toBe('bring-out-failed');
+
+    ws.write('spec/01-intro.md', ws.read('spec/01-intro.md').replace('Goals', 'Goals, changed'));
+    const child = await engine.cont(parent.id);
+    await waitFor(() => finished(engine.get(child.id)), 'the continuation to end');
+
+    const settled = engine.get(parent.id)!;
+    expect(settled.status).toBe('succeeded');
+    expect(settled.endReason).toBe('completed');
+    expect(settled.agentEnding).toBeNull();
+    expect(settled.outcome?.files.map((f) => f.path)).toContain('work.txt');
+    expect(engine.events(parent.id).some((e) => e.text.includes(`Run ${child.id} brought out`))).toBe(true);
   });
 });
 
@@ -323,5 +479,49 @@ describe('removing a place', () => {
     await expect(engine.removeWorktree(run.id)).rejects.toThrow(/sandbox is still there/);
     expect(engine.get(run.id)!.worktreeRemoved).toBe(false);
     expect(existsSync(engine.get(run.id)!.worktreePath!)).toBe(true);
+  });
+
+  it('keeps the run and its worktree when the program that would remove its place is missing', async () => {
+    const { engine, calls } = await setUpWith((places) => {
+      places.removePlace = removePlace; // the real one, with no `sbx` to be found
+    });
+    calls.release();
+    const [run] = await start(engine);
+    await waitFor(() => finished(engine.get(run.id)), 'the run to end');
+
+    const path = process.env.PATH;
+    process.env.PATH = join(process.cwd(), '.no-programs-here');
+    try {
+      await expect(engine.deleteRun(run.id)).rejects.toThrow(/sandbox tool is not available/);
+    } finally {
+      process.env.PATH = path;
+    }
+    expect(engine.get(run.id)).toBeDefined();
+    expect(existsSync(engine.get(run.id)!.worktreePath!)).toBe(true);
+  });
+});
+
+describe('the bring-out route', () => {
+  it('answers 409 in a copy that only reads runs', async () => {
+    const ws = makeWorkspace();
+    cleanups.push(ws.cleanup);
+    const ctx = createContext(ws.root, { home: ws.home, runMode: 'read-only' });
+    const { app, close } = await createApp(ctx, [registerRuns]);
+    const server: Server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => {
+      close();
+      engineFor(ctx)?.close();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    const port = (server.address() as AddressInfo).port;
+
+    const response = await fetch(`http://127.0.0.1:${port}/api/runs/20260101-000000000-abcdef/bring-out`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { error: string }).error).toBe(READ_ONLY_REASON);
   });
 });

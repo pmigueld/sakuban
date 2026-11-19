@@ -336,6 +336,17 @@ export const OUTSIDE_ENDINGS: readonly RunEndReason[] = [
   'bring-out-failed',
 ];
 
+/** How a run ended, as its agent's own work had it. See `Run.agentEnding`. */
+export interface RunEnding {
+  status: RunStatus;
+  endReason: RunEndReason | null;
+  error: string | null;
+  /** For an ending on a usage limit: when the agent said the limit resets. */
+  resetsAt?: string | null;
+  /** The agent's closing summary, kept so bringing the work out later can still show it. */
+  summary?: string | null;
+}
+
 /** Why a run continues another: the specification changed, or the run is picked up where it stopped. */
 export type ContinuationKind = 'changes' | 'resume';
 
@@ -398,6 +409,12 @@ export interface Run {
   contextParts: ContextPart[];
   status: RunStatus;
   endReason: RunEndReason | null;
+  /**
+   * The ending the agent's own work had, kept when bringing that work out of its container or
+   * sandbox failed: a later bring-out that works restores it, and one that fails keeps it. null
+   * while the work has not been stranded.
+   */
+  agentEnding?: RunEnding | null;
   createdAt: string;
   /** When the agent's process was started. */
   startedAt: string | null;

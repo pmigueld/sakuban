@@ -121,6 +121,7 @@ export const api = {
   cancelRun: (id: string) => request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/cancel`),
   continueRun: (id: string) => request<{ run: Run }>('POST', `/api/runs/${encodeURIComponent(id)}/continue`),
   resumeRun: (id: string) => request<{ run: Run }>('POST', `/api/runs/${encodeURIComponent(id)}/resume`),
+  bringOutRun: (id: string) => request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/bring-out`),
   setVerdict: (id: string, verdict: RunVerdict | null) =>
     request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/verdict`, { verdict }),
   applyRun: (id: string) => request<{ run: Run; files: number; branch: string | null }>('POST', `/api/runs/${encodeURIComponent(id)}/apply`),

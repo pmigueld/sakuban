@@ -413,6 +413,14 @@ export class RunEngine {
    * volume seed or a sandbox is never still being written when another server takes over.
    */
   private readonly making = new Map<string, Promise<void>>();
+  /**
+   * The launches still being readied, and the finished runs still being collected or wound up, by
+   * run. Each holds a place open — a container or sandbox is being started, stopped, read or
+   * removed — so close waits for them as it waits for `making`: a successor server must never
+   * collect from, or remove, a place the server before it is still using.
+   */
+  private readonly launching = new Map<string, Promise<void>>();
+  private readonly collecting = new Map<string, Promise<void>>();
   private readonly lifecycle = runLifecycle.provide({
     actions: {
       launch: ({ context }) => this.startAgent(context.id),
@@ -474,14 +482,15 @@ export class RunEngine {
 
   /**
    * Stops following runs. Agents keep running and the next server picks them up. A setup or check
-   * command, and a place that is still being made, are stopped or waited for, and the workspace is
-   * let go only once they are gone, so the next server never tidies a worktree or a volume
-   * something is still writing in. Settles then.
+   * command, a place still being made, a launch still being readied and a run still being
+   * collected or wound up are all waited for, and the workspace is let go only once they are done:
+   * the next server never tidies a worktree, a volume or a sandbox something is still writing in,
+   * and never collects from a place this one is still using. Settles then.
    */
   close(): Promise<void> {
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
-    const finishing = [...this.commands.values(), ...this.making.values()];
+    const finishing = [...this.commands.values(), ...this.making.values(), ...this.launching.values(), ...this.collecting.values()];
     // Stopping a lifecycle drops its pending kill, stops its command, and lets whoever is waiting on the run go.
     for (const life of [...this.lives.values()]) life.actor.stop();
     this.lives.clear();
@@ -858,7 +867,8 @@ export class RunEngine {
       this.publish(run);
       // Pulling an image or making a sandbox can take a while: the run waits in `preparing`, where a
       // cancel is held until this settles, and the request that started it is answered meanwhile.
-      this.trackMaking(
+      this.trackInFlight(
+        this.making,
         id,
         this.makeIsolated(repo, id, isolation, target.agent.spec.program).then(
           (failure) => {
@@ -985,25 +995,30 @@ export class RunEngine {
 
   /** Starts the agent of a run that was given a slot, and tells its lifecycle how that went. */
   private startAgent(id: string): void {
-    void this.launch(id).then(
-      () => this.tell(id, { type: 'STARTED' }),
-      (error: unknown) => {
-        // A process that did start is followed, whatever went wrong after it was started.
-        if (this.active.has(id)) return this.tell(id, { type: 'STARTED' });
-        const refused = error instanceof LaunchRefused;
-        if (!refused) console.error('[sakuban] run could not start:', error);
-        this.tell(id, { type: 'FAILED', error: refused ? error.message : `The agent could not be started: ${(error as Error).message}` });
-      }
+    // Readying a place starts a container or sandbox, so close waits for it like a place being made.
+    this.trackInFlight(
+      this.launching,
+      id,
+      this.launch(id).then(
+        () => this.tell(id, { type: 'STARTED' }),
+        (error: unknown) => {
+          // A process that did start is followed, whatever went wrong after it was started.
+          if (this.active.has(id)) return this.tell(id, { type: 'STARTED' });
+          const refused = error instanceof LaunchRefused;
+          if (!refused) console.error('[sakuban] run could not start:', error);
+          this.tell(id, { type: 'FAILED', error: refused ? error.message : `The agent could not be started: ${(error as Error).message}` });
+        }
+      )
     );
   }
 
-  /** Keeps a place being made in `making` until it settles, so close waits for it. */
-  private trackMaking(id: string, work: Promise<unknown>): void {
+  /** Keeps work in a bucket until it settles, so close waits for it before letting go of the workspace. */
+  private trackInFlight(bucket: Map<string, Promise<void>>, id: string, work: Promise<unknown>): void {
     const done: Promise<void> = work.then(() => undefined, () => undefined);
     const forgotten: Promise<void> = done.finally(() => {
-      if (this.making.get(id) === forgotten) this.making.delete(id);
+      if (bucket.get(id) === forgotten) bucket.delete(id);
     });
-    this.making.set(id, forgotten);
+    bucket.set(id, forgotten);
   }
 
   /** Stops a place this server started but will not use, saying so when it cannot. */
@@ -1033,6 +1048,11 @@ export class RunEngine {
     const repo = await repoInfo(this.ctx.root);
     const cwd = run.worktreePath ? join(run.worktreePath, repo?.prefix ?? '') : null;
     if (!cwd || run.worktreeRemoved || !existsSync(cwd)) throw new LaunchRefused('The run’s worktree is missing.');
+
+    // A continuation's place is its parent's. If the parent's work is being brought out of it, wait
+    // for that rather than starting an agent in a place that is being read.
+    const parentCollect = run.parentRunId ? this.collecting.get(run.parentRunId) : undefined;
+    if (parentCollect) await parentCollect;
 
     // An isolated run's agent is started for its container or sandbox, never in the worktree,
     // which only Sakuban writes in, and never without its boundary.
@@ -1298,6 +1318,8 @@ export class RunEngine {
       : run
         ? this.finishUnstarted(run, context.unstarted ?? { status: 'failed', endReason: 'interrupted', error: null }).then(() => false)
         : Promise.resolve(false);
+    // Winding a run up collects or removes its place: close waits for it as it waits for a make.
+    this.trackInFlight(this.collecting, id, work);
     void work
       .catch((error) => {
         this.abandon(id, `This run could not be finalised: ${(error as Error).message}`, error);
@@ -1330,10 +1352,13 @@ export class RunEngine {
     // which holds the parent's work, so it stays. A place that cannot be removed is said so and
     // kept on the record, so removing the run tries again.
     if (run.isolation && run.parentRunId === null) {
+      const isolation = run.isolation;
       try {
-        await this.places.removePlace(this.ctx, run.isolation);
+        await this.places.removePlace(this.ctx, isolation);
+        // It is confirmed gone: the record no longer names it.
+        run.isolation = null;
       } catch (error) {
-        this.status(run.id, `The run’s ${run.isolation.mode} could not be removed: ${(error as Error).message}. Removing the run tries again.`, true);
+        this.status(run.id, `The run’s ${isolation.mode} could not be removed: ${(error as Error).message}. Removing the run tries again.`, true);
       }
     }
     let outcome: RunOutcome | null = null;
@@ -1443,11 +1468,17 @@ export class RunEngine {
         const why = await this.bringOut(run);
         if (why !== null) {
           // Its work is not on its branch, so the run did not do what it was for whatever the agent
-          // said: it never shows as succeeded, and the branch's old head is not its outcome.
+          // said: it never shows as succeeded, and the branch's old head is not its outcome. The
+          // agent's own ending is kept, so a bring-out that works later restores it.
           broughtOut = false;
+          run.agentEnding = { status, endReason, error, resetsAt, summary: parser.summary };
           status = 'failed';
           endReason = 'bring-out-failed';
           error = why;
+        } else if (run.parentRunId !== null) {
+          // This run's place is its parent's, so its work came out too: the parent's stranded
+          // ending is over.
+          await this.settleParentBringOut(run);
         }
       } else if (run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath)) {
         try {
@@ -1494,15 +1525,120 @@ export class RunEngine {
     try {
       const repo = await repoInfo(this.ctx.root);
       if (!repo) throw new Error('the repository is missing');
-      const { head, committed } = await this.places.collectPlace(this.ctx, repo, run, isolation);
+      const { head, committed, warning } = await this.places.collectPlace(this.ctx, repo, run, isolation);
       if (committed) this.status(run.id, `Committed the changes the agent left uncommitted, in ${where}`);
+      if (warning) this.status(run.id, warning);
       this.status(run.id, `Brought the work out of ${where}: ${run.branch} is at ${head.slice(0, 8)}`);
       return null;
     } catch (error) {
-      const why = `The work could not be brought out of ${where}: ${(error as Error).message}. It is kept there; continuing the run tries again.`;
+      const why = `The work could not be brought out of ${where}: ${(error as Error).message}. It is kept there; continuing the run, or bringing it out again, tries again.`;
       this.status(run.id, why, true);
       return why;
     }
+  }
+
+  /**
+   * Brings an ended isolated run's work out again, after an earlier bring-out failed. Continuing or
+   * resuming the run already collects at its end; this is for when neither is open — no saved
+   * session, no agent to resume — so work stuck in a place is never forgotten. The agent's own
+   * ending comes back when the work does; when it does not, the run stays as it is with the reason.
+   */
+  async bringOutAgain(id: unknown): Promise<Run> {
+    await this.requireOwner();
+    if (this.closed) throw new HttpError(409, 'Sakuban is stopping, so the work cannot be brought out now.');
+    const run = this.store.require(id);
+    if (isActive(run)) throw new HttpError(409, 'The run is still in progress.');
+    if (!run.isolation) throw new HttpError(409, 'This run did not run in a container or sandbox.');
+    if (run.endReason !== 'bring-out-failed' || !run.agentEnding) {
+      throw new HttpError(409, 'This run’s work is not waiting to be brought out.');
+    }
+    // A continuation carries the same place on and collects it when it ends. A child that started
+    // holds the place; one that never started has nothing to collect it, so the parent's own retry
+    // is the only way the work can still come out.
+    const holder = this.store.all().find((other) => other.parentRunId === run.id && (isActive(other) || other.startedAt !== null));
+    if (holder) {
+      throw new HttpError(409, 'This run was continued, and the continuation holds its place; bring its work out instead.');
+    }
+    if (this.continuing.has(run.id)) throw new HttpError(409, 'This run is already being continued or resumed.');
+    if (!(await this.places.placeExists(this.ctx, run.isolation))) {
+      // It may be gone, or the program that reaches it may be missing; either way, nothing can be read.
+      throw new HttpError(409, 'This run’s place is not available now, so its work cannot be brought out.');
+    }
+    // Checked after the last wait, so two requests arriving together cannot both begin a collect:
+    // what follows runs without an await until the run is claimed in `collecting`.
+    if (this.collecting.has(run.id)) throw new HttpError(409, 'This run’s work is already being brought out.');
+    const work = this.collectAgain(run);
+    this.trackInFlight(this.collecting, run.id, work);
+    return work;
+  }
+
+  /** Collects an ended run's work and puts back the ending its agent's own work had, or records the new failure. */
+  private async collectAgain(run: Run): Promise<Run> {
+    const isolation = run.isolation!;
+    const where = isolation.mode === 'container' ? 'its container' : 'its sandbox';
+    try {
+      const repo = await repoInfo(this.ctx.root);
+      if (!repo) throw new Error('the repository is missing');
+      const { head, committed, warning } = await this.places.collectPlace(this.ctx, repo, run, isolation);
+      if (committed) this.status(run.id, `Committed the changes the agent left uncommitted, in ${where}`);
+      if (warning) this.status(run.id, warning);
+      this.status(run.id, `Brought the work out of ${where} again: ${run.branch} is at ${head.slice(0, 8)}`);
+      const ending = run.agentEnding!;
+      try {
+        run.outcome = await this.measure(run, ending.summary ?? null);
+      } catch (error) {
+        run.outcome = null;
+        this.status(run.id, `The changes could not be measured: ${(error as Error).message}`, true);
+      }
+      // The ending is cleared on the record that is written, not before it: a failure to write the
+      // record must not lose the way back to it.
+      const restored: Run = {
+        ...run,
+        status: ending.status,
+        endReason: ending.endReason,
+        error: ending.error,
+        resetsAt: ending.resetsAt ?? null,
+        agentEnding: null,
+      };
+      this.store.save(restored);
+      this.status(run.id, `The run’s own ending is back: ${ending.status}${ending.endReason ? ` (${ending.endReason})` : ''}`);
+      this.publish(restored);
+      return this.store.get(run.id)!;
+    } catch (error) {
+      const why = `The work could not be brought out of ${where}: ${(error as Error).message}. It is kept there; bringing it out again may work.`;
+      run.status = 'failed';
+      run.endReason = 'bring-out-failed';
+      run.error = why;
+      this.store.save(run);
+      this.status(run.id, why, true);
+      this.publish(run);
+      return this.store.get(run.id)!;
+    }
+  }
+
+  /**
+   * A continuation shares its parent's place, so collecting at its end brings the parent's work out
+   * too. The parent's stranded ending is then over: it takes back the ending its own agent's work
+   * had, and the work it left is measured on its branch.
+   */
+  private async settleParentBringOut(child: Run): Promise<void> {
+    const parent = child.parentRunId ? this.store.get(child.parentRunId) : undefined;
+    if (!parent || parent.endReason !== 'bring-out-failed' || !parent.agentEnding) return;
+    const ending = parent.agentEnding;
+    try {
+      parent.outcome = await this.measure(parent, ending.summary ?? null);
+    } catch (error) {
+      parent.outcome = null;
+      this.status(parent.id, `The changes could not be measured: ${(error as Error).message}`, true);
+    }
+    parent.status = ending.status;
+    parent.endReason = ending.endReason;
+    parent.error = ending.error;
+    parent.resetsAt = ending.resetsAt ?? null;
+    parent.agentEnding = null;
+    this.store.save(parent);
+    this.status(parent.id, `Run ${child.id} brought out the work kept in its place, so its own ending is back`);
+    this.publish(parent);
   }
 
   /** The last time a run's agent wrote any output, or null. */
@@ -1732,7 +1868,10 @@ export class RunEngine {
       if (this.lives.has(run.id)) continue;
       try {
         await this.settleScripts(run);
-        if (run.status === 'running') {
+        // A queued record with a process record was written just before the server stopped, between
+        // the process record and the record saying the agent is running. The agent did start: it is
+        // picked up as running, never recorded as never started under a live agent.
+        if (run.status === 'running' || (run.status === 'queued' && this.store.readProc(run.id) !== null)) {
           await this.recoverRunning(run);
         } else if (run.status === 'queued') {
           // Waiting when the last server stopped. It is not started now: only a run the author asks
@@ -1796,6 +1935,14 @@ export class RunEngine {
 
   private async recoverRunning(run: Run): Promise<void> {
     const proc = this.store.readProc(run.id);
+    // The agent started; a record caught between its process record and its running state is put
+    // right, with the time the process record says it started.
+    if (run.status === 'queued' && proc) {
+      run.status = 'running';
+      run.startedAt ??= proc.spawnedAt;
+      this.store.save(run);
+      this.publish(run);
+    }
     const parser = createParser(this.parserKind(run.agentId));
     const paths = this.store.paths(run.id);
     // Rebuild the parser's state from the output already turned into events.
@@ -1945,6 +2092,8 @@ export class RunEngine {
       command: [],
       status: 'queued',
       endReason: null,
+      // The parent's ending, stranded or not, belongs to the parent.
+      agentEnding: null,
       createdAt: now(),
       startedAt: null,
       agentExitedAt: null,
@@ -2167,17 +2316,28 @@ export class RunEngine {
     const run = this.store.require(id);
     if (isActive(run)) throw new HttpError(409, 'The run is still in progress. Cancel it first.');
     if (this.inUse(run)) throw new HttpError(409, 'The run’s check is still running in the worktree. Stop it first.');
+    if (this.collecting.has(run.id)) throw new HttpError(409, 'The run’s work is being brought out. Wait for that to finish.');
     if (run.worktreeRemoved || !run.worktreePath) {
       // The worktree is gone already; a place made for the run may not be. A failure keeps the
       // record as it is, so the author can try again.
-      if (run.isolation) await this.places.removePlace(this.ctx, run.isolation);
+      if (run.isolation) {
+        await this.places.removePlace(this.ctx, run.isolation);
+        // It is confirmed gone: the record no longer names it.
+        run.isolation = null;
+        this.store.save(run);
+        this.publish(run);
+      }
       return run;
     }
     const sharing = this.store.all().filter((r) => r.worktreePath === run.worktreePath);
     if (sharing.some((r) => this.inUse(r))) throw new HttpError(409, 'A continuation of this run is still using the worktree.');
     // The place goes first: if it cannot be removed, the worktree is still there and the record
     // still says so, rather than a record that has forgotten a place which is still running.
-    if (run.isolation) await this.places.removePlace(this.ctx, run.isolation);
+    if (run.isolation) {
+      await this.places.removePlace(this.ctx, run.isolation);
+      // It is confirmed gone: no record of these runs names it any more.
+      for (const r of sharing) r.isolation = null;
+    }
     await this.dropWorktree(run.worktreePath);
     for (const r of sharing) {
       r.worktreeRemoved = true;
@@ -2207,6 +2367,7 @@ export class RunEngine {
     const run = this.store.require(id);
     if (isActive(run)) throw new HttpError(409, 'The run is still in progress. Cancel it before deleting it.');
     if (this.inUse(run)) throw new HttpError(409, 'The run’s check is still running in the worktree. Stop it before deleting the run.');
+    if (this.collecting.has(run.id)) throw new HttpError(409, 'The run’s work is being brought out. Wait for that to finish.');
     const shared = this.store.all().some((r) => r.id !== run.id && r.branch !== null && r.branch === run.branch);
     if (!shared) {
       const repo = await repoInfo(this.ctx.root);

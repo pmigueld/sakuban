@@ -151,6 +151,7 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 | `POST /runs/:id/cancel` | Stop a queued or running run. |
 | `POST /runs/:id/continue` | Continue a finished run with what changed in the specification. |
 | `POST /runs/:id/resume` | Resume a run that stopped before it finished, with the same specification. |
+| `POST /runs/:id/bring-out` | Bring an ended isolated run's work out of its container or sandbox again, after an earlier attempt failed. The run takes back the ending its agent's work had when the work comes out; 409 for any other run. |
 | `POST /runs/:id/verdict` | Record the author's verdict. |
 | `POST /runs/:id/apply` | Apply the run's changes outside the specification to the author's checkout, staged. All or nothing; 409 with the reason when they do not apply. |
 | `GET /runs/:id/proposals` | Each specification file the run changed, as it was where the run started and as the run left it. |

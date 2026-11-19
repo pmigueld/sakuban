@@ -144,7 +144,7 @@ A failed run says why, from what its agent reported, never guessed from wording 
 | Signed out | The agent is not signed in, or its sign-in was refused. Signing in again is done in the agent's own tool. |
 | Provider error | The model provider failed: it was overloaded, answered with a server error, or could not be reached. |
 | Setup failed | The workspace's setup command failed, so the agent was never started. |
-| Work not brought out | The agent ended, but its work could not be brought out of its container or sandbox. The work stays there, and continuing or resuming the run brings it out when that run ends. |
+| Work not brought out | The agent ended, but its work could not be brought out of its container or sandbox. The work stays there, and the author can bring it out again from the run; a continuation or a resume also brings it out when that run ends. When the work comes out, the run takes back the ending its agent's work had. |
 | Time limit, cancelled, interrupted, could not start | As in [[#lifecycle]]. |
 
 Only an agent error says something about the model's work. The others are the account's, the provider's, the machine's or the workspace's, so a tally of how a model's runs turned out leaves them out, and such a run can be [[#resuming|resumed]] as it stands. A run stopped at the time limit while its agent waited on a usage limit ended on the usage limit.

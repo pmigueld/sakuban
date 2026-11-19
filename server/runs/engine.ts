@@ -73,6 +73,17 @@ import {
 } from './lifecycle.ts';
 import { createParser, type AgentParser, type ParsedEvent } from './parsers.ts';
 import { collectPlace, makePlace, placeExists, placeName, preparePlace, removePlace, type PlaceLaunch } from './places.ts';
+
+/** How isolated runs' places are made, used and removed: Docker and Docker Sandboxes, or a test's stand-in. */
+export interface PlaceOps {
+  makePlace: typeof makePlace;
+  preparePlace: typeof preparePlace;
+  collectPlace: typeof collectPlace;
+  placeExists: typeof placeExists;
+  removePlace: typeof removePlace;
+}
+
+const REAL_PLACES: PlaceOps = { makePlace, preparePlace, collectPlace, placeExists, removePlace };
 import { startScript, type ScriptHandle } from './scripts.ts';
 import { RunStore, assertRunId, newRunId, type ExitInfo } from './store.ts';
 
@@ -94,6 +105,8 @@ export interface EngineOptions {
    * executable with no script on disk beside it, so it names itself in wrapper mode instead.
    */
   wrapper?: string[];
+  /** Replaces how isolated runs' places are handled; for tests, which cannot assume Docker. */
+  places?: Partial<PlaceOps>;
 }
 
 /** What following a run's process needs: where it is and how far its output has been read. */
@@ -425,6 +438,7 @@ export class RunEngine {
   private readonly pollMs: number;
   private readonly killGraceMs: number;
   private readonly wrapper: string[];
+  private readonly places: PlaceOps;
   private readonly onExit = () => this.releaseLock();
 
   constructor(
@@ -436,6 +450,7 @@ export class RunEngine {
     this.pollMs = options.pollMs ?? 300;
     this.killGraceMs = options.killGraceMs ?? 5000;
     this.wrapper = options.wrapper && options.wrapper.length > 0 ? [...options.wrapper] : [process.execPath, WRAPPER];
+    this.places = { ...REAL_PLACES, ...options.places };
   }
 
   async init(): Promise<void> {
@@ -842,13 +857,13 @@ export class RunEngine {
     if (!run) return 'The run’s record is gone.';
     const name = placeName(id);
     try {
-      run.isolation = await makePlace(this.ctx, repo, run, mode, agentProgram, (text) => this.status(id, text));
+      run.isolation = await this.places.makePlace(this.ctx, repo, run, mode, agentProgram, (text) => this.status(id, text));
       this.store.save(run);
       this.publish(run);
       return null;
     } catch (error) {
       const half: RunIsolation = mode === 'container' ? { mode, volume: name, image: this.ctx.user.container.image } : { mode, sandbox: name };
-      await removePlace(this.ctx, half).catch(() => undefined);
+      await this.places.removePlace(this.ctx, half).catch(() => undefined);
       return `The run’s ${mode === 'container' ? 'container' : 'sandbox'} could not be made: ${(error as Error).message}`;
     }
   }
@@ -966,7 +981,7 @@ export class RunEngine {
     if (run.isolation) {
       if (!repo) throw new LaunchRefused('The repository is missing.');
       try {
-        place = await preparePlace(this.ctx, repo, run, run.isolation, agent.executable, repo.prefix);
+        place = await this.places.preparePlace(this.ctx, repo, run, run.isolation, agent.executable, repo.prefix);
       } catch (error) {
         throw new LaunchRefused(`The run’s ${run.isolation.mode} could not be started: ${(error as Error).message}`);
       }
@@ -1374,7 +1389,7 @@ export class RunEngine {
     try {
       const repo = await repoInfo(this.ctx.root);
       if (!repo) throw new Error('the repository is missing');
-      const { head, committed } = await collectPlace(this.ctx, repo, run, isolation);
+      const { head, committed } = await this.places.collectPlace(this.ctx, repo, run, isolation);
       if (committed) this.status(run.id, `Committed the changes the agent left uncommitted, in ${where}`);
       this.status(run.id, `Brought the work out of ${where}: ${run.branch} is at ${head.slice(0, 8)}`);
     } catch (error) {
@@ -1796,7 +1811,7 @@ export class RunEngine {
       const words = { off: 'on your machine', container: 'with its tools in a container', sandbox: 'in a sandbox' };
       throw new HttpError(409, `This run ran ${words[ran]}, and ${label} is now set to run ${words[isolation]}, so it cannot ${what} this run. Start a new run instead.`);
     }
-    if (parent.isolation && !(await placeExists(this.ctx, parent.isolation))) {
+    if (parent.isolation && !(await this.places.placeExists(this.ctx, parent.isolation))) {
       throw new HttpError(409, `This run’s ${parent.isolation.mode} has been removed, so there is nothing to ${what}.`);
     }
   }
@@ -2038,7 +2053,7 @@ export class RunEngine {
     const sharing = this.store.all().filter((r) => r.worktreePath === run.worktreePath);
     if (sharing.some((r) => this.inUse(r))) throw new HttpError(409, 'A continuation of this run is still using the worktree.');
     await this.dropWorktree(run.worktreePath);
-    if (run.isolation) await removePlace(this.ctx, run.isolation);
+    if (run.isolation) await this.places.removePlace(this.ctx, run.isolation);
     for (const r of sharing) {
       r.worktreeRemoved = true;
       this.store.save(r);
@@ -2079,7 +2094,7 @@ export class RunEngine {
         }
       }
       if (run.worktreePath && !run.worktreeRemoved) await this.dropWorktree(run.worktreePath);
-      if (run.isolation) await removePlace(this.ctx, run.isolation);
+      if (run.isolation) await this.places.removePlace(this.ctx, run.isolation);
       if (repo && run.branch && (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).code === 0) {
         await withRepoLock(repo.commonDir, () => gitRetry(repo.toplevel, ['branch', '-D', run.branch!]));
       }

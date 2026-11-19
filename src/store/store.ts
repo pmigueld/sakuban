@@ -5,6 +5,7 @@ import {
   GitState,
   Run,
   RunEvent,
+  RunMode,
   RunScope,
   SpecFileData,
   SpecWorkspace,
@@ -36,6 +37,11 @@ export interface AppState {
   agents: AgentInfo[];
   /** Whether runs can be started in this workspace, and why not when they cannot. */
   runsAvailable: { available: boolean; reason: string | null };
+  /**
+   * Whether this server starts agents or only reads runs. A fact from the server, not an interaction
+   * phase: controls that change a run are offered only when it is `execute`.
+   */
+  runMode: RunMode;
   /** Live log lines per run, appended as the server pushes them. */
   liveEvents: Record<string, RunEvent[]>;
 
@@ -95,6 +101,8 @@ export const initialState: AppState = {
   runs: [],
   agents: [],
   runsAvailable: { available: false, reason: null },
+  // Until the server says otherwise, nothing that changes a run is offered.
+  runMode: 'read-only',
   liveEvents: {},
 
   view: 'document',

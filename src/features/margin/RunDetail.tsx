@@ -7,6 +7,7 @@ import { useApp } from '../../store/store';
 import { formatCost, formatDateTime, formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
 import { canResume, checkState, endingLabel, isActive, runDurationMs, runLabel, scriptDurationMs, staleness } from '../../lib/runs';
+import { ISOLATION_EXPLAINED, ISOLATION_WORD, runIsolationMode, runIsolationName } from '../../lib/isolation';
 import { Button } from '../../ui/Button';
 import { confirm } from '../../ui/confirm';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '../../ui/Tabs';
@@ -174,6 +175,9 @@ function ContextText({ runId }: { runId: string }) {
 export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const runs = useApp((s) => s.runs);
+  const runMode = useApp((s) => s.runMode);
+  // Whatever changes a run is offered only where this server starts agents; a reading copy shows the same run.
+  const mayChange = !readOnly && runMode === 'execute';
   const [tab, setTab] = useState<DetailTab>('summary');
   const [applying, setApplying] = useState(false);
   const branch = useApp((s) => s.git?.branch ?? null);
@@ -186,6 +190,9 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   useEffect(() => setTab(isActive(run) ? 'log' : 'summary'), [run.id]);
 
   const drift = useMemo(() => runDrift(spec, run), [spec, run]);
+  const isolationMode = runIsolationMode(run.isolation);
+  const isolationName = runIsolationName(run.isolation);
+  const isolationNote = run.isolation?.mode === 'container' ? `Docker volume, image ${run.isolation.image}` : 'Docker Sandbox';
   const section = spec.sectionByRef.get(run.sectionRef);
   const parent = run.parentRunId ? runs.find((r) => r.id === run.parentRunId) : undefined;
   const hasChild = runs.some((r) => r.parentRunId === run.id);
@@ -194,8 +201,8 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const models = Object.entries(run.usage.byModel);
   // Continue and resume exclude each other: continue only once the specification has changed, resume only while it has not.
   const stale = staleness(spec, run);
-  const canContinue = !readOnly && !busy && drift.kind === 'stale' && run.sessionId !== null && !run.worktreeRemoved && !hasChild;
-  const showResume = !readOnly && canResume(run, runs, stale);
+  const canContinue = mayChange && !busy && drift.kind === 'stale' && run.sessionId !== null && !run.worktreeRemoved && !hasChild;
+  const showResume = mayChange && canResume(run, runs, stale);
 
   const tabs: Array<[DetailTab, string]> = [
     ['summary', 'Summary'],
@@ -290,6 +297,19 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
             {!run.worktreeRemoved && <CopyButton text={run.worktreePath} label="Copy the worktree path" />}
           </Row>
         )}
+        <Row label="Isolation">
+          <span className="shrink-0" title={ISOLATION_EXPLAINED[isolationMode]}>
+            {ISOLATION_WORD[isolationMode]}
+          </span>
+          {isolationName && (
+            <>
+              <span className="num min-w-0 flex-1 truncate text-[11.5px] text-ink-2" title={isolationNote}>
+                {isolationName}
+              </span>
+              <CopyButton text={isolationName} label={isolationMode === 'container' ? 'Copy the volume name' : 'Copy the sandbox name'} />
+            </>
+          )}
+        </Row>
         {parent && (
           <Row label={run.continuation === 'resume' ? 'Resumes' : 'Continues'}>
             <button type="button" className="wikilink text-left" onClick={() => openRun(parent.id)}>
@@ -307,7 +327,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
         {run.check && <ScriptRow label="Check" script={run.check} />}
       </dl>
 
-      {!readOnly && (
+      {mayChange && (
         <div className="mt-3 flex flex-wrap gap-1.5">
           {busy && (
             <Button size="sm" onClick={() => void cancelRun(run.id)}>
@@ -411,7 +431,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
               <span className="num text-ok">+{run.outcome.added}</span> <span className="num text-bad">−{run.outcome.removed}</span>
             </p>
           )}
-          {!readOnly && !busy && files.length > 0 && (
+          {mayChange && !busy && files.length > 0 && (
             <div className="mb-2.5 flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
@@ -434,7 +454,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
         </TabsPanel>
         {specFiles.length > 0 && (
           <TabsPanel value="proposals" className="pt-3">
-            <Proposals run={run} readOnly={readOnly} />
+            <Proposals run={run} readOnly={!mayChange} />
             <h4 className="mb-1 mt-4 border-t border-rule pt-3 text-[12px] text-ink-3">Files the run changed</h4>
             <FileList runId={run.id} files={specFiles} scope="spec" />
           </TabsPanel>

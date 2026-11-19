@@ -4,6 +4,7 @@ import { AgentInfo, Run, RunTarget, Section, compileContext, getDescendants } fr
 import { openRun, setScope, setView, startRuns, toggleCompare } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatAgo, formatDuration, formatTokens, plural } from '../../lib/format';
+import { ISOLATION_EXPLAINED, ISOLATION_WORD } from '../../lib/isolation';
 import { endingLabel, isActive, runDurationMs, runLabel, staleness, sumTokens } from '../../lib/runs';
 import { Button } from '../../ui/Button';
 import { Checkbox } from '../../ui/Checkbox';
@@ -63,9 +64,12 @@ function AgentModels({ agent, choice, onChange }: { agent: AgentInfo; choice: Ch
 
   return (
     <div>
-      <div className="flex items-baseline gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className={`text-[12.5px] font-semibold ${agent.available ? 'text-ink' : 'text-ink-2'}`}>{agent.label}</span>
-        <span className="num text-[10.5px] text-ink-3">{agent.available ? agent.version : (agent.reason ?? 'not installed')}</span>
+        {agent.available && <span className="num text-[10.5px] text-ink-3">{agent.version}</span>}
+        <span className="text-[11px] text-ink-3" title={ISOLATION_EXPLAINED[agent.isolation]}>
+          {ISOLATION_WORD[agent.isolation]}
+        </span>
         {agent.available && agent.efforts.length > 0 && (
           <div className="ml-auto flex items-center gap-1.5 text-[11px] text-ink-3">
             <span>Effort</span>
@@ -79,6 +83,8 @@ function AgentModels({ agent, choice, onChange }: { agent: AgentInfo; choice: Ch
           </div>
         )}
       </div>
+      {!agent.available && <p className="mt-0.5 text-[11.5px] leading-snug text-ink-3">{agent.reason ?? 'not installed'}</p>}
+      {agent.billingNote && <p className="mt-0.5 text-[11.5px] leading-snug text-warn">{agent.billingNote}</p>}
       {agent.available && (
         <>
           {many && (
@@ -261,6 +267,7 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
   const runs = useApp((s) => s.runs);
   const spec = useApp((s) => s.spec);
   const compareIds = useApp((s) => s.compareIds);
+  const runMode = useApp((s) => s.runMode);
 
   const { direct, covering } = useMemo(() => {
     const sorted = [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -273,7 +280,13 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
 
   return (
     <div className="space-y-4 p-3">
-      {!readOnly && <Launcher section={section} />}
+      {runMode === 'execute' ? (
+        !readOnly && <Launcher section={section} />
+      ) : (
+        <p className="run-note text-[12.5px] leading-snug text-ink-2">
+          Agents run from the Sakuban desktop app. This copy shows runs but does not start them.
+        </p>
+      )}
 
       <div>
         <div className="mb-2 flex items-center justify-between">

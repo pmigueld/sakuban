@@ -173,6 +173,7 @@ const sessionLogic = sessionMachine.provide({
         info: { name: snapshot.name, root: snapshot.root, specDir: snapshot.specDir },
         git,
         runsAvailable: snapshot.runs,
+        runMode: snapshot.runMode,
       });
       if (first) restoreFromHash();
     },

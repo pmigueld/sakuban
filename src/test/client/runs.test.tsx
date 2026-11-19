@@ -108,7 +108,7 @@ function check(overrides: Partial<ScriptResult> = {}): ScriptResult {
 
 beforeEach(() => {
   localStorage.clear();
-  resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
+  resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' }, runMode: 'execute' });
   setFiles([file('01-engine.md', SPEC)]);
   setState({ agents: [AGENT], runsAvailable: { available: true, reason: null }, runs: [] });
   vi.mocked(api.runEvents).mockResolvedValue([]);

@@ -76,6 +76,7 @@ export function CompareView() {
   const allRuns = useApp((s) => s.runs);
   const compareIds = useApp((s) => s.compareIds);
   const selectedRef = useApp((s) => s.selectedRef);
+  const runMode = useApp((s) => s.runMode);
   const runs = useMemo(
     () => compareIds.map((id) => allRuns.find((r) => r.id === id)).filter((r): r is Run => r !== undefined),
     [compareIds, allRuns]
@@ -185,20 +186,24 @@ export function CompareView() {
                   <CheckWord run={run} />
                 </div>
                 <div className="mt-2 flex gap-1.5">
-                  <Button
-                    size="sm"
-                    aria-pressed={run.verdict === 'adopted'}
-                    onClick={() => void setVerdict(run.id, run.verdict === 'adopted' ? null : 'adopted')}
-                  >
-                    <ThumbsUp size={12} className={run.verdict === 'adopted' ? 'text-ok' : ''} /> Adopted
-                  </Button>
-                  <Button
-                    size="sm"
-                    aria-pressed={run.verdict === 'rejected'}
-                    onClick={() => void setVerdict(run.id, run.verdict === 'rejected' ? null : 'rejected')}
-                  >
-                    <ThumbsDown size={12} className={run.verdict === 'rejected' ? 'text-bad' : ''} /> Rejected
-                  </Button>
+                  {runMode === 'execute' && (
+                    <>
+                      <Button
+                        size="sm"
+                        aria-pressed={run.verdict === 'adopted'}
+                        onClick={() => void setVerdict(run.id, run.verdict === 'adopted' ? null : 'adopted')}
+                      >
+                        <ThumbsUp size={12} className={run.verdict === 'adopted' ? 'text-ok' : ''} /> Adopted
+                      </Button>
+                      <Button
+                        size="sm"
+                        aria-pressed={run.verdict === 'rejected'}
+                        onClick={() => void setVerdict(run.id, run.verdict === 'rejected' ? null : 'rejected')}
+                      >
+                        <ThumbsDown size={12} className={run.verdict === 'rejected' ? 'text-bad' : ''} /> Rejected
+                      </Button>
+                    </>
+                  )}
                   <Button variant="quiet" size="sm" className="ml-auto" title="Take this run out of the comparison" onClick={() => toggleCompare(run.id)}>
                     Remove
                   </Button>

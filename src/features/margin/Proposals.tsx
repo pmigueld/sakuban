@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Check, Undo2, X } from 'lucide-react';
-import { Proposal, ProposalFile, ProposalKind, Run, chapterKeyOf, listProposals } from '../../core';
+import { Proposal, ProposalKind, Run, chapterKeyOf, listProposals } from '../../core';
 import { api } from '../../api/client';
 import { acceptProposal, askAboutChapter, decideProposal, select } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { plural } from '../../lib/format';
+import { useResource } from '../../lib/useResource';
 import { Button } from '../../ui/Button';
 import { confirm } from '../../ui/confirm';
 import { TextDiff } from '../runs/DiffView';
@@ -93,31 +94,18 @@ function ProposalCard({ run, proposal, readOnly }: { run: Run; proposal: Proposa
  */
 export function Proposals({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const files = useApp((s) => s.files);
-  const [changed, setChanged] = useState<ProposalFile[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [showDeclined, setShowDeclined] = useState(false);
   const head = run.outcome?.headCommit ?? null;
-
-  useEffect(() => {
-    let cancelled = false;
-    setChanged(null);
-    setError(null);
-    api
-      .runProposals(run.id)
-      .then((result) => !cancelled && setChanged(result.files))
-      .catch((e: Error) => !cancelled && setError(e.message));
-    return () => {
-      cancelled = true;
-    };
-  }, [run.id, head]);
+  // Read again when the run's commit changes; what was shown stays until the new answer is in.
+  const proposed = useResource(run.id, () => api.runProposals(run.id), head);
 
   const set = useMemo(() => {
-    if (!changed) return null;
+    if (!proposed.data) return null;
     const byPath = new Map(files.map((f) => [f.path, f.content]));
-    return listProposals(changed, (path) => byPath.get(path) ?? null);
-  }, [changed, files]);
+    return listProposals(proposed.data.files, (path) => byPath.get(path) ?? null);
+  }, [proposed.data, files]);
 
-  if (error) return <p className="text-[12.5px] text-bad">{error}</p>;
+  if (proposed.status === 'failed') return <p className="text-[12.5px] text-bad">{proposed.error}</p>;
   if (!set) return <p className="text-[12.5px] text-ink-3">Reading what the run proposes…</p>;
 
   const decisions = run.proposalDecisions ?? {};

@@ -107,6 +107,8 @@ export function unfinishedReason(run: Pick<Run, 'status' | 'endReason' | 'error'
       return 'the author stopped it';
     case 'interrupted':
       return 'the machine or Sakuban stopped while you were working';
+    case 'bring-out-failed':
+      return 'Sakuban could not bring your work out of your container or sandbox, where it still is, as you left it';
     case 'agent-error': {
       const error = (run.error ?? '').replace(/\s+/g, ' ').trim();
       return error ? `it ended with an error: "${error.length > 300 ? `${error.slice(0, 300)}…` : error}"` : 'it ended with an error';

@@ -116,3 +116,12 @@ describe('resuming', () => {
     await expect(engine.resume(run.id)).rejects.toMatchObject({ status: 409 });
   });
 });
+
+describe('the note for a run that did not finish', () => {
+  it('tells an agent whose work was not brought out that it is still where it left it', async () => {
+    const { unfinishedReason } = await import('../runs/continuation.ts');
+    expect(unfinishedReason({ status: 'failed', endReason: 'bring-out-failed', error: 'docker said no' })).toBe(
+      'Sakuban could not bring your work out of your container or sandbox, where it still is, as you left it'
+    );
+  });
+});

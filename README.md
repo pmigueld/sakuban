@@ -81,7 +81,7 @@ Pi's runs use `container` unless you choose otherwise, since Pi never asks befor
 }
 ```
 
-See [`spec/03-execution.md`](spec/03-execution.md) for the details and [`spec/05-server.md`](spec/05-server.md) for configuration.
+Another image works if it has `sh`, `git` and `setsid` (util-linux or busybox). See [`spec/03-execution.md`](spec/03-execution.md) for the details and [`spec/05-server.md`](spec/05-server.md) for configuration.
 
 Runs need the project to be a git repository with at least one commit. Run records are kept in `.sakuban/` inside the project and are ignored by git.
 

@@ -5,12 +5,14 @@ import type { AgentInfo, AgentModel } from '../src/core/types.ts';
 import { claudeAdapter, CLAUDE_EFFORTS, CLAUDE_MODELS } from './agents/claude.ts';
 import { customAdapter } from './agents/custom.ts';
 import { opencodeAdapter } from './agents/opencode.ts';
+import { piAdapter, PI_EFFORTS } from './agents/pi.ts';
 import type { AgentAdapter, AgentSpec, LaunchInput, LaunchPlan } from './agents/types.ts';
 import { HttpError, type AgentConfig, type ServerContext } from './context.ts';
 import { isIsolationMode, isolationProblem } from './isolation.ts';
 import type { IsolationMode } from '../src/core/types.ts';
 
 export { CLAUDE_DEFAULT_DISALLOWED, CLAUDE_EFFORTS, CLAUDE_MODELS } from './agents/claude.ts';
+export { PI_EFFORTS } from './agents/pi.ts';
 export type { AgentAdapter, AgentCapabilities, AgentSpec, LaunchInput, LaunchIsolation, LaunchPlan } from './agents/types.ts';
 
 /** The author's choice of isolation for an agent, or its adapter's default when they made none. */
@@ -29,8 +31,11 @@ async function isolationReason(ctx: ServerContext, spec: AgentSpec): Promise<str
   return isolationProblem(ctx, spec.isolation);
 }
 
-export type ParserKind = 'claude-stream-json' | 'opencode-json' | 'text';
+export type ParserKind = 'claude-stream-json' | 'opencode-json' | 'pi-json' | 'text';
 export type PromptMode = 'stdin' | 'arg' | 'file';
+
+/** Agents Sakuban knows itself: their config overrides flags, and their id is never a custom agent. */
+const BUILTIN_AGENTS = new Set(['claude', 'pi', 'opencode']);
 
 /** Built-in agents, then the author's custom agents. Built-in ids in the config override flags only. */
 export function agentSpecs(ctx: ServerContext): AgentSpec[] {
@@ -48,6 +53,17 @@ export function agentSpecs(ctx: ServerContext): AgentSpec[] {
       isolation: isolationFor(claudeAdapter, user.claude ?? {}),
     },
     {
+      id: 'pi',
+      label: user.pi?.label ?? 'Pi',
+      program: 'pi',
+      adapter: piAdapter,
+      prompt: 'stdin',
+      staticModels: [],
+      efforts: PI_EFFORTS,
+      config: user.pi ?? {},
+      isolation: isolationFor(piAdapter, user.pi ?? {}),
+    },
+    {
       id: 'opencode',
       label: user.opencode?.label ?? 'opencode',
       program: 'opencode',
@@ -60,11 +76,13 @@ export function agentSpecs(ctx: ServerContext): AgentSpec[] {
     },
   ];
   for (const [id, config] of Object.entries(user)) {
-    if (id === 'claude' || id === 'opencode' || !config || typeof config !== 'object') continue;
+    if (BUILTIN_AGENTS.has(id) || !config || typeof config !== 'object') continue;
     const command = Array.isArray(config.command) ? config.command.filter((part) => typeof part === 'string') : [];
     if (!/^[a-z0-9][a-z0-9_-]{0,39}$/i.test(id) || command.length === 0) continue;
     const parser: ParserKind =
-      config.parser === 'claude-stream-json' || config.parser === 'opencode-json' ? config.parser : 'text';
+      config.parser === 'claude-stream-json' || config.parser === 'opencode-json' || config.parser === 'pi-json'
+        ? config.parser
+        : 'text';
     const prompt: PromptMode = config.prompt === 'arg' || config.prompt === 'file' ? config.prompt : 'stdin';
     const adapter = customAdapter(parser);
     specs.push({

@@ -752,6 +752,291 @@ export function createOpencodeParser(): OpencodeParser {
   return parser;
 }
 
+// ───────────────────────────── Pi (--mode json) ─────────────────────────────
+
+/**
+ * Pi's stop reason for a normal completion (ai/src/types.ts). Everything else it can settle on is
+ * `error`, `aborted` or `length`, which are endings Pi itself reports as failures.
+ */
+const PI_NORMAL_STOPS = new Set(['stop', 'toolUse', 'deferred']);
+
+/** Pi's own words for output it cut off at the model's output limit (modes/print-mode.ts). */
+const PI_TRUNCATED = 'Response was truncated: the model reached its output token limit.';
+
+/**
+ * Pi's own words for the run being stopped outside the model's work. Each is a string Pi writes
+ * itself, or a provider code it names; nothing else is read for these, so the model's prose can
+ * never turn into the account's state.
+ */
+const PI_LIMIT = [
+  // The codes Pi itself reads as a terminal account limit (ai/src/api/openai-codex-responses.ts).
+  /usage_limit_reached|usage_not_included|rate_limit_exceeded/i,
+  // Pi's friendly messages for a sign-in's shared usage limit (openai-codex-responses.ts,
+  // openai-responses.ts), and the provider wordings it names in ai/src/utils/retry.ts.
+  /you have hit your chatgpt usage limit/i,
+  /you've reached your chatgpt workspace's usage limit/i,
+  /monthly usage limit reached/i,
+  /subscription_sharing_usage_limit_exceeded|subscription_sharing_workplace_individual_usage_limit_exceeded/,
+  // The credit, quota and billing exhaustion Pi treats as terminal rather than transient
+  // (ai/src/utils/retry.ts, NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN).
+  /GoUsageLimitError|FreeUsageLimitError|insufficient_quota|out of budget|quota exceeded|available balance|billing/i,
+  // Zhipu/Z.ai's plan limit, sent as HTTP 429 (retry.ts).
+  /"code"\s*:\s*"?1308(?!\d)/,
+  // Claude's own plan-limit wording, passed through by Pi from an Anthropic sign-in.
+  /you've hit your [^\n·]*\blimit\b/i,
+];
+
+const PI_SIGN_IN = [
+  // coding-agent/src/core/auth-guidance.ts and model-registry.ts.
+  /no api key found for/i,
+  // coding-agent/src/core/agent-session.ts: "No API key for <provider>/<model>".
+  /no api key for /i,
+  // agent-session.ts, for an OAuth credential that expired or could not be refreshed.
+  /authentication failed for "/i,
+  /run '\/login .*' to re-authenticate/i,
+  // A provider refusing the credential: a status Pi's own error formatting puts first, or the
+  // error type the provider names in its body.
+  /^(?:401|403)\b/,
+  /authentication_error|invalid_api_key|invalid x-api-key|unauthorized/i,
+];
+
+const PI_PROVIDER_ERROR = [
+  // formatProviderError's "<name> API error (<status>): ..." (ai/src/utils/error-body.ts), and its
+  // unprefixed "<status>: <body>" shape, which openai-completions and the Google and Bedrock
+  // providers use.
+  /\bAPI error \(\d{3}\):/i,
+  /^(?:429|5\d\d):\s/,
+  // An SDK error message passed through unchanged, such as Anthropic's "529 {...}".
+  /^(?:429|5\d\d)\s*\{/,
+  // Pi's own endings for a provider stream (anthropic-messages.ts, bedrock-converse-stream.ts,
+  // openai-completions.ts).
+  /^provider stopped with: /i,
+  /^provider finish_reason: /i,
+  // A provider that could not be reached, in the wordings Pi's own retry classifier knows
+  // (ai/src/utils/retry.ts, RETRYABLE_PROVIDER_ERROR_PATTERN).
+  /fetch failed|connection error|connection refused|connection lost|socket hang up|network error|getaddrinfo|ENOTFOUND|EAI_AGAIN|other side closed|reset before headers|upstream.?connect/i,
+  /stream ended without|stream disconnected before completion|stream was interrupted|http\/?2 stream failed/i,
+  /timed? out|timeout/i,
+  // ChatGPT sign-in: usage or user data temporarily unavailable (ai/src/utils/retry.ts).
+  /subscription_sharing_(?:usage|user)_unavailable/,
+];
+
+/** What Pi's error text says stopped the run, when it names something outside the model's work. */
+function piFailure(text: string): RunFailure | null {
+  if (PI_LIMIT.some((pattern) => pattern.test(text))) {
+    return { kind: 'usage-limit', message: said('The usage limit was reached', text), resetsAt: null };
+  }
+  if (PI_SIGN_IN.some((pattern) => pattern.test(text))) {
+    return { kind: 'sign-in', message: said('Pi is not signed in to its model provider, or its sign-in was refused', text), resetsAt: null };
+  }
+  if (PI_PROVIDER_ERROR.some((pattern) => pattern.test(text))) {
+    return { kind: 'provider-error', message: said('The model provider failed', text), resetsAt: null };
+  }
+  return null;
+}
+
+/** What one assistant message reported as used. Pi reports no per-model figure of its own. */
+function piCounts(usage: Record<string, unknown>): TokenCounts {
+  const cost = (usage.cost ?? {}) as Record<string, unknown>;
+  return {
+    inputTokens: num(usage.input),
+    outputTokens: num(usage.output),
+    cacheReadTokens: num(usage.cacheRead),
+    cacheWriteTokens: num(usage.cacheWrite),
+    reasoningTokens: num(usage.reasoning),
+    costUsd: num(cost.total),
+  };
+}
+
+/**
+ * Pi `--mode json`: a session header, then session events. Usage is counted once per assistant
+ * `message_end`, which is the authoritative message: `message_update` repeats the same response's
+ * cumulative usage as it streams, and `turn_end` repeats the message it already ended.
+ *
+ * `agent_settled` is the only ending Pi reports. A stream that stops before it says nothing about
+ * how the run ended, and Pi can exit 0 after a provider error, so the last assistant message's
+ * stop reason is what decides.
+ */
+export function createPiParser(): AgentParser {
+  const counts = emptyTokenCounts();
+  // A map, so a model id Pi reports can never land on an object's prototype.
+  const byModel = new Map<string, TokenCounts>();
+  let turns = 0;
+  let sawUsage = false;
+  let costIsEstimate = false;
+  let complete = false;
+  let sessionId: string | null = null;
+  let resolvedModel: string | null = null;
+  let summary: string | null = null;
+  let lastStop: string | null = null;
+  let lastError: string | null = null;
+  let terminal: Terminal | null = null;
+  let failure: RunFailure | null = null;
+
+  function usage(): RunUsage {
+    const u = emptyUsage();
+    if (sawUsage) Object.assign(u, counts, { turns });
+    u.complete = complete;
+    u.costIsEstimate = costIsEstimate;
+    u.byModel = Object.fromEntries(byModel);
+    return u;
+  }
+
+  function onAssistant(message: Record<string, unknown>): ParsedEvent[] {
+    const content = Array.isArray(message.content) ? (message.content as Array<Record<string, unknown>>) : [];
+    const out: ParsedEvent[] = [];
+    for (const block of content) {
+      if (block && block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+        out.push({ kind: 'text', text: block.text });
+      } else if (block && block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
+        out.push({ kind: 'thinking', text: block.thinking });
+      }
+    }
+    // The text of the last assistant message is the model's closing words, even when it has none.
+    summary = messageText(message);
+
+    lastStop = typeof message.stopReason === 'string' ? message.stopReason : null;
+    lastError =
+      typeof message.errorMessage === 'string' && message.errorMessage.trim() ? message.errorMessage : null;
+    if (lastStop === 'error') {
+      // The latest error is what stopped the run; an earlier one that named a cause does not
+      // describe a later failure with words of its own.
+      if (lastError) failure = piFailure(lastError);
+    } else if (lastStop !== null && lastStop !== 'aborted') {
+      // The model answered again, so whatever stopped it earlier is over.
+      failure = null;
+    }
+
+    const provider = typeof message.provider === 'string' ? message.provider : null;
+    const requested = typeof message.model === 'string' ? message.model : null;
+    // The provider can serve another snapshot of the model, and says which when it does.
+    const served = typeof message.responseModel === 'string' ? message.responseModel : requested;
+    const name = served ? (provider ? `${provider}/${served}` : served) : 'unknown';
+    if (served) resolvedModel = name;
+    turns++;
+
+    if (message.usage && typeof message.usage === 'object') {
+      const got = piCounts(message.usage as Record<string, unknown>);
+      if (Object.values(got).some((value) => value !== null)) sawUsage = true;
+      addCounts(counts, got);
+      if (!byModel.has(name)) byModel.set(name, emptyTokenCounts());
+      addCounts(byModel.get(name)!, got);
+      const cost = ((message.usage as Record<string, unknown>).cost ?? {}) as Record<string, unknown>;
+      // Pi says whether its total is the provider's bill or a catalog estimate.
+      if (num(cost.total) !== null && cost.totalFromProvider !== true) costIsEstimate = true;
+    }
+    return out;
+  }
+
+  /** Settles the run the way Pi's own print mode reads its last assistant message. */
+  function onSettled(event: Record<string, unknown>): ParsedEvent[] {
+    complete = true;
+    let ok = false;
+    let message: string | null = null;
+    if (event.aborted === true) {
+      message = lastError ?? 'Request aborted';
+    } else if (lastStop === 'error') {
+      message = lastError ?? 'Request error';
+    } else if (lastStop === 'aborted') {
+      message = lastError ?? 'Request aborted';
+    } else if (lastStop === 'length') {
+      message = PI_TRUNCATED;
+    } else if (lastStop !== null && PI_NORMAL_STOPS.has(lastStop)) {
+      ok = true;
+    }
+    terminal = { ok, message };
+    return ok ? [] : [{ kind: 'error', text: message ?? 'Pi finished without an assistant message', isError: true }];
+  }
+
+  return {
+    kind: 'pi-json',
+    expectsTerminal: true,
+    feed(line) {
+      const event = parseJson(line);
+      if (!event) return line.trim() ? [{ kind: 'text', text: line }] : [];
+      switch (event.type) {
+        case 'session':
+          if (typeof event.id === 'string') sessionId ??= event.id;
+          return [];
+        case 'message_end': {
+          const message = (event.message ?? {}) as Record<string, unknown>;
+          return message.role === 'assistant' ? onAssistant(message) : [];
+        }
+        case 'tool_execution_start': {
+          const tool = typeof event.toolName === 'string' ? event.toolName : 'tool';
+          return [
+            {
+              kind: 'tool',
+              tool,
+              text: describeToolInput(tool, event.args),
+              detail: truncate(stringify(event.args ?? '')),
+            },
+          ];
+        }
+        case 'tool_execution_end': {
+          const result = event.result;
+          const text = toolResultText(
+            result && typeof result === 'object' ? ((result as Record<string, unknown>).content ?? '') : (result ?? '')
+          );
+          return [
+            {
+              kind: 'tool-result',
+              text: firstLine(text) || '(no output)',
+              detail: truncate(text),
+              ...(event.isError === true ? { isError: true } : {}),
+            },
+          ];
+        }
+        case 'agent_settled':
+          return onSettled(event);
+        case 'auto_retry_start': {
+          // A retry can still succeed, so this says what is happening, not how the run ends.
+          const what =
+            typeof event.errorMessage === 'string' && event.errorMessage ? firstLine(event.errorMessage) : 'an error';
+          const attempt = num(event.attempt);
+          const max = num(event.maxAttempts);
+          const of = attempt !== null && max !== null ? `, attempt ${attempt} of ${max}` : '';
+          return [{ kind: 'status', text: `The model provider answered ${what}; retrying${of}` }];
+        }
+        case 'auto_retry_end': {
+          // The last error Pi retried, when it gave up on it.
+          const finalError = typeof event.finalError === 'string' ? event.finalError : null;
+          if (event.success === false && finalError) failure = piFailure(finalError);
+          return [];
+        }
+        case 'compaction_end': {
+          if (event.result && typeof event.result === 'object') {
+            return [{ kind: 'status', text: 'The conversation was compacted' }];
+          }
+          const error = typeof event.errorMessage === 'string' ? firstLine(event.errorMessage) : null;
+          return error ? [{ kind: 'status', text: `The conversation could not be compacted: ${error}` }] : [];
+        }
+        default:
+          // agent_start, turn_start, message_start, message_update, turn_end, agent_end and the
+          // other session records say nothing a run log or its totals needs.
+          return [];
+      }
+    },
+    finish: () => [],
+    usage,
+    get sessionId() {
+      return sessionId;
+    },
+    get resolvedModel() {
+      return resolvedModel;
+    },
+    get summary() {
+      return summary;
+    },
+    get terminal() {
+      return terminal;
+    },
+    get failure() {
+      return failure;
+    },
+  };
+}
+
 // ───────────────────────────── Plain text ─────────────────────────────
 
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
@@ -790,6 +1075,8 @@ export function createParser(kind: ParserKind): AgentParser {
       return createClaudeParser();
     case 'opencode-json':
       return createOpencodeParser();
+    case 'pi-json':
+      return createPiParser();
     default:
       return createTextParser();
   }

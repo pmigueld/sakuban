@@ -72,7 +72,7 @@ import {
   type Unstarted,
 } from './lifecycle.ts';
 import { createParser, type AgentParser, type ParsedEvent } from './parsers.ts';
-import { checkoutGuards, collectPlace, makePlace, placeExists, placeName, preparePlace, removePlace, type PlaceLaunch } from './places.ts';
+import { collectPlace, makePlace, placeExists, placeName, preparePlace, removePlace, type PlaceLaunch } from './places.ts';
 
 /** How isolated runs' places are made, used and removed: Docker and Docker Sandboxes, or a test's stand-in. */
 export interface PlaceOps {
@@ -1506,8 +1506,7 @@ export class RunEngine {
     try {
       const repo = await repoInfo(wt);
       left = await withRepoLock(repo?.commonDir ?? wt, async () => {
-        // The head may be an isolated run's commit, so the checkout runs with the author's filter drivers off.
-        await gitRetry(wt, [...(await checkoutGuards(wt)), 'reset', '--hard', '--quiet', run.outcome?.headCommit ?? 'HEAD']);
+        await gitRetry(wt, ['reset', '--hard', '--quiet', run.outcome?.headCommit ?? 'HEAD']);
         await gitRetry(wt, ['clean', '-d', '--force', '--force', '--quiet']);
         return gitOk(wt, ['status', '--porcelain=v1', '--untracked-files=all']);
       });
@@ -1968,8 +1967,7 @@ export class RunEngine {
     try {
       await withRepoLock(repo.commonDir, async () => {
         await gitOk(repo.toplevel, ['diff', ...DIFF_FLAGS, '--binary', '--full-index', `--output=${patch}`, run.baseCommit!, head, '--', ...outsideSpec]);
-        // The patch is the isolated run's own changes: applying it to the index runs the author's clean filters unless they are off.
-        const applied = await git(repo.toplevel, [...(await checkoutGuards(repo.toplevel)), 'apply', '--index', '--whitespace=nowarn', patch]);
+        const applied = await git(repo.toplevel, ['apply', '--index', '--whitespace=nowarn', patch]);
         if (applied.code !== 0) {
           const why = applied.stderr
             .split('\n')

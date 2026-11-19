@@ -147,11 +147,15 @@ const COMMIT_INSIDE = [
 const FILTER_SETTING = /^filter\.(.+)\.(?:smudge|clean|process|required)$/s;
 
 /**
- * The `-c` settings for a host git command that checks out or applies an isolated run's commits. A commit can
- * select any filter driver the author configured, by name, in a `.gitattributes`, and a driver is a program the
- * author's machine would run on the agent's content. So every driver git can find here is emptied and marked
- * optional, which git reads as no filter at all, and submodule recursion is off, since a submodule's address
- * comes from the commit too. The file-system monitor is a program named by config, so it is off as well.
+ * The `-c` settings for a host git command that checks out an isolated run's commits without the author
+ * asking: landing them in the run's worktree, and the sandbox's staging copy. A commit can select any filter
+ * driver the author configured, by name, in a `.gitattributes`, and a driver is a program the author's
+ * machine would run on the agent's content. So every driver git can find here is emptied and marked optional,
+ * which git reads as no filter at all, and submodule recursion is off, since a submodule's address comes from
+ * the commit too. The file-system monitor is a program named by config, so it is off as well.
+ *
+ * Not for what the author does on purpose: applying a run's work to their own checkout keeps their filters,
+ * which run there on their next `git status` anyway, and which a Git LFS repository needs to apply at all.
  *
  * The drivers are listed in `cwd` itself, which is where the command runs, so the list is the one that command
  * would have read: global and system settings, the repository's and any include. A driver whose name cannot be

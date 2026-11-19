@@ -1,13 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
-import { Run, SpecFileData, hashText } from '../../core';
-import { api } from '../../api/client';
+import { Run, SpecFileData, hashText, listProposals } from '../../core';
+import { ApiError, api } from '../../api/client';
 import { Proposals } from '../../features/margin/Proposals';
+import { acceptBranchProposal } from '../../store/actions';
 import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
 vi.mock('../../api/client', async (original) => {
   const actual = await original<typeof import('../../api/client')>();
-  return { ...actual, api: { ...actual.api, runProposals: vi.fn(), decideProposal: vi.fn(), writeFile: vi.fn(), deleteFile: vi.fn() } };
+  return { ...actual, api: { ...actual.api, runProposals: vi.fn(), decideProposal: vi.fn(), decideBranchProposal: vi.fn(), writeFile: vi.fn(), deleteFile: vi.fn() } };
 });
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
@@ -97,6 +98,30 @@ describe('Proposals', () => {
     expect(api.writeFile).not.toHaveBeenCalled();
     expect(getState().files[0].content).toBe(grown);
     expect(api.decideProposal).not.toHaveBeenCalled();
+  });
+
+  it('does not remove a section the author edited after the question, when the write is retried', async () => {
+    const edited = BASE.replace('To be dropped.', 'To be dropped, and then kept by the author.');
+    // The first write meets a conflict: the chapter on disk holds the author's new sentence. The retry must not delete it.
+    vi.mocked(api.writeFile).mockReset();
+    vi.mocked(api.writeFile).mockRejectedValueOnce(new ApiError(409, 'conflict', { error: 'conflict', file: file('03-engine.md', edited) }));
+    const view = render(<Panel />);
+    await waitFor(() => expect(titles(view.container)).toHaveLength(3));
+    fireEvent.click(view.getByText('Remove it'));
+    await waitFor(() => expect(getState().notices.map((notice) => notice.text).join(' ')).toMatch(/has changed, so it was not applied/));
+    expect(api.writeFile).toHaveBeenCalledTimes(1);
+    expect(getState().files[0].content).toBe(edited);
+    expect(api.decideProposal).not.toHaveBeenCalled();
+  });
+
+  it('holds a branch’s removal to the same check, so text written since it was read is kept', async () => {
+    const [removal] = listProposals([{ path: '03-engine.md', base: BASE, proposed: THEIRS }], () => BASE).proposals.filter((p) => p.kind === 'remove');
+    const edited = BASE.replace('To be dropped.', 'To be dropped, and then kept by the author.');
+    setFiles([file('03-engine.md', edited)]);
+    expect(await acceptBranchProposal('feature/limits', removal)).toBe(false);
+    expect(api.writeFile).not.toHaveBeenCalled();
+    expect(api.decideBranchProposal).not.toHaveBeenCalled();
+    expect(getState().files[0].content).toBe(edited);
   });
 
   it('compares with the author’s text as it is now, and offers nothing to change in reading mode', async () => {

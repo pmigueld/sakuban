@@ -57,7 +57,8 @@ const ownText = (chapter: Chapter, section: Section, end = section.ownEndLine): 
 };
 
 /** A section with everything beneath it, as the editor would show each part: markers left out. */
-function subtreeSource(chapter: Chapter, section: Section): string {
+/** A section and everything beneath it, as the text a removal proposal shows as the author's. */
+export function subtreeSource(chapter: Chapter, section: Section): string {
   return chapter.sections
     .filter((s) => s.headingLine >= section.headingLine && s.headingLine < section.subtreeEndLine)
     .map((s) => sectionSource(chapter, s))

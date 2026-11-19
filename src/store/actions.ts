@@ -18,6 +18,7 @@ import {
   ServerEvent,
   SpecFileData,
   WriteFileConflict,
+  subtreeSource,
   chapterKeyOf,
   compileContext,
   deleteSection,
@@ -981,7 +982,9 @@ export async function applyProposal(proposal: Proposal): Promise<boolean> {
         PROPOSAL_STALE
       );
     } else if (proposal.kind === 'remove') {
-      const target = onSection(ref, (chapter, section) => deleteSection(chapter, section));
+      // The removal is checked against the text the author saw, as a change is: the chapter may have moved on while the write waited
+      // in its queue or after a conflict, and what it now holds must not be deleted.
+      const target = onSection(ref, (chapter, section) => (subtreeSource(chapter, section) === proposal.current ? deleteSection(chapter, section) : null));
       ok = target ? await editChapter(target[0], target[1], PROPOSAL_STALE) : false;
     } else if (proposal.kind === 'new-chapter') {
       const { file } = await api.writeFile({ path: proposal.path, content: proposal.insert ?? proposal.proposed, baseHash: null });

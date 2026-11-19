@@ -83,5 +83,9 @@ process.stdin.pipe(child.stdin);
 child.stdout.pipe(process.stdout);
 child.stderr.pipe(process.stderr);
 child.on('close', (code, signal) => {
-  process.exit(code ?? 128 + (os.constants.signals[signal] ?? 0));
+  // Not process.exit: on macOS a pipe is written asynchronously, and exiting now would drop output still on its
+  // way out, so a large read would come back short. The fake ends once its output has drained.
+  process.exitCode = code ?? 128 + (os.constants.signals[signal] ?? 0);
+  process.stdin.unpipe(child.stdin);
+  process.stdin.destroy();
 });

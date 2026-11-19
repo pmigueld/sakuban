@@ -3,6 +3,7 @@
  *
  *   sakuban-helper serve --root <folder> [--socket <path>]
  *   sakuban-helper --agent-wrapper <exit-file> <program> [args...]
+ *   sakuban-helper context [ref] [--chain] [--root <folder>]
  *
  * It differs from `server/index.ts` in who may reach it and in what it serves:
  * - It serves the API only. The interface is packaged inside the shell, so there is no page to
@@ -27,6 +28,7 @@ import { createContext, workspaceFor } from './context.ts';
 import { register as history } from './history.ts';
 import { engineFor, registerRuns } from './runs/routes.ts';
 import { runWrapper } from './runs/wrapper-core.mjs';
+import { contextCommandMain } from './cli.ts';
 
 export const WRAPPER_FLAG = '--agent-wrapper';
 const SECRET_MIN_LENGTH = 32;
@@ -176,8 +178,13 @@ async function main(): Promise<void> {
     runWrapper(args.slice(1));
     return;
   }
+  // The same compiler a run uses, for an agent in a chat harness: prints and exits, no server.
+  if (args[0] === 'context') {
+    contextCommandMain(args.slice(1));
+    return;
+  }
   if (args[0] !== 'serve') {
-    process.stderr.write('usage: sakuban-helper serve --root <folder> [--socket <path>]\n');
+    process.stderr.write('usage: sakuban-helper serve --root <folder> [--socket <path>]\n       sakuban-helper context [ref] [--chain] [--root <folder>]\n');
     process.exit(2);
   }
   try {

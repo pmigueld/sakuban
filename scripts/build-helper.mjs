@@ -9,7 +9,7 @@
  * compiling, because it can produce an executable for another system from this one.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -62,9 +62,18 @@ const NO_AUTOLOAD = [
   '--no-compile-autoload-package-json',
 ];
 
+// Pi loads the extension that sends its tools into a run's container from a file, and the helper
+// has no files beside it: the source goes into the helper as a constant, which it writes out to
+// the author's Sakuban folder when a run needs it. See server/runs/places.ts.
+const piExtension = readFileSync(join(root, 'server', 'agents', 'pi-container-tools.ts'), 'utf8');
+
 execFileSync(
   'bun',
-  ['build', '--compile', '--minify', ...NO_AUTOLOAD, `--target=${bunTarget}`, join(root, 'server', 'desktop.ts'), '--outfile', outFile],
+  [
+    'build', '--compile', '--minify', ...NO_AUTOLOAD, `--target=${bunTarget}`,
+    '--define', `SAKUBAN_PI_EXTENSION=${JSON.stringify(piExtension)}`,
+    join(root, 'server', 'desktop.ts'), '--outfile', outFile,
+  ],
   { cwd: root, stdio: ['ignore', 'inherit', 'inherit'] }
 );
 console.log(`helper  ${outFile}  ${(statSync(outFile).size / 1048576).toFixed(1)} MB`);

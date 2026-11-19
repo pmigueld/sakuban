@@ -5,11 +5,29 @@ import type { AgentInfo, AgentModel } from '../src/core/types.ts';
 import { claudeAdapter, CLAUDE_EFFORTS, CLAUDE_MODELS } from './agents/claude.ts';
 import { customAdapter } from './agents/custom.ts';
 import { opencodeAdapter } from './agents/opencode.ts';
-import type { AgentSpec, LaunchInput, LaunchPlan } from './agents/types.ts';
-import { HttpError, type ServerContext } from './context.ts';
+import type { AgentAdapter, AgentSpec, LaunchInput, LaunchPlan } from './agents/types.ts';
+import { HttpError, type AgentConfig, type ServerContext } from './context.ts';
+import { isIsolationMode, isolationProblem } from './isolation.ts';
+import type { IsolationMode } from '../src/core/types.ts';
 
 export { CLAUDE_DEFAULT_DISALLOWED, CLAUDE_EFFORTS, CLAUDE_MODELS } from './agents/claude.ts';
-export type { AgentAdapter, AgentCapabilities, AgentSpec, LaunchInput, LaunchPlan } from './agents/types.ts';
+export type { AgentAdapter, AgentCapabilities, AgentSpec, LaunchInput, LaunchIsolation, LaunchPlan } from './agents/types.ts';
+
+/** The author's choice of isolation for an agent, or its adapter's default when they made none. */
+function isolationFor(adapter: AgentAdapter, config: AgentConfig): IsolationMode {
+  return isIsolationMode(config.isolation) ? config.isolation : adapter.defaultIsolation;
+}
+
+const MODE_WORDS: Record<IsolationMode, string> = { off: 'on your machine', container: 'with its tools in a container', sandbox: 'in a sandbox' };
+
+/** Why an agent's runs cannot be isolated as its settings say, or null when they can. */
+async function isolationReason(ctx: ServerContext, spec: AgentSpec): Promise<string | null> {
+  if (!spec.adapter.capabilities.isolation.includes(spec.isolation)) {
+    const supported = spec.adapter.capabilities.isolation.map((mode) => `"${mode}"`).join(' or ');
+    return `${spec.label} cannot run ${MODE_WORDS[spec.isolation]}. Set its \`isolation\` to ${supported} in your Sakuban settings.`;
+  }
+  return isolationProblem(ctx, spec.isolation);
+}
 
 export type ParserKind = 'claude-stream-json' | 'opencode-json' | 'text';
 export type PromptMode = 'stdin' | 'arg' | 'file';
@@ -27,6 +45,7 @@ export function agentSpecs(ctx: ServerContext): AgentSpec[] {
       staticModels: CLAUDE_MODELS,
       efforts: CLAUDE_EFFORTS,
       config: user.claude ?? {},
+      isolation: isolationFor(claudeAdapter, user.claude ?? {}),
     },
     {
       id: 'opencode',
@@ -37,6 +56,7 @@ export function agentSpecs(ctx: ServerContext): AgentSpec[] {
       staticModels: [],
       efforts: [],
       config: user.opencode ?? {},
+      isolation: isolationFor(opencodeAdapter, user.opencode ?? {}),
     },
   ];
   for (const [id, config] of Object.entries(user)) {
@@ -46,15 +66,17 @@ export function agentSpecs(ctx: ServerContext): AgentSpec[] {
     const parser: ParserKind =
       config.parser === 'claude-stream-json' || config.parser === 'opencode-json' ? config.parser : 'text';
     const prompt: PromptMode = config.prompt === 'arg' || config.prompt === 'file' ? config.prompt : 'stdin';
+    const adapter = customAdapter(parser);
     specs.push({
       id,
       label: typeof config.label === 'string' && config.label.trim() ? config.label.trim() : id,
       program: command[0],
-      adapter: customAdapter(parser),
+      adapter,
       prompt,
       staticModels: Array.isArray(config.models) ? config.models.filter((m) => typeof m === 'string') : [],
       efforts: [],
       config: { ...config, command },
+      isolation: isolationFor(adapter, config),
     });
   }
   return specs;
@@ -98,12 +120,14 @@ interface Detected {
 const VERSION_TTL_MS = 60_000;
 const detectCache = new WeakMap<ServerContext, Map<string, { at: number; value: Promise<Detected> }>>();
 
-async function detect(spec: AgentSpec): Promise<Detected> {
+async function detect(ctx: ServerContext, spec: AgentSpec): Promise<Detected> {
   const executable = findExecutable(spec.program);
   const base = {
     id: spec.id,
     label: spec.label,
     efforts: spec.efforts,
+    isolation: spec.isolation,
+    isolationModes: [...spec.adapter.capabilities.isolation],
   };
   if (!executable) {
     return {
@@ -116,6 +140,7 @@ async function detect(spec: AgentSpec): Promise<Detected> {
         reason: spec.adapter.notFound(spec.program),
         models: toModels(spec.staticModels),
         defaultModel: null,
+        billingNote: null,
       },
     };
   }
@@ -125,16 +150,21 @@ async function detect(spec: AgentSpec): Promise<Detected> {
   const runWith = (args: string[], timeoutMs: number) => run(executable, args, timeoutMs);
   const version = spec.adapter.probeVersion ? await spec.adapter.probeVersion(executable, runWith) : null;
   const models = spec.adapter.listModels ? await spec.adapter.listModels(executable, runWith) : spec.staticModels;
+  const billingNote = spec.adapter.probeBillingNote ? await spec.adapter.probeBillingNote(executable, runWith) : null;
+  // An agent whose runs cannot get their isolation is unavailable: its runs are refused, never
+  // started without their boundary.
+  const isolation = await isolationReason(ctx, spec);
   return {
     spec,
     executable,
     info: {
       ...base,
-      available: true,
+      available: isolation === null,
       version,
-      reason: null,
+      reason: isolation,
       models: toModels(models),
       defaultModel: spec.adapter.defaultModel(spec),
+      billingNote,
     },
   };
 }
@@ -149,10 +179,10 @@ function detectCached(ctx: ServerContext, spec: AgentSpec): Promise<Detected> {
     cache = new Map();
     detectCache.set(ctx, cache);
   }
-  const key = `${spec.id}\0${spec.program}\0${process.env.PATH ?? ''}`;
+  const key = `${spec.id}\0${spec.program}\0${spec.isolation}\0${process.env.PATH ?? ''}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < VERSION_TTL_MS) return hit.value;
-  const value = detect(spec);
+  const value = detect(ctx, spec);
   cache.set(key, { at: Date.now(), value });
   value.catch(() => cache.delete(key));
   return value;

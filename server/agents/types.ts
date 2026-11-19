@@ -2,6 +2,7 @@
  * What one agent is and can do, declared by its adapter. The engine asks these questions and never
  * which agent it is, so adding an agent is adding an adapter.
  */
+import type { IsolationMode } from '../../src/core/types.ts';
 import type { AgentParser } from '../runs/parsers.ts';
 import type { ParserKind, PromptMode } from '../agents.ts';
 import type { AgentConfig } from '../context.ts';
@@ -16,7 +17,24 @@ export interface AgentCapabilities {
   reportsUsage: boolean;
   /** It keeps its own record of a session, read back once it exits for authoritative usage. */
   readBack: boolean;
+  /**
+   * The isolation modes its runs can use, see spec/03-execution.md#isolation; always includes
+   * `off`. `container` means the agent can send its tools into a container while it stays on the
+   * machine; `sandbox` means it can run whole inside a Docker Sandbox.
+   */
+  isolation: readonly IsolationMode[];
 }
+
+/**
+ * What a launch is told about where its run works. The engine makes the container or sandbox; the
+ * adapter only adds what its agent needs to be told on its command line.
+ */
+export type LaunchIsolation =
+  | { mode: 'off' }
+  /** The agent stays on the machine and loads `extensionFile`, which sends its tools into the run's container. */
+  | { mode: 'container'; extensionFile: string; sessionDir: string }
+  /** The command line is run inside the run's sandbox, where the agent's program is its plain name. */
+  | { mode: 'sandbox' };
 
 /** Everything needed to start one agent, resolved from built-in defaults and the author's config. */
 export interface AgentSpec {
@@ -30,6 +48,8 @@ export interface AgentSpec {
   staticModels: string[];
   efforts: string[];
   config: AgentConfig;
+  /** Where its runs work: the author's choice, or the adapter's default. Not necessarily supported; see `isolationProblem`. */
+  isolation: IsolationMode;
 }
 
 export interface LaunchInput {
@@ -43,6 +63,8 @@ export interface LaunchInput {
   promptFile: string;
   /** What the agent is given: the compiled context, or a continuation note. */
   prompt: string;
+  /** Where the run works. Adapters that support only `off` can ignore it. */
+  isolation: LaunchIsolation;
 }
 
 export interface LaunchPlan {
@@ -83,6 +105,13 @@ export interface AgentAdapter {
   /** How its output is read. */
   readonly parser: ParserKind;
   readonly capabilities: AgentCapabilities;
+  /** The isolation its runs get when the author names none; one of `capabilities.isolation`. */
+  readonly defaultIsolation: IsolationMode;
+  /**
+   * A warning the agent itself gives about how its sign-in is billed, found by asking it; null
+   * when it gives none. Absent when the agent never gives one.
+   */
+  probeBillingNote?(executable: string, run: RunExecutable): Promise<string | null>;
   /** The command line for one run, from the agent's spec and the author's choices. */
   buildLaunch(spec: AgentSpec, input: LaunchInput): LaunchPlan;
   /** The model a run gets when the author names none. */

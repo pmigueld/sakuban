@@ -179,7 +179,15 @@ export interface WorkspaceSnapshot {
   files: SpecFileData[];
   /** Whether runs can be started here, and the reason when they cannot. */
   runs: { available: boolean; reason: string | null };
+  /** Whether this server starts agents or only reads the record of runs, see spec/05-server.md#run-mode. */
+  runMode: RunMode;
 }
+
+/**
+ * Whether a server starts agents, or only reads runs: started as `sakuban` in a browser it only
+ * reads, and agents run from the desktop app.
+ */
+export type RunMode = 'execute' | 'read-only';
 
 export interface WriteFileRequest {
   path: string;
@@ -212,7 +220,35 @@ export interface AgentInfo {
   /** Effort levels the agent accepts, empty when it has none. */
   efforts: string[];
   defaultModel: string | null;
+  /** How this agent's runs are isolated, as the author's settings say. */
+  isolation: IsolationMode;
+  /** The isolation modes its adapter supports; always includes `off`. */
+  isolationModes: IsolationMode[];
+  /** A warning the agent itself gives about how its sign-in is billed, shown beside it; null for none. */
+  billingNote: string | null;
 }
+
+/**
+ * Where a run's agent does its work, see spec/03-execution.md#isolation. `off`: on the author's
+ * machine, in the run's worktree. `container`: the agent on the machine, its tools in a Docker
+ * container with no network. `sandbox`: the agent and its commands in a Docker Sandbox.
+ */
+export type IsolationMode = 'off' | 'container' | 'sandbox';
+
+/** An isolated run's copy of its work, outside the author's machine. Shared by its continuations. */
+export type RunIsolation =
+  | {
+      mode: 'container';
+      /** Docker volume holding the clone the agent's tools work in. */
+      volume: string;
+      /** The image the tools run in. */
+      image: string;
+    }
+  | {
+      mode: 'sandbox';
+      /** Name of the Docker Sandbox. */
+      sandbox: string;
+    };
 
 // ───────────────────────────── Runs ─────────────────────────────
 
@@ -381,11 +417,42 @@ export interface Run {
   appliedAt?: string | null;
   /** What the author decided about each of the run's proposals, by proposal key. */
   proposalDecisions?: Record<string, ProposalDecision>;
+  /**
+   * The run's isolated copy of its work, when its agent ran in a container or a sandbox. Absent or
+   * null: it ran on the author's machine, in its worktree.
+   */
+  isolation?: RunIsolation | null;
   error: string | null;
   exitCode: number | null;
 }
 
 export type ProposalDecision = 'accepted' | 'declined';
+
+// ───────────────────────────── Branches ─────────────────────────────
+
+/** A local branch that changed the specification, see spec/03-execution.md#branch-proposals. */
+export interface BranchInfo {
+  /** Short branch name, as `git branch` shows it. */
+  name: string;
+  /** The commit at its tip. */
+  tip: string;
+  /** When the tip was committed, ISO 8601. */
+  tipAt: string;
+  /** Where it left the author's current commit. */
+  base: string;
+  /** Specification files it changed since `base`. */
+  specFiles: number;
+}
+
+export interface BranchProposals {
+  branch: string;
+  base: string;
+  tip: string;
+  /** Each specification file the branch changed, at `base` and at `tip`. */
+  files: import('./proposals.ts').ProposalFile[];
+  /** What the author decided so far, by proposal key. */
+  decisions: Record<string, ProposalDecision>;
+}
 
 export type RunEventKind = 'status' | 'text' | 'thinking' | 'tool' | 'tool-result' | 'stderr' | 'error';
 

@@ -34,7 +34,7 @@ const SNAPSHOT: WorkspaceSnapshot = {
   specDir: 'spec',
   git: null,
   files: [file('01-engine.md', '# Engine\n\nIntro.\n\n## Runs\n\nA run uses a worktree.')],
-  runs: { available: true, reason: null },
+  runs: { available: true, reason: null }, runMode: 'execute',
 };
 
 const AGENT: AgentInfo = {
@@ -45,7 +45,7 @@ const AGENT: AgentInfo = {
   reason: null,
   models: [{ id: 'fable', label: 'Fable' }],
   efforts: [],
-  defaultModel: null,
+  defaultModel: null, isolation: 'off', isolationModes: ['off'], billingNote: null,
 };
 
 function makeRun(overrides: Partial<Run> = {}): Run {

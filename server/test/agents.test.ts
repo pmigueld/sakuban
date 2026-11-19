@@ -30,6 +30,7 @@ const input = (extra: Partial<LaunchInput> = {}): LaunchInput => ({
   resume: false,
   promptFile: '/runs/x.context.txt',
   prompt: CONTEXT,
+  isolation: { mode: 'off' },
   ...extra,
 });
 
@@ -62,13 +63,23 @@ describe('adapters', () => {
       presetSessionId: true,
       reportsUsage: true,
       readBack: false,
+      isolation: ['off', 'sandbox'],
     });
     expect(specOf('opencode').adapter.capabilities).toEqual({
       resumeSession: true,
       presetSessionId: false,
       reportsUsage: true,
       readBack: true,
+      isolation: ['off'],
     });
+  });
+
+  it('runs of each agent are isolated as the author says, or as its adapter defaults to', () => {
+    expect(specOf('claude').isolation).toBe('off');
+    expect(specOf('opencode').isolation).toBe('off');
+    expect(specOf('claude', { claude: { isolation: 'sandbox' } }).isolation).toBe('sandbox');
+    // Anything else is not a choice, and the default stands.
+    expect(specOf('claude', { claude: { isolation: 'vm' as never } }).isolation).toBe('off');
   });
 
   it('a custom agent declares nothing, whatever its parser', () => {
@@ -79,6 +90,7 @@ describe('adapters', () => {
       presetSessionId: false,
       reportsUsage: false,
       readBack: false,
+      isolation: ['off'],
     });
     // Printing opencode's format does not let it be read back with opencode's arguments.
     expect(spec.adapter.readBack).toBeUndefined();

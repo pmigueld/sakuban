@@ -42,8 +42,12 @@ async function main(): Promise<void> {
   const root = option('--root') ?? positional ?? process.env.SAKUBAN_ROOT ?? process.cwd();
   const port = Number(option('--port') ?? process.env.SAKUBAN_PORT ?? process.env.PORT ?? 3000);
 
+  // Agents run from the desktop app. A browser copy only reads runs unless it is asked to run them,
+  // or is the development server, see spec/05-server.md#run-mode. The fallback to development mode
+  // when no build exists is about serving the source, not about running agents.
+  const runMode = process.argv.includes('--runs') || process.argv.includes('--dev') ? 'execute' : 'read-only';
   // A specification folder opens the project it belongs to, see `workspaceFor`.
-  const ctx = createContext(workspaceFor(root));
+  const ctx = createContext(workspaceFor(root), { runMode });
   const { app, close } = await createApp(ctx, await loadModules());
   const server = createServer(app);
 
@@ -85,7 +89,8 @@ async function main(): Promise<void> {
   server.listen(port, '127.0.0.1', () => {
     const given = resolve(root);
     const stepped = given !== ctx.root ? `\n              (${given} is its specification folder)` : '';
-    console.log(`\n  策 Sakuban  http://localhost:${port}\n  workspace   ${ctx.root}${stepped}\n  spec        ${ctx.specDir}/\n`);
+    const runs = ctx.runMode === 'execute' ? 'started from this page' : 'shown only; agents run from the desktop app (or start with --runs)';
+    console.log(`\n  策 Sakuban  http://localhost:${port}\n  workspace   ${ctx.root}${stepped}\n  spec        ${ctx.specDir}/\n  runs        ${runs}\n`);
   });
 
   let stopping = false;

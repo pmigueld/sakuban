@@ -11,7 +11,8 @@ export const CLAUDE_DEFAULT_DISALLOWED = ['Bash(git push *)'];
 
 export const claudeAdapter: AgentAdapter = {
   parser: 'claude-stream-json',
-  capabilities: { resumeSession: true, presetSessionId: true, reportsUsage: true, readBack: false },
+  capabilities: { resumeSession: true, presetSessionId: true, reportsUsage: true, readBack: false, isolation: ['off', 'sandbox'] },
+  defaultIsolation: 'off',
   defaultModel: () => null,
   notFound: toolNotInstalled,
 
@@ -40,6 +41,9 @@ export const claudeAdapter: AgentAdapter = {
       ...(input.resume ? ['--resume', input.sessionId] : ['--session-id', input.sessionId]),
       ...(input.model ? ['--model', input.model] : []),
       ...(input.effort ? ['--effort', input.effort] : []),
+      // In a sandbox the sign-in brings the account's connectors along, and the sandbox adds a
+      // gateway of its own: neither is part of the specification, so no MCP server is loaded.
+      ...(input.isolation.mode === 'sandbox' ? ['--strict-mcp-config'] : []),
       ...extra,
     ];
     return { argv, display: [...argv], stdin: true };

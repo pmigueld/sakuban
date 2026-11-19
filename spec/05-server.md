@@ -12,6 +12,12 @@ The server is started in, or pointed at, a workspace directory. It serves the in
 
 A workspace that is not a git repository still opens and can be edited; history and runs are unavailable and the interface says why.
 
+### Running agents or only reading <!-- section:id="run-mode" status="done" -->
+
+A server either runs agents or only reads runs. Started as `sakuban`, it serves the document, its history and the record of runs, with their logs, diffs, proposals and contexts, but starts, stops and changes no run: agents run from the [[06-desktop|desktop app]]. Started with `--runs`, or in development (`--dev`, as `bun run dev` does), a browser copy runs agents as well. The desktop app's helper always does.
+
+The interface is told which it is and offers nothing a reading server would refuse. Only one server manages a workspace's runs at a time, so a reading copy beside the desktop app shows what the app is doing.
+
 Pointed at a specification folder instead of the project that holds it, Sakuban opens the project. Looking for a specification inside the specification folder would show an empty document while the chapters sit right there, and what the author means is plain. This is done only when the folder has no specification folder of its own, is not the root of a repository, has markdown in it, and is named as the specification folder by a folder above it: by that folder's `sakuban.config.json`, looking no higher than the repository, or by being called `spec` directly inside it. What counts is where the folder really is on disk: a link somewhere in the path to it does not lead into another project, and a name typed in different capitals is the same folder where the disk treats it as the same. Sakuban says which folder it opened.
 
 ### Who may call it <!-- section:id="access" status="done" -->
@@ -44,7 +50,8 @@ Configuration is split by whether it can run a command.
   "runTimeoutMinutes": 90,
   "worktreeRoot": "/absolute/path/for/worktrees",
   "agents": {
-    "claude": { "permissionMode": "auto", "disallowedTools": ["Bash(git push *)"], "extraArgs": [] },
+    "claude": { "permissionMode": "auto", "disallowedTools": ["Bash(git push *)"], "extraArgs": [], "isolation": "sandbox" },
+    "pi": { "isolation": "container", "extraArgs": [] },
     "opencode": { "autoApprove": true, "extraArgs": [] },
     "my-agent": {
       "label": "My agent",
@@ -59,11 +66,15 @@ Configuration is split by whether it can run a command.
       "setup": { "command": ["bun", "install"], "timeoutMinutes": 15 },
       "check": { "command": ["bun", "run", "test"], "timeoutMinutes": 30 }
     }
-  }
+  },
+  "container": { "image": "node:24-bookworm", "docker": "/usr/local/bin/docker" },
+  "sandbox": { "memory": "4g", "cpus": 4, "sbx": "/opt/homebrew/bin/sbx" }
 }
 ```
 
-`prompt` is how a custom agent receives the context: `stdin`, `arg` (appended as the last argument) or `file` (a path substituted for `{promptFile}`). `parser` is `text`, `claude-stream-json` or `opencode-json`.
+`prompt` is how a custom agent receives the context: `stdin`, `arg` (appended as the last argument) or `file` (a path substituted for `{promptFile}`). `parser` is `text`, `claude-stream-json`, `opencode-json` or `pi-json`.
+
+`isolation` is `off`, `container` or `sandbox`, see [[03-execution#isolation|Isolation]]. Left out, Pi's is `container` and every other agent's is `off`. An agent given a mode its adapter does not support is unavailable, with the reason. `container.image` is the image a container run's tools work in. `sandbox.memory` and `sandbox.cpus` size each sandbox, which otherwise takes half the machine's memory. `docker` and `sbx` name those programs when they are not on PATH; they must be absolute paths.
 
 `workspaces` gives a workspace its [[03-execution#scripts|setup and check commands]], keyed by the workspace folder: an absolute path, or one starting with `~/`. It matches the folder as it really is on disk, links followed. A command is a list of a program and its arguments; there is no shell, so a pipeline or `&&` needs one named explicitly, such as `["sh", "-c", "…"]`. A command may also be written as the list alone, which takes the default time limit: 15 minutes for setup, 30 for check. An entry that is not valid is left out and reported once in the server's output.
 
@@ -85,6 +96,12 @@ Configuration is split by whether it can run a command.
 | `~/.sakuban/state/<workspace>/<id>.run` | Marks a run this machine created | No |
 | `~/.sakuban/state/<workspace>/<id>.proc.json` | The process behind a run in progress | No |
 | `~/.sakuban/state/<workspace>/<id>.script.json` | The setup or check command running in a run's worktree | No |
+| `~/.sakuban/state/<workspace>/<id>.pi/` | The empty folder Pi starts in for a container run | No |
+| `~/.sakuban/state/<workspace>/<id>.stage/` | The copy of a sandbox run's branch that its sandbox is made from | No |
+| `~/.sakuban/state/<workspace>/pi-sessions/` | Pi's sessions for container runs | No |
+| `~/.sakuban/state/<workspace>/branch-decisions.json` | The author's decisions on proposals from branches | No |
+| `~/.sakuban/pi/container-tools-<hash>.ts` | The extension that sends Pi's tools into a run's container | No |
+| Docker volume and container `sakuban-<id>`; sandbox `sakuban-<id>` | An isolated run's copy of its work | No |
 
 `.sakuban/` contains its own ignore file so nothing in it is ever staged. Chapters are written through a temporary file, so a reader never sees half a chapter. Changes to the specification folder made through the server take turns: a write is accepted only if the chapter is still what the author saw, and no other change can come between that check and the write.
 
@@ -104,7 +121,7 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 
 | Route | Purpose |
 | --- | --- |
-| `GET /workspace` | Name, paths, git state, whether runs are available, and every chapter with its content and hash. |
+| `GET /workspace` | Name, paths, git state, whether this server [[#run-mode|runs agents or only reads runs]], whether runs are available, and every chapter with its content and hash. |
 | `PUT /files` | Write a chapter. Body: `path`, `content`, `baseHash` (`null` to create). Answers 409 with the current file when `baseHash` is out of date. |
 | `POST /files/rename` | Rename a chapter, rewrite the links that named it, and update the refs stored in run records. |
 | `DELETE /files` | Delete a chapter. Body: `path`, `baseHash`. |
@@ -125,7 +142,7 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 
 | Route | Purpose |
 | --- | --- |
-| `GET /agents` | Agents, whether each is installed, and their models. |
+| `GET /agents` | Agents, whether each is installed and its isolation can be used, its isolation mode and the modes it supports, and its models. |
 | `GET /runs` | Every run. |
 | `POST /runs` | Start runs. Body: `sectionRef`, `scope`, `targets` (a list of agent, model and effort) and the `expectedRevision` the author was shown. One run per target; 409 when the revision no longer matches. |
 | `GET /runs/:id/context` | The compiled context the run was given. |
@@ -138,8 +155,18 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 | `POST /runs/:id/apply` | Apply the run's changes outside the specification to the author's checkout, staged. All or nothing; 409 with the reason when they do not apply. |
 | `GET /runs/:id/proposals` | Each specification file the run changed, as it was where the run started and as the run left it. |
 | `POST /runs/:id/proposals` | Record that a proposal was accepted or declined, or forget the decision. Body: `key`, `decision`. |
-| `POST /runs/:id/remove-worktree` | Remove the worktree, keep the branch. |
-| `DELETE /runs/:id` | Remove the worktree, the branch and the record. |
+| `POST /runs/:id/remove-worktree` | Remove the worktree, and an isolated run's container volume or sandbox; keep the branch. |
+| `DELETE /runs/:id` | Remove the worktree, the isolated copy, the branch and the record. |
+
+A server that only reads runs answers the routes that change a run with 409 and the reason.
+
+### Branches <!-- section:id="api-branches" status="done" -->
+
+| Route | Purpose |
+| --- | --- |
+| `GET /branches` | Local branches, other than runs' own, that changed the specification since they left the author's current commit, with their tip and when it was made. |
+| `GET /branches/proposals?branch=` | Each specification file the branch changed, as it was at the merge base and as the branch has it, with the author's decisions so far. |
+| `POST /branches/proposals` | Record that one of a branch's proposals was accepted or declined, or forget the decision. Body: `branch`, `key`, `decision`. |
 
 ### History <!-- section:id="api-history" status="done" -->
 

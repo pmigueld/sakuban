@@ -17,7 +17,8 @@ const PROMPT_PLACEHOLDER = '<context>';
 export function customAdapter(parser: ParserKind): AgentAdapter {
   return {
     parser,
-    capabilities: { resumeSession: false, presetSessionId: false, reportsUsage: false, readBack: false },
+    capabilities: { resumeSession: false, presetSessionId: false, reportsUsage: false, readBack: false, isolation: ['off'] },
+    defaultIsolation: 'off',
     defaultModel: (spec) => spec.staticModels[0] ?? null,
     notFound: (program) => `\`${program}\` (from your Sakuban config) was not found.`,
 

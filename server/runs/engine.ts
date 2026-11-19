@@ -76,6 +76,9 @@ import { RunStore, assertRunId, newRunId, type ExitInfo } from './store.ts';
 
 const WRAPPER = resolve(import.meta.dirname, 'wrapper.mjs');
 const STDERR_EVENT_LIMIT = 400;
+/** What a server that only reads runs answers when asked to change one, see spec/05-server.md#run-mode. */
+export const READ_ONLY_REASON =
+  'This copy of Sakuban shows runs but does not start or change them. Agents run from the desktop app, or from a server started with --runs.';
 const SESSION_ID_RE = /^[A-Za-z0-9_][\w.:-]{0,199}$/;
 
 export interface EngineOptions {
@@ -513,6 +516,7 @@ export class RunEngine {
   }
 
   private notOwnerReason(): string {
+    if (this.ctx.runMode === 'read-only') return READ_ONLY_REASON;
     const pid = this.holder?.pid;
     return `Another Sakuban server${pid ? ` (process ${pid})` : ''} is managing runs for this workspace. Use that one, or stop it first.`;
   }
@@ -523,6 +527,8 @@ export class RunEngine {
    * on runs that are only half picked up.
    */
   private async own(): Promise<boolean> {
+    // A server that only reads runs never takes them up: it neither starts nor follows nor changes one.
+    if (this.ctx.runMode === 'read-only') return false;
     if (!this.owner) {
       if (!this.acquireLock()) return false;
       this.takeover = this.recover().finally(() => {
@@ -927,6 +933,7 @@ export class RunEngine {
         resume: run.parentRunId !== null,
         promptFile: paths.context,
         prompt,
+        isolation: { mode: 'off' },
       });
     } catch (error) {
       throw new LaunchRefused((error as Error).message);

@@ -138,7 +138,7 @@ export async function createApp(ctx: ServerContext, modules: RouteModule[] = [],
     route(async (): Promise<WorkspaceSnapshot> => {
       const [files, git] = await Promise.all([listSpecFiles(ctx), getGitState(ctx)]);
       const runs = await ctx.runsAvailability();
-      return { name: ctx.name, root: ctx.root, specDir: ctx.specDir, git, files, runs };
+      return { name: ctx.name, root: ctx.root, specDir: ctx.specDir, git, files, runs, runMode: ctx.runMode };
     })
   );
 

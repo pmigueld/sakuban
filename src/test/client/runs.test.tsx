@@ -33,7 +33,7 @@ const AGENT: AgentInfo = {
     { id: 'model-b', label: 'model-b' },
   ],
   efforts: ['low', 'high'],
-  defaultModel: null,
+  defaultModel: null, isolation: 'off', isolationModes: ['off'], billingNote: null,
 };
 
 /** A run made against the section, built from the store's own revision so that it is current. */

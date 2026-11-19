@@ -13,7 +13,8 @@ let listedModels: { at: number; executable: string; value: Promise<string[]> } |
 
 export const opencodeAdapter: AgentAdapter = {
   parser: 'opencode-json',
-  capabilities: { resumeSession: true, presetSessionId: false, reportsUsage: true, readBack: true },
+  capabilities: { resumeSession: true, presetSessionId: false, reportsUsage: true, readBack: true, isolation: ['off'] },
+  defaultIsolation: 'off',
   defaultModel: () => null,
   notFound: toolNotInstalled,
 

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFi
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { hashText } from '../src/core/hash.ts';
-import type { ServerEvent } from '../src/core/types.ts';
+import type { IsolationMode, RunMode, ServerEvent } from '../src/core/types.ts';
 
 /**
  * How one agent is invoked. This is executable configuration, so it is only ever read from the
@@ -22,9 +22,31 @@ export interface AgentConfig {
   /** Custom agents: argv with `{model}` and `{promptFile}` placeholders. */
   command?: string[];
   prompt?: 'stdin' | 'arg' | 'file';
-  parser?: 'text' | 'claude-stream-json' | 'opencode-json';
+  parser?: 'text' | 'claude-stream-json' | 'opencode-json' | 'pi-json';
   models?: string[];
+  /** Where its runs do their work, see spec/03-execution.md#isolation. Left out: the adapter's default. */
+  isolation?: IsolationMode;
 }
+
+/** How container runs are made. Every key is optional; see `loadUserConfig` for the defaults. */
+export interface ContainerConfig {
+  /** The image a container run's tools work in. It needs git and a POSIX shell. */
+  image: string;
+  /** Absolute path of the docker program; null to look it up on PATH. */
+  docker: string | null;
+}
+
+/** How sandbox runs are made. */
+export interface SandboxConfig {
+  /** Memory for each sandbox, as `sbx` takes it (`4g`); null for the sandbox tool's default. */
+  memory: string | null;
+  /** CPUs for each sandbox; null for the sandbox tool's default. */
+  cpus: number | null;
+  /** Absolute path of the sbx program; null to look it up on PATH. */
+  sbx: string | null;
+}
+
+export const DEFAULT_CONTAINER_IMAGE = 'node:24-bookworm';
 
 /** `sakuban.config.json` in the workspace. Nothing in it can run a command. */
 export interface WorkspaceConfig {
@@ -62,6 +84,10 @@ export interface UserConfig {
    * absolute path, with `~/` expanded to the author's home. Only entries that were valid are kept.
    */
   workspaces: Record<string, WorkspaceScripts>;
+  /** How container runs are made, see spec/03-execution.md#isolation. */
+  container: ContainerConfig;
+  /** How sandbox runs are made. */
+  sandbox: SandboxConfig;
 }
 
 export type Listener = (event: ServerEvent) => void;
@@ -94,6 +120,11 @@ export interface ServerContext {
   user: UserConfig;
   /** This workspace's setup and check commands, from the author's settings. */
   scripts: WorkspaceScripts;
+  /**
+   * Whether this server starts agents or only reads runs, see spec/05-server.md#run-mode. A server
+   * that only reads never takes up the workspace's runs, so every change to a run is refused.
+   */
+  runMode: RunMode;
   bus: EventBus;
   /** Whether runs can be started. Replaced by the run engine once it is loaded. */
   runsAvailability: () => Promise<{ available: boolean; reason: string | null }>;
@@ -158,8 +189,37 @@ export function loadWorkspaceConfig(root: string): WorkspaceConfig {
   return { specDir, maxParallelRuns };
 }
 
+/** An absolute path, or null: a program named any other way would be looked up in the wrong place. */
+function absolutePath(value: unknown): string | null {
+  return typeof value === 'string' && isAbsolute(value) ? value : null;
+}
+
+function readContainer(input: Record<string, unknown>): ContainerConfig {
+  const raw = input.container && typeof input.container === 'object' ? (input.container as Record<string, unknown>) : {};
+  // An image reference may never be mistaken for a flag, nor carry a line break into a command line.
+  const image =
+    typeof raw.image === 'string' && raw.image.trim() === raw.image && raw.image !== '' && !raw.image.startsWith('-') && !/[\s\0]/.test(raw.image)
+      ? raw.image
+      : DEFAULT_CONTAINER_IMAGE;
+  return { image, docker: absolutePath(raw.docker) };
+}
+
+function readSandbox(input: Record<string, unknown>): SandboxConfig {
+  const raw = input.sandbox && typeof input.sandbox === 'object' ? (input.sandbox as Record<string, unknown>) : {};
+  const memory = typeof raw.memory === 'string' && /^\d+[mg]$/i.test(raw.memory) ? raw.memory.toLowerCase() : null;
+  const cpus = typeof raw.cpus === 'number' && Number.isInteger(raw.cpus) && raw.cpus >= 1 && raw.cpus <= 64 ? raw.cpus : null;
+  return { memory, cpus, sbx: absolutePath(raw.sbx) };
+}
+
 export function loadUserConfig(home: string): UserConfig {
-  const defaults: UserConfig = { agents: {}, worktreeRoot: null, runTimeoutMinutes: 90, workspaces: {} };
+  const defaults: UserConfig = {
+    agents: {},
+    worktreeRoot: null,
+    runTimeoutMinutes: 90,
+    workspaces: {},
+    container: readContainer({}),
+    sandbox: readSandbox({}),
+  };
   const input = readJson(join(home, 'config.json'), `${join(home, 'config.json')}`);
   if (!input) return defaults;
   const agents =
@@ -172,7 +232,14 @@ export function loadUserConfig(home: string): UserConfig {
     typeof input.runTimeoutMinutes === 'number' && input.runTimeoutMinutes > 0
       ? input.runTimeoutMinutes
       : defaults.runTimeoutMinutes;
-  return { agents, worktreeRoot, runTimeoutMinutes, workspaces: readWorkspaces(input) };
+  return {
+    agents,
+    worktreeRoot,
+    runTimeoutMinutes,
+    workspaces: readWorkspaces(input),
+    container: readContainer(input),
+    sandbox: readSandbox(input),
+  };
 }
 
 /** The time limits, in minutes, a command written as a list alone gets. Checks may run longer than setups. */
@@ -341,6 +408,8 @@ export function workspaceFor(folderArg: string): string {
 export interface ContextOptions {
   /** The author's Sakuban folder. Defaults to SAKUBAN_HOME, then `~/.sakuban`. */
   home?: string;
+  /** Whether this server starts agents or only reads runs. Defaults to starting them. */
+  runMode?: RunMode;
 }
 
 export function createContext(rootArg: string, options: ContextOptions = {}): ServerContext {
@@ -364,6 +433,7 @@ export function createContext(rootArg: string, options: ContextOptions = {}): Se
     config,
     user,
     scripts: scriptsFor(user, root),
+    runMode: options.runMode ?? 'execute',
     bus: createBus(),
     runsAvailability: async () => ({ available: false, reason: 'Runs are not available in this build.' }),
     onChapterRenamed: async () => {},

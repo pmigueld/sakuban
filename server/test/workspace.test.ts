@@ -241,11 +241,35 @@ describe('configuration', () => {
     }
   });
 
+  it('reads how isolated runs are made, keeping only what is safe to put on a command line', () => {
+    const ws = makeWorkspace({ files: { 'spec/a.md': '# A\n' } });
+    cleanups.push(ws.cleanup);
+    const write = (config: unknown) => writeFileSync(join(ws.home, 'config.json'), JSON.stringify(config));
+    write({ container: { image: 'ghcr.io/me/tools:1', docker: '/usr/local/bin/docker' }, sandbox: { memory: '4G', cpus: 4, sbx: '/opt/homebrew/bin/sbx' } });
+    expect(loadUserConfig(ws.home)).toMatchObject({
+      container: { image: 'ghcr.io/me/tools:1', docker: '/usr/local/bin/docker' },
+      sandbox: { memory: '4g', cpus: 4, sbx: '/opt/homebrew/bin/sbx' },
+    });
+    // A flag for an image, a program named without its path, a size docker would not take: the defaults stand.
+    write({ container: { image: '--privileged', docker: 'docker' }, sandbox: { memory: 'lots', cpus: 0.5, sbx: 'sbx' } });
+    expect(loadUserConfig(ws.home)).toMatchObject({
+      container: { image: 'node:24-bookworm', docker: null },
+      sandbox: { memory: null, cpus: null, sbx: null },
+    });
+  });
+
   it('falls back to defaults and reports malformed files', () => {
     const ws = makeWorkspace({ files: { 'spec/a.md': '# A\n' } });
     cleanups.push(ws.cleanup);
     expect(loadWorkspaceConfig(ws.root)).toEqual({ specDir: 'spec', maxParallelRuns: 3 });
-    expect(loadUserConfig(join(ws.home, 'nowhere'))).toEqual({ agents: {}, worktreeRoot: null, runTimeoutMinutes: 90, workspaces: {} });
+    expect(loadUserConfig(join(ws.home, 'nowhere'))).toEqual({
+      agents: {},
+      worktreeRoot: null,
+      runTimeoutMinutes: 90,
+      workspaces: {},
+      container: { image: 'node:24-bookworm', docker: null },
+      sandbox: { memory: null, cpus: null, sbx: null },
+    });
     ws.write('sakuban.config.json', '{ not json');
     expect(() => loadWorkspaceConfig(ws.root)).toThrow(/not valid JSON/);
   });

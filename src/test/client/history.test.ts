@@ -298,7 +298,7 @@ describe('what is recorded', () => {
       specDir: 'spec',
       git: null,
       files: [file('01-one.md', THREE)],
-      runs: { available: false, reason: null },
+      runs: { available: false, reason: null }, runMode: 'execute',
     };
     vi.mocked(api.workspace).mockResolvedValue(snapshot);
     vi.mocked(api.runs).mockResolvedValue([]);

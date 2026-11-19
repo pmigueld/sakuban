@@ -6,6 +6,8 @@ title: Desktop App
 
 Sakuban can be installed as an app with its own window. It is the same interface and the same local server as [[05-server|the browser version]]; what changes is how the two reach each other, and who else can reach them. Running `sakuban` and opening a browser keeps working and is not changed by anything here.
 
+The app is where agents run. A copy started as `sakuban` in a browser shows the document and the record of runs and starts no agent, see [[05-server#run-mode|Running agents or only reading]].
+
 The app is built with Tauri 2, chosen for security first and speed second: the page can call only what it is granted, the web engine is the operating system's and is patched with it, and the app itself adds a few megabytes. Tauri is never taken below 2.11.6, the first release with both of its 2026 advisories about calls from the page fixed.
 
 ## Parts <!-- section:id="desktop-parts" status="done" -->
@@ -87,6 +89,10 @@ An app started from the Dock or a launcher is given a bare environment: no `PATH
 So the shell starts the helper with the environment the author's login shell would have, read once when the app starts by asking that shell to print it. A run from the app then behaves like a run from `sakuban` in a terminal. The values are held in memory and passed on, never stored, which keeps to [[03-execution#sign-in|Bring your own subscription]]: Sakuban does not ask for, look for or keep any credential, and an agent sees exactly what it would see if the author ran it by hand.
 
 A profile that takes too long, or a shell that is not one of the common ones, leaves the app with the environment it was started with.
+
+## The context command <!-- section:id="desktop-context" status="done" -->
+
+The helper answers `context` as `sakuban context` does, so a slice can be handed to an agent in a chat harness without Sakuban's source on the machine. On macOS it is `Sakuban.app/Contents/MacOS/sakuban-helper context [ref] [--chain] [--root <folder>]`. It prints and exits; it opens no socket and starts no server.
 
 ## Runs and the app's lifetime <!-- section:id="desktop-lifetime" status="done" -->
 

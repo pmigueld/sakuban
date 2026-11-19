@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /**
- * sakuban [folder] [--port <n>] [--dev]     open a workspace in the browser interface
+ * sakuban [folder] [--port <n>] [--runs] [--dev]
+ *                                           open a workspace in the browser interface; runs are
+ *                                           shown only, unless --runs (or --dev) is given
  * sakuban context [ref] [--chain] [--root <folder>]
  *                                           print the context a model would be given for a section,
  *                                           or list every section ref when none is named

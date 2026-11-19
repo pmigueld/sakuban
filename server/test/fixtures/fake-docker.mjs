@@ -6,6 +6,8 @@
 //   FAKE_DOCKER_CONTAINER  the container name it knows (its id is fixed); any other name fails the way docker does.
 //   FAKE_DOCKER_LOG        a file that gets one JSON line per call: the arguments it was given, and the names of
 //                          the environment variables it received.
+//   FAKE_DOCKER_DELAY_EXEC_MS, FAKE_DOCKER_DELAY_EXEC_MATCH
+//                          an exec whose arguments contain the match starts its command this many milliseconds late.
 //
 // A command runs on this machine, in its working folder under the root, with PATH and a HOME of the root only.
 // Absolute arguments such as /tmp/x are mapped under the root as well; a command's own absolute paths in its
@@ -72,20 +74,34 @@ const command = rest.slice(i);
 if (!knownNames.includes(name)) fail(`Error response from daemon: No such container: ${name}`);
 if (command.length === 0) fail('fake-docker: no command given', 2);
 
-const child = spawn(command[0], command.slice(1).map(mapArgument), {
-  cwd: underRoot(workdir ?? '/'),
-  env: { PATH: process.env.PATH ?? '', HOME: root },
-  stdio: ['pipe', 'pipe', 'pipe'],
-});
-child.on('error', (error) => fail(`Error response from daemon: OCI runtime exec failed: ${error.message}`, 126));
-child.stdin.on('error', () => {});
-process.stdin.pipe(child.stdin);
-child.stdout.pipe(process.stdout);
-child.stderr.pipe(process.stderr);
-child.on('close', (code, signal) => {
-  // Not process.exit: on macOS a pipe is written asynchronously, and exiting now would drop output still on its
-  // way out, so a large read would come back short. The fake ends once its output has drained.
-  process.exitCode = code ?? 128 + (os.constants.signals[signal] ?? 0);
-  process.stdin.unpipe(child.stdin);
-  process.stdin.destroy();
-});
+// A slow docker exec, as on a loaded machine: an exec whose arguments contain FAKE_DOCKER_DELAY_EXEC_MATCH waits
+// FAKE_DOCKER_DELAY_EXEC_MS before its command starts. The other calls are not delayed.
+function execDelayMs(args) {
+  const delay = Number(process.env.FAKE_DOCKER_DELAY_EXEC_MS ?? 0);
+  const match = process.env.FAKE_DOCKER_DELAY_EXEC_MATCH ?? '';
+  return delay > 0 && match !== '' && args.some((arg) => arg.includes(match)) ? delay : 0;
+}
+
+function startCommand() {
+  const child = spawn(command[0], command.slice(1).map(mapArgument), {
+    cwd: underRoot(workdir ?? '/'),
+    env: { PATH: process.env.PATH ?? '', HOME: root },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  child.on('error', (error) => fail(`Error response from daemon: OCI runtime exec failed: ${error.message}`, 126));
+  child.stdin.on('error', () => {});
+  process.stdin.pipe(child.stdin);
+  child.stdout.pipe(process.stdout);
+  child.stderr.pipe(process.stderr);
+  child.on('close', (code, signal) => {
+    // Not process.exit: on macOS a pipe is written asynchronously, and exiting now would drop output still on its
+    // way out, so a large read would come back short. The fake ends once its output has drained.
+    process.exitCode = code ?? 128 + (os.constants.signals[signal] ?? 0);
+    process.stdin.unpipe(child.stdin);
+    process.stdin.destroy();
+  });
+}
+
+const delay = execDelayMs(command);
+if (delay > 0) setTimeout(startCommand, delay);
+else startCommand();

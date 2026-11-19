@@ -262,8 +262,14 @@ async function runInContainer(sandbox: Sandbox, argv: string[], options: StartOp
  * The command's stderr joins its stdout, so docker's stderr is only docker's own messages. Writing the command's
  * id to the file lets a later docker call find it, because killing the docker client does not stop anything
  * inside the container. A command whose id cannot be recorded is stopped at once: it could never be stopped later.
+ *
+ * The claim comes before the start. A stop that reaches the container first takes the claim, and this command
+ * then exits without running anything: a slow `docker exec` cannot start a command that a stop has already
+ * reported as stopped. A command that makes its own session (setsid, a daemon) leaves the group, as it would
+ * under Pi's own bash on a host. Everything in the container stops when the container is removed at the end
+ * of the run.
  */
-const RUN_COMMAND = [
+export const RUN_COMMAND = [
   // The shell's own notices ("Done", "Terminated") are not the command's output: they are dropped, and only
   // the wrapper's own messages keep the original stderr.
   'exec 3>&2 2>/dev/null',
@@ -271,33 +277,51 @@ const RUN_COMMAND = [
   '  echo "sakuban: this container image has no setsid, so a command run in it could not be stopped" >&3',
   '  exit 126',
   'fi',
+  'if ! mkdir "$1.claim" 2>/dev/null; then',
+  // Only a stop makes this claim before the command does, so the command must not run. Anything else is an error.
+  '  [ -d "$1.claim" ] || { echo "sakuban: cannot claim the command in $1" >&3; exit 126; }',
+  '  rmdir "$1.claim" 2>/dev/null',
+  '  exit 130',
+  'fi',
   // A background child of a shell without job control is not a group leader, so setsid makes its new session
   // in the same process rather than forking: the id recorded is the group's.
   'setsid sh -lc "$2" </dev/null 2>&1 &',
   'job=$!',
   'if ! echo "$job" > "$1"; then',
   '  kill -KILL "-$job" 2>/dev/null',
+  '  rm -f -- "$1"',
+  '  rmdir "$1.claim" 2>/dev/null',
   '  echo "sakuban: cannot record the process id in $1" >&3',
   '  exit 126',
   'fi',
   'wait "$job"',
   'status=$?',
+  // The id goes before the claim: a stop that finds no claim then knows the command has ended.
   'rm -f -- "$1"',
+  'rmdir "$1.claim" 2>/dev/null',
   'exit "$status"',
 ].join('\n');
 
 /**
- * Stops the command recorded in the file: TERM to its whole process group, then KILL after two seconds. It waits
- * for a little while for the file, because the stop can arrive just before the command has recorded itself.
- * Exits 1 when the group is still there, so a command that survives is an error, not a silent success.
+ * Stops the command recorded in the file: TERM to its whole process group, then KILL after two seconds. Its first
+ * step is to take the claim. Taking it means the command has not started and never will, so there is nothing to
+ * stop. Losing it means the command has started and will record its id within about ten seconds; a claim that
+ * goes away first means the command ended on its own. Exits 1 when the command cannot be stopped, so a command
+ * that survives, or that never records itself, is an error and never a silent success.
  *
  * A group is named as a negative id after the signal, with no `--`: dash's `kill` reads `--` as a bad number and
  * sends nothing, while dash, bash and busybox all read a negative id that follows the signal as a group.
  */
-const STOP_COMMAND = [
+export const STOP_COMMAND = [
+  'if mkdir "$1.claim" 2>/dev/null; then exit 0; fi',
+  '[ -d "$1.claim" ] || { echo "sakuban: cannot claim the command in $1" >&2; exit 1; }',
   'i=0',
-  'while [ ! -s "$1" ] && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done',
-  '[ -s "$1" ] || exit 0',
+  'while [ ! -s "$1" ] && [ -d "$1.claim" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done',
+  'if [ ! -s "$1" ]; then',
+  '  [ -d "$1.claim" ] || exit 0',
+  '  echo "sakuban: the command did not record itself, so it may still be running" >&2',
+  '  exit 1',
+  'fi',
   'job=$(cat -- "$1")',
   // Recorded but not yet in its own session: a stop that arrives just after the start can come before setsid.
   'i=0',

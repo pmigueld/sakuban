@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -19,6 +19,8 @@ import containerTools, {
   guestPath,
   nextBashLife,
   readConfig,
+  RUN_COMMAND,
+  STOP_COMMAND,
   type BashLife,
 } from '../agents/pi-container-tools.ts';
 import { dockerProgram } from '../isolation.ts';
@@ -126,17 +128,21 @@ afterEach(() => {
 
 /**
  * The docker program the extension starts: a shell shim that gives the fake exactly its own configuration, so
- * the environment the fake sees is the extension's environment plus this configuration.
+ * the environment the fake sees is the extension's environment plus this configuration. `extra` adds settings
+ * for the fake, such as a delay before an exec starts.
  */
-function writeDockerShim(container: string): string {
+function writeDockerShim(container: string, extra: Record<string, string> = {}): string {
   const shim = path.join(base, `docker-${container}`);
+  const extraEnv = Object.entries(extra)
+    .map(([name, value]) => ` ${name}='${value}'`)
+    .join('');
   writeFileSync(
     shim,
     [
       '#!/bin/sh',
       // The names of the variables the docker client was given, taken before they are cleared below.
       'received=$(/usr/bin/env | /usr/bin/sed -n "s/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p" | /usr/bin/sort | /usr/bin/tr "\\n" ",")',
-      `exec /usr/bin/env -i PATH="$PATH" HOME="$HOME" FAKE_DOCKER_RECEIVED="$received" FAKE_DOCKER_ROOT='${root}' FAKE_DOCKER_CONTAINER='${container}' FAKE_DOCKER_LOG='${logFile}' '${process.execPath}' '${FAKE_DOCKER}' "$@"`,
+      `exec /usr/bin/env -i PATH="$PATH" HOME="$HOME" FAKE_DOCKER_RECEIVED="$received" FAKE_DOCKER_ROOT='${root}' FAKE_DOCKER_CONTAINER='${container}' FAKE_DOCKER_LOG='${logFile}'${extraEnv} '${process.execPath}' '${FAKE_DOCKER}' "$@"`,
       '',
     ].join('\n'),
   );
@@ -470,6 +476,22 @@ describe('bash', () => {
     expect(existsSync(inRoot('marker.txt'))).toBe(false);
   }, 20_000);
 
+  it('a docker exec that is slow to start does not run its command once a timeout has stopped it', async () => {
+    // The exec that starts the command is slow, so the timeout's stop reaches the container first. The stop takes
+    // the claim, the timeout is what gets reported (not a failure), and the command never runs.
+    process.env.SAKUBAN_DOCKER = writeDockerShim(FAKE_CONTAINER, {
+      FAKE_DOCKER_DELAY_EXEC_MS: '1000',
+      FAKE_DOCKER_DELAY_EXEC_MATCH: 'setsid',
+    });
+    const pi = load();
+    await expect(runBash(pi, 'echo ran > ran.txt', { timeout: 0.2 }).done).rejects.toThrow('timeout:0.2');
+    await sleep(1500);
+    expect(existsSync(inRoot('ran.txt'))).toBe(false);
+    const tmp = readdirSync(path.join(root, 'tmp'));
+    expect(tmp.filter((name) => name.endsWith('.claim'))).toHaveLength(1);
+    expect(tmp.filter((name) => name.endsWith('.pid'))).toEqual([]);
+  }, 15_000);
+
   it('refuses to run a command in an image without setsid, because it could never be stopped', async () => {
     // A container whose PATH has a shell and nothing else.
     const bare = path.join(base, 'bare-bin');
@@ -543,6 +565,38 @@ describe('the bash command’s life', () => {
       reason: 'timed-out',
     });
   });
+});
+
+describe('the claim that orders a stop against the start of its command', () => {
+  // The two scripts run on the host shell, where the setsid stand-in is on PATH, so the ordering is checked
+  // without docker. $1 is the id file and $2 the command, as the extension passes them.
+  const runScript = (script: string, pidFile: string, command = 'true') =>
+    spawnSync('sh', ['-c', script, 'sh', pidFile, command], { cwd: base, encoding: 'utf8' });
+  const leftovers = (pidFile: string) => readdirSync(path.dirname(pidFile)).filter((name) => name.startsWith(path.basename(pidFile)));
+
+  it('a stop that takes the claim first means the command never starts', () => {
+    const pidFile = path.join(base, 'cmd.pid');
+    expect(runScript(STOP_COMMAND, pidFile).status).toBe(0);
+    expect(runScript(RUN_COMMAND, pidFile, 'echo ran > ran.txt').status).toBe(130);
+    expect(existsSync(path.join(base, 'ran.txt'))).toBe(false);
+    // The command that lost the claim removes it on its way out, as it does its id file.
+    expect(leftovers(pidFile)).toEqual([]);
+  });
+
+  it('a command that runs to its end leaves neither its id file nor its claim behind', () => {
+    const pidFile = path.join(base, 'cmd.pid');
+    expect(runScript(RUN_COMMAND, pidFile, 'echo ran > ran.txt').status).toBe(0);
+    expect(readFileSync(path.join(base, 'ran.txt'), 'utf8')).toBe('ran\n');
+    expect(leftovers(pidFile)).toEqual([]);
+  });
+
+  it('a stop that finds a claim but no recorded id reports failure, never success', () => {
+    const pidFile = path.join(base, 'cmd.pid');
+    mkdirSync(`${pidFile}.claim`);
+    const result = runScript(STOP_COMMAND, pidFile);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/did not record itself/);
+  }, 20_000);
 });
 
 // ───────────────────────────── With Docker ─────────────────────────────

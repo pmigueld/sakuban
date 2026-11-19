@@ -36,8 +36,10 @@ function mapArgument(token) {
 }
 
 // macOS adds __CF_USER_TEXT_ENCODING to every process, so it is not something the docker client was given.
-const receivedEnv = Object.keys(process.env)
-  .filter((name) => name !== '__CF_USER_TEXT_ENCODING')
+// A launcher that clears the environment passes the names it was given in FAKE_DOCKER_RECEIVED.
+const receivedEnv = (process.env.FAKE_DOCKER_RECEIVED !== undefined ? process.env.FAKE_DOCKER_RECEIVED.split(',').filter(Boolean) : Object.keys(process.env))
+  // Set by the launcher's own shell, not given by the docker client.
+  .filter((name) => !['__CF_USER_TEXT_ENCODING', 'FAKE_DOCKER_RECEIVED', 'PWD', 'OLDPWD', 'SHLVL', '_'].includes(name))
   .sort();
 if (process.env.FAKE_DOCKER_LOG) {
   appendFileSync(process.env.FAKE_DOCKER_LOG, `${JSON.stringify({ args: argv, env: receivedEnv })}\n`);

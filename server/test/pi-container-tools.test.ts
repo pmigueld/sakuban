@@ -130,7 +130,9 @@ function writeDockerShim(container: string): string {
     shim,
     [
       '#!/bin/sh',
-      `exec /usr/bin/env -i PATH="$PATH" HOME="$HOME" FAKE_DOCKER_ROOT='${root}' FAKE_DOCKER_CONTAINER='${container}' FAKE_DOCKER_LOG='${logFile}' '${process.execPath}' '${FAKE_DOCKER}' "$@"`,
+      // The names of the variables the docker client was given, taken before they are cleared below.
+      'received=$(/usr/bin/env | /usr/bin/sed -n "s/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p" | /usr/bin/sort | /usr/bin/tr "\\n" ",")',
+      `exec /usr/bin/env -i PATH="$PATH" HOME="$HOME" FAKE_DOCKER_RECEIVED="$received" FAKE_DOCKER_ROOT='${root}' FAKE_DOCKER_CONTAINER='${container}' FAKE_DOCKER_LOG='${logFile}' '${process.execPath}' '${FAKE_DOCKER}' "$@"`,
       '',
     ].join('\n'),
   );
@@ -444,9 +446,11 @@ describe('bash', () => {
 
   it('never lets a detached child write after its command was aborted or timed out', async () => {
     const pi = load();
-    // A subshell that writes a marker one second later. The command is stopped while the subshell waits, so the
-    // marker must never appear, whichever way the command ends.
-    const command = '(sleep 1; echo leaked > marker.txt) & echo started; sleep 30';
+    // A subshell that writes a marker three seconds later. The command is stopped while the subshell waits, so
+    // the marker must never appear, whichever way the command ends. The delay leaves room for the one-second
+    // timeout and the stop itself, which starts a docker client of its own: with the marker due at the same
+    // moment as the timeout, the test would measure how fast a process starts, not whether the stop holds.
+    const command = '(sleep 3; echo leaked > marker.txt) & echo started; sleep 30';
 
     const aborted = new AbortController();
     const first = runBash(pi, command, { signal: aborted.signal });
@@ -457,11 +461,13 @@ describe('bash', () => {
     const second = runBash(pi, command, { timeout: 1 });
     await expect(second.done).rejects.toThrow('timeout:1');
 
-    await sleep(1800);
+    // Past the moment the second command's marker was due.
+    await sleep(3500);
     expect(existsSync(inRoot('marker.txt'))).toBe(false);
   }, 20_000);
 
-  it('gives the docker client only PATH and HOME, and never the host variables', async () => {
+  it('gives the docker client only PATH, HOME and which Docker to use, and never the host variables', async () => {
+    process.env.DOCKER_CONTEXT = 'colima';
     const pi = load();
     await pi.tools.get('write').execute('1', { path: 'env-check.txt', content: 'x' });
     await runBash(pi, 'true').done;
@@ -469,9 +475,10 @@ describe('bash', () => {
     expect(lines.length).toBeGreaterThan(0);
     for (const line of lines) {
       const names = line.env.filter((name) => !name.startsWith('FAKE_DOCKER_'));
-      expect(names).toEqual(['HOME', 'PATH']);
+      expect(names).toEqual(['DOCKER_CONTEXT', 'HOME', 'PATH']);
       expect(line.env).not.toContain('SAKUBAN_UNRELATED_SECRET');
     }
+    delete process.env.DOCKER_CONTEXT;
   });
 
   it('checks the container once and then uses the id it found', async () => {

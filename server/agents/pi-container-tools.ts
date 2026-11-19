@@ -149,10 +149,16 @@ const DOCKER_MESSAGE =
   /^(?:docker: |Error response from daemon|Error: No such (?:container|object)|Cannot connect to the Docker daemon)/m;
 const STDERR_LIMIT = 64 * 1024;
 
-/** The docker client's environment: PATH and HOME only. Nothing else from the host session reaches docker. */
+/**
+ * The docker client's environment: where to find programs and its own settings, and which Docker it
+ * talks to, so it reaches the same Docker that Sakuban made the container in. Nothing else from the
+ * host session reaches docker.
+ */
+const CLIENT_VARIABLES = ['PATH', 'HOME', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG'] as const;
+
 function clientEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const name of ['PATH', 'HOME'] as const) {
+  for (const name of CLIENT_VARIABLES) {
     const value = process.env[name];
     if (value !== undefined) env[name] = value;
   }

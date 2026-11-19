@@ -822,7 +822,11 @@ export class RunEngine {
       // Pulling an image or making a sandbox can take a while: the run waits in `preparing`, where a
       // cancel is held until this settles, and the request that started it is answered meanwhile.
       void this.makeIsolated(repo, id, isolation, target.agent.spec.program).then(
-        (failure) => this.tell(id, failure === null ? { type: 'READY' } : { type: 'FAILED', error: failure }),
+        (failure) => {
+          this.tell(id, failure === null ? { type: 'READY' } : { type: 'FAILED', error: failure });
+          // Ready after the request that started it was answered: nothing else will give it a slot.
+          this.pump();
+        },
         (error: unknown) => this.tell(id, { type: 'FAILED', error: (error as Error).message })
       );
     }

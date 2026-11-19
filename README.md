@@ -24,8 +24,11 @@ bun run dev            # http://localhost:3000, on this repository's own spec/
 To open another project, point Sakuban at its folder. The project needs a `spec/` folder of markdown files; Sakuban offers to create the first chapter if there is none.
 
 ```sh
-node bin/sakuban.mjs /path/to/project --port 3000
+node bin/sakuban.mjs /path/to/project --port 3000          # the document, and runs shown read-only
+node bin/sakuban.mjs /path/to/project --port 3000 --runs   # runs started from the browser as well
 ```
+
+Agents run from the desktop app. A copy opened in a browser shows the document, its history and every run, but starts and changes none unless it is started with `--runs`; the development server (`bun run dev`) always runs them. See [`spec/05-server.md`](spec/05-server.md#running-agents-or-only-reading).
 
 For a built copy instead of the development server:
 
@@ -54,20 +57,47 @@ The build is for the machine it was made on and is not signed for distribution; 
 Sakuban does not call model APIs and never asks for or stores an API key. It drives command-line agents already installed on your machine, using whatever each is signed in to: your own subscription, or a tool such as opencode that manages provider credentials itself.
 
 - [Claude Code](https://claude.com/claude-code) (`claude`)
+- [Pi](https://pi.dev) (`pi`), which reaches many providers, a ChatGPT plan among them
 - [opencode](https://opencode.ai) (`opencode`)
 - any other command, configured in `~/.sakuban/config.json`
 
-A run starts the agent in a fresh worktree under `~/.sakuban/worktrees/`, on its own branch, and allows it to edit files and run commands there without asking. It is told not to push, and Claude Code is started with `git push` denied. See [`spec/03-execution.md`](spec/03-execution.md) for the details and [`spec/05-server.md`](spec/05-server.md) for configuration.
+A run starts the agent on its own branch, with a worktree under `~/.sakuban/worktrees/`, and allows it to edit files and run commands without asking. It is told not to push, and Claude Code is started with `git push` denied.
+
+Where a run's agent works is its **isolation**, set per agent in `~/.sakuban/config.json` and never by a project:
+
+| `isolation` | Where the work happens | Needs |
+| --- | --- | --- |
+| `off` | On your machine, in the run's worktree | Nothing |
+| `container` | Pi stays on your machine with its sign-in; its file and shell tools run in a Docker container with no network, holding a copy of the run's work | [Docker](https://www.docker.com/products/docker-desktop/) running |
+| `sandbox` | Claude Code runs whole in a [Docker Sandbox](https://docs.docker.com/ai/sandboxes/), a virtual machine per run; the sign-in stays in your keychain | `sbx`, signed in; sign Claude in once with `sbx run --rm claude` and `/login` |
+
+Pi's runs use `container` unless you choose otherwise, since Pi never asks before an action; every other agent's use `off`. An agent whose isolation cannot be used is shown unavailable with the reason, and its runs are refused rather than started without their boundary. The work of an isolated run comes back to its branch as git objects when the agent ends.
+
+```json
+{
+  "agents": { "claude": { "isolation": "sandbox" }, "pi": { "isolation": "container" } },
+  "container": { "image": "node:24-bookworm" },
+  "sandbox": { "memory": "4g", "cpus": 4 }
+}
+```
+
+See [`spec/03-execution.md`](spec/03-execution.md) for the details and [`spec/05-server.md`](spec/05-server.md) for configuration.
 
 Runs need the project to be a git repository with at least one commit. Run records are kept in `.sakuban/` inside the project and are ignored by git.
 
 ## The same context, outside Sakuban
+
+Sakuban is meant to work alongside a chat harness such as T3 Code or Cindy: the harness holds the conversation, Sakuban holds the specification. Any agent can be handed exactly the slice a run would get:
 
 ```sh
 node bin/sakuban.mjs context                              # list every section
 node bin/sakuban.mjs context 03-execution#lifecycle       # the context a model would be given
 node bin/sakuban.mjs context 03-execution#runs --chain    # a section and everything beneath it
 ```
+
+The desktop app's helper answers the same command, without the source: `Sakuban.app/Contents/MacOS/sakuban-helper context <ref>` on macOS.
+
+Specification edits a harness's agent makes on its own branch come back as proposals: the ledger lists every branch that changed the specification, and each of its proposals is accepted or declined on its own, like a run's.
 
 ## Develop
 

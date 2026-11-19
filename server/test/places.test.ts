@@ -4,7 +4,7 @@
  * author's machine run something.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
@@ -12,7 +12,20 @@ import type { Run, RunIsolation } from '../../src/core/types.ts';
 import { emptyUsage } from '../../src/core/types.ts';
 import { repoInfo } from '../git.ts';
 import { dockerProgram } from '../isolation.ts';
-import { collectPlace, hostOf, leftoversMessage, makePlace, placeExists, placeName, preparePlace, remoteHosts, removePlace } from '../runs/places.ts';
+import {
+  checkoutGuards,
+  collectPlace,
+  denyRules,
+  hostOf,
+  landResult,
+  leftoversMessage,
+  makePlace,
+  placeExists,
+  placeName,
+  preparePlace,
+  remoteHosts,
+  removePlace,
+} from '../runs/places.ts';
 import { makeWorkspace, type TestWorkspace } from './helpers.ts';
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -53,6 +66,156 @@ describe('the hosts a sandbox may not reach', () => {
     ws.git('remote', 'add', 'origin', 'git@gitlab.example.com:me/repo.git');
     ws.git('remote', 'add', 'mirror', 'https://codeberg.org/me/repo.git');
     expect(await remoteHosts(ws.root)).toEqual(['codeberg.org', 'github.com', 'gitlab.example.com']);
+  });
+
+  it('reads the hosts a plain pattern would miss: single labels, addresses and bracketed IPv6', () => {
+    expect(hostOf('https://[2001:db8::1]:8443/me/repo.git')).toBe('2001:db8::1');
+    expect(hostOf('git@[::1]:me/repo.git')).toBe('::1');
+    expect(hostOf('gitserver:me/repo.git')).toBe('gitserver');
+    expect(hostOf('https://10.0.0.5/me/repo.git')).toBe('10.0.0.5');
+    expect(hostOf('https://GitHub.com/me/repo.git')).toBe('github.com');
+    expect(hostOf('C:\\repos\\me')).toBeNull();
+    expect(hostOf('./odd:name')).toBeNull();
+  });
+
+  it('refuses a URL whose host cannot be named exactly, and never says what the URL was', () => {
+    expect(() => hostOf('ext::sh -c "echo x"')).toThrow(/transport helper/);
+    expect(() => hostOf('https://2130706433/me/repo.git')).toThrow(/a resolver may read as an address/);
+    let message = '';
+    try {
+      hostOf('https://user:s3cret@ex%61mple.com/me/repo.git');
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/characters that cannot be checked/);
+    expect(message).not.toContain('s3cret');
+  });
+
+  it('makes exact and subdomain rules for a name, exact rules for a single label, and a range for an address', () => {
+    expect(denyRules('github.com')).toEqual(['github.com', '**.github.com']);
+    expect(denyRules('gitserver')).toEqual(['gitserver']);
+    expect(denyRules('10.0.0.5')).toEqual(['10.0.0.5/32']);
+    expect(denyRules('2001:db8::1')).toEqual(['2001:db8::1/128']);
+    expect(denyRules('github.com.')).toEqual(['github.com.', '**.github.com.', 'github.com', '**.github.com']);
+  });
+
+  it('reads remotes after their rewrites, push URLs included', async () => {
+    const ws = makeWorkspace();
+    cleanups.push(ws.cleanup);
+    ws.git('config', 'url.https://rewritten.example.net/.insteadOf', 'alias:');
+    ws.git('config', 'url.git@pushed.example.org:.pushInsteadOf', 'https://fetch.example.com/');
+    ws.git('remote', 'add', 'origin', 'alias:me/repo.git');
+    ws.git('remote', 'add', 'upstream', 'https://fetch.example.com/me/repo.git');
+    ws.git('remote', 'add', 'lan', 'gitserver:me/repo.git');
+    ws.git('remote', 'add', 'home', '10.0.0.5:/srv/repo');
+    expect(await remoteHosts(ws.root)).toEqual([
+      '10.0.0.5',
+      'fetch.example.com',
+      'github.com',
+      'gitserver',
+      'pushed.example.org',
+      'rewritten.example.net',
+    ]);
+  });
+
+  it('refuses the sandbox, naming the remote but not its URL, when a remote cannot be checked', async () => {
+    const ws = makeWorkspace();
+    cleanups.push(ws.cleanup);
+    ws.git('remote', 'add', 'odd', 'ext::sh -c "echo secret"');
+    let message = '';
+    try {
+      await remoteHosts(ws.root);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/fetch URL of remote "odd" cannot be checked/);
+    expect(message).not.toContain('secret');
+  });
+});
+
+describe('landing an isolated run’s commits on the author’s machine', () => {
+  /** The author's own filter drivers: programs a commit can select by name in its `.gitattributes`. */
+  function configureDrivers(ws: TestWorkspace): { smudged: string; processed: string } {
+    const scratch = mkdtempSync(join(tmpdir(), 'sakuban-drivers-'));
+    cleanups.push(() => rmSync(scratch, { recursive: true, force: true }));
+    const smudged = join(scratch, 'smudged');
+    const processed = join(scratch, 'processed');
+    ws.git('config', 'filter.evil.smudge', `touch '${smudged}' && cat`);
+    ws.git('config', 'filter.evil.required', 'true');
+    ws.git('config', 'filter.proc.process', `sh -c 'touch "${processed}"; exit 1'`);
+    ws.git('config', 'filter.proc.required', 'true');
+    return { smudged, processed };
+  }
+
+  /** An agent's commit that selects both drivers, carried as a bundle, as a container or sandbox sends it. */
+  function agentBundle(ws: TestWorkspace): string {
+    const agent = mkdtempSync(join(tmpdir(), 'sakuban-agent-'));
+    cleanups.push(() => rmSync(agent, { recursive: true, force: true }));
+    const clone = join(agent, 'clone');
+    execFileSync('git', ['clone', '-q', ws.root, clone]);
+    const inClone = (...args: string[]) => execFileSync('git', args, { cwd: clone, encoding: 'utf8' }).trim();
+    inClone('config', 'user.name', 'Agent');
+    inClone('config', 'user.email', 'agent@example.com');
+    writeFileSync(join(clone, '.gitattributes'), 'aa.txt filter=evil\nzz.dat filter=proc\n');
+    writeFileSync(join(clone, 'aa.txt'), 'agent text\n');
+    writeFileSync(join(clone, 'zz.dat'), 'agent data\n');
+    inClone('add', '-A');
+    inClone('commit', '-q', '-m', 'agent: selects the drivers');
+    const bundle = join(agent, 'result.bundle');
+    inClone('bundle', 'create', bundle, 'HEAD');
+    return bundle;
+  }
+
+  it('lands a commit that selects the author’s filter drivers, and runs neither', async () => {
+    const ws = makeWorkspace();
+    cleanups.push(ws.cleanup);
+    const { smudged, processed } = configureDrivers(ws);
+    const run = runOf(ws, '20261119-100000001-landed');
+    const head = await landResult((await repoInfo(ws.root))!, run, { bundle: agentBundle(ws) });
+    expect(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: run.worktreePath!, encoding: 'utf8' }).trim()).toBe(head);
+    expect(readFileSync(join(run.worktreePath!, 'aa.txt'), 'utf8')).toBe('agent text\n');
+    expect(readFileSync(join(run.worktreePath!, 'zz.dat'), 'utf8')).toBe('agent data\n');
+    expect(existsSync(smudged)).toBe(false);
+    expect(existsSync(processed)).toBe(false);
+    expect(ws.git('for-each-ref', 'refs/sakuban/')).toBe('');
+  });
+
+  it('the same commit checked out the plain way does run both drivers, so the test above means something', async () => {
+    const ws = makeWorkspace();
+    cleanups.push(ws.cleanup);
+    const { smudged, processed } = configureDrivers(ws);
+    const run = runOf(ws, '20261119-100000002-plain');
+    ws.git('fetch', '-q', agentBundle(ws), 'HEAD');
+    const head = ws.git('rev-parse', 'FETCH_HEAD');
+    // The plain reset stops at the process driver, which fails; the smudge driver has already run by then.
+    expect(() => execFileSync('git', ['reset', '--hard', '--quiet', head], { cwd: run.worktreePath!, stdio: 'pipe' })).toThrow();
+    expect(existsSync(smudged)).toBe(true);
+    expect(existsSync(processed)).toBe(true);
+  });
+
+  it('lists every filter driver the author configured, and turns each one off with the submodule and monitor settings', async () => {
+    const ws = makeWorkspace();
+    cleanups.push(ws.cleanup);
+    configureDrivers(ws);
+    expect(await checkoutGuards(ws.root)).toEqual([
+      '-c', 'submodule.recurse=false',
+      '-c', 'core.fsmonitor=false',
+      '-c', 'filter.evil.smudge=',
+      '-c', 'filter.evil.clean=',
+      '-c', 'filter.evil.process=',
+      '-c', 'filter.evil.required=false',
+      '-c', 'filter.proc.smudge=',
+      '-c', 'filter.proc.clean=',
+      '-c', 'filter.proc.process=',
+      '-c', 'filter.proc.required=false',
+    ]);
+  });
+
+  it('refuses a driver whose name cannot be written as a setting, rather than leaving it on', async () => {
+    const ws = makeWorkspace();
+    cleanups.push(ws.cleanup);
+    ws.git('config', 'filter.a=b.smudge', 'touch x');
+    await expect(checkoutGuards(ws.root)).rejects.toThrow(/cannot be turned off/);
   });
 });
 

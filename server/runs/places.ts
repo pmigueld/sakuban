@@ -143,12 +143,51 @@ const COMMIT_INSIDE = [
   'if ! $G diff --cached --quiet; then $G commit --no-verify -q -F - && echo committed; fi',
 ].join('\n');
 
+/** A filter driver's settings, as git names them: `filter.<name>.<setting>`. */
+const FILTER_SETTING = /^filter\.(.+)\.(?:smudge|clean|process|required)$/s;
+
+/**
+ * The `-c` settings for a host git command that checks out or applies an isolated run's commits. A commit can
+ * select any filter driver the author configured, by name, in a `.gitattributes`, and a driver is a program the
+ * author's machine would run on the agent's content. So every driver git can find here is emptied and marked
+ * optional, which git reads as no filter at all, and submodule recursion is off, since a submodule's address
+ * comes from the commit too. The file-system monitor is a program named by config, so it is off as well.
+ *
+ * The drivers are listed in `cwd` itself, which is where the command runs, so the list is the one that command
+ * would have read: global and system settings, the repository's and any include. A driver whose name cannot be
+ * written as a `-c` option is refused rather than left on, so the checkout does not go ahead.
+ */
+export async function checkoutGuards(cwd: string): Promise<string[]> {
+  const listed = await git(cwd, ['config', '--includes', '-z', '--get-regexp', '^filter\\..*\\.(smudge|clean|process|required)$']);
+  // Exit 1 is git's answer for no matching key; any other failure means the settings could not be read.
+  if (listed.code !== 0 && !(listed.code === 1 && listed.stdout === '')) {
+    throw new Error(`The git settings could not be read, so the checkout is not made: ${listed.stderr.trim() || `exit ${listed.code}`}`);
+  }
+  const names = new Set<string>();
+  for (const entry of listed.stdout.split('\0')) {
+    const key = entry.split('\n', 1)[0];
+    const match = FILTER_SETTING.exec(key);
+    if (match) names.add(match[1]);
+  }
+  const args = ['-c', 'submodule.recurse=false', '-c', 'core.fsmonitor=false'];
+  for (const name of [...names].sort()) {
+    if (name.includes('=')) {
+      throw new Error(`The filter driver ${JSON.stringify(name)} has a name that cannot be turned off, so the checkout is not made`);
+    }
+    for (const setting of ['smudge=', 'clean=', 'process=', 'required=false']) args.push('-c', `filter.${name}.${setting}`);
+  }
+  return args;
+}
+
 /**
  * Puts a commit that came out of a container or sandbox on the run's branch: the objects are
  * fetched from a checked bundle or a staging repository into the author's repository, and the
  * run's worktree, which only Sakuban writes in, is moved to them. Answers the new head.
+ *
+ * The worktree is checked out with the author's filter drivers off (see `checkoutGuards`), so a commit that
+ * selects one runs nothing on the author's machine.
  */
-async function landResult(repo: RepoInfo, run: Run, from: { bundle: string } | { repo: string; ref: string }): Promise<string> {
+export async function landResult(repo: RepoInfo, run: Run, from: { bundle: string } | { repo: string; ref: string }): Promise<string> {
   const incoming = `refs/sakuban/incoming/${run.id}`;
   return withRepoLock(repo.commonDir, async () => {
     if ('bundle' in from) await gitOk(repo.toplevel, ['bundle', 'verify', '--quiet', from.bundle]);
@@ -158,7 +197,8 @@ async function landResult(repo: RepoInfo, run: Run, from: { bundle: string } | {
     try {
       const head = await gitOk(repo.toplevel, ['rev-parse', '--verify', `${incoming}^{commit}`]);
       if (run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath)) {
-        await gitOk(run.worktreePath, ['-c', 'core.hooksPath=/dev/null', 'reset', '--hard', '--quiet', head]);
+        const guards = await checkoutGuards(run.worktreePath);
+        await gitOk(run.worktreePath, ['-c', 'core.hooksPath=/dev/null', ...guards, 'reset', '--hard', '--quiet', head]);
       } else if (run.branch) {
         await gitOk(repo.toplevel, ['update-ref', `refs/heads/${run.branch}`, head]);
       }
@@ -347,26 +387,104 @@ async function collectContainer(ctx: ServerContext, repo: RepoInfo, run: Run, is
 
 // ───────────────────────────── Sandboxes ─────────────────────────────
 
-/** The hosts of a repository's remotes, which a sandbox run may not reach, with GitHub always among them. */
+/**
+ * The hosts of a repository's remotes, which a sandbox run may not reach, with GitHub always among them. Each
+ * remote is read as git reads it: its fetch URLs and its push URLs, after `url.<base>.insteadOf` and
+ * `pushInsteadOf` have rewritten them. A URL whose host cannot be read is not skipped: the sandbox is not made,
+ * and the reason names the remote but never its URL, since a URL may carry a password.
+ */
 export async function remoteHosts(repoTop: string): Promise<string[]> {
-  const urls = (await git(repoTop, ['remote', '-v'])).stdout
-    .split('\n')
-    .map((line) => line.split(/\s+/)[1])
-    .filter((url): url is string => Boolean(url));
+  const names = (await gitOk(repoTop, ['remote'])).split('\n').map((name) => name.trim()).filter(Boolean);
   const hosts = new Set<string>(['github.com']);
-  for (const url of urls) {
-    const host = hostOf(url);
-    if (host) hosts.add(host);
+  for (const name of names) {
+    for (const pushing of [false, true]) {
+      for (const url of await remoteUrls(repoTop, name, pushing)) {
+        let host: string | null;
+        try {
+          host = hostOf(url);
+        } catch (error) {
+          const which = pushing ? 'push' : 'fetch';
+          throw new Error(
+            `The sandbox is not made: a ${which} URL of remote "${name}" cannot be checked (${(error as Error).message}), so its host could not be blocked`
+          );
+        }
+        if (host) hosts.add(host);
+      }
+    }
   }
   return [...hosts].sort();
 }
 
-/** The host a git remote URL names: `https://host/…`, `ssh://user@host:port/…` or `user@host:path`. */
+/** The URLs git uses for a remote, with its rewrites applied: fetch URLs, or push URLs when `pushing`. */
+async function remoteUrls(repoTop: string, name: string, pushing: boolean): Promise<string[]> {
+  const ran = await git(repoTop, ['remote', 'get-url', ...(pushing ? ['--push'] : []), '--all', name]);
+  if (ran.code !== 0) {
+    throw new Error(`The sandbox is not made: remote "${name}" cannot be read (${ran.stderr.trim() || `exit ${ran.code}`})`);
+  }
+  return ran.stdout.split('\n').filter(Boolean);
+}
+
+/** `scheme://` followed by an authority, as in `https://host/…` or `ssh://user@host:port/…`. */
+const WITH_SCHEME = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//;
+/** `[user@]host:path`, the scp-like form git reads for ssh; the host may be a bracketed IPv6 address. */
+const SCP_LIKE = /^(?:[^@/]*@)?(\[[^\]]*\]|[^/:]*):/;
+/** A drive letter, as in `C:\repo`, which is a local path and not a host. */
+const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/;
+const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+/**
+ * The host a git remote URL names: `https://host/…`, `ssh://user@host:port/…`, `user@host:path` or `[v6]`, in
+ * lower case. Null for a local path or a `file://` URL, which no network rule is needed for.
+ *
+ * Throws for a URL that reaches the network but whose host cannot be named exactly: a transport helper, a
+ * percent-escape or other character in the name, or a number a resolver might read as an address. The error says
+ * why, and never echoes the URL.
+ */
 export function hostOf(url: string): string | null {
-  const withScheme = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?(\[[^\]]+\]|[^/:]+)/i.exec(url);
-  const scp = /^(?:[^@/]+@)?([^/:]+):(?!\/\/)/.exec(url);
-  const host = (withScheme?.[1] ?? scp?.[1] ?? '').toLowerCase();
-  return /^[a-z0-9.-]+$/.test(host) && host.includes('.') ? host : null;
+  if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(url)) throw new Error('it uses a transport helper');
+  const scheme = WITH_SCHEME.exec(url);
+  if (scheme) {
+    if (scheme[1].toLowerCase() === 'file') return null;
+    const authority = url.slice(scheme[0].length).split(/[/?#]/, 1)[0];
+    return authorityHost(authority.slice(authority.lastIndexOf('@') + 1));
+  }
+  if (WINDOWS_DRIVE.test(url)) return null;
+  const scp = SCP_LIKE.exec(url);
+  if (!scp) return null;
+  return authorityHost(scp[1]);
+}
+
+/** The host in an authority, `host`, `host:port` or `[v6]:port`, checked to be a name or address a rule can match. */
+function authorityHost(authority: string): string {
+  const bracketed = /^\[([^\]]*)\](?::\d*)?$/.exec(authority);
+  if (bracketed) {
+    if (!bracketed[1].includes(':') || !/^[0-9a-f:.]+$/i.test(bracketed[1])) throw new Error('its IPv6 address cannot be read');
+    return bracketed[1].toLowerCase();
+  }
+  const plain = /^([^:]*)(?::\d*)?$/.exec(authority);
+  if (!plain) throw new Error('its host and port cannot be told apart');
+  const host = plain[1].toLowerCase();
+  if (!/[a-z0-9]/.test(host)) throw new Error('it names no host');
+  if (!/^[a-z0-9._-]+$/.test(host)) throw new Error('its host name has characters that cannot be checked');
+  // inet_aton reads `2130706433` or `0x7f.1` as an address, so a rule on the name would not match what it reaches.
+  const lastLabel = host.replace(/\.$/, '').split('.').pop() ?? '';
+  if (/^(?:\d+|0x[0-9a-f]*)$/.test(lastLabel) && !IPV4.test(host)) {
+    throw new Error('its host is a number that a resolver may read as an address');
+  }
+  return host;
+}
+
+/**
+ * The sbx network rules that deny a host. A DNS name is denied exactly and with its subdomains, since sbx's
+ * `*.name` and `name` do not cover each other. A single-label name is denied exactly only. An IP address is
+ * denied as a one-address range, in the CIDR form sbx takes for both IPv4 and IPv6.
+ */
+export function denyRules(host: string): string[] {
+  if (host.includes(':')) return [`${host}/128`];
+  if (IPV4.test(host)) return [`${host}/32`];
+  const bare = host.replace(/\.$/, '');
+  const names = [...new Set([host, bare])];
+  return bare.includes('.') ? names.flatMap((name) => [name, `**.${name}`]) : names;
 }
 
 /** The folder a sandbox run's branch is copied to, alone, for its sandbox to be made from. */
@@ -387,8 +505,10 @@ async function makeSandboxPlace(ctx: ServerContext, repo: RepoInfo, run: Run, ag
   mkdirSync(stage, { recursive: true });
   await gitOk(stage, ['init', '--quiet', `--initial-branch=${run.branch!}`]);
   await gitOk(stage, ['-c', 'core.hooksPath=/dev/null', 'fetch', '--quiet', '--no-tags', repo.toplevel, `refs/heads/${run.branch!}`]);
-  await gitOk(stage, ['-c', 'core.hooksPath=/dev/null', 'reset', '--hard', '--quiet', 'FETCH_HEAD']);
-  const deny = (await remoteHosts(repo.toplevel)).flatMap((host) => ['--deny-network', host, '--deny-network', `**.${host}`]);
+  // The staging copy is checked out with the author's global filter drivers off too, the same as a worktree.
+  const guards = await checkoutGuards(stage);
+  await gitOk(stage, ['-c', 'core.hooksPath=/dev/null', ...guards, 'reset', '--hard', '--quiet', 'FETCH_HEAD']);
+  const deny = (await remoteHosts(repo.toplevel)).flatMap((host) => denyRules(host).flatMap((rule) => ['--deny-network', rule]));
   const size = [
     ...(ctx.user.sandbox.memory ? ['--memory', ctx.user.sandbox.memory] : []),
     ...(ctx.user.sandbox.cpus ? ['--cpus', String(ctx.user.sandbox.cpus)] : []),

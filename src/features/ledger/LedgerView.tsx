@@ -7,6 +7,7 @@ import { formatCost, formatDateTime, formatDuration, formatExact, formatTokens, 
 import { RUN_STATUS_LABEL, endingLabel, runDurationMs, runLabel, staleness, sumTokens } from '../../lib/runs';
 import { Select, type SelectOption } from '../../ui/Select';
 import { CheckWord, CopyButton, RunStatusBadge } from '../runs/RunBits';
+import { Branches } from './Branches';
 
 const STATUSES: RunStatus[] = ['running', 'queued', 'succeeded', 'failed', 'cancelled'];
 
@@ -40,7 +41,7 @@ function Tokens({ value }: { value: number | null }) {
  * Every run in the workspace as a table: which revision of which section, which model, which
  * branch and worktree, what it cost in tokens, and what it changed.
  */
-export function LedgerView() {
+export function LedgerView({ readOnly }: { readOnly: boolean }) {
   const runs = useApp((s) => s.runs);
   const spec = useApp((s) => s.spec);
   const available = useApp((s) => s.runsAvailable);
@@ -249,6 +250,8 @@ export function LedgerView() {
             })}
           </ul>
         )}
+
+        <Branches readOnly={readOnly} />
       </div>
     </div>
   );

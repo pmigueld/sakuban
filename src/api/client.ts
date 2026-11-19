@@ -1,5 +1,7 @@
 import type {
   AgentInfo,
+  BranchInfo,
+  BranchProposals,
   Commit,
   GitState,
   ProposalDecision,
@@ -127,6 +129,15 @@ export const api = {
     request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/proposals`, { key, decision }),
   removeWorktree: (id: string) => request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/remove-worktree`),
   deleteRun: (id: string) => request<{ ok: true }>('DELETE', `/api/runs/${encodeURIComponent(id)}`),
+
+  branches: () => request<BranchInfo[]>('GET', '/api/branches'),
+  branchProposals: (branch: string) => request<BranchProposals>('GET', `/api/branches/proposals${q({ branch })}`),
+  decideBranchProposal: (branch: string, key: string, decision: ProposalDecision | null) =>
+    request<{ branch: string; decisions: Record<string, ProposalDecision> }>('POST', '/api/branches/proposals', {
+      branch,
+      key,
+      decision,
+    }),
 
   history: (path?: string) => request<Commit[]>('GET', `/api/history${q({ path })}`),
   sectionHistory: (ref: string) => request<SectionVersion[]>('GET', `/api/history/section${q({ ref })}`),

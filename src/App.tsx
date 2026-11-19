@@ -90,7 +90,7 @@ export default function App() {
         <div className="main">
           {contentsOpen && <Contents readOnly={readOnly} />}
           {view === 'ledger' ? (
-            <LedgerView />
+            <LedgerView readOnly={readOnly} />
           ) : view === 'compare' ? (
             <CompareView />
           ) : (

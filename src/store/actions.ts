@@ -939,8 +939,12 @@ function keepsSections(before: Chapter, after: Chapter): boolean {
   return kept === before.sections.length;
 }
 
-/** Writes one proposal of a run into the specification. The author's text is replaced only if it is still what the proposal was shown against. */
-export async function acceptProposal(runId: string, proposal: Proposal): Promise<boolean> {
+/**
+ * Writes one proposal into the author's document, whoever proposed it. The author's text is replaced
+ * only while it is still what the proposal was shown against; a document that already matches is
+ * left as it is and counts as done.
+ */
+export async function applyProposal(proposal: Proposal): Promise<boolean> {
   const key = chapterKeyOf(proposal.path);
   const ref = `${key}#${proposal.sectionId ?? ''}`;
   // An edit that is refused hands the chapter back unchanged, which the write below counts as done.
@@ -998,11 +1002,34 @@ export async function acceptProposal(runId: string, proposal: Proposal): Promise
     return false;
   }
   if (!ok || refused) return false;
+  return true;
+}
+
+/** Writes one proposal of a run into the specification and records it as accepted on the run. */
+export async function acceptProposal(runId: string, proposal: Proposal): Promise<boolean> {
+  if (!(await applyProposal(proposal))) return false;
   await decideProposal(runId, proposal.key, 'accepted');
   return true;
 }
 
-/** Records what the author decided about a proposal; null forgets the decision. */
+/** Writes one proposal of a branch into the specification and records it as accepted for that branch. */
+export async function acceptBranchProposal(branch: string, proposal: Proposal): Promise<boolean> {
+  if (!(await applyProposal(proposal))) return false;
+  return decideBranchProposal(branch, proposal.key, 'accepted');
+}
+
+/** Records what the author decided about a branch's proposal; null forgets the decision. */
+export async function decideBranchProposal(branch: string, key: string, decision: ProposalDecision | null): Promise<boolean> {
+  try {
+    await api.decideBranchProposal(branch, key, decision);
+    return true;
+  } catch (error) {
+    reportError(error, 'The decision could not be saved');
+    return false;
+  }
+}
+
+/** Records what the author decided about a run's proposal; null forgets the decision. */
 export async function decideProposal(runId: string, key: string, decision: ProposalDecision | null): Promise<void> {
   try {
     const run = await api.decideProposal(runId, key, decision);

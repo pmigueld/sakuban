@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import containerTools, {
   DockerError,
   guestPath,
@@ -21,6 +21,7 @@ import containerTools, {
   readConfig,
   type BashLife,
 } from '../agents/pi-container-tools.ts';
+import { dockerProgram } from '../isolation.ts';
 
 // Pi provides these at load time. The fakes expose the operations they were given, and run them the way Pi's
 // tools do, so a round trip exercises the extension's real operations against the fake docker.
@@ -83,7 +84,9 @@ vi.mock('@earendil-works/pi-coding-agent', () => {
 const FAKE_DOCKER = path.join(import.meta.dirname, 'fixtures', 'fake-docker.mjs');
 const FAKE_CONTAINER = 'sakuban-test';
 const WORKSPACE = '/work/repo';
-const ENV_KEYS = ['SAKUBAN_TOOLS_CONTAINER', 'SAKUBAN_TOOLS_WORKSPACE', 'SAKUBAN_DOCKER', 'SAKUBAN_UNRELATED_SECRET'];
+const ENV_KEYS = ['SAKUBAN_TOOLS_CONTAINER', 'SAKUBAN_TOOLS_WORKSPACE', 'SAKUBAN_DOCKER', 'SAKUBAN_UNRELATED_SECRET', 'PATH'];
+// A stand-in for setsid(1) where the machine has none, last on PATH so a real one wins.
+const FIXTURE_BIN = path.join(import.meta.dirname, 'fixtures', 'bin');
 
 let base: string;
 let hostCwd: string;
@@ -104,6 +107,7 @@ beforeEach(() => {
   process.env.SAKUBAN_TOOLS_WORKSPACE = WORKSPACE;
   process.env.SAKUBAN_DOCKER = writeDockerShim(FAKE_CONTAINER);
   process.env.SAKUBAN_UNRELATED_SECRET = 'host-only-secret';
+  process.env.PATH = `${savedEnv.PATH ?? ''}${path.delimiter}${FIXTURE_BIN}`;
   // Pi's folder on the host. The extension reads it once, at load.
   vi.spyOn(process, 'cwd').mockReturnValue(hostCwd);
 });
@@ -466,6 +470,19 @@ describe('bash', () => {
     expect(existsSync(inRoot('marker.txt'))).toBe(false);
   }, 20_000);
 
+  it('refuses to run a command in an image without setsid, because it could never be stopped', async () => {
+    // A container whose PATH has a shell and nothing else.
+    const bare = path.join(base, 'bare-bin');
+    mkdirSync(bare);
+    execFileSync('ln', ['-s', '/bin/sh', path.join(bare, 'sh')]);
+    process.env.PATH = bare;
+    const pi = load();
+    const run = runBash(pi, 'echo ran > ran.txt');
+    expect((await run.done).exitCode).toBe(126);
+    expect(run.output()).toContain('sakuban: this container image has no setsid');
+    expect(existsSync(inRoot('ran.txt'))).toBe(false);
+  });
+
   it('gives the docker client only PATH, HOME and which Docker to use, and never the host variables', async () => {
     process.env.DOCKER_CONTEXT = 'colima';
     const pi = load();
@@ -526,4 +543,60 @@ describe('the bash command’s life', () => {
       reason: 'timed-out',
     });
   });
+});
+
+// ───────────────────────────── With Docker ─────────────────────────────
+
+const docker = dockerProgram({ user: { container: { docker: null } } } as never);
+const IMAGE = 'node:24-bookworm';
+
+function dockerReady(): boolean {
+  if (!docker) return false;
+  try {
+    execFileSync(docker, ['version', '--format', '{{.Server.Version}}'], { stdio: 'ignore', timeout: 10_000 });
+    execFileSync(docker, ['image', 'inspect', IMAGE], { stdio: 'ignore', timeout: 10_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The real thing: a shell started by `docker exec` has no terminal, so it has no job control, and a stop that
+ * relied on one would leave what the command started running. Here the command's whole group must be gone.
+ */
+describe.skipIf(!dockerReady())('bash, in a real container', () => {
+  const container = `sakuban-tools-test-${process.pid}`;
+  const inside = (script: string) => execFileSync(docker!, ['exec', container, 'sh', '-c', script], { encoding: 'utf8' });
+
+  beforeAll(() => {
+    execFileSync(docker!, ['run', '--detach', '--rm', '--name', container, '--network', 'none', '--user', '1000:1000', '--init', IMAGE, 'sleep', 'infinity'], { stdio: 'ignore' });
+  }, 60_000);
+  afterAll(() => {
+    execFileSync(docker!, ['rm', '--force', container], { stdio: 'ignore' });
+  });
+  beforeEach(() => {
+    process.env.SAKUBAN_DOCKER = docker!;
+    process.env.SAKUBAN_TOOLS_CONTAINER = container;
+    process.env.SAKUBAN_TOOLS_WORKSPACE = '/tmp';
+  });
+
+  it('stops everything a command started when it times out or is aborted', async () => {
+    const pi = load();
+    const command = '(sleep 3; echo leaked > /tmp/marker.txt) & echo started; sleep 30';
+
+    const aborted = new AbortController();
+    const first = runBash(pi, command, { signal: aborted.signal });
+    await waitFor(() => first.output().includes('started'), 15_000);
+    aborted.abort();
+    await expect(first.done).rejects.toThrow('aborted');
+
+    const second = runBash(pi, command, { timeout: 2 });
+    await expect(second.done).rejects.toThrow('timeout:2');
+
+    await sleep(3500);
+    expect(inside('ls /tmp/marker.txt 2>&1 || true')).toContain('No such file');
+    // Only the container's own `sleep infinity` is left.
+    expect(inside('ps -eo args | grep -c "^sleep" || true').trim()).toBe('1');
+  }, 60_000);
 });

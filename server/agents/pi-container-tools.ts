@@ -255,20 +255,28 @@ async function runInContainer(sandbox: Sandbox, argv: string[], options: StartOp
 }
 
 /**
- * Runs the command with its own process group, as a job of the shell. The command's stderr joins its stdout,
- * so docker's stderr is only docker's own messages. Writing the job's id to the file lets a later docker call
- * find the command, because killing the docker client does not stop anything inside the container.
- * A command whose id cannot be recorded is stopped at once: it could never be stopped later.
+ * Runs the command in a session of its own, so it and everything it starts share one process group, led by the
+ * command. Job control cannot give it that: a shell started by `docker exec` has no terminal, and dash, the
+ * `sh` of Debian images, then turns `set -m` off. `setsid` is in util-linux and busybox, so in any image with a
+ * shell worth running commands in; one without it is refused, because its commands could never be stopped.
+ * The command's stderr joins its stdout, so docker's stderr is only docker's own messages. Writing the command's
+ * id to the file lets a later docker call find it, because killing the docker client does not stop anything
+ * inside the container. A command whose id cannot be recorded is stopped at once: it could never be stopped later.
  */
 const RUN_COMMAND = [
-  // The shell's own job notices ("Done", "Terminated") are not the command's output: they are dropped, and only
-  // the wrapper's own message keeps the original stderr.
+  // The shell's own notices ("Done", "Terminated") are not the command's output: they are dropped, and only
+  // the wrapper's own messages keep the original stderr.
   'exec 3>&2 2>/dev/null',
-  'set -m',
-  'sh -lc "$2" </dev/null 2>&1 &',
+  'if ! command -v setsid >/dev/null; then',
+  '  echo "sakuban: this container image has no setsid, so a command run in it could not be stopped" >&3',
+  '  exit 126',
+  'fi',
+  // A background child of a shell without job control is not a group leader, so setsid makes its new session
+  // in the same process rather than forking: the id recorded is the group's.
+  'setsid sh -lc "$2" </dev/null 2>&1 &',
   'job=$!',
   'if ! echo "$job" > "$1"; then',
-  '  kill -KILL -- "-$job" 2>/dev/null',
+  '  kill -KILL "-$job" 2>/dev/null',
   '  echo "sakuban: cannot record the process id in $1" >&3',
   '  exit 126',
   'fi',
@@ -282,16 +290,30 @@ const RUN_COMMAND = [
  * Stops the command recorded in the file: TERM to its whole process group, then KILL after two seconds. It waits
  * for a little while for the file, because the stop can arrive just before the command has recorded itself.
  * Exits 1 when the group is still there, so a command that survives is an error, not a silent success.
+ *
+ * A group is named as a negative id after the signal, with no `--`: dash's `kill` reads `--` as a bad number and
+ * sends nothing, while dash, bash and busybox all read a negative id that follows the signal as a group.
  */
 const STOP_COMMAND = [
   'i=0',
   'while [ ! -s "$1" ] && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done',
   '[ -s "$1" ] || exit 0',
   'job=$(cat -- "$1")',
-  'kill -TERM -- "-$job" 2>/dev/null',
+  // Recorded but not yet in its own session: a stop that arrives just after the start can come before setsid.
   'i=0',
-  'while kill -0 -- "-$job" 2>/dev/null; do',
-  '  [ "$i" -lt 20 ] || kill -KILL -- "-$job" 2>/dev/null',
+  'while ! kill -0 "-$job" 2>/dev/null && kill -0 "$job" 2>/dev/null && [ "$i" -lt 10 ]; do sleep 0.1; i=$((i + 1)); done',
+  // Still no group by that id: either the command has ended, or it is not a group's leader and a group kill would
+  // miss what it started. The second must not pass for a stop.
+  'if ! kill -0 "-$job" 2>/dev/null; then',
+  '  kill -0 "$job" 2>/dev/null || exit 0',
+  '  kill -KILL "$job" 2>/dev/null',
+  '  echo "sakuban: the command had no process group of its own, so what it started may still be running" >&2',
+  '  exit 1',
+  'fi',
+  'kill -TERM "-$job" 2>/dev/null',
+  'i=0',
+  'while kill -0 "-$job" 2>/dev/null; do',
+  '  [ "$i" -lt 20 ] || kill -KILL "-$job" 2>/dev/null',
   '  [ "$i" -lt 40 ] || { echo "sakuban: the command did not stop" >&2; exit 1; }',
   '  sleep 0.1',
   '  i=$((i + 1))',

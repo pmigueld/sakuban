@@ -1,0 +1,7 @@
+#!/usr/bin/perl
+# setsid(1) for a machine without util-linux, such as macOS, so the fake docker's commands run the way they do in a
+# container: in a session of their own. The tests put this folder last on PATH, so a real setsid wins.
+use strict;
+use POSIX ();
+defined(POSIX::setsid()) or die "setsid: $!\n";
+exec { $ARGV[0] } @ARGV or die "setsid: $ARGV[0]: $!\n";

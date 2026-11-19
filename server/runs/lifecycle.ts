@@ -11,6 +11,10 @@
  *   preparing → waiting ─→ settingUp ─→ starting → running ──→ finishing ─→ checking ─→ ended
  *                  └────────────────────┘           └→ stopping ─┘    └──────────────┘
  *
+ * A cancel that arrives while something is still being made or started is a state, not a flag:
+ * `preparing.making` and `starting.launching` each have a `cancelling` sibling that remembers it
+ * until the run can be ended, or until there is a process to stop.
+ *
  * The machine decides and the engine does: everything that touches a process, git or the disk is
  * an action or an actor the engine provides.
  */
@@ -55,8 +59,6 @@ export interface LifecycleContext {
   setup: boolean;
   /** Why the agent was asked to stop. Set once: a cancel does not relabel a timeout. */
   stopReason: StopReason | null;
-  /** A cancel that arrived while the run could not be stopped yet. */
-  cancelRequested: boolean;
   /** Set when the run ended without an agent ever running. */
   unstarted: Unstarted | null;
 }
@@ -122,11 +124,9 @@ export const runLifecycle = setup({
       },
     }),
     stopScript: sendTo('script', { type: 'STOP' } satisfies ScriptCommand),
-    rememberCancel: assign({ cancelRequested: true }),
     stopFor: assign({ stopReason: (_, params: { reason: StopReason }) => params.reason }),
   },
   guards: {
-    cancelRequested: ({ context }) => context.cancelRequested,
     from: ({ context }, params: { phase: LifecycleInput['from'] }) => context.from === params.phase,
     setupWanted: ({ context }) => context.setup,
     scriptPassed: ({ event }) => event.type === 'SCRIPT_DONE' && event.passed,
@@ -143,7 +143,6 @@ export const runLifecycle = setup({
     killGraceMs: input.killGraceMs,
     setup: input.setup ?? false,
     stopReason: null,
-    cancelRequested: false,
     unstarted: null,
   }),
   initial: 'taken',
@@ -158,13 +157,26 @@ export const runLifecycle = setup({
       ],
     },
 
-    // The record is written and the worktree is being made. A cancel waits for that to settle, so
-    // a run never ends (and so can never be deleted) while git is still creating its worktree.
+    // The record is written and the worktree, and an isolated run's place, are being made. A cancel
+    // waits for that to settle, so a run never ends (and so can never be deleted) while git or a
+    // volume is still being written.
     preparing: {
-      on: {
-        READY: [{ guard: 'cancelRequested', target: 'finishing', actions: 'cancelled' }, { target: 'waiting' }],
-        FAILED: { target: 'finishing', actions: 'failed' },
-        CANCEL: { actions: 'rememberCancel' },
+      initial: 'making',
+      states: {
+        making: {
+          on: {
+            READY: '#run.waiting',
+            FAILED: { target: '#run.finishing', actions: 'failed' },
+            CANCEL: 'cancelling',
+          },
+        },
+        // The place being made may still be half made when the run ends: the engine removes it.
+        cancelling: {
+          on: {
+            READY: { target: '#run.finishing', actions: 'cancelled' },
+            FAILED: { target: '#run.finishing', actions: 'failed' },
+          },
+        },
       },
     },
 
@@ -184,30 +196,38 @@ export const runLifecycle = setup({
       initial: 'running',
       states: {
         running: {
-          on: { CANCEL: { target: 'stopping', actions: 'rememberCancel' } },
+          on: {
+            CANCEL: 'stopping',
+            SCRIPT_DONE: [{ guard: 'scriptPassed', target: '#run.starting' }, { target: '#run.finishing', actions: 'setupFailed' }],
+          },
         },
-        stopping: { entry: 'stopScript' },
-      },
-      on: {
-        SCRIPT_DONE: [
-          { guard: 'cancelRequested', target: 'finishing', actions: 'cancelled' },
-          { guard: 'scriptPassed', target: 'starting' },
-          { target: 'finishing', actions: 'setupFailed' },
-        ],
+        // Asked to stop: the run ends only once the command is gone.
+        stopping: {
+          entry: 'stopScript',
+          on: { SCRIPT_DONE: { target: '#run.finishing', actions: 'cancelled' } },
+        },
       },
     },
 
-    // The agent is being started. There is no process to stop yet, so a cancel is kept for the
-    // moment there is one.
+    // The agent is being started. There is no process to stop yet, so a cancel is kept in its own
+    // state for the moment there is one.
     starting: {
       entry: 'launch',
-      on: {
-        STARTED: [
-          { guard: 'cancelRequested', target: 'stopping', actions: { type: 'stopFor', params: { reason: 'cancelled' } } },
-          { target: 'running' },
-        ],
-        FAILED: { target: 'finishing', actions: 'failed' },
-        CANCEL: { actions: 'rememberCancel' },
+      initial: 'launching',
+      states: {
+        launching: {
+          on: {
+            STARTED: '#run.running',
+            FAILED: { target: '#run.finishing', actions: 'failed' },
+            CANCEL: 'cancelling',
+          },
+        },
+        cancelling: {
+          on: {
+            STARTED: { target: '#run.stopping', actions: { type: 'stopFor', params: { reason: 'cancelled' } } },
+            FAILED: { target: '#run.finishing', actions: 'failed' },
+          },
+        },
       },
     },
 

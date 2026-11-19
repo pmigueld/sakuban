@@ -317,14 +317,24 @@ export type RunEndReason =
   | 'cancelled'
   | 'timeout'
   | 'interrupted'
-  | 'spawn-failed';
+  | 'spawn-failed'
+  /** The agent's work could not be brought out of its container or sandbox; it is still there. */
+  | 'bring-out-failed';
 
 /**
  * Endings that say nothing about the quality of the model's work: the account, the sign-in, the
  * provider, the machine or the setup stopped it. A tally of how a model's runs turn out leaves
  * these out, and such a run can be resumed as it stands.
  */
-export const OUTSIDE_ENDINGS: readonly RunEndReason[] = ['usage-limit', 'sign-in', 'provider-error', 'setup-failed', 'interrupted', 'spawn-failed'];
+export const OUTSIDE_ENDINGS: readonly RunEndReason[] = [
+  'usage-limit',
+  'sign-in',
+  'provider-error',
+  'setup-failed',
+  'interrupted',
+  'spawn-failed',
+  'bring-out-failed',
+];
 
 /** Why a run continues another: the specification changed, or the run is picked up where it stopped. */
 export type ContinuationKind = 'changes' | 'resume';

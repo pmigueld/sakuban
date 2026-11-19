@@ -357,15 +357,60 @@ function run_(file: string, args: string[]): Promise<Ran> {
   return run(file, args, { timeoutMs: 60_000 }).catch(() => ({ code: 1, stdout: Buffer.alloc(0), stderr: '' }));
 }
 
+/** The last words a program said, for a message about what it could not do. */
+function saidLast(ran: Ran): string {
+  return ran.stderr.split('\n').map((line) => line.trim()).filter(Boolean).slice(-3).join('; ');
+}
+
+/** What docker says when the thing asked about is not there, as opposed to failing to answer. */
+const NOTHING_THERE = /no such (container|volume|object)/i;
+
+/**
+ * Whether docker has the container or volume, or why it could not say. Only docker's own "no such"
+ * counts as gone: a timeout, a refused socket or any other failure is unanswered, not absent.
+ */
+async function there(docker: string, kind: 'container' | 'volume', name: string): Promise<boolean | string> {
+  const inspected = await run(docker, [kind, 'inspect', '--format', kind === 'container' ? '{{.Id}}' : '{{.Name}}', name], { timeoutMs: 30_000 });
+  if (inspected.code === 0) return true;
+  if (NOTHING_THERE.test(inspected.stderr)) return false;
+  return `the Docker daemon did not answer (${saidLast(inspected) || `exit ${inspected.code}`})`;
+}
+
+/**
+ * Stops a container and answers why it could not be confirmed gone, or null when it is gone.
+ * `docker rm --force` finding no such container is as good as a removal that worked: what matters
+ * is that nothing of the run is left writing into its volume.
+ */
+async function stopContainer(docker: string, name: string): Promise<string | null> {
+  const removed = await run(docker, ['rm', '--force', name], { timeoutMs: 60_000 });
+  const state = await there(docker, 'container', name);
+  if (state === false) return null;
+  if (typeof state === 'string') return state;
+  return `the container ${name} is still there${saidLast(removed) ? `: ${saidLast(removed)}` : ''}`;
+}
+
+/** Why a container or its volume is still there, or null when neither is. */
+async function remainingContainer(docker: string, name: string): Promise<string | null> {
+  const container = await there(docker, 'container', name);
+  if (container === true) return `the container ${name} is still there`;
+  if (typeof container === 'string') return container;
+  const volume = await there(docker, 'volume', name);
+  if (volume === true) return `the volume ${name} is still there`;
+  if (typeof volume === 'string') return volume;
+  return null;
+}
+
 /**
  * Brings a container run's work out: its container is removed first, which stops whatever the
  * agent left running there; what it left uncommitted is committed in a fresh container on the same
- * volume; and its head comes out as a bundle on standard output, to be checked and landed.
+ * volume; and its head comes out as a bundle on standard output, to be checked and landed. Nothing
+ * is committed or read until the container is confirmed gone, since it may still be writing.
  */
 async function collectContainer(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: Extract<RunIsolation, { mode: 'container' }>): Promise<{ head: string; committed: boolean }> {
   const docker = requireDocker(ctx);
   const name = storedName(isolation);
-  await run_(docker, ['rm', '--force', name]);
+  // The volume is read next: a container that is still there may still be writing into it.
+  await stopPlace(ctx, isolation);
   const identity = await identityEnv(repo.toplevel);
   const env = Object.entries({ HOME: '/tmp', ...identity }).flatMap(([key, value]) => ['-e', `${key}=${value}`]);
   const inside = ['run', '--rm', '-i', ...LOCKED_DOWN, '--user', CONTAINER_USER, ...env, '-v', `${name}:/work`, '-w', CONTAINER_WORKSPACE];
@@ -390,6 +435,28 @@ async function collectContainer(ctx: ServerContext, repo: RepoInfo, run: Run, is
 }
 
 // ───────────────────────────── Sandboxes ─────────────────────────────
+
+/**
+ * Stops a sandbox and answers why its stop could not be confirmed, or null when it is stopped.
+ * `sbx stop` says so by exiting zero; anything else is a stop the export must not trust.
+ */
+async function stopSandbox(sbx: string, name: string): Promise<string | null> {
+  const stopped = await run(sbx, ['stop', name], { timeoutMs: 5 * 60_000 });
+  return stopped.code === 0 ? null : saidLast(stopped) || `the sandbox tool exited ${stopped.code}`;
+}
+
+/** Why a sandbox is still listed, or null when the tool no longer has it. */
+async function remainingSandbox(sbx: string, name: string): Promise<string | null> {
+  const listed = await run(sbx, ['ls', '--json'], { timeoutMs: 60_000 });
+  if (listed.code !== 0) return `the sandboxes could not be listed: ${saidLast(listed) || `exit ${listed.code}`}`;
+  try {
+    const rows: unknown = JSON.parse(listed.stdout.toString('utf8'));
+    if (!Array.isArray(rows)) return 'the sandbox listing could not be read';
+    return rows.some((row) => (row as { name?: unknown } | null)?.name === name) ? `the sandbox ${name} is still there` : null;
+  } catch {
+    return 'the sandbox listing could not be read';
+  }
+}
 
 /**
  * The hosts of a repository's remotes, which a sandbox run may not reach, with GitHub always among them. Each
@@ -544,7 +611,8 @@ async function startSandbox(ctx: ServerContext, isolation: Extract<RunIsolation,
 async function collectSandbox(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: Extract<RunIsolation, { mode: 'sandbox' }>): Promise<{ head: string; committed: boolean }> {
   const sbx = requireSbx(ctx);
   const name = storedName(isolation);
-  await runOk(sbx, ['stop', name], 'Stopping the sandbox', { timeoutMs: 5 * 60_000 });
+  // It is stopped first, so nothing the agent left is still writing when its work is read.
+  await stopPlace(ctx, isolation);
   await startSandbox(ctx, isolation);
   try {
     const identity = await identityEnv(repo.toplevel);
@@ -657,30 +725,50 @@ export async function placeExists(ctx: ServerContext, isolation: RunIsolation): 
   }
 }
 
-/** Removes an isolated run's place: the container and its volume, or the sandbox and its staging copy. */
+/**
+ * Removes an isolated run's place: the container and its volume, or the sandbox and its staging
+ * copy. Throws when something is confirmed to remain, or could not be checked, so whoever keeps the
+ * run's record can try again instead of forgetting a place that is still there. Nothing there is not
+ * a failure.
+ */
 export async function removePlace(ctx: ServerContext, isolation: RunIsolation): Promise<void> {
   const name = storedName(isolation);
   if (isolation.mode === 'container') {
     const docker = dockerProgram(ctx);
-    if (!docker) return;
+    if (!docker) return; // nothing can be reached, and nothing can be confirmed either
     await run_(docker, ['rm', '--force', name]);
     await run_(docker, ['volume', 'rm', '--force', name]);
     rmSync(join(ctx.stateDir, `${name}.pi`), { recursive: true, force: true });
+    const remaining = await remainingContainer(docker, name);
+    if (remaining !== null) throw new Error(`The run’s container could not be removed: ${remaining}`);
     return;
   }
   const sbx = sbxProgram(ctx);
-  if (sbx) await run_(sbx, ['rm', '--force', name]);
+  if (!sbx) return; // nothing can be reached, so neither the sandbox nor its staging copy is touched
+  await run_(sbx, ['rm', '--force', name]);
+  const remaining = await remainingSandbox(sbx, name);
+  if (remaining !== null) throw new Error(`The run’s sandbox could not be removed: ${remaining}`);
+  // The staging copy is Sakuban's own, and is how a sandbox's work is fetched: it goes only once
+  // the sandbox is confirmed gone, never while the sandbox is still the only place holding the work.
   rmSync(stagingFolder(ctx, name), { recursive: true, force: true });
 }
 
-/** Stops whatever an isolated run's agent left running in its place, without bringing anything out. */
+/**
+ * Stops whatever an isolated run's agent left running in its place, without bringing anything out.
+ * Throws when the stop cannot be confirmed, so a caller that is about to leave the place behind can
+ * say so.
+ */
 export async function stopPlace(ctx: ServerContext, isolation: RunIsolation): Promise<void> {
   const name = storedName(isolation);
   if (isolation.mode === 'container') {
     const docker = dockerProgram(ctx);
-    if (docker) await run_(docker, ['rm', '--force', name]);
+    if (!docker) return;
+    const remaining = await stopContainer(docker, name);
+    if (remaining !== null) throw new Error(`The run’s container could not be stopped: ${remaining}`);
     return;
   }
   const sbx = sbxProgram(ctx);
-  if (sbx) await run_(sbx, ['stop', name]);
+  if (!sbx) return;
+  const remaining = await stopSandbox(sbx, name);
+  if (remaining !== null) throw new Error(`The run’s sandbox could not be stopped: ${remaining}`);
 }

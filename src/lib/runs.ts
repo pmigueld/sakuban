@@ -28,6 +28,7 @@ export const ENDING_LABEL: Record<RunEndReason, string> = {
   timeout: 'Time limit',
   interrupted: 'Interrupted',
   'spawn-failed': 'Could not start',
+  'bring-out-failed': 'Work not brought out',
 };
 
 /** Why a failed run failed, in a word or two; null for any other run. */

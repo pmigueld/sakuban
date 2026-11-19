@@ -122,6 +122,7 @@ describe('endingLabel', () => {
       'timeout',
       'interrupted',
       'spawn-failed',
+      'bring-out-failed',
     ];
     for (const reason of reasons) expect(ENDING_LABEL[reason]).toEqual(expect.any(String));
   });

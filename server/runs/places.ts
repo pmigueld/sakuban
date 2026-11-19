@@ -243,7 +243,7 @@ function runGitBuffer(cwd: string, args: string[]): Promise<Ran> {
 const VOLUME_GONE = 'the run’s volume has been removed';
 /** Why it is refused when the volume is there but holds no clone of the run's work. */
 const VOLUME_EMPTY = 'the run’s volume is empty, so it does not hold the run’s work';
-/** Why it is refused when the volume's clone is not on the run's branch. The volume is kept: it still holds the work. */
+/** Why it is refused when the volume's clone does not come from the run's base commit. The volume is kept: it may hold work. */
 const VOLUME_WRONG = 'the run’s volume does not hold the run’s work';
 
 /** Whether a named volume exists. Throws when Docker cannot say, rather than guessing either way. */
@@ -256,11 +256,15 @@ async function volumeExists(docker: string, name: string): Promise<boolean> {
 
 /**
  * Reads what a volume holds at the workspace, from inside a container started on it: `missing` when
- * there is no clone, otherwise the branch it is on (empty when detached). Hooks and the file-system
- * monitor are off for the read, as they are for every git run inside a place.
+ * there is no clone, `holds` when the run's base commit ($1) is in the history of its HEAD, and
+ * `other` when it is not. The branch is not what is checked: an agent may have switched branches,
+ * and what is brought out is HEAD. Hooks and the file-system monitor are off for the read, as they
+ * are for every git run inside a place.
  */
-const WORKSPACE_HOLDS =
-  'if [ -d /work/repo/.git ]; then echo "branch=$(git -C /work/repo -c core.hooksPath=/dev/null -c core.fsmonitor=false symbolic-ref --short -q HEAD)"; else echo missing; fi';
+const WORKSPACE_HOLDS = [
+  'if [ ! -d /work/repo/.git ]; then echo missing; exit 0; fi',
+  'if git -C /work/repo -c core.hooksPath=/dev/null -c core.fsmonitor=false merge-base --is-ancestor "$1" HEAD 2>/dev/null; then echo holds; else echo other; fi',
+].join('\n');
 
 /**
  * Starts the container a container run's tools run in, replacing one a stopped run left. Answers its
@@ -287,14 +291,15 @@ async function startContainer(ctx: ServerContext, repo: RepoInfo, run: Run, isol
   );
   let holds: string;
   try {
-    holds = (await runOk(docker, ['exec', '--user', CONTAINER_USER, name, 'sh', '-c', WORKSPACE_HOLDS], 'Reading the run’s volume', { timeoutMs: 60_000 })).toString('utf8').trim();
+    if (!/^[0-9a-f]{40,64}$/.test(run.baseCommit ?? '')) throw new Error('the run has no base commit to check its volume against');
+    holds = (await runOk(docker, ['exec', '--user', CONTAINER_USER, name, 'sh', '-c', WORKSPACE_HOLDS, 'sh', run.baseCommit!], 'Reading the run’s volume', { timeoutMs: 60_000 })).toString('utf8').trim();
   } catch (error) {
     await run_(docker, ['rm', '--force', name]);
     throw error;
   }
-  if (holds === `branch=${run.branch}`) return id.toString('utf8').trim();
+  if (holds === 'holds') return id.toString('utf8').trim();
   // The container is Sakuban's and goes. A volume with no clone holds none of the run's work, so it goes too,
-  // and nothing of that name is left behind; one with a clone on another branch is kept.
+  // and nothing of that name is left behind; one with some other clone is kept.
   await run_(docker, ['rm', '--force', name]);
   if (holds === 'missing') {
     await run_(docker, ['volume', 'rm', '--force', name]);

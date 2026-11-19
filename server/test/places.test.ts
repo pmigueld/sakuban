@@ -240,7 +240,7 @@ describe.skipIf(!withDocker)('a container run whose volume is gone, with Docker'
   );
 
   it(
-    'refuses a volume whose clone is on another branch, and keeps the volume, since it holds work',
+    'accepts a clone the agent moved to another branch, refuses one that is not the run’s, and keeps that volume',
     async () => {
       const ws = makeWorkspace();
       cleanups.push(ws.cleanup);
@@ -255,7 +255,19 @@ describe.skipIf(!withDocker)('a container run whose volume is gone, with Docker'
         ['run', '--rm', '--network', 'none', '--user', '1000:1000', '-e', 'HOME=/tmp', '-v', `${isolation.volume}:/work`, '--entrypoint', 'git', isolation.image, '-C', '/work/repo', 'checkout', '-q', '-b', 'elsewhere'],
         { stdio: 'ignore' }
       );
+      // What is brought out is HEAD, so a branch the agent switched to is still the run's work.
+      const launch = await preparePlace(ws.ctx, repo, run, isolation, '/usr/local/bin/pi', '');
+      expect(launch.env.SAKUBAN_TOOLS_CONTAINER).toBeTruthy();
 
+      // A clone with none of the run's history is not its work.
+      execFileSync(
+        docker,
+        [
+          'run', '--rm', '--network', 'none', '--user', '1000:1000', '-e', 'HOME=/tmp', '-v', `${isolation.volume}:/work`, '--entrypoint', 'sh', isolation.image, '-c',
+          'rm -rf /work/repo && git init -q /work/repo && git -C /work/repo -c user.name=x -c user.email=x@example.invalid commit -q --allow-empty -m other',
+        ],
+        { stdio: 'ignore' }
+      );
       await expect(preparePlace(ws.ctx, repo, run, isolation, '/usr/local/bin/pi', '')).rejects.toThrow('does not hold the run’s work');
       expect(await placeExists(ws.ctx, isolation)).toBe(true);
       expect(leftovers(isolation.volume).containers).toBe('');

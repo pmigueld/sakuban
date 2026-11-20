@@ -1,8 +1,3 @@
-/**
- * Turns an agent's raw standard output, one line at a time, into run events, usage and a closing
- * summary. Pure and synchronous: the same lines always produce the same result, so usage can be
- * re-derived from the stored raw output after a parser fix.
- */
 import { emptyTokenCounts, emptyUsage, type RunEventKind, type RunUsage, type TokenCounts } from '../../src/core/types.ts';
 import type { ParserKind } from '../agents.ts';
 
@@ -19,41 +14,23 @@ export interface Terminal {
   message: string | null;
 }
 
-/**
- * A failure the agent's own output names as coming from outside the model's work. Only what the
- * agent says is used: a parser never guesses from wording it does not know.
- */
 export interface RunFailure {
   kind: 'usage-limit' | 'sign-in' | 'provider-error';
-  /** In the author's words, from what the agent said. */
   message: string;
-  /** ISO 8601, for a usage limit whose reset the agent reported; otherwise null. */
   resetsAt: string | null;
 }
 
 export interface AgentParser {
   readonly kind: ParserKind;
-  /** A successful run must end with a terminal success event (only agents that always emit one). */
   readonly expectsTerminal: boolean;
   feed(line: string): ParsedEvent[];
-  /** Called once at the end; flushes anything held back. */
   finish(): ParsedEvent[];
   usage(): RunUsage;
   readonly sessionId: string | null;
-  /**
-   * Whether the agent has saved the session it was given, as its output shows; null when its
-   * format cannot say. Sakuban allocates the id before the agent starts, but Pi and Claude Code
-   * write the session only once it holds a message, so an allocated id can be nothing to resume.
-   */
   readonly sessionSaved: boolean | null;
   readonly resolvedModel: string | null;
   readonly summary: string | null;
   readonly terminal: Terminal | null;
-  /**
-   * Set when the output shows the run was stopped by the account, the sign-in or the provider
-   * rather than by the model's work. The latest such failure wins; a run that went on to succeed
-   * keeps it here, and the engine ignores it then.
-   */
   readonly failure: RunFailure | null;
 }
 
@@ -82,34 +59,24 @@ function num(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-// ───────────────────────────── Failures outside the model's work ─────────────────────────────
-
-/** The last instant a JavaScript date can hold, in milliseconds. */
 const MAX_TIME_MS = 8.64e15;
 
-/**
- * A failure as a sentence in the author's words, followed by what the agent said when it said
- * anything. Agent text is often a whole API answer, so only its first line is kept.
- */
 function said(lead: string, text: string | null): string {
   return text ? `${lead}: ${firstLine(text, 300)}` : `${lead}.`;
 }
 
-/** ISO 8601 for a Unix time in seconds, when it is one a date can hold. */
 function isoFromSeconds(value: unknown): string | null {
   const seconds = num(value);
   if (seconds === null || seconds <= 0 || seconds * 1000 >= MAX_TIME_MS) return null;
   return new Date(seconds * 1000).toISOString();
 }
 
-/** The later of two reported resets: a limit reported twice keeps the time it comes back last. */
 function latestReset(a: string | null, b: string | null): string | null {
   if (a === null) return b;
   if (b === null) return a;
   return Date.parse(b) > Date.parse(a) ? b : a;
 }
 
-/** Claude Code's names for its usage windows, in the author's words. */
 const WINDOWS: Record<string, string> = {
   five_hour: 'five-hour',
   seven_day: 'seven-day',
@@ -119,13 +86,11 @@ const WINDOWS: Record<string, string> = {
   overage: 'overage',
 };
 
-/** " (five-hour window)", or nothing when the agent did not name the window. */
 function windowPhrase(type: unknown): string {
   const name = typeof type === 'string' ? WINDOWS[type] : undefined;
   return name ? ` (${name} window)` : '';
 }
 
-/** Whether a rejected rate limit was still served from overage, the usage beyond the plan. */
 function overageAllowed(info: Record<string, unknown>): boolean {
   return (
     info.overageStatus === 'allowed' ||
@@ -135,21 +100,14 @@ function overageAllowed(info: Record<string, unknown>): boolean {
   );
 }
 
-/** A rate limit report that blocked the agent, with what it said about the window. */
 function blockedLimit(info: Record<string, unknown>): { type: unknown; resetsAt: string | null } | null {
   if (info.status !== 'rejected' || overageAllowed(info)) return null;
   return { type: info.rateLimitType, resetsAt: isoFromSeconds(info.resetsAt) };
 }
 
-/**
- * Claude's own wording for having used up its plan, as it appears in a result or passed through by
- * another agent. Only this phrasing is trusted: reading other words for it would turn the model's
- * prose into the account's state.
- */
 const LIMIT_TEXT = /^You've hit your [^\n·]*\blimit\b/;
 const LIMIT_RESET = /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/;
 
-/** The reset Claude's limit wording names, when a piece of text is that wording at all. */
 function limitWording(text: string): { resetsAt: string | null } | null {
   if (!LIMIT_TEXT.test(text.trim())) return null;
   const found = LIMIT_RESET.exec(text);
@@ -158,7 +116,6 @@ function limitWording(text: string): { resetsAt: string | null } | null {
   return { resetsAt };
 }
 
-/** What a result event said: its `result`, or the `errors` an error subtype lists. */
 function resultText(event: Record<string, unknown>): string | null {
   if (typeof event.result === 'string' && event.result.trim()) return event.result;
   const errors = Array.isArray(event.errors)
@@ -167,7 +124,6 @@ function resultText(event: Record<string, unknown>): string | null {
   return errors.length > 0 ? errors.join('\n') : null;
 }
 
-/** The text of an assistant message's content blocks, when it has any. */
 function messageText(message: Record<string, unknown>): string | null {
   const content = Array.isArray(message.content) ? message.content : [];
   const text = (content as Array<Record<string, unknown>>)
@@ -193,7 +149,6 @@ function addCounts(into: TokenCounts, from: TokenCounts): void {
   into.costUsd = add(into.costUsd, from.costUsd);
 }
 
-/** A one-line description of a tool call: the command, the file, the pattern. */
 export function describeToolInput(tool: string, input: unknown): string {
   if (input && typeof input === 'object') {
     const o = input as Record<string, unknown>;
@@ -231,31 +186,18 @@ function parseJson(line: string): Record<string, unknown> | null {
   }
 }
 
-// ───────────────────────────── Claude Code (stream-json) ─────────────────────────────
-
-/**
- * Claude Code `-p --output-format stream-json --verbose`.
- *
- * Usage: one API message arrives as several `assistant` events (one per content block) that repeat
- * the same `message.id` and `usage`, so live counts are kept per message id and never summed per
- * event. They are provisional. The final `result` event replaces them: totals are the sum of
- * `modelUsage` (which includes subagents and background calls, unlike `result.usage`).
- */
 export function createClaudeParser(): AgentParser {
   const messages = new Map<string, { model: string; counts: TokenCounts }>();
   let final: RunUsage | null = null;
   let costIsEstimate = false;
   let sessionId: string | null = null;
-  // The init event names a session that may still be empty; a message is what it writes.
   let sessionSaved = false;
   let resolvedModel: string | null = null;
   let summary: string | null = null;
   let terminal: Terminal | null = null;
   let anonymous = 0;
   let failure: RunFailure | null = null;
-  /** The window the last blocked limit named, kept for the failure the result finally reports. */
   let limitWindow: string | null = null;
-  /** The latest reset any limit signal named. */
   let resetAt: string | null = null;
 
   function noteLimit(type: unknown, resetsAt: string | null): void {
@@ -263,28 +205,17 @@ export function createClaudeParser(): AgentParser {
     resetAt = latestReset(resetAt, resetsAt);
   }
 
-  /**
-   * Drops a signal the output has since contradicted: a limit that let the agent through, a
-   * sign-in that came back, a provider that recovered. The reset goes with it — an old limit does
-   * not name why a later, unrelated failure stopped the run.
-   */
   function forgetFailure(): void {
     failure = null;
     limitWindow = null;
     resetAt = null;
   }
 
-  /** A usage limit in the author's words, with the agent's own text unless that is the wording itself. */
   function usageLimitFailure(text: string | null): RunFailure {
     const lead = `Claude's usage limit was reached${windowPhrase(limitWindow)}`;
     return { kind: 'usage-limit', message: said(lead, text && !limitWording(text) ? text : null), resetsAt: resetAt };
   }
 
-  /**
-   * What an `assistant` message's top-level `error` says, when it names something outside the
-   * model's work. It is a sibling of `message`, not part of it, and such a message can still carry
-   * content, which the caller reports as usual.
-   */
   function onAssistantError(event: Record<string, unknown>, message: Record<string, unknown>): RunFailure | null {
     const error = typeof event.error === 'string' ? event.error : null;
     if (!error) return null;
@@ -331,9 +262,6 @@ export function createClaudeParser(): AgentParser {
     if (named) {
       failure = named;
     } else if (model !== '<synthetic>' && event.error == null && event.parent_tool_use_id == null) {
-      // The model itself answered again in the main conversation, so whatever stopped it earlier
-      // has passed. Synthetic messages are Claude talking about itself, not the model working, and
-      // a subagent's message says nothing about the request that was blocked in the main one.
       forgetFailure();
     }
     const usage = message.usage as Record<string, unknown> | undefined;
@@ -349,7 +277,6 @@ export function createClaudeParser(): AgentParser {
       };
       const previous = messages.get(id);
       if (previous) {
-        // Same message, another content block: keep the largest figure seen, never add.
         for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) {
           const a = previous.counts[key];
           const b = counts[key];
@@ -398,13 +325,11 @@ export function createClaudeParser(): AgentParser {
     if (typeof event.session_id === 'string') sessionId ??= event.session_id;
 
     if (!ok) {
-      // The result is the only place some endings are named, and the last chance to say why.
       const words = resultText(event);
       const status = num(event.api_error_status);
       const reason = typeof event.terminal_reason === 'string' ? event.terminal_reason : null;
       const wording = words ? limitWording(words) : null;
       if (status === 429 || reason === 'blocking_limit') {
-        // Its wording can carry the reset time the earlier limit events did not.
         if (wording) noteLimit(null, wording.resetsAt);
         failure = usageLimitFailure(words);
       } else if (status === 401 || status === 403) {
@@ -419,7 +344,6 @@ export function createClaudeParser(): AgentParser {
         noteLimit(null, wording.resetsAt);
         failure = usageLimitFailure(words);
       }
-      // Otherwise the output already said why earlier on, and that stands.
     }
 
     const usage = emptyUsage();
@@ -433,7 +357,6 @@ export function createClaudeParser(): AgentParser {
           outputTokens: num(m.outputTokens),
           cacheReadTokens: num(m.cacheReadInputTokens),
           cacheWriteTokens: num(m.cacheCreationInputTokens),
-          // Claude counts thinking inside output; this is informational only.
           reasoningTokens: num(m.thinkingTokens),
           costUsd: num(m.costUSD),
         };
@@ -477,7 +400,6 @@ export function createClaudeParser(): AgentParser {
           }
           if (event.subtype === 'compact_boundary') return [{ kind: 'status', text: 'The conversation was compacted' }];
           if (event.subtype === 'api_retry') {
-            // A retry can still succeed, so this says what is happening, not how the run ends.
             const what = typeof event.error === 'string' && event.error ? event.error : 'an error';
             const status = num(event.error_status);
             const attempt = num(event.attempt);
@@ -498,14 +420,12 @@ export function createClaudeParser(): AgentParser {
         case 'rate_limit_event': {
           const info = (event.rate_limit_info ?? {}) as Record<string, unknown>;
           if (info.status === 'allowed') {
-            // The limit let the agent through: it is not what the run ends on.
             forgetFailure();
             return [];
           }
           if (info.status === undefined) return [];
           if (info.status === 'rejected') {
             const limit = blockedLimit(info);
-            // Served from overage: nothing was blocked, so there is nothing to say.
             if (!limit) return [];
             noteLimit(limit.type, limit.resetsAt);
             failure = usageLimitFailure(null);
@@ -545,22 +465,10 @@ export function createClaudeParser(): AgentParser {
   };
 }
 
-// ───────────────────────────── opencode (run --format json) ─────────────────────────────
-
 export interface OpencodeParser extends AgentParser {
-  /**
-   * Replaces the counts with the session's own record from `opencode session export`, which is
-   * authoritative (standard output drops the final step's `step_finish`). `sinceMs` limits the
-   * count to this run's messages when the session was continued; null takes the session total.
-   */
   applyExport(exported: unknown, sinceMs: number | null): boolean;
 }
 
-/**
- * opencode `run --format json`: `step_start`, `text`, `reasoning`, `tool_use`, `step_finish`
- * (tokens per step, cost), `error`. Live counts sum `step_finish` events. A `step_finish` whose
- * reason is not `tool-calls` ends the turn.
- */
 export function createOpencodeParser(): OpencodeParser {
   const counts = emptyTokenCounts();
   let steps = 0;
@@ -580,7 +488,6 @@ export function createOpencodeParser(): OpencodeParser {
     const u = emptyUsage();
     if (sawUsage) Object.assign(u, counts, { turns: steps });
     u.complete = complete;
-    // opencode prices tokens itself from a table; it is never a bill.
     u.costIsEstimate = true;
     return u;
   }
@@ -626,8 +533,6 @@ export function createOpencodeParser(): OpencodeParser {
           return out;
         }
         case 'step_finish': {
-          // A step that ran to its end after an error means opencode carried on past it, so the
-          // error no longer names why the run stops. A run that stops at the error has no later step.
           failure = null;
           const tokens = (part.tokens ?? {}) as Record<string, unknown>;
           const cache = (tokens.cache ?? {}) as Record<string, unknown>;
@@ -658,8 +563,6 @@ export function createOpencodeParser(): OpencodeParser {
             (typeof error.name === 'string' && error.name) ||
             'opencode reported an error';
           terminal = { ok: false, message };
-          // A provider that answers through opencode keeps its own name and status; only those
-          // this knows are read, and everything else stays an ordinary agent error.
           const name = typeof error.name === 'string' ? error.name : null;
           const status = num(data.statusCode);
           if (name === 'APIError' && status === 429) {
@@ -669,7 +572,6 @@ export function createOpencodeParser(): OpencodeParser {
           } else if (name === 'APIError' && status !== null && status >= 500 && status <= 599) {
             failure = { kind: 'provider-error', message: said('The model provider failed', message), resetsAt: null };
           } else {
-            // Claude's own limit wording, passed through by opencode.
             const wording = limitWording(message);
             if (wording) {
               failure = { kind: 'usage-limit', message: said('The usage limit was reached', message), resetsAt: wording.resetsAt };
@@ -713,7 +615,6 @@ export function createOpencodeParser(): OpencodeParser {
         addCounts((u.byModel[key] ??= emptyTokenCounts()), toCounts(m.tokens, m.cost));
       }
       if (sinceMs === null && info.tokens) {
-        // The session total also counts background calls (such as titling the session).
         Object.assign(u, toCounts(info.tokens, info.cost));
       } else {
         for (const counts of Object.values(u.byModel)) addCounts(u, counts);
@@ -728,7 +629,6 @@ export function createOpencodeParser(): OpencodeParser {
       if (model && typeof model.id === 'string') {
         resolvedModel = `${String(model.providerID ?? '')}/${model.id}`.replace(/^\//, '');
       }
-      // The idle marker after this run's prompt says how the turn ended.
       const idle = [...mine].reverse().find((m) => m.type === 'idle');
       if (idle && typeof idle.outcome === 'string') {
         terminal = idle.outcome === 'succeeded' ? { ok: true, message: null } : { ok: false, message: `opencode reported ${idle.outcome}` };
@@ -747,7 +647,6 @@ export function createOpencodeParser(): OpencodeParser {
     get sessionId() {
       return sessionId;
     },
-    // opencode reports the session it made; an id in its output is a session already written.
     sessionSaved: null,
     get resolvedModel() {
       return resolvedModel;
@@ -767,76 +666,42 @@ export function createOpencodeParser(): OpencodeParser {
   return parser;
 }
 
-// ───────────────────────────── Pi (--mode json) ─────────────────────────────
-
-/**
- * Pi's stop reason for a normal completion (ai/src/types.ts). Everything else it can settle on is
- * `error`, `aborted` or `length`, which are endings Pi itself reports as failures.
- */
 const PI_NORMAL_STOPS = new Set(['stop', 'toolUse', 'deferred']);
 
-/** Pi's own words for output it cut off at the model's output limit (modes/print-mode.ts). */
 const PI_TRUNCATED = 'Response was truncated: the model reached its output token limit.';
 
-/**
- * Pi's own words for the run being stopped outside the model's work. Each is a string Pi writes
- * itself, or a provider code it names; nothing else is read for these, so the model's prose can
- * never turn into the account's state.
- */
 const PI_LIMIT = [
-  // The codes Pi itself reads as a terminal account limit (ai/src/api/openai-codex-responses.ts).
   /usage_limit_reached|usage_not_included|rate_limit_exceeded/i,
-  // Pi's friendly messages for a sign-in's shared usage limit (openai-codex-responses.ts,
-  // openai-responses.ts), and the provider wordings it names in ai/src/utils/retry.ts.
   /you have hit your chatgpt usage limit/i,
   /you've reached your chatgpt workspace's usage limit/i,
   /monthly usage limit reached/i,
   /subscription_sharing_usage_limit_exceeded|subscription_sharing_workplace_individual_usage_limit_exceeded/,
-  // The credit, quota and billing exhaustion Pi treats as terminal rather than transient
-  // (ai/src/utils/retry.ts, NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN).
   /GoUsageLimitError|FreeUsageLimitError|insufficient_quota|out of budget|quota exceeded|available balance|billing/i,
-  // Zhipu/Z.ai's plan limit, sent as HTTP 429 (retry.ts).
   /"code"\s*:\s*"?1308(?!\d)/,
-  // Claude's own plan-limit wording, passed through by Pi from an Anthropic sign-in.
   /you've hit your [^\n·]*\blimit\b/i,
 ];
 
 const PI_SIGN_IN = [
-  // coding-agent/src/core/auth-guidance.ts and model-registry.ts.
   /no api key found for/i,
-  // coding-agent/src/core/agent-session.ts: "No API key for <provider>/<model>".
   /no api key for /i,
-  // agent-session.ts, for an OAuth credential that expired or could not be refreshed.
   /authentication failed for "/i,
   /run '\/login .*' to re-authenticate/i,
-  // A provider refusing the credential: a status Pi's own error formatting puts first, or the
-  // error type the provider names in its body.
   /^(?:401|403)\b/,
   /authentication_error|invalid_api_key|invalid x-api-key|unauthorized/i,
 ];
 
 const PI_PROVIDER_ERROR = [
-  // formatProviderError's "<name> API error (<status>): ..." (ai/src/utils/error-body.ts), and its
-  // unprefixed "<status>: <body>" shape, which openai-completions and the Google and Bedrock
-  // providers use.
   /\bAPI error \(\d{3}\):/i,
   /^(?:429|5\d\d):\s/,
-  // An SDK error message passed through unchanged, such as Anthropic's "529 {...}".
   /^(?:429|5\d\d)\s*\{/,
-  // Pi's own endings for a provider stream (anthropic-messages.ts, bedrock-converse-stream.ts,
-  // openai-completions.ts).
   /^provider stopped with: /i,
   /^provider finish_reason: /i,
-  // A provider that could not be reached, in the wordings Pi's own retry classifier knows
-  // (ai/src/utils/retry.ts, RETRYABLE_PROVIDER_ERROR_PATTERN).
   /fetch failed|connection error|connection refused|connection lost|socket hang up|network error|getaddrinfo|ENOTFOUND|EAI_AGAIN|other side closed|reset before headers|upstream.?connect/i,
   /stream ended without|stream disconnected before completion|stream was interrupted|http\/?2 stream failed/i,
   /timed? out|timeout/i,
-  // ChatGPT sign-in: usage or user data temporarily unavailable (ai/src/utils/retry.ts).
   /subscription_sharing_(?:usage|user)_unavailable/,
 ];
 
-/** What Pi's error text says stopped the run, when it names something outside the model's work. */
 function piFailure(text: string): RunFailure | null {
   if (PI_LIMIT.some((pattern) => pattern.test(text))) {
     return { kind: 'usage-limit', message: said('The usage limit was reached', text), resetsAt: null };
@@ -850,7 +715,6 @@ function piFailure(text: string): RunFailure | null {
   return null;
 }
 
-/** What one assistant message reported as used. Pi reports no per-model figure of its own. */
 function piCounts(usage: Record<string, unknown>): TokenCounts {
   const cost = (usage.cost ?? {}) as Record<string, unknown>;
   return {
@@ -863,26 +727,14 @@ function piCounts(usage: Record<string, unknown>): TokenCounts {
   };
 }
 
-/**
- * Pi `--mode json`: a session header, then session events. Usage is counted once per assistant
- * `message_end`, which is the authoritative message: `message_update` repeats the same response's
- * cumulative usage as it streams, and `turn_end` repeats the message it already ended.
- *
- * `agent_settled` is the only ending Pi reports. A stream that stops before it says nothing about
- * how the run ended, and Pi can exit 0 after a provider error, so the last assistant message's
- * stop reason is what decides.
- */
 export function createPiParser(): AgentParser {
   const counts = emptyTokenCounts();
-  // A map, so a model id Pi reports can never land on an object's prototype.
   const byModel = new Map<string, TokenCounts>();
   let turns = 0;
   let sawUsage = false;
   let costIsEstimate = false;
   let complete = false;
   let sessionId: string | null = null;
-  // Pi writes the session file only once it holds a user or assistant message
-  // (core/session-manager.ts, _hasConversation), not when it prints the session header.
   let sessionSaved = false;
   let resolvedModel: string | null = null;
   let summary: string | null = null;
@@ -910,24 +762,19 @@ export function createPiParser(): AgentParser {
         out.push({ kind: 'thinking', text: block.thinking });
       }
     }
-    // The text of the last assistant message is the model's closing words, even when it has none.
     summary = messageText(message);
 
     lastStop = typeof message.stopReason === 'string' ? message.stopReason : null;
     lastError =
       typeof message.errorMessage === 'string' && message.errorMessage.trim() ? message.errorMessage : null;
     if (lastStop === 'error') {
-      // The latest error is what stopped the run; an earlier one that named a cause does not
-      // describe a later failure with words of its own.
       if (lastError) failure = piFailure(lastError);
     } else if (lastStop !== null && lastStop !== 'aborted') {
-      // The model answered again, so whatever stopped it earlier is over.
       failure = null;
     }
 
     const provider = typeof message.provider === 'string' ? message.provider : null;
     const requested = typeof message.model === 'string' ? message.model : null;
-    // The provider can serve another snapshot of the model, and says which when it does.
     const served = typeof message.responseModel === 'string' ? message.responseModel : requested;
     const name = served ? (provider ? `${provider}/${served}` : served) : 'unknown';
     if (served) resolvedModel = name;
@@ -940,13 +787,11 @@ export function createPiParser(): AgentParser {
       if (!byModel.has(name)) byModel.set(name, emptyTokenCounts());
       addCounts(byModel.get(name)!, got);
       const cost = ((message.usage as Record<string, unknown>).cost ?? {}) as Record<string, unknown>;
-      // Pi says whether its total is the provider's bill or a catalog estimate.
       if (num(cost.total) !== null && cost.totalFromProvider !== true) costIsEstimate = true;
     }
     return out;
   }
 
-  /** Settles the run the way Pi's own print mode reads its last assistant message. */
   function onSettled(event: Record<string, unknown>): ParsedEvent[] {
     complete = true;
     let ok = false;
@@ -1009,7 +854,6 @@ export function createPiParser(): AgentParser {
         case 'agent_settled':
           return onSettled(event);
         case 'auto_retry_start': {
-          // A retry can still succeed, so this says what is happening, not how the run ends.
           const what =
             typeof event.errorMessage === 'string' && event.errorMessage ? firstLine(event.errorMessage) : 'an error';
           const attempt = num(event.attempt);
@@ -1018,7 +862,6 @@ export function createPiParser(): AgentParser {
           return [{ kind: 'status', text: `The model provider answered ${what}; retrying${of}` }];
         }
         case 'auto_retry_end': {
-          // The last error Pi retried, when it gave up on it.
           const finalError = typeof event.finalError === 'string' ? event.finalError : null;
           if (event.success === false && finalError) failure = piFailure(finalError);
           return [];
@@ -1031,8 +874,6 @@ export function createPiParser(): AgentParser {
           return error ? [{ kind: 'status', text: `The conversation could not be compacted: ${error}` }] : [];
         }
         default:
-          // agent_start, turn_start, message_start, message_update, turn_end, agent_end and the
-          // other session records say nothing a run log or its totals needs.
           return [];
       }
     },
@@ -1059,11 +900,8 @@ export function createPiParser(): AgentParser {
   };
 }
 
-// ───────────────────────────── Plain text ─────────────────────────────
-
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 
-/** Any other command: each line of output is text; the last paragraph is the summary. */
 export function createTextParser(): AgentParser {
   const tail: string[] = [];
   return {
@@ -1105,7 +943,6 @@ export function createParser(kind: ParserKind): AgentParser {
   }
 }
 
-/** Parses a whole output at once. For tests and for re-deriving usage from a stored log. */
 export function parseAll(kind: ParserKind, output: string): { parser: AgentParser; events: ParsedEvent[] } {
   const parser = createParser(kind);
   const events: ParsedEvent[] = [];

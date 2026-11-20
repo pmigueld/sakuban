@@ -25,8 +25,6 @@ import containerTools, {
 } from '../agents/pi-container-tools.ts';
 import { dockerProgram } from '../isolation.ts';
 
-// Pi provides these at load time. The fakes expose the operations they were given, and run them the way Pi's
-// tools do, so a round trip exercises the extension's real operations against the fake docker.
 vi.mock('@earendil-works/pi-coding-agent', () => {
   const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/')) || '/';
   return {
@@ -87,7 +85,6 @@ const FAKE_DOCKER = path.join(import.meta.dirname, 'fixtures', 'fake-docker.mjs'
 const FAKE_CONTAINER = 'sakuban-test';
 const WORKSPACE = '/work/repo';
 const ENV_KEYS = ['SAKUBAN_TOOLS_CONTAINER', 'SAKUBAN_TOOLS_WORKSPACE', 'SAKUBAN_DOCKER', 'SAKUBAN_UNRELATED_SECRET', 'PATH'];
-// A stand-in for setsid(1) where the machine has none, last on PATH so a real one wins.
 const FIXTURE_BIN = path.join(import.meta.dirname, 'fixtures', 'bin');
 
 let base: string;
@@ -110,7 +107,6 @@ beforeEach(() => {
   process.env.SAKUBAN_DOCKER = writeDockerShim(FAKE_CONTAINER);
   process.env.SAKUBAN_UNRELATED_SECRET = 'host-only-secret';
   process.env.PATH = `${savedEnv.PATH ?? ''}${path.delimiter}${FIXTURE_BIN}`;
-  // Pi's folder on the host. The extension reads it once, at load.
   vi.spyOn(process, 'cwd').mockReturnValue(hostCwd);
 });
 
@@ -120,17 +116,11 @@ afterEach(() => {
     if (savedEnv[key] === undefined) delete process.env[key];
     else process.env[key] = savedEnv[key];
   }
-  // Nothing may be created in Pi's folder on the host: every write has to land in the fake container's root.
   const leftover = readdirSync(hostCwd);
   rmSync(base, { recursive: true, force: true });
   expect(leftover).toEqual([]);
 });
 
-/**
- * The docker program the extension starts: a shell shim that gives the fake exactly its own configuration, so
- * the environment the fake sees is the extension's environment plus this configuration. `extra` adds settings
- * for the fake, such as a delay before an exec starts.
- */
 function writeDockerShim(container: string, extra: Record<string, string> = {}): string {
   const shim = path.join(base, `docker-${container}`);
   const extraEnv = Object.entries(extra)
@@ -140,7 +130,6 @@ function writeDockerShim(container: string, extra: Record<string, string> = {}):
     shim,
     [
       '#!/bin/sh',
-      // The names of the variables the docker client was given, taken before they are cleared below.
       'received=$(/usr/bin/env | /usr/bin/sed -n "s/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p" | /usr/bin/sort | /usr/bin/tr "\\n" ",")',
       `exec /usr/bin/env -i PATH="$PATH" HOME="$HOME" FAKE_DOCKER_RECEIVED="$received" FAKE_DOCKER_ROOT='${root}' FAKE_DOCKER_CONTAINER='${container}' FAKE_DOCKER_LOG='${logFile}'${extraEnv} '${process.execPath}' '${FAKE_DOCKER}' "$@"`,
       '',
@@ -185,7 +174,6 @@ function readLog(): LogLine[] {
     .map((line) => JSON.parse(line) as LogLine);
 }
 
-/** The docker commands run for one tool call, with the inspect that checks the container once at the start. */
 function execCalls(): string[][] {
   return readLog()
     .map((line) => line.args)
@@ -216,7 +204,6 @@ function runBash(pi: FakePi, command: string, options: { timeout?: number; signa
   };
 }
 
-/** Whether a process is alive; a zombie is not, since it has already stopped. */
 function isRunning(pid: number): boolean {
   try {
     const stat = execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim();
@@ -228,7 +215,6 @@ function isRunning(pid: number): boolean {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Polls until the condition holds, so a test can act once a command has really started. */
 async function waitFor(condition: () => boolean, ms = 5000): Promise<void> {
   const deadline = Date.now() + ms;
   while (!condition()) {
@@ -338,7 +324,6 @@ describe('file tools', () => {
     await pi.tools.get('write').execute('1', { path: 'src/a.txt', content: 'hello world\n' });
     expect(readFileSync(inRoot('src/a.txt'), 'utf8')).toBe('hello world\n');
 
-    // The host path of the same file, inside Pi's folder, is rebased onto the same container file.
     await pi.tools.get('edit').execute('2', {
       path: path.join(hostCwd, 'src', 'a.txt'),
       edits: [{ oldText: 'world', newText: 'there' }],
@@ -456,10 +441,6 @@ describe('bash', () => {
 
   it('never lets a detached child write after its command was aborted or timed out', async () => {
     const pi = load();
-    // A subshell that writes a marker three seconds later. The command is stopped while the subshell waits, so
-    // the marker must never appear, whichever way the command ends. The delay leaves room for the one-second
-    // timeout and the stop itself, which starts a docker client of its own: with the marker due at the same
-    // moment as the timeout, the test would measure how fast a process starts, not whether the stop holds.
     const command = '(sleep 3; echo leaked > marker.txt) & echo started; sleep 30';
 
     const aborted = new AbortController();
@@ -471,14 +452,11 @@ describe('bash', () => {
     const second = runBash(pi, command, { timeout: 1 });
     await expect(second.done).rejects.toThrow('timeout:1');
 
-    // Past the moment the second command's marker was due.
     await sleep(3500);
     expect(existsSync(inRoot('marker.txt'))).toBe(false);
   }, 20_000);
 
   it('a docker exec that is slow to start does not run its command once a timeout has stopped it', async () => {
-    // The exec that starts the command is slow, so the timeout's stop reaches the container first. The stop takes
-    // the claim, the timeout is what gets reported (not a failure), and the command never runs.
     process.env.SAKUBAN_DOCKER = writeDockerShim(FAKE_CONTAINER, {
       FAKE_DOCKER_DELAY_EXEC_MS: '1000',
       FAKE_DOCKER_DELAY_EXEC_MATCH: 'setsid',
@@ -493,7 +471,6 @@ describe('bash', () => {
   }, 15_000);
 
   it('refuses to run a command in an image without setsid, because it could never be stopped', async () => {
-    // A container whose PATH has a shell and nothing else.
     const bare = path.join(base, 'bare-bin');
     mkdirSync(bare);
     execFileSync('ln', ['-s', '/bin/sh', path.join(bare, 'sh')]);
@@ -568,8 +545,6 @@ describe('the bash command’s life', () => {
 });
 
 describe('the claim that orders a stop against the start of its command', () => {
-  // The two scripts run on the host shell, where the setsid stand-in is on PATH, so the ordering is checked
-  // without docker. $1 is the id file and $2 the command, as the extension passes them.
   const runScript = (script: string, pidFile: string, command = 'true') =>
     spawnSync('sh', ['-c', script, 'sh', pidFile, command], { cwd: base, encoding: 'utf8' });
   const leftovers = (pidFile: string) => readdirSync(path.dirname(pidFile)).filter((name) => name.startsWith(path.basename(pidFile)));
@@ -579,7 +554,6 @@ describe('the claim that orders a stop against the start of its command', () => 
     expect(runScript(STOP_COMMAND, pidFile).status).toBe(0);
     expect(runScript(RUN_COMMAND, pidFile, 'echo ran > ran.txt').status).toBe(130);
     expect(existsSync(path.join(base, 'ran.txt'))).toBe(false);
-    // The command that lost the claim removes it on its way out, as it does its id file.
     expect(leftovers(pidFile)).toEqual([]);
   });
 
@@ -599,8 +573,6 @@ describe('the claim that orders a stop against the start of its command', () => 
   }, 20_000);
 });
 
-// ───────────────────────────── With Docker ─────────────────────────────
-
 const docker = dockerProgram({ user: { container: { docker: null } } } as never);
 const IMAGE = 'node:24-bookworm';
 
@@ -615,10 +587,6 @@ function dockerReady(): boolean {
   }
 }
 
-/**
- * The real thing: a shell started by `docker exec` has no terminal, so it has no job control, and a stop that
- * relied on one would leave what the command started running. Here the command's whole group must be gone.
- */
 describe.skipIf(!dockerReady())('bash, in a real container', () => {
   const container = `sakuban-tools-test-${process.pid}`;
   const inside = (script: string) => execFileSync(docker!, ['exec', container, 'sh', '-c', script], { encoding: 'utf8' });
@@ -650,7 +618,6 @@ describe.skipIf(!dockerReady())('bash, in a real container', () => {
 
     await sleep(3500);
     expect(inside('ls /tmp/marker.txt 2>&1 || true')).toContain('No such file');
-    // Only the container's own `sleep infinity` is left.
     expect(inside('ps -eo args | grep -c "^sleep" || true').trim()).toBe('1');
   }, 60_000);
 });

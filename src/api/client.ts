@@ -35,14 +35,8 @@ interface Reply {
   text: string;
 }
 
-/**
- * How requests reach the server. In a browser the page talks to the server it was loaded from. In
- * the desktop app there is no such server: the shell carries each request to a helper process.
- */
 interface Transport {
-  /** `body` is JSON text, or null for a GET. Rejects when the server cannot be reached. */
   send(method: string, url: string, body: string | null): Promise<Reply>;
-  /** Follows the event stream, reconnecting by itself. Returns how to stop. */
   subscribe(onData: (data: string) => void, onStatus: (connected: boolean) => void): () => void;
 }
 
@@ -72,7 +66,6 @@ const shell: Transport = {
 const transport = (): Transport => (isDesktop() ? shell : browser);
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
-  // Mutations always carry a JSON body: the server refuses anything else.
   const payload = method === 'GET' ? null : JSON.stringify(body ?? {});
   let reply: Reply;
   try {
@@ -146,7 +139,6 @@ export const api = {
   worktrees: () => request<WorktreeInfo[]>('GET', '/api/git/worktrees'),
 };
 
-/** Opens the server event stream. It reconnects on its own; `onStatus` reports each change. */
 export function subscribeToServer(
   onEvent: (event: ServerEvent) => void,
   onStatus: (connected: boolean) => void
@@ -154,8 +146,6 @@ export function subscribeToServer(
   return transport().subscribe((data) => {
     try {
       onEvent(JSON.parse(data) as ServerEvent);
-    } catch {
-      // Ignore a malformed frame rather than tearing down the stream.
-    }
+    } catch {}
   }, onStatus);
 }

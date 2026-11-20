@@ -39,10 +39,8 @@ const BRANCH: BranchInfo = {
   specFiles: 1,
 };
 
-/** The author's decisions, as the server would hold them. */
 let decisions: Record<string, ProposalDecision> = {};
 
-/** The proposal cards on screen, by key. */
 const titles = (root: HTMLElement) => [...root.querySelectorAll('[data-proposal]')].map((card) => card.getAttribute('data-proposal'));
 const card = (root: HTMLElement, key: string) => root.querySelector<HTMLElement>(`[data-proposal="${key}"]`)!;
 

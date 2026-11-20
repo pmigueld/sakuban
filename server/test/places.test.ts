@@ -1,8 +1,3 @@
-/**
- * An isolated run's place: names, the hosts a sandbox may not reach, and, where Docker is running,
- * a container run's whole life against the real thing, including an agent that tries to make the
- * author's machine run something.
- */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -53,7 +48,6 @@ describe('the hosts a sandbox may not reach', () => {
     expect(hostOf('https://user:token@gitlab.example.com/me/repo.git')).toBe('gitlab.example.com');
     expect(hostOf('ssh://git@git.example.org:2222/me/repo.git')).toBe('git.example.org');
     expect(hostOf('git@bitbucket.org:me/repo.git')).toBe('bitbucket.org');
-    // A local path or a bare name is not a host anyone can push to over the network.
     expect(hostOf('/srv/repos/me.git')).toBeNull();
     expect(hostOf('../other')).toBeNull();
     expect(hostOf('file:///srv/repos/me.git')).toBeNull();
@@ -145,7 +139,6 @@ describe('the hosts a sandbox may not reach', () => {
 });
 
 describe('landing an isolated run’s commits on the author’s machine', () => {
-  /** The author's own filter drivers: programs a commit can select by name in its `.gitattributes`. */
   function configureDrivers(ws: TestWorkspace): { smudged: string; processed: string } {
     const scratch = mkdtempSync(join(tmpdir(), 'sakuban-drivers-'));
     cleanups.push(() => rmSync(scratch, { recursive: true, force: true }));
@@ -158,7 +151,6 @@ describe('landing an isolated run’s commits on the author’s machine', () => 
     return { smudged, processed };
   }
 
-  /** An agent's commit that selects both drivers, carried as a bundle, as a container or sandbox sends it. */
   function agentBundle(ws: TestWorkspace): string {
     const agent = mkdtempSync(join(tmpdir(), 'sakuban-agent-'));
     cleanups.push(() => rmSync(agent, { recursive: true, force: true }));
@@ -198,7 +190,6 @@ describe('landing an isolated run’s commits on the author’s machine', () => 
     const run = runOf(ws, '20261119-100000002-plain');
     ws.git('fetch', '-q', agentBundle(ws), 'HEAD');
     const head = ws.git('rev-parse', 'FETCH_HEAD');
-    // The plain reset stops at the process driver, which fails; the smudge driver has already run by then.
     expect(() => execFileSync('git', ['reset', '--hard', '--quiet', head], { cwd: run.worktreePath!, stdio: 'pipe' })).toThrow();
     expect(existsSync(smudged)).toBe(true);
     expect(existsSync(processed)).toBe(true);
@@ -229,8 +220,6 @@ describe('landing an isolated run’s commits on the author’s machine', () => 
     await expect(checkoutGuards(ws.root)).rejects.toThrow(/cannot be turned off/);
   });
 });
-
-// ───────────────────────────── With Docker ─────────────────────────────
 
 function dockerRunning(): boolean {
   const docker = dockerProgram({ user: { container: { docker: null } } } as never);
@@ -320,7 +309,6 @@ describe.skipIf(!withDocker)('a container run, with Docker', () => {
       expect(launch.wrap(['pi', '--mode', 'json'])).toEqual(['/usr/local/bin/pi', '--mode', 'json']);
       const container = launch.env.SAKUBAN_TOOLS_CONTAINER;
 
-      // What the container is: no network, an ordinary user, the branch checked out, nothing of the machine.
       const facts = inside(
         container,
         'echo "user=$(id -u) branch=$(git rev-parse --abbrev-ref HEAD) remotes=$(git remote | wc -l)"; ls /sys/class/net | tr "\\n" " "; echo; ls /Users 2>/dev/null | wc -l'
@@ -329,8 +317,6 @@ describe.skipIf(!withDocker)('a container run, with Docker', () => {
       expect(facts).not.toMatch(/eth0/);
       expect(facts.trim().endsWith('0')).toBe(true);
 
-      // The agent: one commit, one file left uncommitted, and settings that would run programs
-      // on whatever machine ran git in this folder.
       inside(
         container,
         [
@@ -346,14 +332,12 @@ describe.skipIf(!withDocker)('a container run, with Docker', () => {
 
       const { head, committed } = await collectPlace(ws.ctx, repo, run, isolation);
       expect(committed).toBe(true);
-      // The worktree, which only Sakuban writes in, now holds the agent's work, on the run's branch.
       expect(ws.git('rev-parse', `refs/heads/${run.branch}`)).toBe(head);
       expect(readFileSync(join(run.worktreePath!, 'src/feature.js'), 'utf8')).toContain('done = true');
       expect(readFileSync(join(run.worktreePath!, 'src/left.txt'), 'utf8')).toBe('leftover\n');
       const log = ws.git('log', '--format=%s%n%b', `${run.baseCommit}..${head}`);
       expect(log).toContain('agent: feature');
       expect(log).toContain(`Sakuban-Run: ${id}`);
-      // The container is gone, the volume stays for a continuation, and no fetch ref is left over.
       expect(() => execFileSync(docker, ['inspect', container], { stdio: 'ignore' })).toThrow();
       expect(await placeExists(ws.ctx, isolation)).toBe(true);
       expect(ws.git('for-each-ref', 'refs/sakuban/')).toBe('');
@@ -368,7 +352,6 @@ describe.skipIf(!withDocker)('a container run, with Docker', () => {
 describe.skipIf(!withDocker)('a container run whose volume is gone, with Docker', () => {
   const docker = withDocker ? dockerProgram({ user: { container: { docker: null } } } as never)! : '';
   const newRunId = () => `20261119-${String(Date.now()).slice(-9)}-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}`;
-  /** The names of containers and volumes of this name that Docker still has. */
   const leftovers = (name: string) => ({
     containers: execFileSync(docker, ['ps', '-a', '--filter', `name=^${name}$`, '--format', '{{.Names}}'], { encoding: 'utf8' }).trim(),
     volumes: execFileSync(docker, ['volume', 'ls', '-q', '--filter', `name=^${name}$`], { encoding: 'utf8' }).trim(),
@@ -429,11 +412,9 @@ describe.skipIf(!withDocker)('a container run whose volume is gone, with Docker'
         ['run', '--rm', '--network', 'none', '--user', '1000:1000', '-e', 'HOME=/tmp', '-v', `${isolation.volume}:/work`, '--entrypoint', 'git', isolation.image, '-C', '/work/repo', 'checkout', '-q', '-b', 'elsewhere'],
         { stdio: 'ignore' }
       );
-      // What is brought out is HEAD, so a branch the agent switched to is still the run's work.
       const launch = await preparePlace(ws.ctx, repo, run, isolation, '/usr/local/bin/pi', '');
       expect(launch.env.SAKUBAN_TOOLS_CONTAINER).toBeTruthy();
 
-      // A clone with none of the run's history is not its work.
       execFileSync(
         docker,
         [

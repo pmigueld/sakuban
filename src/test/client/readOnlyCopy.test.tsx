@@ -65,7 +65,6 @@ const SANDBOX: AgentInfo = {
   billingNote: null,
 };
 
-/** A run made against the section, built from the store's own revision so that it is current. */
 function makeRun(id: string, overrides: Partial<Run> = {}): Run {
   const revision = compileContext(getState().spec, REF, 'slice')?.revision ?? '';
   return {
@@ -119,7 +118,6 @@ function makeRun(id: string, overrides: Partial<Run> = {}): Run {
   } as unknown as Run;
 }
 
-/** A run that stopped on a usage limit, whose specification has since changed: Continue is what it offers. */
 const STALE_STOPPED: Partial<Run> = {
   status: 'failed',
   endReason: 'usage-limit',

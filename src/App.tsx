@@ -27,7 +27,6 @@ export default function App() {
   const contentsOpen = useApp((s) => s.contentsOpen);
   const marginOpen = useApp((s) => s.marginOpen);
 
-  // In the desktop app the shell decides what is open; a browser page always has its server's workspace.
   const inDesktop = isDesktop();
   const [desk, setDesk] = useState<DesktopState | null>(null);
 
@@ -95,7 +94,6 @@ export default function App() {
             <CompareView />
           ) : (
             <>
-              {/* A specification with no chapters has nothing to lay out in columns; the document view invites the first one. */}
               {layout === 'columns' && spec.chapters.length > 0 ? <ColumnsView readOnly={readOnly} /> : <DocumentView readOnly={readOnly} />}
               {marginOpen && <Margin readOnly={readOnly} />}
             </>

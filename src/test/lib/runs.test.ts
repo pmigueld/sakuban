@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { Run, RunEndReason, ScriptResult } from '../../core';
 import { ENDING_LABEL, canResume, checkState, endingLabel, runDurationMs, scriptDurationMs } from '../../lib/runs';
 
-/** A run that stopped on its own: resumable as it stands, unless a test changes it. */
 function makeRun(overrides: Partial<Run> & { id: string }): Run {
   return {
     sectionRef: '01-engine#runs',
@@ -70,7 +69,6 @@ function script(overrides: Partial<ScriptResult> = {}): ScriptResult {
 describe('runDurationMs', () => {
   it('ends at the moment the agent exited, not when Sakuban finished recording the run', () => {
     const run = makeRun({ id: 'r' });
-    // 60 seconds to the agent's exit; 19 more to finish, which is not part of the run.
     expect(runDurationMs(run)).toBe(60_000);
   });
 
@@ -175,7 +173,6 @@ describe('canResume', () => {
   it('needs that session to have been saved, not merely allocated', () => {
     const unsaved = makeRun({ id: 'r', sessionSaved: false });
     expect(canResume(unsaved, alone(unsaved), 'current')).toBe(false);
-    // Records made before the field was kept have no answer, and are read as saved.
     const older = makeRun({ id: 'r' });
     expect(canResume(older, alone(older), 'current')).toBe(true);
   });

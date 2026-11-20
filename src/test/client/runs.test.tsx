@@ -45,7 +45,6 @@ const AGENT: AgentInfo = {
   defaultModel: null, isolation: 'off', isolationModes: ['off'], billingNote: null,
 };
 
-/** A run made against the section, built from the store's own revision so that it is current. */
 function makeRun(id: string, overrides: Partial<Run> = {}): Run {
   const revision = compileContext(getState().spec, REF, 'slice')?.revision ?? '';
   return {
@@ -100,7 +99,6 @@ function makeRun(id: string, overrides: Partial<Run> = {}): Run {
 
 const section = () => getState().spec.sectionByRef.get(REF)!;
 
-/** A finished workspace check, as the server records it. */
 function check(overrides: Partial<ScriptResult> = {}): ScriptResult {
   return {
     command: ['npm', 'test'],
@@ -351,7 +349,6 @@ describe('bringing a stranded run’s work out again', () => {
     agentEnding: { status: 'succeeded', endReason: 'completed', error: null },
   } as const;
 
-  /** The open run as the margin shows it: read from the store, so an answer from the server shows. */
   function Detail({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
     const run = useApp((s) => s.runs.find((r) => r.id === id));
     return run ? <RunDetail run={run} readOnly={readOnly} /> : null;

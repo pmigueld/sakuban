@@ -14,7 +14,6 @@ import {
 } from '../core';
 
 export type View = 'document' | 'ledger' | 'compare';
-/** How the specification is laid out: one flowing page, or a tree of cards in columns. */
 export type Layout = 'page' | 'columns';
 export type MarginTab = 'runs' | 'context' | 'history' | 'links';
 
@@ -35,22 +34,14 @@ export interface AppState {
   git: GitState | null;
   runs: Run[];
   agents: AgentInfo[];
-  /** Whether runs can be started in this workspace, and why not when they cannot. */
   runsAvailable: { available: boolean; reason: string | null };
-  /**
-   * Whether this server starts agents or only reads runs. A fact from the server, not an interaction
-   * phase: controls that change a run are offered only when it is `execute`.
-   */
   runMode: RunMode;
-  /** Live log lines per run, appended as the server pushes them. */
   liveEvents: Record<string, RunEvent[]>;
 
   view: View;
   layout: Layout;
   selectedRef: string | null;
-  /** Bumped whenever the document should scroll to the selection. */
   scrollNonce: number;
-  /** The section at the top of the document view: where the reader is, whatever is selected. */
   viewRef: string | null;
   editingRef: string | null;
   rawChapterKey: string | null;
@@ -76,7 +67,6 @@ function readFlag(key: string, fallback: boolean): boolean {
   }
 }
 
-/** A side column starts open only where it sits beside the document rather than over it. */
 function wideEnough(px: number): boolean {
   return typeof window === 'undefined' || window.innerWidth >= px;
 }
@@ -101,7 +91,6 @@ export const initialState: AppState = {
   runs: [],
   agents: [],
   runsAvailable: { available: false, reason: null },
-  // Until the server says otherwise, nothing that changes a run is offered.
   runMode: 'read-only',
   liveEvents: {},
 
@@ -137,7 +126,6 @@ export function setState(patch: Partial<AppState> | ((current: AppState) => Part
   for (const listener of listeners) listener();
 }
 
-/** Replaces the chapter list and re-derives everything that depends on it. */
 export function setFiles(files: SpecFileData[]): void {
   const spec = buildWorkspace(files);
   setState({ files, spec, backlinks: computeBacklinks(spec) });
@@ -148,15 +136,10 @@ export function subscribe(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
-/**
- * Reads a slice of app state. The selector must return a primitive or a reference already held in
- * state (never a freshly built object), so that unchanged state yields an identical snapshot.
- */
 export function useApp<T>(selector: (state: AppState) => T): T {
   return useSyncExternalStore(subscribe, () => selector(state));
 }
 
-/** Test helper: restore the initial state, with no edits to undo. */
 export function resetState(overrides: Partial<AppState> = {}): void {
   clearHistory();
   state = { ...initialState, ...overrides };

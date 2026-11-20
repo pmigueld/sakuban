@@ -22,7 +22,6 @@ async function setup(): Promise<{ ws: TestWorkspace; engine: RunEngine }> {
 
 const done = (engine: RunEngine, id: string) => waitFor(() => finished(engine.store.get(id)), `run ${id} to finish`);
 
-/** A Claude Code run that the fake `claude` stops on its usage limit. */
 async function limited(engine: RunEngine) {
   const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: 'limit' }] });
   return done(engine, run.id);
@@ -34,7 +33,6 @@ describe('a run stopped by a usage limit', () => {
     const end = await limited(engine);
     expect(end).toMatchObject({ status: 'failed', endReason: 'usage-limit', resetsAt: new Date(1790000000 * 1000).toISOString() });
     expect(end.error).toMatch(/usage limit/i);
-    // The agent's half-done work is kept on its branch, as for any ending.
     expect(end.outcome!.files.map((f) => f.path)).toEqual(['work.txt']);
   });
 
@@ -65,7 +63,6 @@ describe('a run stopped by a usage limit', () => {
     expect(note).toContain('usage limit');
     expect(note).toContain('the specification has not changed');
     expect(engine.context(next.id).context).toBe(note);
-    // The parent's half-done work and the resumed turn are both on the branch.
     expect(readFileSync(join(first.worktreePath!, 'work.txt'), 'utf8')).toBe(`started ${first.id}\ncontinued ${next.id}\n`);
   });
 

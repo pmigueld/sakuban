@@ -49,8 +49,6 @@ import { clearHistory, pushRedo, pushUndo, recordEdit, takeRedo, takeUndo } from
 import type { HistoryEntry } from './history';
 import { AppState, Layout, MarginTab, View, getState, setFiles, setState } from './store';
 
-// ───────────────────────────── Notices ─────────────────────────────
-
 let noticeId = 0;
 
 export function notify(kind: 'error' | 'info', text: string): void {
@@ -67,14 +65,11 @@ function reportError(error: unknown, fallback: string): void {
   notify('error', error instanceof Error && error.message ? error.message : fallback);
 }
 
-// ───────────────────────────── Loading and live updates ─────────────────────────────
-
 function applyFiles(changed: SpecFileData[], removed: string[]): void {
   const byPath = new Map(getState().files.map((f) => [f.path, f]));
   let dirty = false;
   for (const path of removed) dirty = byPath.delete(path) || dirty;
   for (const file of changed) {
-    // The server echoes our own writes back; identical content needs no re-parse.
     if (byPath.get(file.path)?.hash === file.hash) continue;
     byPath.set(file.path, file);
     dirty = true;
@@ -132,7 +127,6 @@ function forgetRun(id: string): void {
   });
 }
 
-/** The machine behind this section, wired to the store and to the api client. */
 const sessionLogic = sessionMachine.provide({
   actors: {
     stream: fromCallback(({ sendBack }) =>
@@ -148,12 +142,6 @@ const sessionLogic = sessionMachine.provide({
   actions: {
     applyEvent: (_args, { event }) => handleServerEvent(event),
     applySnapshot: (_args, { snapshot, replay, first }) => {
-      // The answer is a picture of the moment it was asked for. What the stream has sent since is
-      // laid over it first, so that the store changes once, to the newest state. Applying the
-      // answer and then the events would take away a chapter that arrived meanwhile and put it
-      // back, and in between close the editor and drop the selection the author has in it.
-      // Opening a workspace forgets what was edited in the one before: its undo would write into files
-      // of a different workspace. A later snapshot of the same workspace keeps the history.
       if (first) clearHistory();
       const files = new Map(snapshot.files.map((f) => [f.path, f]));
       let git = snapshot.git;
@@ -166,7 +154,6 @@ const sessionLogic = sessionMachine.provide({
           git = event.git;
         }
       }
-      // A chapter the store has and the newest state does not is gone from the workspace.
       applyFiles([...files.values()], getState().files.map((f) => f.path).filter((path) => !files.has(path)));
       setState({
         phase: 'ready',
@@ -183,8 +170,6 @@ const sessionLogic = sessionMachine.provide({
       for (const event of replay) {
         if (event.type === 'run' || event.type === 'run-removed' || event.type === 'run-event') handleServerEvent(event);
       }
-      // Only now is the list complete: a run started while it was on its way is back in it, and
-      // must not have been closed or dropped from a comparison in between.
       setState((s) => {
         const known = new Set(s.runs.map((r) => r.id));
         return {
@@ -210,16 +195,11 @@ function session(): SessionActor {
   return sessionActor;
 }
 
-/** Test helper: forget the running session, as if the page had just been opened. */
 export function resetSession(): void {
   sessionActor?.stop();
   sessionActor = null;
 }
 
-/**
- * Resolves once nothing is being read: the workspace is open, has failed to open, or was never
- * asked for. Waiting is all the caller does, so a rejection (the session was stopped) is swallowed.
- */
 function whenSettled(actor: SessionActor): Promise<void> {
   return waitFor(
     actor,
@@ -231,28 +211,23 @@ function whenSettled(actor: SessionActor): Promise<void> {
   );
 }
 
-/** Re-reads the runs and agents, leaving the rest of the page alone. */
 function loadRunsAndAgents(): Promise<void> {
   const actor = session();
   actor.send({ type: 'SYNC_RUNS' });
   return whenSettled(actor);
 }
 
-/** Opens the workspace, or re-reads the snapshot when it is already open. Resolves when there is something to look at. */
 export function loadWorkspace(): Promise<void> {
   const actor = session();
   actor.send({ type: 'LOAD' });
   return whenSettled(actor);
 }
 
-/** Opens the live stream. After a reconnect the workspace is read again: anything may have changed while it was down. */
 export function connect(): () => void {
   const actor = session();
   actor.send({ type: 'CONNECT' });
   return () => actor.send({ type: 'DISCONNECT' });
 }
-
-// ───────────────────────────── Selection and navigation ─────────────────────────────
 
 function writeHash(): void {
   const { view, selectedRef } = getState();
@@ -264,9 +239,7 @@ export function restoreFromHash(): void {
   let hash = window.location.hash;
   try {
     hash = decodeURIComponent(hash);
-  } catch {
-    // A malformed escape: use the hash as written.
-  }
+  } catch {}
   if (hash.startsWith('#/ledger')) {
     setState({ view: 'ledger' });
   } else if (hash.startsWith('#/s/')) {
@@ -298,18 +271,14 @@ export function setView(view: View): void {
   writeHash();
 }
 
-/** Shows the specification as a flowing page or as columns of cards. The selection carries over. */
 export function setLayout(layout: Layout): void {
   setState((s) => ({ view: 'document', layout, editingRef: null, rawChapterKey: null, scrollNonce: s.scrollNonce + 1 }));
   try {
     localStorage.setItem('sakuban_layout', layout);
-  } catch {
-    // The choice simply will not be remembered.
-  }
+  } catch {}
   writeHash();
 }
 
-/** Up and down within a column of cards: the previous or next section at the same depth. */
 export function moveInColumn(direction: 'up' | 'down'): void {
   const { spec, selectedRef } = getState();
   const next = columnNeighbor(spec, selectedRef, direction);
@@ -319,9 +288,7 @@ export function moveInColumn(direction: 'up' | 'down'): void {
 function persistFlag(key: string, value: boolean): void {
   try {
     localStorage.setItem(key, String(value));
-  } catch {
-    // Storage may be unavailable; the preference just will not persist.
-  }
+  } catch {}
 }
 
 export function openMargin(tab?: MarginTab): void {
@@ -363,23 +330,12 @@ export function setSwitcherOpen(open: boolean): void {
   setState({ switcherOpen: open });
 }
 
-// ───────────────────────────── Editing ─────────────────────────────
-
-/** Produces new content for a chapter, or null when the edit no longer applies to it. */
 type Edit = (chapter: Chapter) => string | null;
 
-/** Set for an edit the author made, so it can be undone: the selection it was asked for. */
 type Recording = { seq: number; selectedBefore: string | null };
 
-/** Counts edits as they are asked for, so history keeps the order the author made them in. */
 let editsAsked = 0;
 
-/**
- * Applies an edit to a chapter and writes it. The local copy changes first so the document responds
- * at once. If the file changed on disk in the meantime, the edit is tried again on the newer text;
- * when it no longer applies (`edit` returns null) nothing is overwritten and the author is told.
- * An edit that lands is recorded for undo, unless it is `recording: null`.
- */
 async function writeChapterEdit(key: string, edit: Edit, stale: string, recording: Recording | null): Promise<boolean> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const chapter = getState().spec.chapterByKey.get(key);
@@ -415,26 +371,10 @@ async function writeChapterEdit(key: string, edit: Edit, stale: string, recordin
   return false;
 }
 
-/** The last edit queued per chapter, so a newer one can wait for it to settle. */
 const chapterQueues = new Map<string, Promise<unknown>>();
 
-/**
- * Applies an edit to a chapter and writes it, one edit at a time per chapter. Two edits started close
- * together (Alt+Down held down, a status change right after a save) would otherwise both be in
- * flight, the second based on text the server does not have yet: the server would refuse it, and the
- * author would be told the file kept changing when nobody else had touched it. Taking turns, each
- * edit is applied to the text the one before it left.
- *
- * The selection is read now, when the edit is asked for, so that undo can return to it. An edit
- * that lands is recorded for undo unless `history` is false (undo and redo themselves).
- */
 function editChapter(key: string, edit: Edit, stale: string, options: { history?: boolean } = {}): Promise<boolean> {
   const recording: Recording | null = options.history === false ? null : { seq: ++editsAsked, selectedBefore: getState().selectedRef };
-  // An undo or redo asked for earlier goes first. Overtaken by this edit, it would find the chapter
-  // changed, refuse, and drop an entry that was still good. The edit waits for exactly the undos
-  // asked before it, and is let into its chapter's queue as the last of them finishes, before
-  // anyone awaiting that undo carries on: an edit asked after that queues behind this one. Undo and
-  // redo write with history off, so their own writes are not held up here.
   if (recording && historyDone < historyAsked) {
     const waitFor = historyAsked;
     return new Promise((resolve, reject) => {
@@ -455,7 +395,6 @@ function queueChapterEdit(key: string, edit: Edit, stale: string, recording: Rec
   return next;
 }
 
-/** An edit that targets one section, found again by id on whatever version of the chapter it is applied to. */
 function onSection(ref: string, apply: (chapter: Chapter, section: Section) => string | null): [key: string, edit: Edit] | null {
   const { chapterKey, sectionId } = splitRef(ref);
   if (!sectionId) return null;
@@ -478,11 +417,6 @@ export function cancelEditing(): void {
   setState({ editingRef: null });
 }
 
-/**
- * Saves an edited section. `baseSource` is the text the editor started from: if the section has
- * since changed on disk the save is refused rather than overwriting the newer text.
- * Returns false when the edit did not land, so the editor can stay open with the draft.
- */
 export async function saveSectionSource(ref: string, baseSource: string, source: string): Promise<boolean> {
   const firstLine = source.split(/\r?\n/).find((line) => line.trim() !== '');
   if (firstLine === undefined) {
@@ -494,15 +428,11 @@ export async function saveSectionSource(ref: string, baseSource: string, source:
     return false;
   }
 
-  // Sections this edit would swallow, e.g. through a code fence that is not closed. It is looked
-  // for where the edit is applied, on the text actually being written: edits take turns, and one
-  // ahead of this may have added a section after it since the save was asked for.
   let swallowed: string[] = [];
   const target = onSection(ref, (chapter, section) => {
     if (sectionSource(chapter, section) !== baseSource) return null;
     const content = replaceSectionSource(chapter, section, source);
     swallowed = structuralDamage(chapter, parseChapter({ path: chapter.path, content }), section.id);
-    // A refused edit hands the chapter back unchanged, which the write counts as done.
     return swallowed.length > 0 ? chapter.content : content;
   });
   if (!target) return false;
@@ -522,18 +452,15 @@ export async function setStatus(ref: string, status: SectionStatus | null): Prom
   if (target) await editChapter(target[0], target[1], GONE);
 }
 
-/** Makes a section's id explicit, so links and runs that point at it survive a rename. */
 export async function ensureMarker(ref: string): Promise<boolean> {
   const target = onSection(ref, ensureSectionMarker);
   return target ? editChapter(target[0], target[1], GONE) : false;
 }
 
-/** Adds a section after the given one (or as its last subsection) and opens it for editing. */
 export function addSection(ref: string, asChild: boolean): Promise<void> {
   return insertAndEdit(ref, (section) => ({ after: section, asChild }));
 }
 
-/** Adds a section in front of the given one, at its level, and opens it for editing. */
 export function addSectionAbove(ref: string): Promise<void> {
   return insertAndEdit(ref, (section) => ({ after: null, before: section }));
 }
@@ -553,7 +480,6 @@ async function insertAndEdit(ref: string, place: (section: Section) => InsertOpt
   }
 }
 
-/** Adds the first section to a chapter that has none, and opens it for editing. */
 export async function addFirstSection(key: string): Promise<void> {
   let headingLine = -1;
   const ok = await editChapter(
@@ -603,12 +529,6 @@ export async function shiftLevel(ref: string, delta: 1 | -1): Promise<void> {
   if (target) await editChapter(target[0], target[1], GONE);
 }
 
-/**
- * Moves a section, with its subsections, in front of another section of the same chapter, after it,
- * or into it as its last subsection. Both are found again by id on the text the move is applied to,
- * so a chapter that changed on disk in the meantime is moved as it now is, or not at all. The moved
- * section stays selected. Returns whether the chapter changed.
- */
 export async function dropSection(ref: string, targetRef: string, placement: Placement): Promise<boolean> {
   const from = splitRef(ref);
   const to = splitRef(targetRef);
@@ -646,7 +566,6 @@ export function openRawChapter(key: string | null): void {
   setState({ rawChapterKey: key, editingRef: null });
 }
 
-/** Saves a chapter edited as raw text. Refused if the file changed on disk since the editor opened. */
 export async function saveRawChapter(key: string, baseHash: string, content: string): Promise<boolean> {
   const ok = await editChapter(
     key,
@@ -657,41 +576,28 @@ export async function saveRawChapter(key: string, baseHash: string, content: str
   return ok;
 }
 
-// ───────────────────────────── Undo and redo ─────────────────────────────
-
 const STALE_UNDO = 'That chapter has changed since, so the edit was not undone. Nothing was overwritten.';
 const STALE_REDO = 'That chapter has changed since, so the edit was not redone. Nothing was overwritten.';
 
-/** Undo and redo take turns, so a held Cmd+Z undoes one edit after another, never two at once. */
 let historyTurns: Promise<unknown> = Promise.resolve();
-/** Undos and redos asked for, and finished. While some are unfinished, a new edit waits for them. */
 let historyAsked = 0;
 let historyDone = 0;
-/** Edits asked for while an undo or redo was unfinished, in the order they were asked, each with how many it waits for. */
 const waitingEdits: Array<{ waitFor: number; admit: () => void }> = [];
 
 function takeHistoryTurn(step: () => Promise<boolean>): Promise<boolean> {
   historyAsked += 1;
   const next = historyTurns.then(step).finally(() => {
     historyDone += 1;
-    // Synchronously, before `next` settles and its callers resume.
     while (waitingEdits.length > 0 && waitingEdits[0].waitFor <= historyDone) waitingEdits.shift()!.admit();
   });
   historyTurns = next.catch(() => undefined);
   return next;
 }
 
-/** Waits until every chapter edit asked for so far has landed, so that undo sees all of them. */
 async function settleChapterEdits(): Promise<void> {
   await Promise.all([...chapterQueues.values()].map((tail) => tail.catch(() => undefined)));
 }
 
-/**
- * Writes `to` over a chapter whose text is `from`, and nothing else. A chapter that has changed since
- * (or is gone) is left alone and the author is told: that entry can never apply again. A write that
- * failed for another reason (the server unreachable) has been reported already and changed nothing,
- * so the entry is still good. Undo and redo are not recorded themselves.
- */
 async function moveEntry(entry: HistoryEntry, from: string, to: string, stale: string): Promise<'done' | 'stale' | 'failed'> {
   if (!getState().spec.chapterByKey.has(entry.key)) {
     notify('error', stale);
@@ -713,17 +619,11 @@ async function moveEntry(entry: HistoryEntry, from: string, to: string, stale: s
   return 'failed';
 }
 
-/** Brings the document back to a section, if it still exists, and scrolls to it. */
 function revealSection(ref: string | null): void {
   if (ref && getState().spec.sectionByRef.has(ref)) select(ref);
   setState((s) => ({ scrollNonce: s.scrollNonce + 1 }));
 }
 
-/**
- * Undoes the latest edit to a chapter and selects the section that was selected when it was made.
- * An edit that cannot be undone (the chapter changed since) is dropped and the author is told; nothing
- * is overwritten. Returns whether the edit was undone.
- */
 export function undo(): Promise<boolean> {
   return takeHistoryTurn(async () => {
     await settleChapterEdits();
@@ -743,10 +643,6 @@ export function undo(): Promise<boolean> {
   });
 }
 
-/**
- * Re-applies the latest undone edit and returns to the section the reader was on when they undid it.
- * Mirrors undo: the chapter must still hold the text the edit left it at, or the redo is dropped.
- */
 export function redo(): Promise<boolean> {
   return takeHistoryTurn(async () => {
     await settleChapterEdits();
@@ -761,9 +657,6 @@ export function redo(): Promise<boolean> {
   });
 }
 
-// ───────────────────────────── Chapters ─────────────────────────────
-
-/** `03-run-engine.md` for the next free number, matching how the existing chapters are numbered. */
 export function suggestChapterPath(title: string): string {
   const { spec } = getState();
   const numbers = spec.chapters
@@ -776,7 +669,6 @@ export function suggestChapterPath(title: string): string {
   return `${numbered ? `${String(next).padStart(width, '0')}-` : ''}${slugify(title)}.md`;
 }
 
-/** Creates a chapter file. `content` defaults to a single heading carrying the title. */
 export async function createChapter(title: string, content?: string): Promise<boolean> {
   const clean = title.trim();
   if (!clean) return false;
@@ -793,7 +685,6 @@ export async function createChapter(title: string, content?: string): Promise<bo
   }
 }
 
-/** Brings the document left in this browser by the first version of Sakuban into the workspace as a chapter. */
 export async function importLegacy(): Promise<boolean> {
   const doc = pendingLegacy(localStorage);
   if (!doc) return false;
@@ -802,13 +693,10 @@ export async function importLegacy(): Promise<boolean> {
   return true;
 }
 
-/** Stops offering the old document. It stays in the browser's storage untouched. */
 export function dismissLegacy(): void {
   try {
     localStorage.setItem(LEGACY_HANDLED_KEY, new Date().toISOString());
-  } catch {
-    // Storage unavailable: nothing to remember.
-  }
+  } catch {}
 }
 
 export async function renameChapter(key: string, newPath: string): Promise<void> {
@@ -825,7 +713,6 @@ export async function renameChapter(key: string, newPath: string): Promise<void>
     if (skipped.length > 0) {
       notify('error', `Links to the old name were left in ${skipped.join(', ')}, which changed on disk meanwhile. Update them by hand.`);
     }
-    // Follow the selection to the chapter's new key, and pick up the refs the server rewrote in run records.
     if (selectedRef?.startsWith(`${key}#`)) {
       const moved = `${chapterKeyOf(file.path)}${selectedRef.slice(key.length)}`;
       if (getState().spec.sectionByRef.has(moved)) select(moved);
@@ -836,12 +723,6 @@ export async function renameChapter(key: string, newPath: string): Promise<void>
   }
 }
 
-/**
- * Puts a question about removing text from a chapter, and takes yes for an answer only if the
- * chapter is still the text the reader was asked about. The question stays open as long as the
- * reader likes, and an editor, an agent or git may write the file meanwhile: a yes must not reach
- * text nobody was shown.
- */
 export async function askAboutChapter(key: string, ask: () => Promise<boolean>): Promise<boolean> {
   const shown = getState().spec.chapterByKey.get(key);
   if (!(await ask())) return false;
@@ -862,11 +743,8 @@ export async function deleteChapter(key: string): Promise<void> {
   }
 }
 
-// ───────────────────────────── Runs ─────────────────────────────
-
 export async function startRuns(ref: string, scope: RunScope, targets: RunTarget[]): Promise<boolean> {
   if (!getState().spec.sectionByRef.has(ref) || targets.length === 0) return false;
-  // Make the id explicit first, so the run keeps pointing here after a later rename.
   if (!(await ensureMarker(ref))) return false;
   const expectedRevision = compileContext(getState().spec, ref, scope)?.revision ?? null;
   try {
@@ -887,7 +765,6 @@ export async function startRuns(ref: string, scope: RunScope, targets: RunTarget
   }
 }
 
-/** Carries a finished run on, in its own worktree and session, with only what changed in the specification as input. */
 export async function continueRun(id: string): Promise<void> {
   try {
     const { run } = await api.continueRun(id);
@@ -906,10 +783,6 @@ export async function resumeRun(id: string): Promise<void> {
   }
 }
 
-/**
- * Brings an ended isolated run's work out again, after an earlier attempt failed. Answers whether it
- * came out; either way the answer is the run's new state, with its agent's ending or the reason.
- */
 export async function bringOutAgain(id: string): Promise<boolean> {
   try {
     const run = await api.bringOutRun(id);
@@ -930,7 +803,6 @@ export async function setVerdict(id: string, verdict: RunVerdict | null): Promis
   }
 }
 
-/** Applies a run's code to the author's checkout and stages it. Nothing is changed unless all of it applies. */
 export async function applyRunCode(id: string): Promise<boolean> {
   try {
     const { run, files, branch } = await api.applyRun(id);
@@ -945,7 +817,6 @@ export async function applyRunCode(id: string): Promise<boolean> {
 
 const PROPOSAL_STALE = 'The text this proposal applies to has changed, so it was not applied. The proposal now shows the difference from the new text.';
 
-/** True when every section of `before` is still in `after`, in order and at its level. */
 function keepsSections(before: Chapter, after: Chapter): boolean {
   let kept = 0;
   for (const section of after.sections) {
@@ -955,15 +826,9 @@ function keepsSections(before: Chapter, after: Chapter): boolean {
   return kept === before.sections.length;
 }
 
-/**
- * Writes one proposal into the author's document, whoever proposed it. The author's text is replaced
- * only while it is still what the proposal was shown against; a document that already matches is
- * left as it is and counts as done.
- */
 export async function applyProposal(proposal: Proposal): Promise<boolean> {
   const key = chapterKeyOf(proposal.path);
   const ref = `${key}#${proposal.sectionId ?? ''}`;
-  // An edit that is refused hands the chapter back unchanged, which the write below counts as done.
   let refused = false;
   const swallows = () => {
     refused = true;
@@ -997,8 +862,6 @@ export async function applyProposal(proposal: Proposal): Promise<boolean> {
         PROPOSAL_STALE
       );
     } else if (proposal.kind === 'remove') {
-      // The removal is checked against the text the author saw, as a change is: the chapter may have moved on while the write waited
-      // in its queue or after a conflict, and what it now holds must not be deleted.
       const target = onSection(ref, (chapter, section) => (subtreeSource(chapter, section) === proposal.current ? deleteSection(chapter, section) : null));
       ok = target ? await editChapter(target[0], target[1], PROPOSAL_STALE) : false;
     } else if (proposal.kind === 'new-chapter') {
@@ -1023,20 +886,17 @@ export async function applyProposal(proposal: Proposal): Promise<boolean> {
   return true;
 }
 
-/** Writes one proposal of a run into the specification and records it as accepted on the run. */
 export async function acceptProposal(runId: string, proposal: Proposal): Promise<boolean> {
   if (!(await applyProposal(proposal))) return false;
   await decideProposal(runId, proposal.key, 'accepted');
   return true;
 }
 
-/** Writes one proposal of a branch into the specification and records it as accepted for that branch. */
 export async function acceptBranchProposal(branch: string, proposal: Proposal): Promise<boolean> {
   if (!(await applyProposal(proposal))) return false;
   return decideBranchProposal(branch, proposal.key, 'accepted');
 }
 
-/** Records what the author decided about a branch's proposal; null forgets the decision. */
 export async function decideBranchProposal(branch: string, key: string, decision: ProposalDecision | null): Promise<boolean> {
   try {
     await api.decideBranchProposal(branch, key, decision);
@@ -1047,7 +907,6 @@ export async function decideBranchProposal(branch: string, key: string, decision
   }
 }
 
-/** Records what the author decided about a run's proposal; null forgets the decision. */
 export async function decideProposal(runId: string, key: string, decision: ProposalDecision | null): Promise<void> {
   try {
     const run = await api.decideProposal(runId, key, decision);

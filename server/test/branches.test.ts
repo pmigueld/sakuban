@@ -27,7 +27,6 @@ function commit(ws: TestWorkspace, message: string): void {
   ws.git('commit', '-q', '-m', message);
 }
 
-/** Commits `edit` on a branch of its own, then returns to the author's branch. */
 function onBranch(ws: TestWorkspace, name: string, edit: () => void, from?: string): void {
   ws.git('checkout', '-q', '-b', name, ...(from ? [from] : []));
   edit();
@@ -63,11 +62,9 @@ describe('listing branches', () => {
     onBranch(ws, 'feature', () => ws.write('spec/01-intro.md', INTRO.replace('Build a feature.', 'Build a feature, on the branch.')));
     onBranch(ws, 'code-only', () => ws.write('src/app.txt', 'app v2\n'));
     onBranch(ws, 'sakuban/goals-20261114-061502123-k3x9q2', () => ws.write('spec/02-other.md', '# Other\n\nA run did this.\n'));
-    // A commit that leaves the specification exactly as it found it proposes nothing.
     ws.git('checkout', '-q', '-b', 'nothing');
     ws.git('commit', '-q', '--allow-empty', '-m', 'nothing');
     ws.git('checkout', '-q', 'main');
-    // A tag of the same name must not change how the branch is named here.
     ws.git('update-ref', 'refs/tags/feature', initial);
 
     const list = await listBranches(ws.ctx);
@@ -111,7 +108,6 @@ describe('branch proposals', () => {
       ws.git('rm', '-q', 'spec/02-other.md');
     });
     const tip = ws.git('rev-parse', 'feature');
-    // The author edits the same chapter after the branch left; the base stays the merge base.
     ws.write('spec/01-intro.md', INTRO.replace('Nothing else.', 'Nothing else, on main.'));
     commit(ws, 'author work');
 
@@ -161,10 +157,8 @@ describe('decisions on a branch’s proposals', () => {
     expect((await decideBranchProposal(ws.ctx, { branch: 'feature', key, decision: 'accepted' })).decisions).toEqual({ [key]: 'accepted' });
     const file = join(ws.ctx.stateDir, 'branch-decisions.json');
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ feature: { [key]: 'accepted' } });
-    // The author's own folder, never the workspace the branch came from.
     expect(existsSync(join(ws.root, '.sakuban', 'branch-decisions.json'))).toBe(false);
 
-    // A server started again reads them back.
     expect((await branchProposals(ws.newContext(), 'feature')).decisions).toEqual({ [key]: 'accepted' });
 
     await decideBranchProposal(ws.ctx, { branch: 'feature', key, decision: 'declined' });

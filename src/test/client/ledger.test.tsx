@@ -60,7 +60,6 @@ function makeRun(overrides: Partial<Run> & { id: string }): Run {
   } as Run;
 }
 
-// Newest first in the table: r3, r2, r1.
 const RUNS: Run[] = [
   makeRun({
     id: 'r1',
@@ -87,12 +86,9 @@ const RUNS: Run[] = [
   }),
 ];
 
-/** The row that lists a run, found by its branch, which is unique to it. */
 const rowOf = (id: string) => screen.getByText(`sakuban/${id}`).closest('tr') as HTMLElement;
 const listedIds = (container: HTMLElement) =>
-  // The copy button's tooltip text follows the branch name in the cell, so match the id's own shape.
   [...container.querySelectorAll<HTMLElement>('tbody tr')].map((row) => /sakuban\/(r\d+)/.exec(row.textContent ?? '')?.[1]);
-/** The footer's cells in order: label, input, output, cache read, cache write, cost, changed. */
 const totals = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('tfoot td')].map((cell) => cell.textContent);
 
 beforeEach(() => {

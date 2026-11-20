@@ -6,7 +6,6 @@ import { createRunEngine, type EngineOptions, type RunEngine } from './engine.ts
 
 const engines = new WeakMap<ServerContext, RunEngine>();
 
-/** The run engine registered for a workspace (tests use this to close it). */
 export function engineFor(ctx: ServerContext): RunEngine | undefined {
   return engines.get(ctx);
 }

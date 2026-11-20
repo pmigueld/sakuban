@@ -8,16 +8,11 @@ import { formatDateTime, plural } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
 import { ProposalList } from '../margin/Proposals';
 
-/** One branch, and how many of its proposals are still undecided; null when they could not be read. */
 interface BranchRow {
   info: BranchInfo;
   open: number | null;
 }
 
-/**
- * Reads every branch that changed the specification, with its proposals, so the list can say what is
- * left before one is opened. A branch whose proposals cannot be read still appears, without a count.
- */
 async function readBranches(): Promise<BranchRow[]> {
   const branches = await api.branches();
   const chapters = new Map(getState().files.map((file) => [file.path, file.content]));
@@ -34,7 +29,6 @@ async function readBranches(): Promise<BranchRow[]> {
   );
 }
 
-/** The proposals of one branch, read as a resource of its own: what another branch shows never stays on screen. */
 function BranchPanel({
   branch,
   revision,
@@ -86,29 +80,20 @@ function BranchPanel({
   );
 }
 
-/**
- * The local branches, other than the author's own and the runs', that changed the specification.
- * Opening one offers its edits a section at a time, as a run's proposals are offered; accepting
- * writes that section into the document, and nothing is ever checked out.
- */
 export function Branches({ readOnly }: { readOnly: boolean }) {
   const git = useApp((s) => s.git);
   const files = useApp((s) => s.files);
-  // A decision does not touch git, so it counts as a reason to read again by itself.
   const [decisions, setDecisions] = useState(0);
-  // Read again when the repository moves or any chapter changes, and after a decision.
   const revision = useMemo(() => ({ git, files, decisions }), [git, files, decisions]);
   const branches = useResource('branches', readBranches, revision);
   const [openName, setOpenName] = useState<string | null>(null);
   const rows = branches.data ?? [];
-  // A branch merged or deleted while it was open closes with its row.
   const open = openName !== null && rows.some((row) => row.info.name === openName) ? openName : null;
 
   return (
     <>
       <h2 className="mt-12 font-serif text-[1.2rem] font-semibold text-ink">Branches that changed the specification</h2>
       {branches.status === 'failed' && rows.length === 0 ? (
-        // Whether this is the first read or a later one, an empty screen here would claim there is nothing to review.
         <p className="mt-2 text-[13px] text-ink-3">The branches could not be listed: {branches.error}</p>
       ) : branches.data === undefined ? (
         <p className="mt-2 text-[13px] text-ink-3">Reading branches…</p>

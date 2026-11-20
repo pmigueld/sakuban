@@ -1,15 +1,3 @@
-/**
- * Specification edits that come from branches other than the author's own checkout.
- *
- * An agent in a chat harness works on a branch of its own. Rather than checking anything out, the
- * server compares that branch with where it left the author's commit (their merge base) and offers
- * its chapters section by section, as a run's proposals are offered. Nothing on the branch or in the
- * author's checkout changes. The author's decisions are kept in their own Sakuban folder, by branch,
- * because a branch name can come from anyone's repository and a decision is the author's alone.
- *
- * Reviewing these proposals is document work, so the routes answer the same whether this server runs
- * agents or only reads runs.
- */
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,33 +9,20 @@ import { HttpError, type ServerContext } from './context.ts';
 import { git, gitOk, readBlobs, repoInfo, specRepoPath } from './git.ts';
 import { serial } from './serial.ts';
 
-/** The longest branch name a request may carry; a name is a path, so it is bounded like one. */
 const MAX_BRANCH = 1024;
-/** The longest proposal key, as a run's decisions allow. */
 const MAX_KEY = 1000;
-/** The most decisions one branch may carry, as a run's record allows. */
 const MAX_DECISIONS = 5000;
 
-/**
- * The namespaces the run engine makes branches in, see `branchName` there. A run's branch is
- * reviewed through its run, not as a branch of its own.
- */
 const RUN_BRANCH = /^sakuban(?:\/|-runs\/|-run-)/;
 
-/** Diff options shared by every comparison here: no colour, no external tools, renames detected. */
 const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '-M'];
 
-/** Decisions per branch, by proposal key. A Map, so a branch named `__proto__` is an ordinary key. */
 type Decisions = Map<string, Map<string, ProposalDecision>>;
 
 function decisionsFile(ctx: ServerContext): string {
   return join(ctx.stateDir, 'branch-decisions.json');
 }
 
-/**
- * The decisions recorded so far. A damaged or hand-edited file leaves entries that are not decisions
- * out; anything that cannot be read at all counts as nothing decided yet.
- */
 function readDecisions(ctx: ServerContext): Decisions {
   const all: Decisions = new Map();
   let raw: unknown;
@@ -68,7 +43,6 @@ function readDecisions(ctx: ServerContext): Decisions {
   return all;
 }
 
-/** Writes the whole file through a temporary one, so a reader never sees half of it. */
 function writeDecisions(ctx: ServerContext, all: Decisions): void {
   mkdirSync(ctx.stateDir, { recursive: true });
   const file = decisionsFile(ctx);
@@ -78,12 +52,6 @@ function writeDecisions(ctx: ServerContext, all: Decisions): void {
   renameSync(temp, file);
 }
 
-/**
- * A branch name from a request, checked the way git checks one. `--branch` takes the name as its
- * value, so a name starting with `-` is the value and never an option; git refuses it as a name all
- * the same. Every command after this addresses the name as `refs/heads/<name>`, an argument that can
- * never parse as an option.
- */
 export async function validateBranchName(ctx: ServerContext, input: unknown): Promise<string> {
   if (typeof input !== 'string' || input === '' || input.length > MAX_BRANCH || /[\0\r\n]/.test(input)) {
     throw new HttpError(400, 'branch must name a local branch');
@@ -93,14 +61,12 @@ export async function validateBranchName(ctx: ServerContext, input: unknown): Pr
   return input;
 }
 
-/** Where a branch left the author's commit, or null when they share no history. */
 async function mergeBase(cwd: string, head: string, branch: string): Promise<string | null> {
   const result = await git(cwd, ['merge-base', head, `refs/heads/${branch}`]);
   const base = result.stdout.trim();
   return result.code === 0 && base !== '' ? base : null;
 }
 
-/** The repository paths of the specification files that differ between two commits. */
 async function changedSpecPaths(cwd: string, base: string, tip: string, spec: string): Promise<string[]> {
   const result = await git(cwd, ['--literal-pathspecs', 'diff', ...DIFF_FLAGS, '--name-only', '-z', base, tip, '--', spec]);
   return result.code === 0 ? result.stdout.split('\0').filter(Boolean) : [];
@@ -108,14 +74,11 @@ async function changedSpecPaths(cwd: string, base: string, tip: string, spec: st
 
 interface ChangedFile {
   path: string;
-  /** The path before a rename, else null. */
   oldPath: string | null;
-  /** The status letter git gives it: `A`, `D`, `M`, `R`, `T`, … */
   status: string;
   binary: boolean;
 }
 
-/** Parses `diff --name-status -z` and `diff --numstat -z` into one list, as `diffFiles` does. */
 function parseChangedFiles(names: string, numstat: string): ChangedFile[] {
   const binary = new Map<string, boolean>();
   const counts = numstat.split('\0');
@@ -125,7 +88,6 @@ function parseChangedFiles(names: string, numstat: string): ChangedFile[] {
     const [added, removed, path] = record.split('\t');
     let target = path;
     if (path === '') {
-      // A rename: the old and new paths follow as separate entries.
       i += 2;
       target = counts[i];
     }
@@ -159,12 +121,10 @@ async function changedFiles(cwd: string, base: string, tip: string, spec: string
   return parseChangedFiles(names, numstat);
 }
 
-/** A chapter path as the interface names it, or null for a file that is not a chapter. */
 function chapterPath(spec: string, path: string): string | null {
   return path.startsWith(`${spec}/`) && /\.md$/i.test(path) && !/[\n\0]/.test(path) ? path.slice(spec.length + 1) : null;
 }
 
-/** The specification files a branch changed, as it has them at `base` and at `tip`. */
 async function proposalFiles(cwd: string, base: string, tip: string, spec: string): Promise<ProposalFile[]> {
   const wanted: Array<{ path: string; base: string | null; proposed: string | null }> = [];
   const want = (path: string | null, atBase: string | null, atTip: string | null) => {
@@ -173,7 +133,6 @@ async function proposalFiles(cwd: string, base: string, tip: string, spec: strin
   for (const file of await changedFiles(cwd, base, tip, spec)) {
     if (file.binary) continue;
     if (file.oldPath !== null) {
-      // A rename is the old chapter going and a new one arriving.
       want(chapterPath(spec, file.oldPath), `${base}:${file.oldPath}`, null);
       want(chapterPath(spec, file.path), null, `${tip}:${file.path}`);
     } else {
@@ -193,16 +152,10 @@ async function proposalFiles(cwd: string, base: string, tip: string, spec: strin
   }));
 }
 
-/**
- * Local branches, other than the author's own and the runs', that changed the specification since
- * they left the author's current commit. Newest tip first.
- */
 export async function listBranches(ctx: ServerContext): Promise<BranchInfo[]> {
   const repo = await repoInfo(ctx.root);
   if (!repo?.head) return [];
   const spec = specRepoPath(ctx, repo);
-  // The full ref name, not the short one: a tag of the same name would make the short name ambiguous.
-  // The tip is sorted by its Unix time, since an ISO time carries an offset that text order ignores.
   const refs = await git(repo.toplevel, [
     'for-each-ref',
     '--format=%(refname)%1f%(objectname)%1f%(committerdate:iso-strict)%1f%(committerdate:unix)',
@@ -227,7 +180,6 @@ export async function listBranches(ctx: ServerContext): Promise<BranchInfo[]> {
     .map((entry) => entry.info);
 }
 
-/** Each specification file a branch changed, as it was at the merge base and as the branch has it. */
 export async function branchProposals(ctx: ServerContext, branchInput: unknown): Promise<BranchProposals> {
   const branch = await validateBranchName(ctx, branchInput);
   const repo = await repoInfo(ctx.root);
@@ -247,7 +199,6 @@ export async function branchProposals(ctx: ServerContext, branchInput: unknown):
   };
 }
 
-/** Records what the author decided about one of a branch's proposals, or forgets it when `decision` is null. */
 export async function decideBranchProposal(
   ctx: ServerContext,
   body: unknown
@@ -258,7 +209,6 @@ export async function decideBranchProposal(
   if (decision !== null && decision !== 'accepted' && decision !== 'declined') {
     throw new HttpError(400, 'decision must be "accepted", "declined" or null');
   }
-  // Read, change and write take turns, so two decisions made at once cannot lose each other.
   return serial(`branch-decisions:${ctx.stateDir}`, async () => {
     const all = readDecisions(ctx);
     const decisions = new Map(all.get(branch) ?? []);

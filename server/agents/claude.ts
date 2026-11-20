@@ -1,8 +1,3 @@
-/**
- * Claude Code: `claude -p --output-format stream-json --verbose`, with the context on standard
- * input. It takes a session id from Sakuban when it starts and keeps the session to resume it,
- * and its own result reports the token usage, so nothing is read back after it exits.
- */
 import { reportedVersion, toolNotInstalled, type AgentAdapter } from './types.ts';
 
 export const CLAUDE_MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
@@ -41,8 +36,6 @@ export const claudeAdapter: AgentAdapter = {
       ...(input.resume ? ['--resume', input.sessionId] : ['--session-id', input.sessionId]),
       ...(input.model ? ['--model', input.model] : []),
       ...(input.effort ? ['--effort', input.effort] : []),
-      // In a sandbox the sign-in brings the account's connectors along, and the sandbox adds a
-      // gateway of its own: neither is part of the specification, so no MCP server is loaded.
       ...(input.isolation.mode === 'sandbox' ? ['--strict-mcp-config'] : []),
       ...extra,
     ];

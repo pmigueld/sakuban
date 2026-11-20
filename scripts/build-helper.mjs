@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-/**
- * Compiles the desktop app's helper (server/desktop.ts) into one executable and puts it where the
- * desktop shell's bundler looks for it: src-tauri/binaries/sakuban-helper-<target triple>.
- *
- *   node scripts/build-helper.mjs [--target <rust target triple>] [--outfile <path>]
- *
- * The target defaults to the one Tauri is building for, then to this machine's. Bun does the
- * compiling, because it can produce an executable for another system from this one.
- */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -15,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Rust target triple → the name Bun gives the same system. */
 const BUN_TARGETS = {
   'aarch64-apple-darwin': 'bun-darwin-arm64',
   'x86_64-apple-darwin': 'bun-darwin-x64',
@@ -25,7 +15,6 @@ const BUN_TARGETS = {
   'x86_64-pc-windows-msvc': 'bun-windows-x64',
 };
 
-/** This machine's triple, worked out without needing a Rust toolchain. */
 function hostTriple() {
   const arch = { arm64: 'aarch64', x64: 'x86_64' }[process.arch];
   const system = { darwin: 'apple-darwin', linux: 'unknown-linux-gnu', win32: 'pc-windows-msvc' }[process.platform];
@@ -49,12 +38,6 @@ const outFile = resolve(
 );
 mkdirSync(dirname(outFile), { recursive: true });
 
-// A compiled Bun program by default reads `bunfig.toml` and `.env` from the folder it is started
-// in, and a `bunfig.toml` can name scripts to run first. The helper's wrapper mode starts in a run's
-// worktree, which is a checkout of the project: without these flags, opening or running a project
-// would run whatever that project's `bunfig.toml` names, and its `.env` could point Sakuban at
-// another settings folder. All four kinds of automatic loading are turned off, including the two
-// that are off by default, so a change of default cannot turn them on.
 const NO_AUTOLOAD = [
   '--no-compile-autoload-bunfig',
   '--no-compile-autoload-dotenv',
@@ -62,9 +45,6 @@ const NO_AUTOLOAD = [
   '--no-compile-autoload-package-json',
 ];
 
-// Pi loads the extension that sends its tools into a run's container from a file, and the helper
-// has no files beside it: the source goes into the helper as a constant, which it writes out to
-// the author's Sakuban folder when a run needs it. See server/runs/places.ts.
 const piExtension = readFileSync(join(root, 'server', 'agents', 'pi-container-tools.ts'), 'utf8');
 
 execFileSync(

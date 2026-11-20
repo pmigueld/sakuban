@@ -35,7 +35,6 @@ const input = (extra: Partial<LaunchInput> = {}): LaunchInput => ({
   ...extra,
 });
 
-/** What a fixture's assistant messages report, summed the way Pi's own message_end records it. */
 function reportedTotals(output: string) {
   const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: 0, messages: 0 };
   for (const line of output.split('\n')) {
@@ -115,13 +114,10 @@ describe('Pi', () => {
       '--session-id',
       'sess-pi-0001',
     ]);
-    // With isolation off, Sakuban still chooses the session folder, so a workspace's own Pi
-    // settings cannot.
     const off = buildLaunch(specOf('pi'), input({ isolation: { mode: 'off', sessionDir: '/state/pi-sessions' } }));
     expect(off.argv.slice(1)).not.toContain('-e');
     const at = off.argv.indexOf('--session-dir');
     expect(off.argv.slice(at, at + 2)).toEqual(['--session-dir', '/state/pi-sessions']);
-    // Without a folder from Sakuban the adapter invents none.
     const bare = buildLaunch(specOf('pi'), input({ isolation: { mode: 'off' } }));
     expect(bare.argv.slice(1)).not.toContain('--session-dir');
   });
@@ -142,7 +138,6 @@ describe('Pi', () => {
       readBack: false,
       isolation: ['off', 'container'],
     });
-    // Pi's tools go into a container by default; its own process stays on the machine.
     expect(spec.adapter.defaultIsolation).toBe('container');
     expect(spec.isolation).toBe('container');
     expect(specOf('pi', { pi: { isolation: 'off' } }).isolation).toBe('off');
@@ -182,7 +177,6 @@ describe('Pi', () => {
     expect(await piAdapter.probeBillingNote!('/usr/bin/pi', runFor('{"status":"ready","provider":"anthropic","authType":"oauth"}\n'))).toBe(
       "Through Pi, a Claude subscription draws on paid extra usage rather than your plan (Pi's own warning). Claude Code uses the plan."
     );
-    // Asking how a sign-in is billed must not refresh it.
     expect(calls[0]).toEqual(['auth', 'check', '--provider', 'anthropic', '--json', '--no-refresh']);
     for (const output of [
       '{"status":"ready","provider":"anthropic","authType":"api_key"}',
@@ -224,7 +218,6 @@ describe('Pi', () => {
       'deepseek/deepseek-flash',
       'fake/fake-model',
     ]);
-    // A listing runs Pi without letting the folder supply anything, and is not mistaken for a row.
     expect(calls).toContainEqual([
       '--list-models',
       '--no-approve',
@@ -266,7 +259,6 @@ describe('Pi JSON parser', () => {
       reasoningTokens: totals.reasoning,
       turns: totals.messages,
       complete: true,
-      // The fixture's costs are catalog arithmetic, not a provider bill.
       costIsEstimate: true,
     });
     expect(usage.costUsd).toBeCloseTo(totals.cost, 12);
@@ -284,7 +276,6 @@ describe('Pi JSON parser', () => {
   it('does not count the session header as a saved session', () => {
     const { parser } = parseAll('pi-json', fixture('pi-no-session.jsonl'));
     expect(parser.sessionId).toBe('01a1f1de-0000-7000-8000-000000000006');
-    // Pi printed where the session would be, then ended before recording anything in it.
     expect(parser.sessionSaved).toBe(false);
     expect(parser.terminal).toBeNull();
   });
@@ -304,7 +295,6 @@ describe('Pi JSON parser', () => {
 
   it('reads a provider error as the run ending, not as the model’s failure', () => {
     const { parser, events } = parseAll('pi-json', fixture('pi-provider-error.jsonl'));
-    // Two attempts, each its own assistant message: both count, and only the last ending stands.
     expect(parser.usage()).toMatchObject({ inputTokens: 24, turns: 2, complete: true });
     expect(parser.terminal).toEqual({ ok: false, message: 'OpenAI API error (529): overloaded' });
     expect(parser.failure).toEqual({
@@ -366,7 +356,6 @@ describe('Pi JSON parser', () => {
     expect(limit.failure).toEqual({
       kind: 'usage-limit',
       message: 'The usage limit was reached: You have hit your ChatGPT usage limit (plus plan). Try again in ~42 min.',
-      // Pi gives a relative wait, not a reset time, so nothing a date can hold is invented.
       resetsAt: null,
     });
 
@@ -407,9 +396,7 @@ describe('Pi JSON parser', () => {
     expect(
       reply('401: {"message":"Authentication Fails, Your api key: ****view is invalid","type":"authentication_error"}').failure
     ).toMatchObject({ kind: 'sign-in' });
-    // A throttle is not the account's plan running out.
     expect(reply('429: Too Many Requests').failure).toMatchObject({ kind: 'provider-error' });
-    // A provider that could not be reached is not the model's failure either.
     expect(reply('Connection error.: fetch failed: connect ECONNREFUSED 127.0.0.1:443').failure).toMatchObject({
       kind: 'provider-error',
     });
@@ -504,14 +491,12 @@ describe('fake pi', () => {
       cwd: dir,
       input: stdin,
       encoding: 'utf8' as const,
-      // The failing behaviours write to stderr; the test reads only the JSON stream.
       stdio: ['pipe', 'pipe', 'ignore'] as ('pipe' | 'ignore')[],
       env: { ...process.env, FAKE_AGENT_LOG: dir },
     };
     try {
       return { dir, output: execFileSync(process.execPath, [join(FIXTURES, 'fake-pi.mjs'), ...args], options) };
     } catch (error) {
-      // A run that fails before its first message exits non-zero; its stream is still readable.
       if (!allowFailure) throw error;
       return { dir, output: String((error as { stdout?: unknown }).stdout ?? '') };
     }

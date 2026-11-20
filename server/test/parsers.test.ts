@@ -25,7 +25,6 @@ describe('Claude Code stream-json parser', () => {
     const parser = createClaudeParser();
     for (const line of lines.filter((l) => !l.includes('"type":"result"'))) parser.feed(line);
     const live = parser.usage();
-    // msg_0010 arrives twice (thinking, then text) with the same usage: counted once.
     expect(live.inputTokens).toBe(2 + 2);
     expect(live.outputTokens).toBe(16 + 4);
     expect(live.cacheReadTokens).toBe(9074 + 21064);
@@ -124,7 +123,6 @@ describe('Claude Code stream-json parser', () => {
         resetsAt: reset,
       });
       expect(parser.terminal).toEqual({ ok: false, message: "You've hit your 5-hour limit · resets 3pm" });
-      // The synthetic message names the model <synthetic>; it must not become the run's model.
       expect(parser.resolvedModel).toBe('claude-haiku-5-5');
       const statuses = events.filter((e) => e.kind === 'status').map((e) => e.text);
       expect(statuses[0]).toContain('claude-haiku-5-5');
@@ -182,7 +180,6 @@ describe('Claude Code stream-json parser', () => {
           JSON.stringify({ type: 'assistant', message: { model: 'claude-test', content: [{ type: 'text', text: 'Carrying on.' }] } }),
         ].join('\n')
       );
-      // Nothing here says how the run ended, and the limit is not what stopped it.
       expect(parser.terminal).toBeNull();
       expect(parser.failure).toBeNull();
     });
@@ -214,7 +211,6 @@ describe('Claude Code stream-json parser', () => {
           JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, api_error_status: 429 }),
         ].join('\n')
       );
-      // The old reset went with the signal; the result names the limit, not a time.
       expect(parser.failure).toMatchObject({ kind: 'usage-limit', resetsAt: null });
     });
 
@@ -352,7 +348,6 @@ describe('opencode json parser', () => {
       costUsd: 0,
       turns: 3,
     });
-    // The final step's step_finish never arrived on standard output.
     expect(usage.complete).toBe(false);
     expect(parser.terminal).toBeNull();
     expect(parser.sessionId).toBe('ses_fixture0001');
@@ -391,7 +386,6 @@ describe('opencode json parser', () => {
     );
     expect(parser.terminal).toEqual({ ok: false, message: 'model not found' });
     expect(events).toEqual([{ kind: 'error', text: 'model not found', isError: true }]);
-    // Nothing says why beyond the model: it stays the model's own error.
     expect(parser.failure).toBeNull();
   });
 

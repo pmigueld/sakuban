@@ -1,12 +1,3 @@
-// A stand-in for the `pi` executable, installed on PATH by the tests as `pi`.
-// Answers --version and --list-models, records its arguments and input, appends to work.txt, reads
-// its prompt from standard input, and speaks Pi's JSON mode: a session header and session events,
-// ending in agent_settled.
-// The model name selects the behaviour: ok (the default), fail (a provider error, then exit 0),
-// die (exits before any message, as a missing sign-in or unknown model does) or sleep (never
-// settles).
-// Like Pi, it writes its session file only once it holds a user or assistant message, in
-// $FAKE_AGENT_LOG/sessions, so --session of an unknown id fails.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -44,13 +35,11 @@ if (option('--session') && !existsSync(join(log, 'sessions', session))) {
 }
 
 const model = option('--model') ?? 'fake-model';
-// A model may be written provider/id; the last segment names the behaviour.
 const behavior = model.split('/').pop();
 emit({ type: 'session', version: 3, id: session, timestamp: new Date().toISOString(), cwd: process.cwd() });
 emit({ type: 'agent_start' });
 emit({ type: 'turn_start' });
 
-/** The prompt Pi records as a user message; writing it is what creates the session file. */
 function saveSession(prompt) {
   const message = { role: 'user', content: [{ type: 'text', text: prompt }], timestamp: Date.now() };
   emit({ type: 'message_start', message });
@@ -83,7 +72,6 @@ if (behavior === 'sleep') {
   appendFileSync('work.txt', `${option('--session') ? 'continued' : 'started'} ${runId}\n`);
 
   if (behavior === 'fail') {
-    // Two attempts, as Pi retries a provider error: each attempt ends its own agent run.
     const failed = { ...base, role: 'assistant', content: [], usage, stopReason: 'error', errorMessage: 'OpenAI API error (529): overloaded', timestamp: Date.now() };
     start();
     emit({ type: 'message_end', message: failed });

@@ -19,7 +19,6 @@ const THEIRS = BASE.replace('A run is one model.', 'A run is one model implement
   .replace('## Old idea\n\nTo be dropped.\n', '');
 const RUN = { id: '20261114-061502123-k3x9q2', status: 'succeeded', outcome: { headCommit: 'abc' } } as unknown as Run;
 
-/** Reads the run from the store, as the margin does, so a recorded decision shows. */
 function Panel({ readOnly = false }: { readOnly?: boolean }) {
   const run = useApp((s) => s.runs[0]);
   return <Proposals run={run} readOnly={readOnly} />;
@@ -56,12 +55,10 @@ describe('Proposals', () => {
 
     fireEvent.click(card('03-engine.md#runs').querySelector('[data-variant="primary"]')!);
     await waitFor(() => expect(titles(view.container)).toEqual(['03-engine.md#limits', '03-engine.md#old-idea']));
-    // Only that section changed in the author's chapter.
     expect(getState().files[0].content).toBe(BASE.replace('A run is one model.', 'A run is one model implementing one slice.'));
     expect(api.writeFile).toHaveBeenCalledWith({ path: '03-engine.md', content: getState().files[0].content, baseHash: hashText(BASE) });
     expect(api.decideProposal).toHaveBeenCalledWith(RUN.id, '03-engine.md#runs', 'accepted');
 
-    // An addition lands where the run had it; a removal asks first.
     fireEvent.click(card('03-engine.md#limits').querySelector('[data-variant="primary"]')!);
     await waitFor(() => expect(titles(view.container)).toEqual(['03-engine.md#old-idea']));
     fireEvent.click(view.getByText('Remove it'));
@@ -102,7 +99,6 @@ describe('Proposals', () => {
 
   it('does not remove a section the author edited after the question, when the write is retried', async () => {
     const edited = BASE.replace('To be dropped.', 'To be dropped, and then kept by the author.');
-    // The first write meets a conflict: the chapter on disk holds the author's new sentence. The retry must not delete it.
     vi.mocked(api.writeFile).mockReset();
     vi.mocked(api.writeFile).mockRejectedValueOnce(new ApiError(409, 'conflict', { error: 'conflict', file: file('03-engine.md', edited) }));
     const view = render(<Panel />);

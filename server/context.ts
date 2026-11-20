@@ -4,89 +4,54 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { hashText } from '../src/core/hash.ts';
 import type { IsolationMode, RunMode, ServerEvent } from '../src/core/types.ts';
 
-/**
- * How one agent is invoked. This is executable configuration, so it is only ever read from the
- * author's own settings folder and never from the workspace: opening someone else's repository
- * must not be able to change what a click on "Run" executes.
- */
 export interface AgentConfig {
   label?: string;
-  /** Claude Code: value for --permission-mode. */
   permissionMode?: string;
-  /** Claude Code: entries for --allowedTools and --disallowedTools. */
   allowedTools?: string[];
   disallowedTools?: string[];
-  /** opencode: pass --auto. */
   autoApprove?: boolean;
   extraArgs?: string[];
-  /** Custom agents: argv with `{model}` and `{promptFile}` placeholders. */
   command?: string[];
   prompt?: 'stdin' | 'arg' | 'file';
   parser?: 'text' | 'claude-stream-json' | 'opencode-json' | 'pi-json';
   models?: string[];
-  /** Where its runs do their work, see spec/03-execution.md#isolation. Left out: the adapter's default. */
   isolation?: IsolationMode;
 }
 
-/** How container runs are made. Every key is optional; see `loadUserConfig` for the defaults. */
 export interface ContainerConfig {
-  /** The image a container run's tools work in. It needs git and a POSIX shell. */
   image: string;
-  /** Absolute path of the docker program; null to look it up on PATH. */
   docker: string | null;
 }
 
-/** How sandbox runs are made. */
 export interface SandboxConfig {
-  /** Memory for each sandbox, as `sbx` takes it (`4g`); null for the sandbox tool's default. */
   memory: string | null;
-  /** CPUs for each sandbox; null for the sandbox tool's default. */
   cpus: number | null;
-  /** Absolute path of the sbx program; null to look it up on PATH. */
   sbx: string | null;
 }
 
 export const DEFAULT_CONTAINER_IMAGE = 'node:24-bookworm';
 
-/** `sakuban.config.json` in the workspace. Nothing in it can run a command. */
 export interface WorkspaceConfig {
   specDir: string;
   maxParallelRuns: number;
 }
 
-/**
- * A command Sakuban runs in a run's worktree: program and arguments, never through a shell. Like
- * agents it is executable configuration, so it only ever comes from the author's own settings.
- */
 export interface ScriptConfig {
   command: string[];
-  /** Minutes it may take before it is stopped. */
   timeoutMinutes: number;
 }
 
-/** The commands for one workspace. */
 export interface WorkspaceScripts {
-  /** Run in a new run's worktree before its agent starts, such as installing dependencies. */
   setup: ScriptConfig | null;
-  /** Run in the worktree after an agent that succeeded, such as the project's tests. */
   check: ScriptConfig | null;
 }
 
-/** `config.json` in the author's Sakuban folder (`~/.sakuban` unless SAKUBAN_HOME is set). */
 export interface UserConfig {
   agents: Record<string, AgentConfig>;
-  /** Folder that holds run worktrees for every workspace. */
   worktreeRoot: string | null;
-  /** Minutes a run may take before it is stopped. */
   runTimeoutMinutes: number;
-  /**
-   * Commands per workspace, keyed by the workspace folder as it is written in the settings: an
-   * absolute path, with `~/` expanded to the author's home. Only entries that were valid are kept.
-   */
   workspaces: Record<string, WorkspaceScripts>;
-  /** How container runs are made, see spec/03-execution.md#isolation. */
   container: ContainerConfig;
-  /** How sandbox runs are made. */
   sandbox: SandboxConfig;
 }
 
@@ -98,37 +63,20 @@ export interface EventBus {
 }
 
 export interface ServerContext {
-  /** Absolute workspace root. */
   root: string;
   name: string;
-  /** Spec folder relative to root, posix separators. */
   specDir: string;
-  /** Absolute spec folder. */
   specPath: string;
-  /** Absolute `.sakuban` folder inside the workspace: run records and logs. Never committed. */
   dataDir: string;
-  /** Absolute folder for this workspace's run worktrees. Outside the workspace on purpose. */
   worktreeDir: string;
-  /**
-   * Absolute folder, in the author's Sakuban folder, for what a workspace must not be able to
-   * supply: which runs this machine created, and the processes behind them.
-   */
   stateDir: string;
-  /** The author's Sakuban folder. */
   home: string;
   config: WorkspaceConfig;
   user: UserConfig;
-  /** This workspace's setup and check commands, from the author's settings. */
   scripts: WorkspaceScripts;
-  /**
-   * Whether this server starts agents or only reads runs, see spec/05-server.md#run-mode. A server
-   * that only reads never takes up the workspace's runs, so every change to a run is refused.
-   */
   runMode: RunMode;
   bus: EventBus;
-  /** Whether runs can be started. Replaced by the run engine once it is loaded. */
   runsAvailability: () => Promise<{ available: boolean; reason: string | null }>;
-  /** Called after a chapter is renamed through the API, so stored refs can follow it. Set by the run engine. */
   onChapterRenamed: (fromPath: string, toPath: string) => Promise<void>;
 }
 
@@ -149,9 +97,7 @@ function createBus(): EventBus {
       for (const listener of listeners) {
         try {
           listener(event);
-        } catch {
-          // A broken subscriber must not stop delivery to the others.
-        }
+        } catch {}
       }
     },
     subscribe(listener) {
@@ -189,14 +135,12 @@ export function loadWorkspaceConfig(root: string): WorkspaceConfig {
   return { specDir, maxParallelRuns };
 }
 
-/** An absolute path, or null: a program named any other way would be looked up in the wrong place. */
 function absolutePath(value: unknown): string | null {
   return typeof value === 'string' && isAbsolute(value) ? value : null;
 }
 
 function readContainer(input: Record<string, unknown>): ContainerConfig {
   const raw = input.container && typeof input.container === 'object' ? (input.container as Record<string, unknown>) : {};
-  // An image reference may never be mistaken for a flag, nor carry a line break into a command line.
   const image =
     typeof raw.image === 'string' && raw.image.trim() === raw.image && raw.image !== '' && !raw.image.startsWith('-') && !/[\s\0]/.test(raw.image)
       ? raw.image
@@ -242,14 +186,11 @@ export function loadUserConfig(home: string): UserConfig {
   };
 }
 
-/** The time limits, in minutes, a command written as a list alone gets. Checks may run longer than setups. */
 const SCRIPT_DEFAULTS = { setup: 15, check: 30 } as const;
-/** The longest time limit a timer can keep: 2^31 - 1 milliseconds, in whole minutes. */
 const MAX_SCRIPT_MINUTES = 35_791;
 
 type ScriptKind = keyof typeof SCRIPT_DEFAULTS;
 
-/** What is wrong with a command, or null when it can be run. */
 function commandProblem(command: unknown): string | null {
   if (!Array.isArray(command) || command.length === 0) return 'must be a non-empty list of strings';
   if (!command.every((part) => typeof part === 'string' && part !== '')) return 'must be a list of non-empty strings';
@@ -258,10 +199,6 @@ function commandProblem(command: unknown): string | null {
   return null;
 }
 
-/**
- * One command from the settings, either written as the list alone or as `{ command, timeoutMinutes }`.
- * A command that cannot be run is left out and said so once, with the workspace it belongs to.
- */
 function readScript(value: unknown, kind: ScriptKind, where: string): ScriptConfig | null {
   const entry = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
   const command = entry ? entry.command : value;
@@ -271,7 +208,6 @@ function readScript(value: unknown, kind: ScriptKind, where: string): ScriptConf
     console.warn(`[sakuban] config.json: ${where}: ${kind} ${problem}, so it was left out.`);
     return null;
   }
-  // A timer cannot wait longer than about 24 days; asked to, it fires at once and would stop the command as it starts.
   if (typeof timeoutMinutes !== 'number' || !Number.isFinite(timeoutMinutes) || timeoutMinutes <= 0 || timeoutMinutes > MAX_SCRIPT_MINUTES) {
     console.warn(`[sakuban] config.json: ${where}: ${kind} timeoutMinutes must be a number of minutes greater than 0 and at most ${MAX_SCRIPT_MINUTES}, so it was left out.`);
     return null;
@@ -279,13 +215,11 @@ function readScript(value: unknown, kind: ScriptKind, where: string): ScriptConf
   return { command: [...(command as string[])], timeoutMinutes };
 }
 
-/** The folder a workspace key names: an absolute path, or one starting with `~/`. Null for anything else. */
 function workspaceFolder(key: string): string | null {
   if (key.startsWith('~/')) return resolve(join(homedir(), key.slice(2)));
   return isAbsolute(key) ? resolve(key) : null;
 }
 
-/** The `workspaces` of the settings: commands per folder, only the entries that hold a command that can run. */
 function readWorkspaces(input: Record<string, unknown>): Record<string, WorkspaceScripts> {
   const workspaces: Record<string, WorkspaceScripts> = {};
   const raw = input.workspaces;
@@ -309,10 +243,7 @@ function readWorkspaces(input: Record<string, unknown>): Record<string, Workspac
   return workspaces;
 }
 
-/** The setup and check commands configured for the workspace at `root`. Neither when none matches. */
 export function scriptsFor(user: UserConfig, root: string): WorkspaceScripts {
-  // The author may reach the same folder by another way, or spell its name another way on a disk
-  // that ignores case: the folder is compared as it really is, never as it was typed.
   const here = physical(root);
   for (const [folder, scripts] of Object.entries(user.workspaces)) {
     if (physical(folder) === here) return scripts;
@@ -320,10 +251,6 @@ export function scriptsFor(user: UserConfig, root: string): WorkspaceScripts {
   return { setup: null, check: null };
 }
 
-/**
- * Where a path really is: links followed, and spelled the way the disk spells it. On a file system
- * that ignores case, `SPEC` and `spec` are one folder and must compare as one.
- */
 function physical(path: string): string {
   try {
     return realpathSync.native(path);
@@ -332,7 +259,6 @@ function physical(path: string): string {
   }
 }
 
-/** Whether a folder has markdown in it, directly or one folder down: what a specification folder looks like. */
 function holdsMarkdown(folder: string): boolean {
   const markdownIn = (dir: string, deeper: boolean): boolean => {
     let entries;
@@ -348,7 +274,6 @@ function holdsMarkdown(folder: string): boolean {
   return markdownIn(folder, true);
 }
 
-/** The folders above `folder`, nearest first, up to and including the root of the repository it is in. Empty when it is in none. */
 function upToRepository(folder: string): string[] {
   const above: string[] = [];
   for (let current = dirname(folder); ; current = dirname(current)) {
@@ -358,30 +283,13 @@ function upToRepository(folder: string): string[] {
   }
 }
 
-/**
- * The workspace a folder belongs to: nearly always the folder itself.
- *
- * The one exception is the author pointing Sakuban at a specification folder instead of the
- * project that holds it. Sakuban would look for a specification folder inside it, find none and
- * show an empty document while the chapters sit right there. What the author means is plain, so
- * the project is the workspace.
- *
- * This is only done when all of it holds: the folder has no specification folder of its own, it
- * is not the root of a repository, it has markdown in it, and a folder above it names exactly this
- * folder as its specification folder. A folder above counts when its `sakuban.config.json` says
- * so, looking no higher than the repository the folder is in, or when it is the folder directly
- * above and the specification folder has the usual name.
- *
- * "Above" is where the folder really is, not how its path was written: a link in the path must not
- * lead out of the repository the folder is in and into another one.
- */
 export function workspaceFor(folderArg: string): string {
   const folder = resolve(folderArg);
   let own: WorkspaceConfig;
   try {
     own = loadWorkspaceConfig(folder);
   } catch {
-    return folder; // its settings are broken: opening it says so
+    return folder;
   }
   if (existsSync(join(folder, own.specDir)) || existsSync(join(folder, '.git')) || !holdsMarkdown(folder)) return folder;
 
@@ -390,25 +298,20 @@ export function workspaceFor(folderArg: string): string {
     try {
       return physical(join(above, loadWorkspaceConfig(above).specDir)) === target;
     } catch {
-      return false; // that folder's settings are broken, so it names nothing
+      return false;
     }
   };
 
-  // A project that says where its specification is. A project ends at its repository; without
-  // one, only the folder directly above is asked.
   const parent = dirname(target);
   const candidates = upToRepository(target);
   for (const above of candidates.length > 0 ? candidates : [parent]) {
     if (existsSync(join(above, 'sakuban.config.json')) && names(above)) return above;
   }
-  // Otherwise the usual layout: a folder named `spec` directly inside its project.
   return names(parent) ? parent : folder;
 }
 
 export interface ContextOptions {
-  /** The author's Sakuban folder. Defaults to SAKUBAN_HOME, then `~/.sakuban`. */
   home?: string;
-  /** Whether this server starts agents or only reads runs. Defaults to starting them. */
   runMode?: RunMode;
 }
 
@@ -419,7 +322,6 @@ export function createContext(rootArg: string, options: ContextOptions = {}): Se
   const config = loadWorkspaceConfig(root);
   const user = loadUserConfig(home);
   const name = basename(root);
-  // One folder per workspace, named so a person can find it and unique even when two workspaces share a name.
   const slug = `${name.replace(/[^A-Za-z0-9._-]+/g, '-') || 'workspace'}-${hashText(root).slice(0, 8)}`;
   return {
     root,
@@ -440,7 +342,6 @@ export function createContext(rootArg: string, options: ContextOptions = {}): Se
   };
 }
 
-/** Creates `.sakuban/` with an ignore file so nothing inside it is ever staged. */
 export function ensureDataDir(ctx: ServerContext): void {
   mkdirSync(ctx.dataDir, { recursive: true });
   const ignore = join(ctx.dataDir, '.gitignore');

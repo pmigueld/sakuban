@@ -21,12 +21,6 @@ function hostName(header: string): string {
   return value.split(':')[0];
 }
 
-/**
- * The server can write files and start processes, so it only answers its own page.
- * - `Host` must be a loopback name: stops DNS rebinding.
- * - `Origin`, when sent, must be this server: stops other sites from calling the API.
- * - Mutations must be JSON: a cross-site form cannot produce that without a preflight we never grant.
- */
 export function guard(req: Request, res: Response, next: NextFunction): void {
   const host = req.headers.host ?? '';
   if (!LOOPBACK_HOSTS.has(hostName(host))) {
@@ -55,17 +49,10 @@ export function guard(req: Request, res: Response, next: NextFunction): void {
   next();
 }
 
-/** The header the desktop shell sends its per-launch secret in. */
 export const TOKEN_HEADER = 'x-sakuban-token';
 
 const digest = (value: string) => createHash('sha256').update(value).digest();
 
-/**
- * Refuses every request that does not carry the secret. The desktop shell makes one up for each
- * launch and hands it to the helper on standard input, so it is in no file, argument or environment
- * variable, and the page never sees it: requests reach the helper only through the shell, which
- * adds it. Both sides are hashed first so the comparison takes the same time for any guess.
- */
 export function requireToken(token: string) {
   const expected = digest(token);
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -80,7 +67,6 @@ export function requireToken(token: string) {
 
 type Handler = (req: Request, res: Response) => Promise<unknown> | unknown;
 
-/** Wraps an async handler: the returned value is sent as JSON, thrown HttpErrors become responses. */
 export function route(handler: Handler) {
   return (req: Request, res: Response, next: NextFunction): void => {
     Promise.resolve()
@@ -113,11 +99,9 @@ export interface SakubanApp {
   close(): void;
 }
 
-/** Registers further API routes (runs, history). Called before the error handler is installed. */
 export type RouteModule = (app: Express, ctx: ServerContext, helpers: { watcher: SpecWatcher }) => void | Promise<void>;
 
 export interface AppOptions {
-  /** When set, every request must carry this secret, see `requireToken`. */
   token?: string;
 }
 
@@ -130,7 +114,6 @@ export async function createApp(ctx: ServerContext, modules: RouteModule[] = [],
 
   const watcher = await watchSpec(ctx, () => getGitState(ctx));
 
-  // Changes to the specification folder take turns, see `specChange`.
   const change = (handler: Handler) => route((req, res) => specChange(ctx, async () => handler(req, res)));
 
   app.get(

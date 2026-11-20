@@ -21,7 +21,6 @@ function specOf(id: string, agents: Record<string, AgentConfig> = {}) {
   return agentSpecs(ws.ctx).find((spec) => spec.id === id)!;
 }
 
-/** A megabyte and a half: more than any command line can carry. */
 const CONTEXT = 'The whole specification. '.repeat(60_000);
 const input = (extra: Partial<LaunchInput> = {}): LaunchInput => ({
   model: null,
@@ -78,7 +77,6 @@ describe('adapters', () => {
     expect(specOf('claude').isolation).toBe('off');
     expect(specOf('opencode').isolation).toBe('off');
     expect(specOf('claude', { claude: { isolation: 'sandbox' } }).isolation).toBe('sandbox');
-    // Anything else is not a choice, and the default stands.
     expect(specOf('claude', { claude: { isolation: 'vm' as never } }).isolation).toBe('off');
   });
 
@@ -92,7 +90,6 @@ describe('adapters', () => {
       readBack: false,
       isolation: ['off'],
     });
-    // Printing opencode's format does not let it be read back with opencode's arguments.
     expect(spec.adapter.readBack).toBeUndefined();
   });
 
@@ -106,7 +103,6 @@ describe('adapters', () => {
 });
 
 describe('opencode’s session record', () => {
-  /** A stand-in for the `opencode` executable, answering whatever the fake body says. */
   function fakeOpencode(body: string): string {
     const dir = mkdtempSync(join(tmpdir(), 'sakuban-opencode-'));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));

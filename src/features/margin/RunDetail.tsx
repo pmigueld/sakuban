@@ -32,7 +32,6 @@ const END_REASON: Record<string, string> = {
   'spawn-failed': 'The agent could not be started.',
 };
 
-/** Re-renders once a second while a run is in progress, so durations keep counting. */
 function useTick(active: boolean): void {
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -42,7 +41,6 @@ function useTick(active: boolean): void {
   }, [active]);
 }
 
-/** A setup or check command: its result in words, how long it ran, the command, and its output on request. */
 function ScriptRow({ label, script }: { label: string; script: ScriptResult }) {
   const [showOutput, setShowOutput] = useState(false);
   const duration = scriptDurationMs(script);
@@ -173,28 +171,22 @@ function ContextText({ runId }: { runId: string }) {
   );
 }
 
-/** Everything about one run: what it cost, where it lives in git, what it said and what it changed. */
 export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const runs = useApp((s) => s.runs);
   const runMode = useApp((s) => s.runMode);
-  // Whatever changes a run is offered only where this server starts agents; a reading copy shows the same run.
   const mayChange = !readOnly && runMode === 'execute';
   const [tab, setTab] = useState<DetailTab>('summary');
   const [applying, setApplying] = useState(false);
   const branch = useApp((s) => s.git?.branch ?? null);
   const active = isActive(run);
   const checkRunning = checkState(run) === 'running';
-  // Stop, the verdict and deletion wait for the check too: it is still working in the worktree.
   const busy = active || checkRunning;
   useTick(busy);
-  // One attempt to bring stranded work out: idle, under way, or after one that did not work. The
-  // newest action is always called, whichever run is open.
   const latestBringOut = useRef<() => Promise<boolean>>(async () => false);
   latestBringOut.current = () => bringOutAgain(run.id);
   const [bringOut, sendBringOut] = useMachine(bringOutMachine, { input: { bring: () => latestBringOut.current() } });
   const bringingOut = bringOut.matches('bringingOut');
-  // The attempt was made for one run; opening another starts from idle.
   useEffect(() => sendBringOut({ type: 'RESET' }), [run.id, sendBringOut]);
 
   useEffect(() => setTab(isActive(run) ? 'log' : 'summary'), [run.id]);
@@ -206,12 +198,10 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const section = spec.sectionByRef.get(run.sectionRef);
   const parent = run.parentRunId ? runs.find((r) => r.id === run.parentRunId) : undefined;
   const hasChild = runs.some((r) => r.parentRunId === run.id);
-  // A continuation that started holds the run's place: it is the one to bring the work out from.
   const placeHolder = runs.some((r) => r.parentRunId === run.id && (isActive(r) || r.startedAt !== null));
   const files = run.outcome?.files ?? [];
   const specFiles = run.outcome?.specFiles ?? [];
   const models = Object.entries(run.usage.byModel);
-  // Continue and resume exclude each other: continue only once the specification has changed, resume only while it has not.
   const stale = staleness(spec, run);
   const canContinue =
     mayChange &&
@@ -230,7 +220,6 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const tabs: Array<[DetailTab, string]> = [
     ['summary', 'Summary'],
     ['changes', files.length > 0 ? `Changes ${files.length}` : 'Changes'],
-    // No count here: proposals are per section, and how many are left depends on the author's text.
     ...(specFiles.length > 0 ? ([['proposals', 'Proposals']] as Array<[DetailTab, string]>) : []),
     ['log', 'Log'],
     ['context', 'Context'],

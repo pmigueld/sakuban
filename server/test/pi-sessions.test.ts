@@ -12,7 +12,6 @@ afterEach(() => {
   cleanups = [];
 });
 
-/** Installs the fake `pi` on PATH. Returns a function that restores PATH. */
 function installFakePi(): () => void {
   const bin = mkdtempSync(join(tmpdir(), 'sakuban-bin-'));
   const launcher = join(bin, 'pi');
@@ -45,7 +44,6 @@ describe('a Pi run’s session', () => {
     expect(end.status).toBe('succeeded');
     expect(end.sessionId).toBe(run.sessionId);
     expect(end.sessionSaved).toBe(true);
-    // Isolation off still tells Pi where the author's state folder holds its sessions.
     const args = JSON.parse(readFileSync(join(ws.log, `${run.id}.args.json`), 'utf8')) as string[];
     const dir = args.indexOf('--session-dir');
     expect(args.slice(dir, dir + 2)).toEqual(['--session-dir', join(ws.ctx.stateDir, 'pi-sessions')]);
@@ -56,7 +54,6 @@ describe('a Pi run’s session', () => {
     const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'pi', model: 'die' }] });
     const end = await done(engine, run.id);
     expect(end.status).toBe('failed');
-    // An id was allocated for Pi, but Pi never wrote a session to open.
     expect(end.sessionId).toBe(run.sessionId);
     expect(end.sessionSaved).toBe(false);
     await expect(engine.cont(run.id)).rejects.toMatchObject({

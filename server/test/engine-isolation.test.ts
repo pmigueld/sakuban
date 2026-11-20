@@ -1,9 +1,3 @@
-/**
- * How the engine treats an isolated run, with its sandbox replaced by a stand-in that works in the
- * run's worktree: the place is made in the background and the run starts once it is ready, the
- * agent is started through the place, its work is brought out when it ends, the workspace's
- * commands are not run, and a run is never carried on somewhere its author no longer asks for.
- */
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -20,7 +14,6 @@ import { engineFor, register as registerRuns } from '../runs/routes.ts';
 import { newRunId } from '../runs/store.ts';
 import { finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
 
-// The sandbox tool may not be on this machine; the engine is what is tested here, not `sbx`.
 vi.mock('../isolation.ts', async (original) => ({
   ...(await original<typeof import('../isolation.ts')>()),
   isolationProblem: async () => null,
@@ -38,11 +31,9 @@ interface Calls {
   removed: string[];
   stopped: string[];
   exists: boolean;
-  /** Resolves the place being made; the run waits for it. */
   release: () => void;
 }
 
-/** A sandbox that is the run's worktree, so the stand-in `claude` can work in it. */
 function standInPlaces(calls: Calls): Partial<PlaceOps> {
   let ready: Promise<void> = new Promise((resolve) => (calls.release = resolve));
   return {
@@ -86,7 +77,6 @@ async function setUp(scripts?: { setup?: unknown; check?: unknown }): Promise<{ 
 
 const start = (engine: RunEngine) => engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: 'ok' }] });
 
-/** An engine whose places are the stand-in, changed by the test before it is made. */
 async function setUpWith(change: (places: Partial<PlaceOps>, calls: Calls) => void): Promise<{ ws: TestWorkspace; engine: RunEngine; calls: Calls }> {
   cleanups.push(installFakeClaude());
   const ws = makeWorkspace({ agents: { claude: { isolation: 'sandbox' } } });
@@ -103,7 +93,6 @@ describe('an isolated run', () => {
   it('is answered at once, waits for its place, starts in it once it is ready, and comes back through it', async () => {
     const { ws, engine, calls } = await setUp();
     const [run] = await start(engine);
-    // The request is answered while the place is still being made, and nothing has started.
     expect(run.status).toBe('queued');
     expect(calls.made).toEqual([run.id]);
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -115,10 +104,8 @@ describe('an isolated run', () => {
     expect(ended.isolation).toEqual({ mode: 'sandbox', sandbox: placeName(run.id) });
     expect(calls.prepared).toEqual([run.id]);
     expect(calls.collected).toEqual([run.id]);
-    // The stand-in agent's work came back as a commit on the run's branch.
     expect(ended.outcome?.files.map((f) => f.path)).toContain('work.txt');
     expect(readFileSync(join(ended.worktreePath!, 'work.txt'), 'utf8')).toContain(`started ${run.id}`);
-    // It was told it is in a sandbox, so it turns MCP servers off.
     const args = JSON.parse(readFileSync(join(ws.log, `${run.id}.args.json`), 'utf8')) as string[];
     expect(args).toContain('--strict-mcp-config');
     const log = engine.events(run.id).map((e) => e.text);
@@ -150,7 +137,6 @@ describe('an isolated run', () => {
     await expect(engine.cont(run.id)).rejects.toThrow(/sandbox has been removed/);
 
     calls.exists = true;
-    // The author has since moved Claude Code back onto the machine, while the run's work is in a sandbox.
     await engine.close();
     const config = JSON.parse(readFileSync(join(ws.home, 'config.json'), 'utf8'));
     config.agents.claude = { isolation: 'off' };
@@ -208,11 +194,10 @@ describe('a server that stops owning the workspace', () => {
       closed = true;
     });
     await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(closed).toBe(false); // still making the place
+    expect(closed).toBe(false);
     calls.release();
     await closing;
     expect(closed).toBe(true);
-    // Nothing was started: the run was still waiting for its place.
     expect(calls.prepared).toEqual([]);
     expect(engine.get(run.id)?.status).toBe('queued');
   });
@@ -221,7 +206,7 @@ describe('a server that stops owning the workspace', () => {
     const { ws, engine, calls } = await setUp();
     const [run] = await start(engine);
     const closing = engine.close();
-    calls.release(); // the place was made just as the server stopped
+    calls.release();
     await closing;
     expect(engine.get(run.id)?.status).toBe('queued');
 
@@ -240,7 +225,6 @@ describe('a server that stops owning the workspace', () => {
     const [parent] = await start(engine);
     await waitFor(() => finished(engine.get(parent.id)), 'the run to end');
 
-    // A continuation shares its parent's place, which holds the parent's work.
     const child = {
       ...engine.get(parent.id)!,
       id: newRunId(),
@@ -284,7 +268,7 @@ describe('a server that stops owning the workspace', () => {
       closed = true;
     });
     await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(closed).toBe(false); // still bringing the work out
+    expect(closed).toBe(false);
     releaseCollect();
     await closing;
     expect(closed).toBe(true);
@@ -297,15 +281,11 @@ describe('a server that stops owning the workspace', () => {
     const [run] = await start(engine);
     await waitFor(() => finished(engine.get(run.id)), 'the run to end');
 
-    // A live process, as the agent would be had the server stopped between writing the process
-    // record and writing the run as running.
     const sleeper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
     cleanups.push(() => {
       try {
         process.kill(sleeper.pid!, 'SIGKILL');
-      } catch {
-        // Already gone.
-      }
+      } catch {}
     });
     const spawnedAt = '2026-11-19T10:00:00.000Z';
     engine.store.writeProc(run.id, { pid: sleeper.pid!, startTime: null, spawnedAt, stdoutOffset: 0, stderrOffset: 0 });
@@ -331,16 +311,13 @@ describe('a server that stops owning the workspace', () => {
       };
     });
     const [run] = await start(engine);
-    calls.release(); // the place is made
+    calls.release();
     await waitFor(() => calls.prepared.length === 1, 'the agent to be readied');
 
-    // The server lets go while the place is being readied; it waits for that to settle, so the stop
-    // it asks for is done before the workspace is let go.
     const closing = engine.close();
     ready();
     await closing;
 
-    // No agent was started, and what had been started of the place was stopped.
     expect(existsSync(join(ws.log, `${run.id}.args.json`))).toBe(false);
     expect(calls.stopped).toEqual([placeName(run.id)]);
     expect(engine.get(run.id)?.status).toBe('queued');
@@ -364,7 +341,6 @@ describe('bringing the work out', () => {
     expect(ended.error).toBe(
       'The work could not be brought out of its sandbox: the daemon said no. It is kept there; continuing the run, or bringing it out again, tries again.'
     );
-    // The branch's old head is not presented as its work, and nothing removed its place.
     expect(ended.outcome).toBeNull();
     expect(calls.removed).toEqual([]);
     expect(engine.events(run.id).some((e) => e.text.startsWith('Brought the work out'))).toBe(false);
@@ -395,7 +371,6 @@ describe('bringing the work out', () => {
     expect(restored.endReason).toBe('completed');
     expect(restored.error).toBeNull();
     expect(restored.agentEnding).toBeNull();
-    // The work it brought out is now its outcome.
     expect(restored.outcome?.files.map((f) => f.path)).toContain('work.txt');
     const log = engine.events(run.id).map((e) => e.text);
     expect(log.some((text) => text.startsWith('Brought the work out of its sandbox again'))).toBe(true);
@@ -483,7 +458,7 @@ describe('removing a place', () => {
 
   it('keeps the run and its worktree when the program that would remove its place is missing', async () => {
     const { engine, calls } = await setUpWith((places) => {
-      places.removePlace = removePlace; // the real one, with no `sbx` to be found
+      places.removePlace = removePlace;
     });
     calls.release();
     const [run] = await start(engine);

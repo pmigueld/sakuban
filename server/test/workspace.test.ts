@@ -66,7 +66,6 @@ describe('workspace routes', () => {
     const snapshot = await call(base, 'GET', '/api/workspace');
     expect(snapshot.data.files.map((f: { path: string }) => f.path).sort()).toEqual(['01-intro.md', '02-other.md']);
     expect(snapshot.data.git).toMatchObject({ branch: 'main', dirtySpecFiles: [] });
-    // No run engine is registered in this test, and the server says so rather than pretending.
     expect(snapshot.data.runs.available).toBe(false);
 
     const intro = snapshot.data.files.find((f: { path: string }) => f.path === '01-intro.md');
@@ -76,7 +75,6 @@ describe('workspace routes', () => {
     expect(saved.status).toBe(200);
     expect(ws.read('spec/01-intro.md')).toBe(`${INTRO}More.\n`);
 
-    // The same base hash again: the file has moved on, so nothing is written and the newer text comes back.
     const stale = await call(base, 'PUT', '/api/files', { path: '01-intro.md', content: 'clobber', baseHash: intro.hash });
     expect(stale.status).toBe(409);
     expect(stale.data).toMatchObject({ error: 'conflict', file: { content: `${INTRO}More.\n` } });
@@ -96,13 +94,10 @@ describe('workspace routes', () => {
     expect(renamed.status).toBe(200);
     expect(renamed.data.skipped).toEqual([]);
     expect(renamed.data.rewritten.map((f: { path: string }) => f.path)).toEqual(['01-intro.md']);
-    // A link that used the full name gets the new full name, folder included; the short one stays short.
     expect(ws.read('spec/01-intro.md')).toBe('# Intro\n\nSee [[part/05-rest#detail]], [[rest]] and itself: [[01-intro#intro|here]].\n');
-    // The renamed chapter's own text does not name itself in prose, so it is byte for byte the same.
     expect(renamed.data.file.content).toBe(ws.read('spec/part/05-rest.md'));
     expect(ws.read('spec/part/05-rest.md')).toContain('Not a link: `[[02-other]]`');
 
-    // Renaming the other one rewrites the link in the first chapter's own text and in the second's front matter.
     const second = await call(base, 'POST', '/api/files/rename', { from: '01-intro.md', to: '01-start.md' });
     expect(second.data.file.content).toContain('itself: [[01-start#intro|here]]');
     expect(ws.read('spec/part/05-rest.md')).toContain('parent: "[[start#intro]]"');
@@ -121,7 +116,6 @@ describe('workspace routes', () => {
     const created = await call(base, 'PUT', '/api/files', { path: 'part/03-new.md', content: '# New\n', baseHash: null });
     expect(created.status).toBe(200);
     expect(ws.read('spec/part/03-new.md')).toBe('# New\n');
-    // Creating over an existing chapter is a conflict, not an overwrite.
     expect((await call(base, 'PUT', '/api/files', { path: 'part/03-new.md', content: 'x', baseHash: null })).status).toBe(409);
 
     const renamed = await call(base, 'POST', '/api/files/rename', { from: 'part/03-new.md', to: '03-renamed.md' });
@@ -149,7 +143,6 @@ describe('workspace routes', () => {
     const viaLink = await call(base, 'PUT', '/api/files', { path: 'escape/secret.md', content: 'overwritten', baseHash: hashText('secret\n') });
     expect(viaLink.status).toBe(400);
     expect(readFileSync(join(outside, 'secret.md'), 'utf8')).toBe('secret\n');
-    // A wrong base hash must not be answered with the outside file's text either.
     const probe = await call(base, 'PUT', '/api/files', { path: 'escape/secret.md', content: 'x', baseHash: 'guess' });
     expect(probe.status).toBe(400);
     expect(JSON.stringify(probe.data)).not.toContain('secret\\n');
@@ -190,12 +183,10 @@ describe('who may call the server', () => {
     expect((await call(base, 'GET', '/api/workspace')).status).toBe(200);
     expect((await call(base, 'GET', '/api/workspace', undefined, { Origin: `http://127.0.0.1:${port}` })).status).toBe(200);
 
-    // Another site calling in, a sandboxed page, and a rebound domain name.
     expect((await call(base, 'GET', '/api/workspace', undefined, { Origin: 'https://evil.example' })).status).toBe(403);
     expect((await call(base, 'GET', '/api/workspace', undefined, { Origin: 'null' })).status).toBe(403);
     expect((await call(base, 'GET', '/api/workspace', undefined, { Origin: `http://127.0.0.1:${port + 1}` })).status).toBe(403);
     const rebound = await new Promise<number>((resolve) => {
-      // fetch will not send a custom Host header, so speak HTTP directly.
       import('node:http').then(({ request }) => {
         const req = request({ host: '127.0.0.1', port, path: '/api/workspace', headers: { Host: 'evil.example' } }, (res) => {
           res.resume();
@@ -206,7 +197,6 @@ describe('who may call the server', () => {
     });
     expect(rebound).toBe(403);
 
-    // A cross-site form can only send these content types, so a change that is not JSON is refused.
     const form = await fetch(`${base}/api/files`, { method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: '{"path":"x.md","content":"x","baseHash":null}' });
     expect(form.status).toBe(415);
     expect(existsSync(join(ws.root, 'spec/x.md'))).toBe(false);
@@ -250,7 +240,6 @@ describe('configuration', () => {
       container: { image: 'ghcr.io/me/tools:1', docker: '/usr/local/bin/docker' },
       sandbox: { memory: '4g', cpus: 4, sbx: '/opt/homebrew/bin/sbx' },
     });
-    // A flag for an image, a program named without its path, a size docker would not take: the defaults stand.
     write({ container: { image: '--privileged', docker: 'docker' }, sandbox: { memory: 'lots', cpus: 0.5, sbx: 'sbx' } });
     expect(loadUserConfig(ws.home)).toMatchObject({
       container: { image: 'node:24-bookworm', docker: null },

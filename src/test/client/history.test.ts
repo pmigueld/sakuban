@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SpecFileData, WorkspaceSnapshot, WriteFileRequest } from '../../core';
 import { hashText } from '../../core';
 
-// Keep the real ApiError and the rest of the client; the writes and the workspace open are under the test's control.
 vi.mock('../../api/client', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/client')>();
   return {
@@ -18,7 +17,6 @@ import { getState, resetState, setFiles } from '../../store/store';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
-// Three top-level sections, the first with a subsection, so that each edit below really changes the text.
 const THREE = [
   '# One <!-- section:id="one" -->',
   '',
@@ -35,7 +33,6 @@ const THREE = [
 
 const STALE_UNDO = 'That chapter has changed since, so the edit was not undone. Nothing was overwritten.';
 
-/** Lets every queued microtask run, so a write that should not have started yet would have done so. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const content = () => getState().spec.chapterByKey.get('01-one')?.content;
@@ -44,7 +41,6 @@ beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([file('01-one.md', THREE)]);
   vi.mocked(api.writeFile).mockReset();
-  // The server answers each write with the text it was given, hashed, as it would on disk.
   vi.mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
 });
 
@@ -120,8 +116,6 @@ describe('undo', () => {
     expect(content()).toBe(THREE);
   });
 
-  // Found in review: an edit asked for after the undo ran ahead of it, the undo then found the chapter
-  // changed and dropped the entry, and the first edit could never be undone.
   it('goes before an edit asked for after it, so neither is lost', async () => {
     let release!: () => void;
     vi.mocked(api.writeFile).mockImplementationOnce(
@@ -141,15 +135,12 @@ describe('undo', () => {
     expect(await undoing).toBe(true);
     await second;
 
-    // The undo took back the first edit, and the second was then made on the text it left.
     expect(getState().spec.sectionByRef.get('01-one#one')?.status).toBe('done');
     expect(getState().notices).toEqual([]);
     expect(await undo()).toBe(true);
     expect(content()).toBe(THREE);
   });
 
-  // Found in review: an edit that waited for an undo was let into its queue a turn after the undo
-  // finished, so one asked right after awaiting the undo went first, and the last edit did not win.
   it('lets an edit that waited for an undo in before one asked after the undo finished', async () => {
     await setStatus('01-one#one', 'ready');
     let release!: () => void;
@@ -222,7 +213,6 @@ describe('undo', () => {
 
   it('writes nothing and drops the edit when the chapter changed on disk since', async () => {
     await setStatus('01-one#one', 'ready');
-    // Someone else rewrote the chapter after the edit landed.
     setFiles([file('01-one.md', `${THREE}\n\nAdded elsewhere.`)]);
 
     expect(await undo()).toBe(false);

@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-/**
- * sakuban [folder] [--port <n>] [--runs] [--dev]
- *                                           open a workspace in the browser interface; runs are
- *                                           shown only, unless --runs (or --dev) is given
- * sakuban context [ref] [--chain] [--root <folder>]
- *                                           print the context a model would be given for a section,
- *                                           or list every section ref when none is named
- */
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';

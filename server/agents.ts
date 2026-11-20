@@ -15,14 +15,12 @@ export { CLAUDE_DEFAULT_DISALLOWED, CLAUDE_EFFORTS, CLAUDE_MODELS } from './agen
 export { PI_EFFORTS } from './agents/pi.ts';
 export type { AgentAdapter, AgentCapabilities, AgentSpec, LaunchInput, LaunchIsolation, LaunchPlan } from './agents/types.ts';
 
-/** The author's choice of isolation for an agent, or its adapter's default when they made none. */
 function isolationFor(adapter: AgentAdapter, config: AgentConfig): IsolationMode {
   return isIsolationMode(config.isolation) ? config.isolation : adapter.defaultIsolation;
 }
 
 const MODE_WORDS: Record<IsolationMode, string> = { off: 'on your machine', container: 'with its tools in a container', sandbox: 'in a sandbox' };
 
-/** Why an agent's runs cannot be isolated as its settings say, or null when they can. */
 async function isolationReason(ctx: ServerContext, spec: AgentSpec): Promise<string | null> {
   if (!spec.adapter.capabilities.isolation.includes(spec.isolation)) {
     const supported = spec.adapter.capabilities.isolation.map((mode) => `"${mode}"`).join(' or ');
@@ -34,10 +32,8 @@ async function isolationReason(ctx: ServerContext, spec: AgentSpec): Promise<str
 export type ParserKind = 'claude-stream-json' | 'opencode-json' | 'pi-json' | 'text';
 export type PromptMode = 'stdin' | 'arg' | 'file';
 
-/** Agents Sakuban knows itself: their config overrides flags, and their id is never a custom agent. */
 const BUILTIN_AGENTS = new Set(['claude', 'pi', 'opencode']);
 
-/** Built-in agents, then the author's custom agents. Built-in ids in the config override flags only. */
 export function agentSpecs(ctx: ServerContext): AgentSpec[] {
   const user = ctx.user.agents ?? {};
   const specs: AgentSpec[] = [
@@ -100,7 +96,6 @@ export function agentSpecs(ctx: ServerContext): AgentSpec[] {
   return specs;
 }
 
-/** Finds an executable the way a shell would: an absolute path as given, otherwise on PATH. */
 export function findExecutable(program: string, path = process.env.PATH ?? ''): string | null {
   const usable = (file: string) => {
     try {
@@ -131,7 +126,6 @@ function run(file: string, args: string[], timeoutMs: number): Promise<string | 
 interface Detected {
   info: AgentInfo;
   spec: AgentSpec;
-  /** Absolute path of the executable, when found. */
   executable: string | null;
 }
 
@@ -163,14 +157,10 @@ async function detect(ctx: ServerContext, spec: AgentSpec): Promise<Detected> {
     };
   }
 
-  // What the agent says about itself is its adapter's business; an agent that says nothing gets
-  // the models its config names.
   const runWith = (args: string[], timeoutMs: number) => run(executable, args, timeoutMs);
   const version = spec.adapter.probeVersion ? await spec.adapter.probeVersion(executable, runWith) : null;
   const models = spec.adapter.listModels ? await spec.adapter.listModels(executable, runWith) : spec.staticModels;
   const billingNote = spec.adapter.probeBillingNote ? await spec.adapter.probeBillingNote(executable, runWith) : null;
-  // An agent whose runs cannot get their isolation is unavailable: its runs are refused, never
-  // started without their boundary.
   const isolation = await isolationReason(ctx, spec);
   return {
     spec,
@@ -210,14 +200,12 @@ export async function listAgents(ctx: ServerContext): Promise<AgentInfo[]> {
   return Promise.all(agentSpecs(ctx).map(async (spec) => (await detectCached(ctx, spec)).info));
 }
 
-/** The agent with this id, detected. Throws 400 for an unknown id. */
 export async function getAgent(ctx: ServerContext, id: unknown): Promise<Detected> {
   const spec = agentSpecs(ctx).find((s) => s.id === id);
   if (!spec) throw new HttpError(400, `Unknown agent: ${String(id).slice(0, 60)}`);
   return detectCached(ctx, spec);
 }
 
-/** Model ids are passed through unchanged, but may never be mistaken for a flag. */
 export function validateModel(model: unknown): string | null {
   if (model === null || model === undefined || model === '') return null;
   if (typeof model !== 'string' || model.length > 200 || /[\0\r\n]/.test(model) || model.trim() !== model || model.startsWith('-')) {
@@ -235,23 +223,10 @@ export function validateEffort(spec: AgentSpec, effort: unknown): string | null 
   return effort;
 }
 
-/**
- * Builds the command line for one run. Arguments are always separate argv elements (there is never
- * a shell), and placeholders are substituted inside elements only.
- */
 export function buildLaunch(spec: AgentSpec, input: LaunchInput): LaunchPlan {
   return spec.adapter.buildLaunch(spec, input);
 }
 
-/**
- * Environment for an agent: the author's own, minus the markers a parent Claude Code session sets,
- * which would make the agent think it is nested inside another session (or inherit its effort).
- *
- * `PWD` is set to the directory the agent is started in. A child process inherits the server's
- * `PWD` unless told otherwise, and some agents (opencode among them) trust that variable over their
- * real working directory: left alone, they would work in the folder Sakuban was launched from
- * instead of the run's worktree.
- */
 export function agentEnv(runId: string, cwd: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, PWD: cwd };
   delete env.OLDPWD;

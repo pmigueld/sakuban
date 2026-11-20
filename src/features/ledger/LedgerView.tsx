@@ -18,7 +18,6 @@ const STATUS_OPTIONS: SelectOption<StatusFilter>[] = [
   ...STATUSES.map((s) => ({ value: s, label: RUN_STATUS_LABEL[s] })),
 ];
 
-/** Enter or Space on the row itself opens its run; keys pressed on a button inside it do not. */
 function activateOn(open: () => void) {
   return (event: KeyboardEvent<HTMLElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -37,10 +36,6 @@ function Tokens({ value }: { value: number | null }) {
   );
 }
 
-/**
- * Every run in the workspace as a table: which revision of which section, which model, which
- * branch and worktree, what it cost in tokens, and what it changed.
- */
 export function LedgerView({ readOnly }: { readOnly: boolean }) {
   const runs = useApp((s) => s.runs);
   const spec = useApp((s) => s.spec);
@@ -144,7 +139,6 @@ export function LedgerView({ readOnly }: { readOnly: boolean }) {
                       <td className="max-w-[13rem] !whitespace-normal break-words">{runLabel(run)}</td>
                       <td>
                         <RunStatusBadge status={run.status} ending={endingLabel(run)} />
-                        {/* Its own line, as the verdict below: beside the badge it ran into the status. */}
                         <div>
                           <CheckWord run={run} />
                         </div>

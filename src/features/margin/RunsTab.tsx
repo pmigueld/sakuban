@@ -17,10 +17,8 @@ import { CheckWord, RunStatusBadge, TokenLine, costLabel } from '../runs/RunBits
 const STORAGE_KEY = 'sakuban_run_targets';
 
 interface Choice {
-  /** `${agentId}\n${model}` */
   picked: string[];
   efforts: Record<string, string>;
-  /** Model ids the author typed in, per agent. */
   custom: Record<string, string[]>;
 }
 
@@ -43,7 +41,6 @@ function AgentModels({ agent, choice, onChange }: { agent: AgentInfo; choice: Ch
   const isPicked = (model: string) => choice.picked.includes(keyOf(agent.id, model));
   const many = models.length > 8;
   const q = filter.trim().toLowerCase();
-  // A long list shows what is ticked plus what matches the filter, never the whole catalogue.
   const shown = many ? models.filter((m) => isPicked(m.id) || (q ? m.id.toLowerCase().includes(q) : false)).slice(0, 24) : models;
 
   const toggle = (model: string) => {
@@ -131,7 +128,6 @@ function AgentModels({ agent, choice, onChange }: { agent: AgentInfo; choice: Ch
   );
 }
 
-/** Starts runs: a scope, a set of models, one button. There is no prompt to write. */
 function Launcher({ section }: { section: Section }) {
   const spec = useApp((s) => s.spec);
   const agents = useApp((s) => s.agents);
@@ -143,9 +139,7 @@ function Launcher({ section }: { section: Section }) {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(choice));
-    } catch {
-      // The choice simply will not be remembered.
-    }
+    } catch {}
   }, [choice]);
 
   const context = useMemo(() => compileContext(spec, section.ref, scope), [spec, section.ref, scope]);
@@ -262,7 +256,6 @@ function RunRow({ run, ticked, covering }: { run: Run; ticked: boolean; covering
   );
 }
 
-/** The Runs tab: start runs for the selected section, and see every run made against it. */
 export function RunsTab({ section, readOnly }: { section: Section; readOnly: boolean }) {
   const runs = useApp((s) => s.runs);
   const spec = useApp((s) => s.spec);

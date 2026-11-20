@@ -1,7 +1,3 @@
-/**
- * The input of a continued or resumed run. It is never free text: a fixed note and, for a
- * continuation, what changed in the specification since the run being continued, part by part.
- */
 import { structuredPatch } from 'diff';
 import type { ContextDrift } from '../../src/core/context.ts';
 import type { CompiledContext, ContextRole, Run } from '../../src/core/types.ts';
@@ -24,10 +20,6 @@ function attribute(attrs: string, name: string): string | null {
   return match[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
-/**
- * Reads the parts back out of a compiled context. Tolerates the numeric tag suffix the compiler adds
- * when the specification quotes one of its tags, which may differ between two compiles.
- */
 export function contextBlocks(text: string): ContextBlock[] {
   const lines = text.split('\n');
   const blocks: ContextBlock[] = [];
@@ -87,11 +79,6 @@ function fence(text: string): string {
   return '`'.repeat(longest + 1);
 }
 
-/**
- * How a run that did not finish ended, as one clause for the agent picking it up. Only the agent's
- * own error text is quoted, and only for an agent error, where it is the one thing that says what
- * went wrong.
- */
 export function unfinishedReason(run: Pick<Run, 'status' | 'endReason' | 'error'>): string | null {
   if (run.status !== 'failed' && run.status !== 'cancelled') return null;
   switch (run.endReason) {
@@ -120,15 +107,12 @@ export function unfinishedReason(run: Pick<Run, 'status' | 'endReason' | 'error'
 
 export interface ContinuationInput {
   parentRunId: string;
-  /** The full compiled context the continued run was built from. */
   before: string;
   now: CompiledContext;
   drift: ContextDrift;
-  /** For a run being continued that did not finish: how it ended, see `unfinishedReason`. */
   unfinished?: string | null;
 }
 
-/** The note a continued run receives. */
 export function buildContinuationNote({ parentRunId, before, now, drift, unfinished = null }: ContinuationInput): string {
   const key = (b: { role: ContextRole; ref: string }) => `${b.role}:${b.ref}`;
   const then = new Map(contextBlocks(before).map((b) => [key(b), b]));
@@ -175,11 +159,9 @@ export interface ResumeInput {
   targetRef: string;
   scope: string;
   revision: string;
-  /** How the run being resumed ended, see `unfinishedReason`. */
   unfinished: string;
 }
 
-/** The note a resumed run receives: the specification is unchanged, so there is nothing else. */
 export function buildResumeNote({ parentRunId, targetRef, scope, revision, unfinished }: ResumeInput): string {
   return [
     `<sakuban_resume run="${parentRunId}" target="${targetRef}" scope="${scope}" revision="${revision}">`,

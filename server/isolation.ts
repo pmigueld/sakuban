@@ -1,8 +1,3 @@
-/**
- * Whether a run's isolation can be used on this machine now, and where its programs are, see
- * spec/03-execution.md#isolation. This only asks. Making and removing containers and sandboxes is
- * the run engine's work, in `runs/places.ts`.
- */
 import { execFile } from 'node:child_process';
 import type { IsolationMode } from '../src/core/types.ts';
 import { findExecutable } from './agents.ts';
@@ -14,17 +9,14 @@ export function isIsolationMode(value: unknown): value is IsolationMode {
   return typeof value === 'string' && (ISOLATION_MODES as readonly string[]).includes(value);
 }
 
-/** The docker program: the author's absolute path, or the one on PATH. */
 export function dockerProgram(ctx: ServerContext): string | null {
   return ctx.user.container.docker ?? findExecutable('docker');
 }
 
-/** The Docker Sandboxes program: the author's absolute path, or the one on PATH. */
 export function sbxProgram(ctx: ServerContext): string | null {
   return ctx.user.sandbox.sbx ?? findExecutable('sbx');
 }
 
-/** Runs a program and answers whether it exited cleanly, with its first line of error output. */
 function probe(file: string, args: string[], timeoutMs: number): Promise<{ ok: boolean; message: string }> {
   return new Promise((resolve) => {
     const child = execFile(file, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, _stdout, stderr) => {
@@ -50,15 +42,10 @@ function cached(key: string, work: () => Promise<string | null>): Promise<string
   return value;
 }
 
-/** Forgets what was found, so the next question asks again (after a run found Docker gone, say). */
 export function forgetIsolationReadiness(): void {
   readyCache.clear();
 }
 
-/**
- * Why runs cannot use `mode` on this machine now, in the author's words, or null when they can.
- * The answer is kept for a short while: it is asked for every agent each time the list is read.
- */
 export function isolationProblem(ctx: ServerContext, mode: IsolationMode): Promise<string | null> {
   if (mode === 'off') return Promise.resolve(null);
   if (mode === 'container') {

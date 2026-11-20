@@ -27,9 +27,7 @@ const ACCEPT: Record<ProposalKind, string> = {
 };
 
 interface ProposalActions {
-  /** Writes the proposal into the document. False when it could not be applied. */
   onAccept: (proposal: Proposal) => Promise<boolean>;
-  /** Records a decision on the proposal, or forgets it when the decision is null. */
   onDecide: (key: string, decision: ProposalDecision | null) => Promise<void>;
 }
 
@@ -96,27 +94,17 @@ function ProposalCard({ proposal, readOnly, editedSince, onAccept, onDecide }: P
 }
 
 export interface ProposalListProps extends ProposalActions {
-  /** The specification files the source changed; null while they are being read. */
   files: ProposalFile[] | null;
   decisions: Record<string, ProposalDecision>;
   readOnly: boolean;
-  /** What edited the specification, in one sentence: the run's worktree, or a branch. */
   note: string;
-  /** How the source's starting point is named when warning that the author changed the text since. */
   editedSince: string;
-  /** Said while `files` is being read. */
   loadingText: string;
-  /** What made the proposals, for the sentence about a document that already matches: "this run". */
   proposedBy: string;
-  /** Whether the whole-file comparisons of changes that cannot be taken a section at a time are shown here. */
   showBeyond?: boolean;
   error: string | null;
 }
 
-/**
- * Edits to the specification, one section at a time, each compared with the author's text as it is
- * now. Nothing here is part of the specification until the author accepts it.
- */
 export function ProposalList({
   files,
   decisions,
@@ -203,9 +191,7 @@ export function ProposalList({
   );
 }
 
-/** A run's edits to the specification, read from the run's proposals route. */
 export function Proposals({ run, readOnly }: { run: Run; readOnly: boolean }) {
-  // The head changes when the run commits more, which may give it more proposals to offer.
   const head = run.outcome?.headCommit ?? null;
   const proposals = useResource(`run:${run.id}`, () => api.runProposals(run.id), head);
   return (

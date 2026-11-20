@@ -1,0 +1,23 @@
+# The specification is plain markdown, parsed and edited without losing a byte
+
+`src/core` is the contract shared by the server and the browser. It is platform-neutral: nothing in it may use the DOM or Node APIs.
+
+**Lossless.** A chapter is parsed without changing a byte of it, and sections keep line ranges into the original text (`src/core/parse.ts`). Every edit is a splice of that text (`src/core/edit.ts`), so bytes outside the edited range are never touched and a chapter opened and saved without changes is identical on disk.
+
+**Edits that cannot quietly damage a chapter.**
+
+- When a section without a marker gets a new title, a marker with its old id is stamped, so links and run records that point at it keep working.
+- An edit to one section is checked against the rest of the chapter: an unclosed code fence or comment in the new text would swallow the headings after it, and such an edit is refused.
+- Moving a section moves its lines verbatim, markers and ids included, and shifts every heading in the moved subtree by the same amount so the subtree keeps its shape. The result is parsed again before it is returned. If the section did not land where the plan said, or any other section changed parent or level, the move is refused rather than written.
+
+**Format rules.**
+
+- Lines inside a fenced code block or a multi-line HTML comment are not prose. Headings and links there are ignored, which is how an author comments a section out. An unclosed fence or comment runs to the end of the chapter.
+- A link that could mean more than one section is reported as ambiguous and never resolved by guessing.
+- A fragment is matched by section id first, then by heading text, so `[[file#Heading Text]]`, the form Obsidian writes, also resolves.
+- A stored ref that no longer resolves falls back to the only section anywhere with the same id. That is what a ref becomes after its chapter is renamed or its section moved. A derived id is not an identity and is never used this way.
+- When a chapter is renamed, a link keeps the author's way of naming it (full key, file name, or name without its number, with or without `.md`), unless that would now point at another chapter; then the full key is used.
+
+**Hashes.** Content hashes and context revisions use a fast, synchronous, non-cryptographic 64-bit hash (cyrb53 family) over UTF-16 code units, so it gives the same result in Node and the browser (`src/core/hash.ts`). It is for change detection only.
+
+**Proposals.** A run may edit specification files in its worktree. Comparing each file as the run started and as it left it gives the sections it changed, added and removed. Each is set against the author's text as it is now, because that is what accepting would replace (`src/core/proposals.ts`). Changes that cannot be offered a section at a time, such as front matter, opening text, reordered sections, or a chapter the author no longer has, are listed apart and shown as a file diff.

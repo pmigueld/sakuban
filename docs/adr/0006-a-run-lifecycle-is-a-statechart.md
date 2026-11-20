@@ -9,9 +9,11 @@ preparing → waiting ─→ settingUp ─→ starting → running ──→ fin
 
 The machine decides and the engine does: everything that touches a process, git or the disk is an action or an actor the engine provides. An event that makes no sense in a phase, such as a cancel once the agent has exited or a second launch, is not handled there and so does nothing. Effects run through `attempt`, which reports a failure instead of throwing it, because an error thrown out of a lifecycle would stop it and its run would never end.
 
+A cancel that arrives while something is still being made or started is a state, not a flag: `preparing.making` and `starting.launching` each have a `cancelling` sibling that holds it until the run can end, or until there is a process to stop.
+
 What a cancel means depends on the phase:
 
-- `preparing`: it waits for git to finish making the worktree, so a run never ends, and so can never be deleted, while its worktree is half made.
+- `preparing`: it waits for git to finish making the worktree, and for an isolated run's volume or sandbox (ADR 0019), so a run never ends, and so can never be deleted, while either is half made. The engine removes whatever was half made.
 - `settingUp` and `checking`: it stops the command and waits for it to be gone, so a run never ends while something still writes into its worktree.
 - `starting`: there is no process to stop yet, so the cancel is kept for the moment there is one.
 - `finishing`: nothing changes. A run that finished by itself does not become a cancelled one.

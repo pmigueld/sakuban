@@ -1,6 +1,6 @@
 # Setup and check commands end only when everything they started is gone
 
-The workspace's setup command runs in a run's worktree before its agent; the check command runs after an agent that succeeded (`server/runs/scripts.ts`). Both come from the author's settings (ADR 0003).
+The workspace's setup command runs in a run's worktree before its agent; the check command runs after an agent that succeeded (`server/runs/scripts.ts`). Both come from the author's settings (ADR 0003). An isolated run (ADR 0019) skips both and says so in its log: run on the author's machine, they would run the agent's code outside its boundary.
 
 - A command is started as the leader of its own process group, with no shell, and its output goes to a log file. Stopping it signals the whole group, then kills what is left after a grace period.
 - Its result settles only once the group is empty. A command that exits and leaves something running in the background is reaped the same way, so whoever is told it ended can remove the worktree or use it again. Something that survives `SIGKILL` and a further wait is given up on, and the result says so.

@@ -13,4 +13,4 @@ An **outline** of where the target sits is included for orientation only and is 
 
 The revision is the guarantee that what the author saw is what runs. A request to start runs may carry the revision the author was shown; if the server compiles a different one, the request is refused with 409.
 
-`sakuban context` (`server/cli.ts`) runs the same compiler on the command line, so any agent session, not only a Sakuban run, can be handed exactly the slice of the specification it should read.
+`sakuban context` (`server/cli.ts`), and `sakuban-helper context` in the desktop app, run the same compiler on the command line, so any agent session, not only a Sakuban run, can be handed exactly the slice of the specification it should read.

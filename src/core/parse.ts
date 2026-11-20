@@ -18,7 +18,6 @@ export function isSectionStatus(value: unknown): value is SectionStatus {
   return typeof value === 'string' && (SECTION_STATUSES as readonly string[]).includes(value);
 }
 
-/** `Run lifecycle!` → `run-lifecycle`. Never returns an empty string. */
 export function slugify(text: string): string {
   const slug = text
     .toLowerCase()
@@ -32,7 +31,6 @@ export function slugify(text: string): string {
   return slug || 'section';
 }
 
-/** Returns `base`, or `base-2`, `base-3`… so the result is not in `taken`. Adds the result to `taken`. */
 export function uniqueId(base: string, taken: Set<string>): string {
   let id = base;
   let n = 2;
@@ -68,12 +66,10 @@ export function formatMarker(marker: SectionMarker): string {
 
 export interface ParsedHeading {
   level: number;
-  /** Heading text without the marker and without closing hashes. */
   title: string;
   marker: SectionMarker | null;
 }
 
-/** Parses one line as an ATX heading. Returns null when the line is not a heading. */
 export function parseHeadingLine(line: string): ParsedHeading | null {
   const match = HEADING_RE.exec(line);
   if (!match) return null;
@@ -84,7 +80,6 @@ export function parseHeadingLine(line: string): ParsedHeading | null {
     marker = found.marker;
     text = text.slice(0, found.index) + text.slice(found.index + found.length);
   }
-  // Closing sequence: `## Title ##`
   text = text.replace(/[ \t]+#+[ \t]*$/, '').trim();
   return { level: match[1].length, title: text, marker };
 }
@@ -94,11 +89,6 @@ export function formatHeadingLine(level: number, title: string, marker: SectionM
   return marker ? `${head} ${formatMarker(marker)}` : head;
 }
 
-/**
- * Marks the lines that are not prose: inside a fenced code block (fence lines included) or inside
- * an HTML comment that spans several lines. Headings and links on those lines are ignored, which
- * is how an author comments a section out. An unclosed fence or comment runs to the end.
- */
 export function fencedLines(lines: string[], from = 0): boolean[] {
   const skipped = new Array<boolean>(lines.length).fill(false);
   let fence: { char: string; length: number } | null = null;
@@ -123,7 +113,6 @@ export function fencedLines(lines: string[], from = 0): boolean[] {
       skipped[i] = true;
       continue;
     }
-    // A comment opened on this line and not closed on it hides the lines that follow.
     const prose = line.replace(/(`+)[^`]*?\1/g, '');
     const open = prose.lastIndexOf('<!--');
     if (open !== -1 && !prose.includes('-->', open)) inComment = true;
@@ -131,7 +120,6 @@ export function fencedLines(lines: string[], from = 0): boolean[] {
   return skipped;
 }
 
-/** Wikilinks in a block of markdown, ignoring fenced and inline code. Duplicates are kept once. */
 export function extractLinks(text: string): LinkTarget[] {
   const lines = text.split('\n');
   const fenced = fencedLines(lines);
@@ -177,7 +165,6 @@ export function chapterKeyOf(path: string): string {
   return path.replace(/\.md$/i, '');
 }
 
-/** `backend/03-run-engine.md` → `Run engine`. */
 export function titleFromPath(path: string): string {
   const base = chapterKeyOf(path).split('/').pop() ?? path;
   const words = base.replace(/^\d+[-_. ]*/, '').replace(/[-_]+/g, ' ').trim();
@@ -207,10 +194,6 @@ function parseFrontmatter(lines: string[]): { data: Record<string, string>; endL
   return { data: {}, endLine: 0 };
 }
 
-/**
- * Parses a chapter without changing a byte of it. Sections keep line ranges into the original
- * text so every edit can be a splice (see edit.ts).
- */
 export function parseChapter(file: { path: string; content: string; hash?: string }): Chapter {
   const { path, content } = file;
   const key = chapterKeyOf(path);
@@ -234,7 +217,6 @@ export function parseChapter(file: { path: string; content: string; hash?: strin
     if (heading) headings.push({ ...heading, line: i });
   }
 
-  // Marker ids are reserved first so a derived id can never collide with an explicit one.
   const taken = new Set<string>();
   const explicitIds = new Map<RawHeading, string>();
   for (const heading of headings) {

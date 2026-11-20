@@ -1,6 +1,5 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* The roles a theme gives values to, as Tailwind names: `text-ink-2`, `bg-page`, `border-rule`. */
 @theme inline {
   --font-sans: var(--font-ui);
   --font-serif: var(--font-doc);

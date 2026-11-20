@@ -15,7 +15,6 @@ function Surface({ name, className, children }: { name: string; className: strin
   );
 }
 
-/** Every part of the kit on every material, for checking a theme by eye. Development only. */
 export function Gallery() {
   const { theme, mode, palette, accent, setTheme, setMode, setPalette, setAccent } = usePreferences();
   return (

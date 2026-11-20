@@ -1,10 +1,5 @@
-/* After Gingko Writer: one column per depth, columns edge to edge, sibling cards stacked with a hairline
-   between them. Light carries the structure: the selected card and what lies beneath it are solid, its
-   ancestors and siblings half lit, everything else recedes into the desk. */
-
 @layer components {
   .gcanvas-frame {
-    /* A third of the canvas, so the parent, the selection and its subsections fit side by side. */
     --gcol-w: clamp(16rem, 33.333%, 24rem);
     position: relative;
     display: flex;
@@ -22,7 +17,6 @@
     cursor: grab;
   }
 
-  /* Room either side so the first and last columns can be brought to the middle as well. */
   .gcanvas::before,
   .gcanvas::after {
     content: '';
@@ -35,7 +29,6 @@
     width: var(--gcol-w);
     height: 100%;
     padding-block: 46vh;
-    /* Only the column scrolls up and down. Wide content in a card is kept inside the card. */
     overflow-x: hidden;
     overflow-y: auto;
     scrollbar-width: none;
@@ -186,7 +179,6 @@
     border-color: color-mix(in oklab, currentColor 14%, transparent);
   }
 
-  /* A wide table scrolls inside its own box rather than widening the card, and so the column. */
   .gcard .prose table {
     display: block;
     max-width: 100%;
@@ -203,8 +195,6 @@
     font-size: 12.5px;
   }
 
-  /* The three places a new card can go: above this one, below it, or beneath it in the next column.
-     Each column scrolls on its own and clips at its edge, so the child button sits just inside the card. */
   [data-slot='button'].gcard-add {
     position: absolute;
     z-index: 3;
@@ -232,7 +222,6 @@
     margin-top: -10px;
   }
 
-  /* A chapter's opening text: a card without a heading, and not something to select. */
   .gcard.gpreamble {
     cursor: default;
     font-style: italic;

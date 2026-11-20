@@ -1,6 +1,3 @@
-/* Layer order, lowest first. UI SDK adds the little CSS its behaviours need to `ui-sdk`, so it is
-   declared first and everything of ours wins over it. `looks` sits above `components` so a theme
-   can reshape a component, and below `utilities` so a class on an element still has the last word. */
 @layer ui-sdk, theme, base, components, looks, utilities;
 
 @import "tailwindcss";

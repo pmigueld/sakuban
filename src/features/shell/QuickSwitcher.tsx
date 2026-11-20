@@ -7,14 +7,11 @@ import { CommandPalette } from '../../ui/CommandPalette';
 export interface SwitcherHit {
   ref: string;
   title: string;
-  /** The file path for a chapter, the chapter title for a section, the matching line for a text hit. */
   context: string;
-  /** Chapter the hit is in, shown beside it so sections with the same title can be told apart. */
   chapter: string;
   kind: 'chapter' | 'section' | 'text';
 }
 
-/** A line of markdown reduced to its words, for showing as a search snippet. */
 export function plainLine(line: string): string {
   return line
     .replace(/<!--.*?-->/g, '')
@@ -27,10 +24,6 @@ export function plainLine(line: string): string {
     .trim();
 }
 
-/**
- * Finds chapters and sections. Titles and ids rank first; a match in a section's text comes after
- * them, with the matching line as its context.
- */
 export function searchSpec(spec: SpecWorkspace, query: string, limit = 12): SwitcherHit[] {
   const q = query.trim().toLowerCase();
   const ranked: Array<[rank: number, hit: SwitcherHit]> = [];
@@ -71,14 +64,12 @@ export function searchSpec(spec: SpecWorkspace, query: string, limit = 12): Swit
     .map(([, hit]) => hit);
 }
 
-/** Cmd/Ctrl+K: jump to any chapter or section by title, id or text. */
 export function QuickSwitcher() {
   const open = useApp((s) => s.switcherOpen);
   const spec = useApp((s) => s.spec);
   const [query, setQuery] = useState('');
   const hits = useMemo(() => (open ? searchSpec(spec, query) : []), [open, spec, query]);
 
-  // Each opening starts from an empty query, so the last search does not hide what is in the spec.
   useEffect(() => {
     if (open) setQuery('');
   }, [open]);

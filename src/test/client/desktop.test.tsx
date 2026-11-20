@@ -2,7 +2,6 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// The shell, as the page sees it: `invoke` and a channel the shell sends messages down.
 const shell = vi.hoisted(() => ({
   invoke: vi.fn(),
   channels: [] as Array<{ onmessage: (message: unknown) => void }>,
@@ -27,10 +26,6 @@ const inBrowser = () => delete (window as unknown as Record<string, unknown>).__
 
 const stateOf = (session: number) => ({ workspace: { name: 'demo', root: '/work/demo' }, recent: [], error: null, note: null, session });
 
-/**
- * A page that has just loaded: the bridge and the API client with nothing remembered. A page learns
- * its session once and keeps it, so each test that cares starts from a fresh one.
- */
 async function freshPage() {
   vi.resetModules();
   const bridge = await import('../../desktop/bridge');
@@ -38,7 +33,6 @@ async function freshPage() {
   return { ...bridge, ...client };
 }
 
-/** A fresh page that has asked the shell what is open and was told `session`. */
 async function loadedPage(session = 7) {
   const page = await freshPage();
   shell.invoke.mockResolvedValueOnce(stateOf(session));
@@ -90,8 +84,6 @@ describe('the API client in the desktop app', () => {
   it('keeps the session it loaded in, however often it asks what is open', async () => {
     const { api, desktop } = await loadedPage(7);
 
-    // Another folder is being opened. If this page asked the shell again it would be told 8, and a
-    // write from what is still on screen would then land in the other folder. It does not ask again.
     shell.invoke.mockImplementation(async (command: string) =>
       command === 'desktop_state' ? stateOf(8) : { status: 200, body: JSON.stringify({ file: {} }) }
     );
@@ -155,7 +147,7 @@ describe('the API client in the desktop app', () => {
     const send = shell.channels[0].onmessage;
     send({ kind: 'status', connected: true });
     send({ kind: 'event', data: JSON.stringify({ type: 'hello' }) });
-    send({ kind: 'event', data: 'not json' }); // dropped, the stream goes on
+    send({ kind: 'event', data: 'not json' });
     send({ kind: 'event', data: JSON.stringify({ type: 'run-removed', id: 'r1' }) });
     send({ kind: 'status', connected: false });
     expect(statuses).toEqual([true, false]);
@@ -163,7 +155,7 @@ describe('the API client in the desktop app', () => {
 
     stop();
     expect(shell.invoke).toHaveBeenLastCalledWith('unsubscribe_events', { id: args.id });
-    send({ kind: 'event', data: JSON.stringify({ type: 'hello' }) }); // nothing listens any more
+    send({ kind: 'event', data: JSON.stringify({ type: 'hello' }) });
     expect(events).toHaveLength(2);
   });
 
@@ -200,7 +192,6 @@ describe('the welcome page', () => {
     render(
       <Welcome state={{ workspace: null, error: 'It is gone', note: null, session: 1, recent: [{ name: 'alpha', path: '/work/alpha' }] }} />
     );
-    // The desk may be dark wood; everything set in the page's inks has to sit on page material.
     for (const written of [screen.getByRole('heading', { name: 'Sakuban' }), screen.getByRole('alert'), screen.getByRole('button', { name: /alpha/ })]) {
       expect(written.closest('.app-note')).not.toBeNull();
     }
@@ -227,7 +218,7 @@ describe('a web link in the document', () => {
 
     shell.invoke.mockClear();
     inBrowser();
-    link.addEventListener('click', (event) => event.preventDefault()); // jsdom cannot navigate
+    link.addEventListener('click', (event) => event.preventDefault());
     await userEvent.click(link);
     expect(shell.invoke).not.toHaveBeenCalled();
   });

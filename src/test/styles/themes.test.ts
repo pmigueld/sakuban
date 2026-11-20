@@ -8,9 +8,7 @@ import { ACCENT_IDS, LOOKS, PAIRINGS, PAIRS, declared, measure, modern, read, re
 const styles = join(import.meta.dirname, '../../styles');
 const contract = declared(modern, ':root');
 
-/** The accent is the reader's choice: Modern's colours say what each one is, and retro reads them. */
 const ACCENT = new Set(['--accent', '--accent-ink', ...ACCENT_IDS.flatMap((id) => [`--accent-${id}`, `--accent-${id}-ink`])]);
-/** A theme may draw textures and name them for its own surfaces. */
 const isTexture = (name: string) => name.startsWith('--grain-') || name.startsWith('--weave-');
 
 describe('themes', () => {
@@ -42,7 +40,6 @@ describe.each(PAIRS)('the $id colours', ({ css, light, dark }) => {
     expect(extra).toEqual([]);
   });
 
-  // The light side is still in force in dark mode, so anything the dark side left out would show through.
   test('give every name a dark value that has a light one', () => {
     const own = declared(css, dark);
     expect([...declared(css, light)].filter((name) => !own.has(name))).toEqual([]);
@@ -54,12 +51,6 @@ describe.each(PAIRS)('the $id colours', ({ css, light, dark }) => {
   });
 });
 
-/**
- * Text is readable wherever it is set, 4.5:1 against what is under it, and the edge of a control
- * shows at 3:1. looks.ts lists every place the stylesheets put one colour on another, at rest and
- * in every state that changes the fill. Retro is held to the part of the list that can be measured:
- * its flat colours.
- */
 describe.each(LOOKS)('$look', (look) => {
   const short = (value: string) => value.replace(/var\((--[\w-]+)\)/g, '$1').replace(/color-mix\(in oklab, /g, 'mix(');
   const cases = PAIRINGS.filter((pairing) => look.modern || !pairing.modernOnly).map((pairing) => ({
@@ -74,7 +65,6 @@ describe.each(LOOKS)('$look', (look) => {
   });
 });
 
-/** Kit and feature styles read a theme; they never state a colour or a face themselves. */
 describe('component styles', () => {
   const files = ['kit', 'features']
     .filter((dir) => existsSync(join(styles, dir)))
@@ -83,9 +73,7 @@ describe('component styles', () => {
         .filter((name) => name.endsWith('.css'))
         .map((name) => `${dir}/${name}`)
     );
-  // Set in base.css or roles.css rather than by a theme.
   const FROM_BASE = ['--accent-wash', '--face-sans', '--face-serif', '--face-mono', '--font-sans', '--font-serif', '--font-mono'];
-  // Set by UI SDK on the part itself. Each is listed on its component's page, under Styling.
   const FROM_UI_SDK = [
     '--anchor-width',
     '--anchor-height',
@@ -110,11 +98,8 @@ describe('component styles', () => {
     expect(literals).toEqual([]);
   });
 
-  // Context highlighting dims what would not be sent to a model. That is its whole purpose, the
-  // reader turns it on, and the dimmed text is meant to be passed over (spec/04-interface.md).
   const DIMMED_ON_PURPOSE = ['.sec.is-dim', '.sec.is-dim:hover'];
 
-  // A colour role says how strong text is, and every role is measured. Opacity would weaken it unseen.
   test.each(files)('%s fades nothing but a control that cannot be used', (file) => {
     const faded = fadedSelectors(withoutComments(read(file))).filter((selector) => !DIMMED_ON_PURPOSE.includes(selector));
     expect(faded).toEqual([]);
@@ -134,7 +119,6 @@ describe('component styles', () => {
   });
 });
 
-/** The same rule for the classes a component puts on its own markup. */
 describe('component markup', () => {
   const source = join(import.meta.dirname, '../..');
   const walk = (dir: string): string[] =>
@@ -147,7 +131,6 @@ describe('component markup', () => {
   });
 });
 
-/** A guard that lets something through is worse than none: each is shown what it has to catch. */
 describe('the guards', () => {
   test.each([
     ['a plain rule', `.label { opacity: 0.5; }`, ['.label']],
@@ -184,11 +167,8 @@ describe('the guards', () => {
 
   test('a filled variant with no pressed face of its own is caught', () => {
     expect(variantsWithoutPressedFace(`${plain} ${filled}`)).toEqual(['button primary']);
-    // Hovered is not pressed: from the keyboard there is no pointer over it.
     expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:hover { background: navy; }`)).toEqual(['button primary']);
-    // Pressed and hovered at once is still not pressed from the keyboard.
     expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:hover:active { background: navy; }`)).toEqual(['button primary']);
-    // Ruling the pressed state out is not saying what it looks like.
     expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:not(:active) { background: navy; }`)).toEqual(['button primary']);
   });
 
@@ -196,12 +176,10 @@ describe('the guards', () => {
     expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:active:not(:disabled) { background: navy; }`)).toEqual([]);
     expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:is(:hover, :active) { background: navy; }`)).toEqual([]);
     expect(variantsWithoutPressedFace(`${plain} ${filled} [data-slot='button'][data-variant='primary']:is(:hover, :active):not([data-pending], [data-disabled]) { background: navy; }`)).toEqual([]);
-    // A variant that only changes its text keeps the plain face, pressed too, and that pairing is measured.
     expect(variantsWithoutPressedFace(`${plain} [data-slot='button'][data-variant='danger'] { color: red; }`)).toEqual([]);
   });
 });
 
-/** The browser is told the header's colour, so the two have to be the same colour. */
 describe("the browser's theme colour", () => {
   const header = (look: string) => LOOKS.find((entry) => entry.look === look)!.value('--chrome');
 

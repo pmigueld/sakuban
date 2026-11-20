@@ -1,17 +1,10 @@
-/**
- * The specification laid out the way Gingko lays out a tree: one column per depth, each column
- * holding every section at that depth in reading order, grouped by the section they sit under.
- */
 import { Section, SpecWorkspace, getAncestors, getDescendants, getSection, getSiblings } from '../core';
 
 export interface ColumnGroup {
   key: string;
   chapterKey: string;
-  /** Ref of the section these are subsections of; null for the top sections of a chapter. */
   parentRef: string | null;
-  /** The chapter's file path, shown above its top sections so the reader knows which file they are in. */
   label: string | null;
-  /** What the chapter says before its first heading; only on the group of its top sections. */
   preamble: string | null;
   sections: Section[];
 }
@@ -28,7 +21,6 @@ export function buildColumns(spec: SpecWorkspace): Column[] {
     return columns[depth];
   };
   for (const chapter of spec.chapters) {
-    // Every chapter has a place in the first column, even one that has no sections yet.
     columnAt(0).groups.push({
       key: `${chapter.key}#`,
       chapterKey: chapter.key,
@@ -58,7 +50,6 @@ export function buildColumns(spec: SpecWorkspace): Column[] {
   return columns;
 }
 
-/** The section above or below in the same column, across groups and chapters. null at either end. */
 export function columnNeighbor(spec: SpecWorkspace, ref: string | null, direction: 'up' | 'down'): string | null {
   const current = getSection(spec, ref);
   if (!current) return spec.sections[0]?.ref ?? null;
@@ -67,13 +58,8 @@ export function columnNeighbor(spec: SpecWorkspace, ref: string | null, directio
   return next ? next.ref : null;
 }
 
-/** How brightly a card is drawn, from the selection outward. */
 export type CardLight = 'selected' | 'within' | 'lineage' | 'near' | 'far';
 
-/**
- * Lights the tree around the selection: the selected card, everything beneath it, its ancestors,
- * and its siblings. Everything else recedes. With nothing selected every card is lit evenly.
- */
 export function cardLights(spec: SpecWorkspace, selectedRef: string | null): Map<string, CardLight> {
   const lights = new Map<string, CardLight>();
   const selected = getSection(spec, selectedRef);
@@ -85,11 +71,6 @@ export function cardLights(spec: SpecWorkspace, selectedRef: string | null): Map
   return lights;
 }
 
-/**
- * For each column, the refs that should be brought to the middle of it: the ancestor in the
- * columns to the left, the selection in its own, and its descendants in the columns to the right.
- * A column with nothing related to the selection is left where it is.
- */
 export function alignmentTargets(spec: SpecWorkspace, selectedRef: string | null): Map<number, string[]> {
   const targets = new Map<number, string[]>();
   const selected = getSection(spec, selectedRef);

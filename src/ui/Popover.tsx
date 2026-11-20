@@ -10,10 +10,8 @@ export interface PopoverProps {
   children: ReactNode;
 }
 
-// The popover sits inside clickable cards too, so its clicks must not reach them.
 const keepClickHere = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
-/** A button that opens a panel of content beside the page. */
 export function Popover({
   label,
   trigger,

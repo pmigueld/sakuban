@@ -4,10 +4,6 @@ import { preferencesMachine, isDark } from '../../features/theme/preferencesMach
 
 type ChangeListener = (event: MediaQueryListEvent) => void;
 
-/**
- * A stand-in for window.matchMedia that records who subscribed and lets a test
- * fire the OS change the machine is supposed to notice by itself.
- */
 function installMatchMedia() {
   const listeners = new Set<ChangeListener>();
   const addEventListener = vi.fn((type: string, listener: ChangeListener) => {
@@ -80,7 +76,6 @@ describe('Preferences Machine & Theme Engine', () => {
     expect(isDark('modern', 'system', true)).toBe(true);
     expect(isDark('modern', 'system', false)).toBe(false);
 
-    // Retro is a light desk whatever the system or the mode says.
     expect(isDark('retro', 'dark', true)).toBe(false);
     expect(isDark('retro', 'system', true)).toBe(false);
   });
@@ -239,7 +234,6 @@ describe('Preferences Machine & Theme Engine', () => {
 
     const actor = createActor(preferencesMachine).start();
 
-    // The old theme still says dark; it no longer says which colours.
     expect(actor.getSnapshot().context).toMatchObject({ palette: 'neutral', mode: 'dark' });
     expect(rootClasses()).toEqual(['dark', 'theme-modern']);
 
@@ -502,7 +496,6 @@ describe('Preferences Machine & Theme Engine', () => {
     actor.send({ type: 'TOGGLE_READ_ONLY' });
     expect(actor.getSnapshot().context.readOnly).toBe(true);
 
-    // A failed write must not stop the machine.
     expect(actor.getSnapshot().status).toBe('active');
 
     actor.stop();
@@ -539,7 +532,6 @@ describe('Preferences Machine & Theme Engine', () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
 
     const actor = createActor(preferencesMachine).start();
-    // Starting reads storage; it has nothing to write back.
     expect(setItem).not.toHaveBeenCalled();
 
     actor.send({ type: 'SET_THEME', theme: 'retro' });
@@ -596,7 +588,6 @@ describe('Preferences Machine & Theme Engine', () => {
   it('does not throw when the browser has no matchMedia', () => {
     const withMedia = window as unknown as { matchMedia: unknown };
     const original = withMedia.matchMedia;
-    // The setup polyfill cannot be deleted, so blank it out instead.
     withMedia.matchMedia = undefined;
 
     try {

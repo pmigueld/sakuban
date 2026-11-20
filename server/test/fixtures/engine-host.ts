@@ -1,9 +1,3 @@
-// A Sakuban server reduced to its run engine, for tests that need one to die without warning.
-//
-//   node --import tsx engine-host.ts <workspace> <settings folder> <scenario>
-//
-// It starts one run of the fake agent and prints `ready <run id>` once the workspace's check
-// command is running, then waits to be killed.
 import { existsSync } from 'node:fs';
 import { createContext } from '../../context.ts';
 import { createRunEngine } from '../../runs/engine.ts';

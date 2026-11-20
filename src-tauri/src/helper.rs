@@ -1,13 +1,3 @@
-//! The helper process: Sakuban's own local server, started by this shell for one workspace.
-//!
-//! The shell is the only thing that can reach it. It listens on a socket file in a folder only the
-//! author can enter (a loopback port where socket files are not available), and it refuses any
-//! request that does not carry a secret made up here for this launch. The secret goes to the
-//! helper on standard input and stays in memory on both sides: it is never in a file, an argument
-//! or the environment, which agents inherit.
-//!
-//! The helper stops when its standard input closes, so it cannot outlive the shell by accident.
-
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -30,12 +20,12 @@ use tokio::sync::{oneshot, watch};
 const TOKEN_HEADER: &str = "x-sakuban-token";
 const START_TIMEOUT: Duration = Duration::from_secs(20);
 const STOP_GRACE: Duration = Duration::from_millis(2000);
-/// The largest answer the shell will hand to the page. A diff of a big change is the largest thing asked for.
 const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Where the helper listens.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Endpoint {
     #[cfg(unix)]
@@ -43,14 +33,12 @@ pub enum Endpoint {
     Tcp(u16),
 }
 
-/// Everything needed to send the helper a request. Cheap to clone; holds the secret.
 #[derive(Clone)]
 pub struct Link {
     endpoint: Endpoint,
     token: Arc<str>,
 }
 
-/// What the helper said about the workspace it opened.
 #[derive(Clone, Debug)]
 pub struct Ready {
     pub name: String,
@@ -58,10 +46,8 @@ pub struct Ready {
 }
 
 pub struct Helper {
-    /// Tells one helper from the next, so a late report about an old one is not mistaken for news.
     pub id: u64,
     link: Link,
-    /// Held open for as long as the helper should live.
     stdin: Option<ChildStdin>,
     kill: Option<oneshot::Sender<()>>,
     exited: watch::Receiver<bool>,
@@ -85,14 +71,12 @@ enum HelloEndpoint {
     Tcp { port: u16 },
 }
 
-/// A fresh secret: 32 bytes from the system, as 64 hex characters.
 fn new_token() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|error| format!("The system gave no random bytes: {error}"))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// A folder only this user can enter, for the socket file.
 #[cfg(unix)]
 fn socket_dir() -> Result<PathBuf, String> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
@@ -107,8 +91,6 @@ fn socket_dir() -> Result<PathBuf, String> {
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(format!("Could not create {}: {error}", dir.display())),
     }
-    // The folder may have been there already. It is only safe if it is really ours and closed to
-    // everyone else: a shared temporary folder lets anyone put a folder or a link in our place.
     let meta = std::fs::symlink_metadata(&dir).map_err(|error| format!("Could not inspect {}: {error}", dir.display()))?;
     if !meta.file_type().is_dir() || meta.uid() != uid {
         return Err(format!("{} is not a folder owned by this user", dir.display()));
@@ -123,7 +105,6 @@ fn socket_dir() -> Result<PathBuf, String> {
 #[cfg(unix)]
 fn new_socket_path(id: u64) -> Result<PathBuf, String> {
     let path = socket_dir()?.join(format!("h-{}-{id}.sock", std::process::id()));
-    // The system limit on a socket path is about a hundred bytes.
     if path.as_os_str().len() > 100 {
         return Err(format!("The path for the helper's socket is too long: {}", path.display()));
     }
@@ -131,7 +112,6 @@ fn new_socket_path(id: u64) -> Result<PathBuf, String> {
 }
 
 impl Helper {
-    /// Starts the helper for `root` and waits until it is listening.
     pub async fn start(binary: &Path, root: &Path, env: &HashMap<String, String>) -> Result<(Helper, Ready), String> {
         if !binary.is_file() {
             return Err(format!("The Sakuban helper is missing from this installation ({})", binary.display()));
@@ -148,9 +128,6 @@ impl Helper {
         if let Some(path) = &socket {
             command.arg("--socket").arg(path);
         }
-        // The helper is told its workspace by argument and is never started inside it. A runtime
-        // looks for settings in the folder it starts in, and a workspace can be somebody else's
-        // repository: nothing in it may be read as configuration for the helper itself.
         let neutral = socket.as_deref().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
         command
             .current_dir(neutral)
@@ -161,7 +138,7 @@ impl Helper {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         #[cfg(windows)]
-        command.creation_flags(0x0800_0000); // no console window
+        command.creation_flags(CREATE_NO_WINDOW);
 
         let mut child = command.spawn().map_err(|error| format!("The Sakuban helper could not be started: {error}"))?;
         let mut stdin = child.stdin.take().ok_or("The helper has no standard input")?;
@@ -206,7 +183,6 @@ impl Helper {
             }
         };
 
-        // The helper says where it listens, but only the place this shell chose is believed.
         let endpoint = match (hello.endpoint, &socket) {
             #[cfg(unix)]
             (Some(HelloEndpoint::Unix { path }), Some(asked)) if Path::new(&path) == asked => Endpoint::Unix(asked.clone()),
@@ -217,7 +193,6 @@ impl Helper {
             }
         };
 
-        // Whatever else the helper prints is its log.
         tokio::spawn(async move {
             while let Ok(Some(line)) = lines.next_line().await {
                 eprintln!("[helper] {line}");
@@ -240,7 +215,6 @@ impl Helper {
                     let _ = child.kill().await;
                 }
             }
-            // A helper that stops by itself removes its socket file. One that was killed could not.
             if let Some(socket) = leftover {
                 let _ = std::fs::remove_file(socket);
             }
@@ -259,13 +233,10 @@ impl Helper {
         self.link.clone()
     }
 
-    /// Resolves when the helper process has ended, however that happened.
     pub fn exited(&self) -> watch::Receiver<bool> {
         self.exited.clone()
     }
 
-    /// Asks the helper to stop by closing its standard input, and kills it if it does not. Agents it
-    /// started are not touched: they run apart from it and the next helper picks them up.
     pub async fn stop(mut self) {
         drop(self.stdin.take());
         let mut exited = self.exited.clone();
@@ -281,8 +252,6 @@ impl Helper {
         }
     }
 }
-
-// ───────────────────────────── Requests ─────────────────────────────
 
 async fn handshake<S>(stream: S) -> Result<SendRequest<Full<Bytes>>, String>
 where
@@ -305,7 +274,6 @@ async fn connect(link: &Link) -> Result<SendRequest<Full<Bytes>>, String> {
     }
 }
 
-/// Sends one request to the helper. `path` is the path and query, already checked by the caller.
 pub async fn send(link: &Link, method: Method, path: &str, body: Option<String>) -> Result<Response<Incoming>, String> {
     let mut sender = connect(link).await?;
     let mut request = Request::builder().method(method).uri(path).header(HOST, "localhost").header(TOKEN_HEADER, &*link.token);
@@ -316,7 +284,6 @@ pub async fn send(link: &Link, method: Method, path: &str, body: Option<String>)
     sender.send_request(request).await.map_err(|error| error.to_string())
 }
 
-/// Sends a request and reads the whole answer as text.
 pub async fn fetch(link: &Link, method: Method, path: &str, body: Option<String>) -> Result<(u16, String), String> {
     let response = send(link, method, path, body).await?;
     let status = response.status().as_u16();

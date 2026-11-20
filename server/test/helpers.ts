@@ -39,7 +39,6 @@ export interface TestWorkspace {
   git(...args: string[]): string;
   write(path: string, content: string): void;
   read(path: string): string;
-  /** A fresh context on the same folders, as a restarted server would have. */
   newContext(): ServerContext;
   cleanup(): void;
 }
@@ -49,9 +48,7 @@ export interface WorkspaceOptions {
   runTimeoutMinutes?: number;
   maxParallelRuns?: number;
   files?: Record<string, string>;
-  /** Create the repository without any commit. */
   noCommit?: boolean;
-  /** This workspace's setup and check commands, as the author's settings give them. */
   scripts?: { setup?: unknown; check?: unknown };
 }
 
@@ -108,7 +105,6 @@ export function makeWorkspace(options: WorkspaceOptions = {}): TestWorkspace {
   };
 }
 
-/** Installs a fake `claude` on PATH. Returns a function that restores PATH. */
 export function installFakeClaude(): () => void {
   const bin = mkdtempSync(join(tmpdir(), 'sakuban-bin-'));
   const launcher = join(bin, 'claude');

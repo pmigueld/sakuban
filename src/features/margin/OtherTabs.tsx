@@ -13,8 +13,6 @@ import { Switch } from '../../ui/Switch';
 import { TextDiff } from '../runs/DiffView';
 import { CopyButton } from '../runs/RunBits';
 
-// ───────────────────────────── Context ─────────────────────────────
-
 const ROLE_HEADINGS: Array<[ContextRole[], string, string]> = [
   [['pinned'], 'Pinned', 'Sent with every run.'],
   [['preamble', 'lineage'], 'Lineage', 'Everything above this section, from the top down.'],
@@ -22,7 +20,6 @@ const ROLE_HEADINGS: Array<[ContextRole[], string, string]> = [
   [['target'], 'Target', 'What the model is asked to build.'],
 ];
 
-/** The compiled context for the selected section, exactly as a model would receive it. */
 export function ContextTab({ section }: { section: Section }) {
   const spec = useApp((s) => s.spec);
   const scope = useApp((s) => s.scope);
@@ -101,8 +98,6 @@ export function ContextTab({ section }: { section: Section }) {
   );
 }
 
-// ───────────────────────────── History ─────────────────────────────
-
 function Checkpoint({ dirty }: { dirty: string[] }) {
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
@@ -136,7 +131,6 @@ function Checkpoint({ dirty }: { dirty: string[] }) {
   );
 }
 
-/** Every commit that touched the chapter, whichever section it changed. */
 function ChapterCommits({ path, head }: { path: string; head: string | null }) {
   const [open, setOpen] = useState(false);
   return (
@@ -149,7 +143,6 @@ function ChapterCommits({ path, head }: { path: string; head: string | null }) {
   );
 }
 
-/** The commits themselves, read only while the list is open. */
 function ChapterCommitList({ path, head }: { path: string; head: string | null }) {
   const commits = useResource(path, () => api.history(path), head);
   if (commits.status === 'failed' && commits.data === undefined) return <p className="mt-1 text-[12.5px] text-bad">{commits.error}</p>;
@@ -172,14 +165,11 @@ function ChapterCommitList({ path, head }: { path: string; head: string | null }
   );
 }
 
-/** The selected section's versions, newest first. Reads its own section only, so nothing of another one can stay on screen. */
 function SectionVersions({ sectionRef, head, source }: { sectionRef: string; head: string | null; source: string }) {
   const versions = useResource(sectionRef, () => api.sectionHistory(sectionRef), `${head}\n${source}`);
   const [shown, setShown] = useState(versions.data);
   const [open, setOpen] = useState(0);
 
-  // A new answer opens its first version again. Doing it during the render, rather than in an effect
-  // after it, keeps the previous answer's open row from appearing under the new one for a frame.
   if (shown !== versions.data) {
     setShown(versions.data);
     setOpen(0);
@@ -227,7 +217,6 @@ function SectionVersions({ sectionRef, head, source }: { sectionRef: string; hea
   );
 }
 
-/** How the selected section's text has changed, commit by commit. */
 export function HistoryTab({ section }: { section: Section }) {
   const git = useApp((s) => s.git);
   const chapter = useApp((s) => s.spec.chapterByKey.get(section.chapterKey));
@@ -252,8 +241,6 @@ export function HistoryTab({ section }: { section: Section }) {
   );
 }
 
-// ───────────────────────────── Links ─────────────────────────────
-
 function LinkRow({ refId, note }: { refId: string; note?: string }) {
   const section = useApp((s) => s.spec.sectionByRef.get(refId));
   if (!section) return null;
@@ -265,7 +252,6 @@ function LinkRow({ refId, note }: { refId: string; note?: string }) {
   );
 }
 
-/** What the selected section links to, and what links to it. */
 export function LinksTab({ section }: { section: Section }) {
   const spec = useApp((s) => s.spec);
   const backlinks = useApp((s) => s.backlinks);

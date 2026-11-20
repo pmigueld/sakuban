@@ -22,8 +22,6 @@ function isTyping(target: EventTarget | null): boolean {
   return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable;
 }
 
-// Controls that take the keys themselves: arrows move inside them, letters search them, Escape
-// closes them. A shortcut pressed there is meant for the control, not for the document.
 const OWNS_ITS_KEYS = [
   '[role="menu"]',
   '[role="menubar"]',
@@ -41,10 +39,6 @@ function ownsItsKeys(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(OWNS_ITS_KEYS) !== null;
 }
 
-/**
- * Document-wide shortcuts. Arrow keys walk the tree the way Gingko does: up and down through the
- * document, left to the parent, right into the first subsection.
- */
 export function useKeyboard(readOnly: boolean): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -57,9 +51,7 @@ export function useKeyboard(readOnly: boolean): void {
       }
 
       const state = getState();
-      // A key a control has already used (preventDefault) is spent as well.
       if (state.switcherOpen || event.defaultPrevented || isTyping(event.target) || ownsItsKeys(event.target)) return;
-      // Undo and redo of the document's own edits. A text field or an open menu keeps its own, above.
       if (!readOnly && !event.altKey) {
         const key = event.key.toLowerCase();
         const redoKey = (mod && key === 'z' && event.shiftKey) || (event.ctrlKey && key === 'y');
@@ -70,7 +62,6 @@ export function useKeyboard(readOnly: boolean): void {
           return;
         }
       }
-      // Alt with an arrow moves the selected section among its siblings, as it does in Gingko.
       if (event.altKey) {
         if (!mod && !readOnly && state.view === 'document' && state.selectedRef && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
           event.preventDefault();
@@ -78,7 +69,6 @@ export function useKeyboard(readOnly: boolean): void {
         }
         return;
       }
-      // A focused button or link keeps its own Enter and Space.
       const onControl = event.target instanceof HTMLElement && event.target.closest('button, a') !== null;
 
       if (event.key === 'Escape') {
@@ -107,7 +97,6 @@ export function useKeyboard(readOnly: boolean): void {
       }
       if (mod || event.shiftKey) return;
 
-      // In columns, up and down stay in the column; on the page they follow reading order.
       const columns = state.layout === 'columns';
       switch (event.key) {
         case 'ArrowUp':

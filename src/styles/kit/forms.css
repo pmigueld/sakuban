@@ -1,13 +1,4 @@
-/* Things that hold a value: fields, the text typed into them, pickers, and the choices that are on or off.
-   Rules select UI SDK's `data-slot` and state attributes, so a part is styled wherever it is used.
-   Every value is a theme's: see src/styles/themes/modern.css for the names.
-
-   A focus ring is an outline rather than a box-shadow: `--well-shadow` is a list that a theme may set to
-   `none`, and a list that begins with `none` is invalid, so the ring would be dropped with it. */
-
 @layer components {
-  /* ── Field: a label, the control, then a description or an error, 4px apart ───────────────── */
-
   [data-slot='field'] {
     display: flex;
     flex-direction: column;
@@ -30,8 +21,6 @@
     font-size: 11.5px;
     color: var(--bad);
   }
-
-  /* ── Wells: text is sunk into them ─────────────────────────────────────────────────────────── */
 
   [data-slot='input'],
   [data-slot='textarea'] {
@@ -88,8 +77,6 @@
   [data-slot='textarea']:is([data-disabled], :disabled) {
     opacity: 0.5;
   }
-
-  /* ── Select: a button-like trigger, and a popup list that uses page inks ─────────────────── */
 
   [data-slot='select-trigger'] {
     box-sizing: border-box;
@@ -182,8 +169,6 @@
     color: var(--accent-ink);
   }
 
-  /* ── Checkbox and switch: a box or a track, beside its label ───────────────────────────────── */
-
   [data-slot='check-row'],
   [data-slot='switch-row'] {
     display: inline-flex;
@@ -240,7 +225,6 @@
     height: 18px;
     margin: 0;
     padding: 0;
-    /* The track's fill is faint by design; its edge is what says a switch is here while it is off. */
     border: 1px solid var(--well-border);
     border-radius: var(--radius-pill);
     background: var(--surface-track);

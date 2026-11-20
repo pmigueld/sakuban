@@ -1,5 +1,4 @@
 @layer components {
-  /* Not `contents`: that is a Tailwind utility (display: contents), and a utility beats a component. */
   .toc {
     display: flex;
     flex-direction: column;
@@ -32,7 +31,6 @@
     color: var(--ink-3);
   }
 
-  /* A mark on the row: an ancestor of the selection, or the section at the top of the view. */
   [data-slot='tree-label'][data-lineage='true'] {
     color: var(--ink);
   }
@@ -42,7 +40,6 @@
     color: var(--ink);
   }
 
-  /* The chapter's menu sits on its row and appears when the row is hovered or holds focus. */
   .contents-actions {
     position: absolute;
     top: 1px;
@@ -51,7 +48,6 @@
     pointer-events: none;
   }
 
-  /* Its own hover is in the list: the pointer leaves the row's label as it arrives on the button. */
   [data-slot='tree-label']:hover + .contents-actions,
   .contents-actions:hover,
   .contents-chapter:focus-visible > .contents-actions,
@@ -60,7 +56,6 @@
     pointer-events: auto;
   }
 
-  /* Nothing hovers on a touch screen, so there the menu is always in reach. */
   @media (hover: none) {
     .contents-actions {
       opacity: 1;

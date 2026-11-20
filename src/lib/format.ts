@@ -1,6 +1,3 @@
-/** Display formatting. Every function is pure so the figures in the interface can be tested. */
-
-/** 942 → `942`, 12 345 → `12.3k`, 1 234 567 → `1.23M`. null (not reported) → `—`. */
 export function formatTokens(value: number | null | undefined): string {
   if (value === null || value === undefined) return '—';
   if (value < 1000) return String(Math.round(value));
@@ -16,7 +13,6 @@ function trimZero(text: string): string {
   return text.replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1');
 }
 
-/** Exact figure with thousands separators, for tooltips. */
 export function formatExact(value: number | null | undefined): string {
   if (value === null || value === undefined) return 'not reported';
   return Math.round(value).toLocaleString('en-US');
@@ -30,7 +26,6 @@ export function formatCost(usd: number | null | undefined): string {
   return `$${usd.toFixed(usd < 100 ? 1 : 0)}`;
 }
 
-/** 42 000 → `42s`, 134 000 → `2m 14s`, 3 780 000 → `1h 3m`. */
 export function formatDuration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || ms < 0) return '—';
   const seconds = Math.round(ms / 1000);

@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-/** The store reads the saved layout once, when it is first imported, so each case loads it fresh. */
 async function loadInitialLayout(): Promise<string> {
   vi.resetModules();
   const { initialState } = await import('../../store/store');

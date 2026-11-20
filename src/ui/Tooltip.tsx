@@ -4,7 +4,6 @@ import { Tooltip as SdkTooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/r
 export interface TooltipProps {
   content: ReactNode;
   side?: 'top' | 'bottom' | 'left' | 'right';
-  /** The trigger element; its props are merged with the tooltip's trigger behaviour. */
   children: ReactElement<any>;
 }
 

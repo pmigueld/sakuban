@@ -4,16 +4,11 @@ import { Chapter, CompiledContext, ContextPart, ContextRole, RunScope, Section }
 import { SpecWorkspace, getChildren, getDescendants, getLineage, getSection, getSiblings, resolveLink } from './workspace';
 
 export interface CompileOptions {
-  /** Spec folder relative to the workspace root, named in the brief. */
   specDir?: string;
 }
 
 const BLOCK_TAGS = ['sakuban_run', 'brief', 'pinned', 'lineage', 'references', 'outline', 'target', 'section', 'chapter', 'preamble'];
 
-/**
- * The fixed instructions every run receives. Not part of the revision, so improving the wording
- * does not make earlier runs look out of date.
- */
 export function buildBrief(specDir = 'spec', tag: (name: string) => string = (name) => name): string {
   return [
     'You are implementing one part of a living specification.',
@@ -32,7 +27,6 @@ function attr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-/** A section's heading and own body, then every subsection, as clean markdown without markers. */
 function subtreeMarkdown(sections: Section[]): string {
   const lines: string[] = [];
   for (const section of sections) {
@@ -51,15 +45,10 @@ interface Block {
   role: ContextRole;
   ref: string;
   title: string;
-  /** Tag name and attributes, without the angle brackets. */
   open: [name: string, attrs: string];
   text: string;
 }
 
-/**
- * Compiles the context a model receives for one section. Deterministic: the same specification
- * always yields the same text and the same revision.
- */
 export function compileContext(
   ws: SpecWorkspace,
   targetRef: string,
@@ -78,7 +67,6 @@ export function compileContext(
   const order = new Map(ws.sections.map((s, index) => [s.ref, index]));
   const chapterOrder = new Map(ws.chapters.map((c, index) => [c.key, index]));
 
-  // ── Pinned: conventions the author wants every run to carry. Skipped where already present.
   const pinned: Block[] = [];
   const pinnedSections: Section[] = [];
   const pinnedChapters = new Set<string>();
@@ -113,7 +101,6 @@ export function compileContext(
   }
   for (const section of pinnedSections) present.add(section.ref);
 
-  // ── Lineage: from the top down, each ancestor's own body only. Siblings are someone else's slice.
   const lineageBlocks: Block[] = lineage.map((step) =>
     step.kind === 'preamble'
       ? {
@@ -132,7 +119,6 @@ export function compileContext(
         }
   );
 
-  // ── References: what the target itself links to, one step, in reading order.
   const referencedSections = new Map<string, Section>();
   const referencedChapters = new Map<string, Chapter>();
   for (const source of targetSections) {
@@ -172,7 +158,6 @@ export function compileContext(
     });
   }
 
-  // ── Target, last, so it is the most recent thing the model has read.
   const targetBlock: Block = {
     role: 'target',
     ref: target.ref,
@@ -181,7 +166,6 @@ export function compileContext(
     text: subtreeMarkdown(targetSections),
   };
 
-  // ── Outline: where the target sits. Orientation only, so it is not part of the revision.
   const parent = lineageSections.filter((s) => s.chapterKey === target.chapterKey).pop() ?? null;
   const outlineLines: string[] = [];
   const indent = parent ? '  ' : '';
@@ -203,7 +187,6 @@ export function compileContext(
     outlineLines.join('\n'),
   ].join('\n');
 
-  // ── Render. If the specification quotes one of our closing tags, pick tag names it does not contain.
   const blocks = [...pinned, ...lineageBlocks, ...referenceBlocks, targetBlock];
   const quoted = blocks.map((b) => b.text).join('\n');
   let suffix = '';
@@ -247,22 +230,15 @@ export function compileContext(
   };
 }
 
-/** Short form of a revision for display. */
 export function shortRevision(revision: string): string {
   return revision.slice(0, 8);
 }
 
 export interface ContextDrift {
-  /** The target's own text changed. */
   target: boolean;
-  /** Refs of pinned, lineage and reference parts that were added, removed or changed. */
   context: string[];
 }
 
-/**
- * Says what changed between the parts a run was given and the parts it would be given now.
- * Returns null when nothing did.
- */
 export function contextDrift(before: ContextPart[], now: ContextPart[]): ContextDrift | null {
   const key = (p: ContextPart) => `${p.role}:${p.ref}`;
   const then = new Map(before.map((p) => [key(p), p.hash]));

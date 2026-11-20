@@ -13,7 +13,6 @@ const FILES = [
   file('02-interface.md', ['# Interface', 'Beside the text.', '## Margin', 'Tabs.'].join('\n\n')),
 ];
 
-/** Every read the margin's tabs make answers with an empty list, so no tab waits on the server. */
 function answerEmpty() {
   vi.stubGlobal(
     'fetch',

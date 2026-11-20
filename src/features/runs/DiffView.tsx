@@ -8,7 +8,6 @@ export interface DiffLine {
   text: string;
 }
 
-/** Classifies the lines of a unified diff. Git's bookkeeping lines are dropped; file names are kept. */
 export function parseUnifiedDiff(diff: string): DiffLine[] {
   const lines: DiffLine[] = [];
   let inHunk = false;
@@ -37,7 +36,6 @@ export function parseUnifiedDiff(diff: string): DiffLine[] {
 
 const MAX_LINES = 3000;
 
-/** A unified diff, drawn as text. Nothing in it is ever interpreted as markup. */
 export const DiffView = memo(function DiffView({ diff, hideFileNames = false }: { diff: string; hideFileNames?: boolean }) {
   const all = parseUnifiedDiff(diff);
   if (all.length === 0) return <p className="text-[12.5px] text-ink-3">No changes.</p>;
@@ -66,13 +64,11 @@ export const DiffView = memo(function DiffView({ diff, hideFileNames = false }: 
   );
 });
 
-/** One run of text in a word-level comparison. */
 export interface WordChange {
   kind: 'same' | 'add' | 'del';
   text: string;
 }
 
-/** What changed between two versions of a piece of prose, word by word. */
 export function wordChanges(before: string, after: string): WordChange[] {
   return diffWordsWithSpace(before, after).map((part) => ({
     kind: part.added ? 'add' : part.removed ? 'del' : 'same',
@@ -80,10 +76,6 @@ export function wordChanges(before: string, after: string): WordChange[] {
   }));
 }
 
-/**
- * Two versions of a section, compared in place. Specification text is prose in long lines, so the
- * comparison is by word and wraps, rather than by line and scrolling sideways.
- */
 export function TextDiff({ before, after }: { before: string; after: string }) {
   if (before === after) return <p className="text-[12.5px] text-ink-3">No difference.</p>;
   return (

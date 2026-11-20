@@ -1,10 +1,3 @@
-/**
- * What the stylesheets and the components must not do, because no measurement of colours could
- * see it: weaken text with opacity, or leave a filled button to take another button's face while
- * it is pressed. themes.test.ts runs these over the real files.
- */
-
-/** Splits at the commas that are not inside brackets. */
 function parts(text: string): string[] {
   const out: string[] = [];
   let depth = 0;
@@ -22,12 +15,10 @@ function parts(text: string): string[] {
 }
 
 interface Taken {
-  /** The selector with its groups removed. */
   rest: string;
   groups: Array<{ kind: 'is' | 'where' | 'has' | 'not'; alternatives: string[] }>;
 }
 
-/** Takes the top-level `:is()`, `:where()`, `:has()` and `:not()` groups out of a selector. */
 function takeApart(selector: string): Taken {
   const groups: Taken['groups'] = [];
   let rest = '';
@@ -55,16 +46,10 @@ interface Rule {
   body: string;
 }
 
-/** Every rule of a stylesheet, one entry for each selector of a list. Comments must be gone already. */
 export function rulesOf(css: string): Rule[] {
   return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, selectors, body]) => parts(selectors).map((selector) => ({ selector, body })));
 }
 
-/**
- * Whether a selector only matches a control that cannot be used. It has to require it: either
- * outright, or through a group every alternative of which requires it. `:is(:hover, :disabled)`
- * also matches a button that is merely under the pointer, and does not count.
- */
 function cannotBeUsed(selector: string): boolean {
   const { rest, groups } = takeApart(selector);
   if (/:disabled|\[data-disabled\]|\[aria-disabled='true'\]|\[data-pending\]/.test(rest)) return true;
@@ -73,11 +58,6 @@ function cannotBeUsed(selector: string): boolean {
 
 const STATE = /:hover|:active/;
 
-/**
- * Whether a selector matches a control in the given state, looking only at `:hover` and `:active`.
- * Inside a group, an alternative that names neither is taken not to match: a pressed face must
- * not depend on something else being true as well.
- */
 function matchesIn(selector: string, state: { hover: boolean; active: boolean }, inGroup = false): boolean {
   if (inGroup && !STATE.test(selector)) return false;
   const { rest, groups } = takeApart(selector);
@@ -91,10 +71,6 @@ function matchesIn(selector: string, state: { hover: boolean; active: boolean },
 }
 const isAnimationStep = (selector: string) => /^(from|to|[\d.]+%)$/.test(selector);
 
-/**
- * The selectors a stylesheet fades: an opacity strictly between none and full, on anything but a
- * control that cannot be used. A step of an animation is not a resting state and does not count.
- */
 export function fadedSelectors(css: string): string[] {
   return rulesOf(css)
     .filter(({ body }) => {
@@ -107,10 +83,6 @@ export function fadedSelectors(css: string): string[] {
     .filter((selector) => !cannotBeUsed(selector) && !isAnimationStep(selector));
 }
 
-/**
- * The classes in a component's source that weaken text: an opacity other than none or full, or a
- * colour with an alpha after a slash. `text-sm/6` is a size with a line height, not a colour.
- */
 export function fadedClasses(source: string): string[] {
   const value = String.raw`(?:\[[^\]]+\]|\([^)]+\)|[\w.-]+)`;
   const found = source.match(new RegExp(String.raw`\bopacity-${value}|\btext-${value}\/${value}`, 'g')) ?? [];
@@ -118,13 +90,6 @@ export function fadedClasses(source: string): string[] {
   return found.filter((name) => !/^opacity-(?:0|100)$/.test(name) && !isSize(name));
 }
 
-/**
- * A slot whose plain form has a pressed face (`[data-slot='x']:active` with a background) hands
- * that face to every variant that does not say otherwise, and it wins over the variant's own
- * resting face. A variant with a face of its own must therefore say what it is when pressed, in a
- * rule that holds without the pointer: otherwise, pressed from the keyboard, its label sits on the
- * plain face. Returns the `slot variant` pairs that do not.
- */
 export function variantsWithoutPressedFace(css: string): string[] {
   const rules = rulesOf(css);
   const setsFace = (body: string) => /(?:^|;)\s*background(?:-color)?\s*:/.test(body);
@@ -139,7 +104,6 @@ export function variantsWithoutPressedFace(css: string): string[] {
     const variants = new Set(rules.filter(({ selector, body }) => resting.test(selector) && setsFace(body)).map(({ selector }) => resting.exec(selector)![1]));
     for (const variant of variants) {
       const prefix = `[data-slot='${slot}'][data-variant='${variant}']`;
-      // Pressed from the keyboard, with no pointer over it: the rule has to match then, and because of the press.
       const says = rules.some(
         ({ selector, body }) =>
           selector.startsWith(prefix) &&

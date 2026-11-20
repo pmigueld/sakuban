@@ -26,7 +26,6 @@ const REF = '01-engine#runs';
 const OPENED = ['## Runs', '', 'A run.'].join('\n');
 const TYPED = ['## Runs', '', 'A longer run.'].join('\n');
 
-/** A save that stays under way until the test finishes it. */
 function pendingSave(): { resolve: (landed: boolean) => void } {
   let resolve!: (landed: boolean) => void;
   mocks.saveSectionSource.mockReturnValue(
@@ -104,7 +103,6 @@ describe('SectionEditor saving', () => {
     fireEvent.change(textarea, { target: { value: TYPED } });
     fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true });
     expect(textarea.readOnly).toBe(true);
-    // Leaving the saving state means the write settled; the mock resolves true, so the editor is closed.
     await waitFor(() => expect(textarea.readOnly).toBe(false));
     unmount();
 

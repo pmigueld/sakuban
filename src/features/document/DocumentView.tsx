@@ -86,10 +86,6 @@ function ChapterBlock({ chapter, readOnly, raw, children }: ChapterBlockProps) {
   );
 }
 
-/**
- * The specification as one continuous page: every chapter in order, each section a block that can
- * be selected, edited in place, and lit or dimmed according to the context it belongs to.
- */
 export function DocumentView({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const info = useApp((s) => s.info);
@@ -115,7 +111,6 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
     return map;
   }, [spec, selected]);
 
-  // With context highlighting on, everything a model would not be sent recedes.
   const lit = useMemo(() => {
     if (!contextHighlight || !selected) return null;
     const context = compileContext(spec, selected.ref, scope);
@@ -133,15 +128,12 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
       return el ? el.getBoundingClientRect().top - box.getBoundingClientRect().top : null;
     };
     const first = offset();
-    // Leave the section where it is when its heading is already comfortably in view.
     if (first === null || (first >= 0 && first < box.clientHeight * 0.6)) return;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    // A short hop glides; a jump across the document lands at once rather than scrolling for seconds.
     const near = Math.abs(first) < box.clientHeight * 1.5;
     box.scrollTo({ top: box.scrollTop + first - 72, behavior: near && !reduce ? 'smooth' : 'auto' });
   }, [scrollNonce, selectedRef]);
 
-  // Report the section at the top of the view, so the contents column can show where the reader is.
   useEffect(() => {
     const box = scroller.current;
     if (!box) return;
@@ -150,7 +142,6 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
       frame = 0;
       const limit = box.getBoundingClientRect().top + 96;
       let current: string | null = null;
-      // Only the chapter crossing the top edge is examined, so off-screen chapters are never laid out for this.
       for (const chapter of box.querySelectorAll<HTMLElement>('article.chapter')) {
         const rect = chapter.getBoundingClientRect();
         if (rect.bottom < limit) continue;

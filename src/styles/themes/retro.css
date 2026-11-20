@@ -1,15 +1,4 @@
-/* Retro: things made of something. A walnut desk, cream index cards, a brushed-metal header, a manila
-   margin; buttons that stand proud of their surface and sink when pressed.
-
-   The same list as themes/modern.css, with other values. What a list of values cannot say (a ruled
-   card, a folder tab) is in the `looks` layer at the end of this file, and reshapes existing
-   components: no component has markup of its own for a theme.
-
-   The textures are drawn here, as gradients and small SVG noise, so no page load fetches an image.
-   The accent stays the reader's choice: this theme reads it and does not set it. */
-
 :root.theme-retro {
-  /* ── Colour roles ─────────────────────────────────────────────────────────────────────────── */
   --desk: #6a4729;
   --desk-ink: #f6e9cd;
   --page: #fbf6e6;
@@ -29,27 +18,24 @@
   --chrome-active: rgb(0 0 0 / 0.15);
   --code-bg: #f0e7cf;
   --ok: #2c6a38;
-  --warn: #7c4b00; /* dark enough for the metal header, where the warnings are shown */
+  --warn: #7c4b00;
   --bad: #a3271e;
   --info: #1f5d9b;
   --viz: #2f6fb0;
   --on-accent: #ffffff;
   --focus: var(--accent);
 
-  /* ── Faces ────────────────────────────────────────────────────────────────────────────────── */
   --font-ui: 'Lucida Grande', 'Lucida Sans Unicode', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   --font-doc: var(--face-serif);
   --font-code: var(--face-mono);
   --font-display: var(--face-serif);
 
-  /* ── Textures ─────────────────────────────────────────────────────────────────────────────── */
   --grain-wood: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='300'%3E%3Cfilter id='w' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.005 .22' numOctaves='4' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .12  0 0 0 0 .06  0 0 0 0 .02  1.5 0 0 0 -.55'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23w)'/%3E%3C/svg%3E");
   --grain-paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='p' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35  0 0 0 0 .25  0 0 0 0 .1  .5 0 0 0 -.2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23p)'/%3E%3C/svg%3E");
   --grain-metal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='120'%3E%3Cfilter id='m' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.002 .9' numOctaves='2' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  .9 0 0 0 -.28'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23m)'/%3E%3C/svg%3E");
   --weave-linen: repeating-linear-gradient(0deg, rgb(255 255 255 / 0.28) 0 1px, transparent 1px 3px),
     repeating-linear-gradient(90deg, rgb(40 55 75 / 0.07) 0 1px, transparent 1px 3px);
 
-  /* ── Surfaces ─────────────────────────────────────────────────────────────────────────────── */
   --surface-desk: var(--grain-wood), linear-gradient(180deg, #7b5534 0%, #6a4729 45%, #5a3b21 100%);
   --surface-chrome: var(--grain-metal), linear-gradient(180deg, #eceef1 0%, #d3d6db 48%, #c3c7cd 52%, #b6bac1 100%);
   --surface-sidebar: var(--weave-linen), linear-gradient(180deg, #dde2e9 0%, #cfd6df 100%);
@@ -63,13 +49,11 @@
   --surface-well: linear-gradient(180deg, #f6f0de 0%, #fffdf6 5px);
   --surface-track: linear-gradient(180deg, rgb(0 0 0 / 0.2) 0%, rgb(0 0 0 / 0.1) 100%);
 
-  /* ── Shape ────────────────────────────────────────────────────────────────────────────────── */
   --radius-control: 5px;
   --radius-card: 2px;
   --radius-pop: 7px;
   --radius-pill: 999px;
 
-  /* ── Controls ─────────────────────────────────────────────────────────────────────────────── */
   --control-bg: linear-gradient(180deg, #ffffff 0%, #f3f3f1 48%, #e5e4e0 52%, #eeedea 100%);
   --control-bg-hover: linear-gradient(180deg, #ffffff 0%, #f9f9f7 48%, #ecebe7 52%, #f5f4f1 100%);
   --control-bg-active: linear-gradient(180deg, #cfcec9 0%, #dddcd7 100%);
@@ -78,8 +62,6 @@
   --control-shadow: inset 0 1px 0 rgb(255 255 255 / 0.95), 0 1px 0 rgb(255 255 255 / 0.45), 0 1px 2px rgb(0 0 0 / 0.28);
   --control-shadow-active: inset 0 2px 4px rgb(0 0 0 / 0.38), 0 1px 0 rgb(255 255 255 / 0.45);
   --control-text-shadow: 0 1px 0 rgb(255 255 255 / 0.85);
-  /* The gloss is in the top edge and the shadow; from the cap height down the face is the accent or
-     darker, so the white label keeps its contrast. */
   --primary-bg: linear-gradient(
     180deg,
     color-mix(in oklab, var(--accent) 80%, white) 0%,
@@ -104,7 +86,6 @@
   --thumb-bg: linear-gradient(180deg, #ffffff 0%, #e9e8e3 100%);
   --thumb-shadow: inset 0 1px 0 rgb(255 255 255 / 0.95), 0 0 0 1px rgb(0 0 0 / 0.35), 0 1px 2px rgb(0 0 0 / 0.4);
 
-  /* ── Depth ────────────────────────────────────────────────────────────────────────────────── */
   --card-border: rgb(70 45 15 / 0.28);
   --card-shadow: 0 1px 1px rgb(0 0 0 / 0.3), 0 2px 5px rgb(0 0 0 / 0.22);
   --card-shadow-selected: 0 1px 1px rgb(0 0 0 / 0.35), 0 18px 32px -8px rgb(0 0 0 / 0.62);
@@ -117,7 +98,6 @@
 }
 
 @layer looks {
-  /* Tabs are the tabs of manila folders: the chosen one is the lighter sheet in front. */
   .theme-retro [data-slot='tabs-list'] {
     align-items: flex-end;
     gap: 2px;
@@ -153,7 +133,6 @@
     content: none;
   }
 
-  /* A tooltip is a yellow slip of paper. */
   .theme-retro [data-slot='tooltip-content'] {
     border: 1px solid #b5a44c;
     background: linear-gradient(180deg, #fff9c4 0%, #fdf0a0 100%);

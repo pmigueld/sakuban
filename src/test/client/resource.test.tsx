@@ -6,7 +6,6 @@ import { Resource, useResource } from '../../lib/useResource';
 import { api } from '../../api/client';
 import { RunFileDiff } from '../../features/runs/RunFileDiff';
 
-/** A promise the test resolves or rejects by hand, so a read can be kept open or made to answer late. */
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -17,10 +16,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-/** Lets the actor process an answer it has been waiting for. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-/** Feeds the reads one at a time, so a test can decide when each one answers. */
 function reads<T>() {
   const pending: Array<ReturnType<typeof deferred<T>>> = [];
   const load = () => {
@@ -82,7 +79,6 @@ describe('resourceMachine', () => {
     expect(actor.getSnapshot().value).toBe('refreshing');
     expect(pending).toHaveLength(2);
 
-    // A second refresh while the first is still under way: the first one now answers for nobody.
     actor.send({ type: 'REFRESH' });
     expect(actor.getSnapshot().value).toBe('refreshing');
     expect(pending).toHaveLength(3);
@@ -203,7 +199,6 @@ describe('resourceMachine', () => {
   });
 });
 
-/** Reads a value the test controls, through the key and revision the way a component would. */
 function useTestResource(props: { key: string; load: () => Promise<string>; revision?: unknown }) {
   return useResource(props.key, props.load, props.revision);
 }
@@ -238,8 +233,6 @@ describe('useResource', () => {
 
     seen.length = 0;
     rerender({ key: 'b' });
-    // The effect that tells the machine about the new key runs after the render, so this is the
-    // value the new name would have been shown under: it must already be empty.
     expect(seen[0]).toEqual({ status: 'loading', data: undefined, error: null });
     expect(seen.every((resource) => resource.data !== 'A')).toBe(true);
 

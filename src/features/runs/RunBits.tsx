@@ -26,7 +26,6 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
   );
 }
 
-/** Status as a dot and a word: colour never carries the meaning alone. `ending` says why a failed run failed. */
 export function RunStatusBadge({ status, ending }: { status: RunStatus; ending?: string | null }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-ink-2">
@@ -43,7 +42,6 @@ const CHECK_WORDS: Record<'running' | 'passed' | 'failed', { text: string; class
   failed: { text: 'Check failed', className: 'text-bad' },
 };
 
-/** Whether the workspace's check passed, as words. Renders nothing when no check was configured. */
 export function CheckWord({ run }: { run: Run }) {
   const state = checkState(run);
   if (state === 'none') return null;
@@ -58,10 +56,6 @@ const FIGURES: Array<{ key: keyof TokenCounts; label: string; hint: string }> = 
   { key: 'cacheWriteTokens', label: 'Cache write', hint: 'Input tokens written to the prompt cache' },
 ];
 
-/**
- * The four token counts as labelled figures. A bar would hide the small numbers that matter
- * (output, uncached input) behind cache reads, which are routinely a hundred times larger.
- */
 export function TokenFigures({ usage, peak }: { usage: TokenCounts; peak?: TokenCounts }) {
   return (
     <dl className="figures">
@@ -85,7 +79,6 @@ export function TokenFigures({ usage, peak }: { usage: TokenCounts; peak?: Token
   );
 }
 
-/** One compact line of the four counts, for lists. */
 export function TokenLine({ usage }: { usage: TokenCounts }) {
   if (usage.inputTokens === null && usage.outputTokens === null) {
     return <span className="text-ink-3">Tokens not reported</span>;
@@ -110,11 +103,9 @@ export function costLabel(run: Run): string {
 
 export interface Drift {
   kind: 'current' | 'stale' | 'orphaned';
-  /** One sentence for the author. */
   text: string;
 }
 
-/** Says whether the specification a run was given still stands, and if not, what moved. */
 export function runDrift(spec: SpecWorkspace, run: Run): Drift {
   const now = compileContext(spec, run.sectionRef, run.scope);
   if (!now) return { kind: 'orphaned', text: 'The section this run implemented is no longer in the specification.' };

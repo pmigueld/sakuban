@@ -12,7 +12,6 @@ function deferred<T = void>() {
   return { promise, resolve, reject };
 }
 
-/** Lets every queued microtask and timer callback run, so nothing that could start early stays hidden. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 describe('serial', () => {
@@ -92,7 +91,6 @@ describe('serial', () => {
     gate.resolve();
     expect(await held).toBe('held');
 
-    // Nothing is left waiting behind: a task queued now runs without waiting for anything.
     const raced = await Promise.race([
       serial('key', async () => 'ran at once'),
       new Promise((resolve) => setTimeout(() => resolve('waited'), 1000)),

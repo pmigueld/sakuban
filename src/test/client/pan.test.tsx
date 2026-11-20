@@ -12,11 +12,9 @@ const FILES = [
   file('02-interface.md', ['# Interface', 'Beside the text.', '## Margin', 'Tabs.'].join('\n\n')),
 ];
 
-// jsdom has no pointer capture; the hook asks for it once a pan begins.
 Element.prototype.setPointerCapture ??= () => {};
 Element.prototype.releasePointerCapture ??= () => {};
 
-/** Scroll position a test can read and write, since jsdom keeps none. */
 function scrollable(el: HTMLElement, left = 0, top = 0): void {
   let x = left;
   let y = top;
@@ -24,14 +22,11 @@ function scrollable(el: HTMLElement, left = 0, top = 0): void {
   Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => y, set: (value: number) => (y = value) });
 }
 
-/** The buttons held since the last pointerdown, as a browser reports them on every pointer event. */
 let held = 0;
 const BUTTON_MASK = [1, 4, 2];
 
-/** The gesture the page is in, as the statechart writes it on the root element. */
 const gesture = () => document.documentElement.getAttribute('data-gesture');
 
-/** A pointer event with the fields jsdom leaves out of PointerEvent. Returns the event, as dispatched. */
 function pointer(target: Element, type: string, at: { x?: number; y?: number; button?: number; pointerType?: string; buttons?: number } = {}): Event {
   if (type === 'pointerdown') held = BUTTON_MASK[at.button ?? 0];
   if (type === 'pointerup' || type === 'pointercancel') held = 0;
@@ -126,12 +121,10 @@ describe('the canvas gestures in ColumnsView', () => {
     pointer(canvas, 'pointerup', { x: 140, y: 130 });
     expect(gesture()).not.toBe('panning');
 
-    // The click the browser fires at release does not select the card under the pointer.
     card('01-engine#agents').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     expect(getState().selectedRef).toBe('01-engine#runs');
   });
 
-  // Before the press becomes a pan nothing is captured, so a release outside the canvas never arrives.
   it('does not pan on a later hover when the press was released outside the canvas', () => {
     const { canvas, column } = mount();
     pointer(column, 'pointerdown', { x: 100, y: 100 });
@@ -151,7 +144,6 @@ describe('the canvas gestures in ColumnsView', () => {
     expect(gesture()).not.toBe('panning');
   });
 
-  // A middle-button release fires `auxclick`, not `click`, as Chrome does.
   it('pans from a card with the middle button, swallows its auxclick, and prevents the default press', () => {
     const { canvas, card } = mount();
     const press = pointer(card('01-engine#agents'), 'pointerdown', { x: 50, y: 50, button: 1 });
@@ -165,8 +157,6 @@ describe('the canvas gestures in ColumnsView', () => {
     expect(getState().selectedRef).toBe('01-engine#runs');
   });
 
-  // Found in review: after a middle-button pan the next click anywhere, the header's buttons
-  // included, was swallowed, because the click the swallow waited for never comes.
   it('leaves the next click alone after a middle-button pan', () => {
     const { canvas, card } = mount();
     pointer(card('01-engine#agents'), 'pointerdown', { x: 50, y: 50, button: 1 });
@@ -201,7 +191,6 @@ describe('the canvas gestures in ColumnsView', () => {
     pointer(canvas, 'pointerup', { x: 90, y: 80 });
   });
 
-  /** Whether a selection starting on `target` is stopped: the event's default is prevented. */
   function selectionStopped(target: Element): boolean {
     const event = new Event('selectstart', { bubbles: true, cancelable: true });
     target.dispatchEvent(event);

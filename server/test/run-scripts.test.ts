@@ -14,16 +14,12 @@ afterEach(() => {
   for (const cleanup of cleanups.reverse()) {
     try {
       cleanup();
-    } catch {
-      // Best effort.
-    }
+    } catch {}
   }
   cleanups = [];
 });
 
-/** A command that runs this Node with a script. */
 const node = (code: string) => [process.execPath, '-e', code];
-/** Writes `deps/<name>`, a folder the workspace ignores, as installing dependencies would. */
 const install = (name: string) => node(`const fs=require('fs');fs.mkdirSync('deps',{recursive:true});fs.appendFileSync('deps/${name}','x');console.log('installed')`);
 const forever = node('setInterval(() => {}, 1000)');
 
@@ -47,7 +43,6 @@ async function startOne(engine: RunEngine, scenario: string, agentId = 'fake'): 
 }
 
 const done = (engine: RunEngine, id: string) => waitFor(() => finished(engine.store.get(id)), `run ${id} to finish`);
-/** Until the run's check, if it has one, has a result too. */
 const settled = (engine: RunEngine, id: string) =>
   waitFor(() => {
     const run = finished(engine.store.get(id));
@@ -68,7 +63,6 @@ describe('the setup command', () => {
     expect(Date.parse(end.setup!.finishedAt!)).toBeLessThanOrEqual(Date.parse(end.startedAt!));
     expect(readFileSync(join(end.worktreePath!, 'deps/installed'), 'utf8')).toBe('x');
     expect(readFileSync(engine.store.paths(run.id).setupLog, 'utf8')).toContain('installed');
-    // What it installed is ignored, so it is not part of the run's changes.
     expect(end.outcome!.files.map((f) => f.path).sort()).toEqual(['notes.txt', 'src/feature.txt']);
   });
 
@@ -120,7 +114,6 @@ describe('the setup command', () => {
 });
 
 describe('the check command', () => {
-  /** Changes a tracked file, adds an untracked one and an ignored one, then exits with `code`. */
   const meddle = (code: number) =>
     node(
       `const fs=require('fs');fs.appendFileSync('src/app.txt','changed\\n');fs.writeFileSync('junk.txt','x');fs.mkdirSync('deps',{recursive:true});fs.writeFileSync('deps/cache','x');console.log('3 passed');process.exit(${code})`
@@ -137,7 +130,7 @@ describe('the check command', () => {
     expect(Date.parse(end.agentExitedAt!)).toBeLessThanOrEqual(Date.parse(end.check!.startedAt));
     expect(worktreeStatus(end)).toBe('');
     expect(readFileSync(join(end.worktreePath!, 'src/app.txt'), 'utf8')).toBe('app\n');
-    expect(existsSync(join(end.worktreePath!, 'deps/cache'))).toBe(true); // ignored files stay
+    expect(existsSync(join(end.worktreePath!, 'deps/cache'))).toBe(true);
     expect(end.outcome!.files.map((f) => f.path).sort()).toEqual(['notes.txt', 'src/feature.txt']);
   });
 
@@ -179,7 +172,7 @@ describe('the check command', () => {
     const first = await engineOf(ws);
     const run = await startOne(first, 'ok');
     await waitFor(() => first.store.get(run.id)?.check?.startedAt && existsSync(join(run.worktreePath!, 'junk.txt')), 'the check to start');
-    await first.close(); // the workspace is let go once the check is gone
+    await first.close();
 
     const second = await engineOf(ws, ws.newContext());
     const end = second.store.get(run.id)!;
@@ -189,7 +182,6 @@ describe('the check command', () => {
     expect(worktreeStatus(end)).toBe('');
   });
 
-  /** A check that ignores being asked to stop and writes `late.txt` until it is killed. */
   const stubborn = node(`process.on('SIGTERM',()=>{});setInterval(()=>require('fs').appendFileSync('late.txt','x'),30)`);
   const size = (file: string) => (existsSync(file) ? statSync(file).size : 0);
   const alive = (pid: number) => {
@@ -210,11 +202,11 @@ describe('the check command', () => {
 
     const closing = first.close();
     const second = await engineOf(ws, ws.newContext());
-    expect((await second.availability()).available).toBe(false); // the first still holds the workspace
+    expect((await second.availability()).available).toBe(false);
     await closing;
     const settledSize = size(late);
     await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(size(late)).toBe(settledSize); // nothing writes any more
+    expect(size(late)).toBe(settledSize);
 
     expect((await second.availability()).available).toBe(true);
     const end = second.store.get(run.id)!;
@@ -236,7 +228,7 @@ describe('the check command', () => {
     const left = JSON.parse(readFileSync(join(ws.ctx.stateDir, `${id}.script.json`), 'utf8')) as { pid: number };
     host.kill('SIGKILL');
     await new Promise((resolve) => host.once('exit', resolve));
-    expect(alive(left.pid)).toBe(true); // the server is gone, its check is not
+    expect(alive(left.pid)).toBe(true);
 
     const next = await engineOf(ws, ws.newContext());
     expect(alive(left.pid)).toBe(false);
@@ -282,13 +274,13 @@ describe('the check command', () => {
     const second = await engineOf(ws, ws.newContext());
     expect((await second.availability()).available).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(closed).toBe(false); // still putting the worktree back
+    expect(closed).toBe(false);
     release();
     await closing;
 
     expect((await second.availability()).available).toBe(true);
     const end = second.store.get(run.id)!;
-    expect(end.check).toMatchObject({ passed: true, error: null }); // it finished, and that was recorded
+    expect(end.check).toMatchObject({ passed: true, error: null });
     expect(worktreeStatus(end)).toBe('');
   });
 
@@ -317,7 +309,7 @@ describe('the check command', () => {
     await waitFor(() => existsSync(ready), 'the child to start');
     orphan = Number(readFileSync(ready, 'utf8'));
     await waitFor(() => !alive(left.pid), 'the leader to exit');
-    host.kill('SIGKILL'); // while its runner waits for the child
+    host.kill('SIGKILL');
     await new Promise((resolve) => host.once('exit', resolve));
     expect(alive(orphan)).toBe(true);
 

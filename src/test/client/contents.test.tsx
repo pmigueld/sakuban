@@ -24,11 +24,9 @@ const FILES = [
   file('02-interface.md', ['# Interface', 'Beside the text.', '## Margin', 'Tabs.'].join('\n\n')),
 ];
 
-/** Only the fields the contents column reads. */
 const run = (id: string, sectionRef: string, status: string): Run =>
   ({ id, sectionRef, status, createdAt: `2026-11-15T10:0${id}` }) as unknown as Run;
 
-/** The tree row that holds a title. */
 const rowOf = (title: string) => screen.getByText(title, { selector: 'span' }).closest<HTMLElement>('[data-slot="tree-label"]')!;
 const itemOf = (name: RegExp) => screen.getByRole('treeitem', { name });
 
@@ -145,7 +143,6 @@ describe('Contents', () => {
     const chapter = itemOf(/^Project/);
     expect(within(chapter).getByText('First task')).toBeInTheDocument();
     expect(within(chapter).getByText('Second task')).toBeInTheDocument();
-    // The chapter row is not the first section: it carries neither its status nor its selection.
     expect(rowOf('Project').querySelector('.ui-dot')).toBeNull();
     expect(rowOf('First task').querySelector('[data-status="ready"]')).not.toBeNull();
 
@@ -172,7 +169,6 @@ describe('Contents', () => {
 
   it('does not delete a chapter that changed while the question was open', async () => {
     const user = userEvent.setup();
-    // The file is written by something else while the reader is still deciding.
     const ask = vi.spyOn(window, 'confirm').mockImplementation(() => {
       setFiles([file('01-engine.md', `${FILES[0].content}\n\n## Important new work\n\nNot seen yet.`), FILES[1]]);
       return true;

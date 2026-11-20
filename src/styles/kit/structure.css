@@ -1,7 +1,3 @@
-/* The parts that organise a screen: tabs, a contents tree, collapsible sections, a meter and the
-   command palette. The palette's own rules are scoped by data-variant, since the dialog it uses is
-   shared with every other dialog. */
-
 @layer components {
   [data-slot='tabs-list'] {
     display: flex;
@@ -40,7 +36,6 @@
     color: var(--ink);
   }
 
-  /* The list clips what it overflows, so the line sits on the tab's bottom edge, just above the rule. */
   [data-slot='tabs-tab'][data-selected]::after {
     content: '';
     position: absolute;
@@ -76,14 +71,12 @@
   }
 
   [data-slot='tree-label'][data-selected] {
-    /* The fill is darker than a sheet: tertiary text inside takes the secondary colour to stay readable. */
     --ink-3: var(--ink-2);
     background: var(--quiet-active);
     color: var(--ink);
     font-weight: 600;
   }
 
-  /* Focus lands on the item, which wraps its children, so the outline goes on its row. */
   [data-slot='tree-item']:focus-visible {
     outline: none;
   }
@@ -159,7 +152,6 @@
     background: var(--surface-track);
   }
 
-  /* Square where the bar starts, rounded where it reads. The minimum keeps a small value visible. */
   [data-slot='meter-indicator'] {
     position: absolute;
     top: 0;
@@ -236,12 +228,10 @@
     text-align: center;
   }
 
-  /* It is a live region, so it stays in the page while there are results; it only takes no room. */
   [data-variant='palette'] [data-slot='command-empty']:empty {
     padding: 0;
   }
 
-  /* The palette is its input: the dialog's own edge shows where the focus is. */
   [data-variant='palette'] [data-slot='command-input']:focus-visible {
     outline: none;
   }

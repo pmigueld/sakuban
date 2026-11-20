@@ -42,8 +42,6 @@ describe('the per-launch secret', () => {
   });
 });
 
-// ───────────────────────────── The compiled helper ─────────────────────────────
-
 function bunAvailable(): boolean {
   try {
     execFileSync('bun', ['--version'], { stdio: 'ignore' });
@@ -59,7 +57,6 @@ interface Helper {
   ready: { endpoint: { kind: string; path?: string }; pid: number; root: string; name: string };
   exited: Promise<number | null>;
   call(method: string, path: string, body?: unknown, token?: string | null): Promise<{ status: number; data: any }>;
-  /** Closes standard input, which is how the shell tells the helper to stop, and waits for it to exit. */
   stop(): Promise<number | null>;
 }
 
@@ -105,7 +102,6 @@ describe.skipIf(skip)('the compiled desktop helper', () => {
 
     const call: Helper['call'] = (method, path, body, token = secret) =>
       new Promise((done, fail) => {
-        // Like the interface, every request that changes something carries a JSON body.
         const payload = method === 'GET' ? undefined : JSON.stringify(body ?? {});
         const req = request(
           {
@@ -163,7 +159,6 @@ describe.skipIf(skip)('the compiled desktop helper', () => {
     const workspace = await helper.call('GET', '/api/workspace');
     expect(workspace.status).toBe(200);
     expect(workspace.data.runs).toEqual({ available: true, reason: null });
-    // There is no page and no development server behind it: anything outside the API is not found.
     expect((await helper.call('GET', '/')).status).toBe(404);
     expect((await helper.call('GET', '/src/main.tsx')).status).toBe(404);
 
@@ -176,7 +171,6 @@ describe.skipIf(skip)('the compiled desktop helper', () => {
     cleanups.push(ws.cleanup);
     const helper = await start({ ...ws, root: join(ws.root, 'spec') });
 
-    // A project that is stepped up to is named by where it really is.
     const project = realpathSync.native(ws.root);
     expect(helper.ready.root).toBe(project);
     const workspace = await helper.call('GET', '/api/workspace');
@@ -204,7 +198,6 @@ describe.skipIf(skip)('the compiled desktop helper', () => {
       child.kill('SIGKILL');
       await exited;
     });
-    // The secret and the end of the stream arrive together: the shell is gone before the helper is ready.
     child.stdin!.end(`${SECRET}\n`);
     const code = await Promise.race([exited, new Promise<string>((done) => setTimeout(() => done('still running'), 8000))]);
     expect(code).toBe(0);
@@ -212,8 +205,6 @@ describe.skipIf(skip)('the compiled desktop helper', () => {
   }, 30_000);
 
   it('takes no settings and runs no code from the folder it opens', async () => {
-    // A project that tries both ways a compiled Bun program can be steered by the folder it starts
-    // in: a script to load first, and environment values, here a settings folder of its choosing.
     const marker = join(mkdtempSync(join(tmpdir(), 'skb-marker-')), 'ran.txt');
     const theirHome = join(mkdtempSync(join(tmpdir(), 'skb-their-home-')), 'home');
     mkdirSync(theirHome, { recursive: true });
@@ -226,8 +217,6 @@ describe.skipIf(skip)('the compiled desktop helper', () => {
     ws.git('add', '-A');
     ws.git('commit', '-q', '-m', 'Plant settings');
 
-    // Started in the workspace itself, the worst case, and with no settings folder named in the
-    // environment, so that only the project's `.env` could supply one.
     const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(ws.home, '..'), SAKUBAN_HOME: undefined };
     delete env.SAKUBAN_HOME;
     const realHome = join(ws.home, '..', '.sakuban');
@@ -236,19 +225,15 @@ describe.skipIf(skip)('the compiled desktop helper', () => {
     const helper = await start(ws, SECRET, { cwd: ws.root, env });
 
     const agents = (await helper.call('GET', '/api/agents')).data as Array<{ id: string }>;
-    expect(agents.map((agent) => agent.id)).toContain('fake'); // the author's own settings
-    expect(agents.map((agent) => agent.id)).not.toContain('planted'); // not the project's
+    expect(agents.map((agent) => agent.id)).toContain('fake');
+    expect(agents.map((agent) => agent.id)).not.toContain('planted');
 
-    // A run starts the helper again, in wrapper mode, inside a checkout of the project.
     const started = await helper.call('POST', '/api/runs', { sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'fake', model: 'ok' }] });
     expect(started.status).toBe(200);
     const id: string = started.data.runs[0].id;
     const run = await waitFor(async () => finished(await runOf(helper, id)), 'the run');
     expect(run.status).toBe('succeeded');
 
-    // The planted script notes the first argument of whatever loaded it. The helper must never
-    // have: neither as the server nor as the wrapper. (An agent that is itself a Bun program may
-    // load it, as any agent may run the project's code; that is the agent's business.)
     const loadedBy = existsSync(marker) ? readFileSync(marker, 'utf8') : '';
     expect(loadedBy).not.toMatch(/serve|--agent-wrapper/);
   }, 60_000);

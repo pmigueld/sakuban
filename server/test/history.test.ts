@@ -33,7 +33,6 @@ describe('section history', () => {
     const ws = setup();
     ws.write('spec/01-intro.md', INTRO.replace('Build a feature.', 'Build a feature, v2.'));
     commitAll(ws, 'Goals v2');
-    // A commit that touches the chapter but not this section is not a version of it.
     ws.write('spec/01-intro.md', ws.read('spec/01-intro.md').replace('Nothing else.', 'Nothing else at all.'));
     commitAll(ws, 'Non-goals edit');
     ws.git('mv', 'spec/01-intro.md', 'spec/01-introduction.md');
@@ -76,7 +75,6 @@ describe('checkpoint', () => {
     expect(commit.subject).toBe('Checkpoint the spec');
     expect(ws.git('show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual(['spec/01-intro.md', 'spec/03-new.md']);
     expect(git!.dirtySpecFiles).toEqual([]);
-    // The author's other work is exactly as it was.
     expect(ws.git('status', '--porcelain')).toBe('M  src/app.txt\n?? src/other.txt');
 
     await expect(checkpoint(ws.ctx, 'Again')).rejects.toMatchObject({ status: 409 });

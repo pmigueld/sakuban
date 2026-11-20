@@ -7,7 +7,6 @@ import { useApp } from '../../store/store';
 import { Button } from '../../ui/Button';
 import { EditorContext, draftToKeep, editorMachine } from './editorMachine';
 
-/** Grows a textarea to fit its text, so the editor never scrolls inside the page. */
 function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, value: string): void {
   useLayoutEffect(() => {
     const el = ref.current;
@@ -18,12 +17,10 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, value: st
 }
 
 interface LinkQuery {
-  /** Offset of the `[[` that opened the link. */
   start: number;
   text: string;
 }
 
-/** The link being typed at the caret: an opening `[[` on this line that has not been closed. */
 export function linkQueryAt(value: string, caret: number): LinkQuery | null {
   const before = value.slice(0, caret);
   const start = before.lastIndexOf('[[');
@@ -33,7 +30,6 @@ export function linkQueryAt(value: string, caret: number): LinkQuery | null {
   return { start, text };
 }
 
-/** Sections matching what has been typed after `[[`, best matches first. */
 export function matchSections(sections: Section[], query: string, limit = 8): Section[] {
   const q = query.trim().toLowerCase();
   if (!q) return sections.slice(0, limit);
@@ -52,14 +48,9 @@ export function matchSections(sections: Section[], query: string, limit = 8): Se
 interface SectionEditorProps {
   sectionRef: string;
   chapterKey: string;
-  /** The section's source when the editor opened. */
   initial: string;
 }
 
-/**
- * Edits one section as raw markdown: its heading line and own body. Cmd/Ctrl+Enter saves, Escape
- * discards, and leaving for another section saves, so a draft is never lost by clicking away.
- */
 export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditorProps) {
   const [snapshot, send, actorRef] = useMachine(
     editorMachine.provide({
@@ -83,14 +74,11 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
     const el = textarea.current;
     if (!el) return;
     el.focus({ preventScroll: true });
-    // A brand-new section opens with its placeholder title selected, ready to be typed over.
     const placeholder = /^(#{1,6} )New section$/.exec(initial);
     if (placeholder) el.setSelectionRange(placeholder[1].length, initial.length);
     else el.setSelectionRange(initial.length, initial.length);
   }, [initial]);
 
-  // Leaving the editor any other way than Save or Discard keeps the draft by saving it. `useMachine`
-  // stops its actor before this cleanup runs, so read the last snapshot instead of sending an event.
   useEffect(
     () => () => {
       const last = actorRef.getSnapshot();
@@ -100,7 +88,6 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
     [sectionRef, actorRef]
   );
 
-  // Nothing can be inserted into a draft that is on its way, so the link picker is not offered then.
   const query = linksOff || saving ? null : linkQueryAt(draft, caret);
   const matches = useMemo(() => (query ? matchSections(sections, query.text) : []), [sections, query?.text]);
   const choosing = query !== null && matches.length > 0;
@@ -115,7 +102,6 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
     setCaret(position);
     setPicked(0);
     requestAnimationFrame(() => textarea.current?.setSelectionRange(position, position));
-    // The link stores the id, so make sure the id cannot change under it.
     if (!section.hasMarker) void ensureMarker(section.ref);
   };
 
@@ -199,7 +185,6 @@ export function SectionEditor({ sectionRef, chapterKey, initial }: SectionEditor
   );
 }
 
-/** Edits a whole chapter as raw text, frontmatter and markers included. */
 export function RawChapterEditor({ chapterKey, initial, baseHash }: { chapterKey: string; initial: string; baseHash: string }) {
   const [snapshot, send] = useMachine(
     editorMachine.provide({

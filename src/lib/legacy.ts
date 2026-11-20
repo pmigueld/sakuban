@@ -1,14 +1,8 @@
-/**
- * The first version of Sakuban kept a single document of cards in the browser's local storage.
- * This reads that document so it can be carried into the workspace as a chapter instead of being
- * stranded in one browser.
- */
 import { hashText } from '../core';
 
 export const LEGACY_KEY = 'sakuban_document_v1';
 export const LEGACY_HANDLED_KEY = 'sakuban_legacy_handled';
 
-/** Fingerprint of the sample document the old app wrote on first start. That one is not worth importing. */
 const SAMPLE_FINGERPRINT = '0cdb80074f5c21ab';
 
 interface LegacyCard {
@@ -32,7 +26,6 @@ function isCard(value: unknown): value is LegacyCard {
   return typeof card.id === 'string' && typeof card.title === 'string' && typeof card.body === 'string';
 }
 
-/** Parses the stored value. Returns null when there is nothing usable, or only the old sample. */
 export function parseLegacy(raw: string | null): LegacyDocument | null {
   if (!raw) return null;
   let parsed: unknown;
@@ -58,10 +51,6 @@ function fingerprint(doc: LegacyDocument): string {
   return hashText(JSON.stringify([doc.title, cards.map((c) => [c.id, c.title, c.body, c.status, c.parentId ?? null, c.order])]));
 }
 
-/**
- * Writes the cards out as one chapter: the document title as the top heading and each card as a
- * section beneath it, depth first, keeping its id, status and role in a marker and its links as written.
- */
 export function legacyToMarkdown(doc: LegacyDocument): string {
   const children = new Map<string, LegacyCard[]>();
   for (const card of Object.values(doc.cards)) {
@@ -88,7 +77,6 @@ export function legacyToMarkdown(doc: LegacyDocument): string {
   return `${lines.join('\n').trimEnd()}\n`;
 }
 
-/** The old document waiting in this browser, if there is one that has not been dealt with. */
 export function pendingLegacy(storage: Pick<Storage, 'getItem'>): LegacyDocument | null {
   try {
     if (storage.getItem(LEGACY_HANDLED_KEY)) return null;

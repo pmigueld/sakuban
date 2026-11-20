@@ -12,15 +12,11 @@ export default defineConfig(() => {
       },
     },
     build: {
-      // A small file would otherwise be written into the stylesheet as a `data:` address, and the
-      // page's policy loads fonts from its own origin only: two subsets of the faces were blocked.
       assetsInlineLimit: 0,
     },
     server: {
       port: 3000,
       host: '127.0.0.1',
-      // Run records and other tools' worktrees inside this folder must never trigger a reload. The
-      // patterns are anchored to the project root: the project may itself live inside such a folder.
       watch: {ignored: ['.sakuban', '.cindy-worktrees'].map((dir) => `${path.resolve(import.meta.dirname, dir)}/**`)},
     },
     test: {

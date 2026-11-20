@@ -106,12 +106,15 @@ Specification edits a harness's agent makes on its own branch come back as propo
 ```sh
 bun run test           # vitest: core, interface and server, including the compiled desktop helper
 bun run test:desktop   # cargo: the desktop shell
-bun run lint           # type-check the client and the server
+bun run lint           # type-check the client and the server, and refuse new code comments
 ```
+
+The code carries no comments. A design decision goes in [`docs/adr/`](docs/adr/); `scripts/comment-ratchet.json` holds the files that still have comments to the number they have, and `/delete-comment` clears them.
 
 | Folder | What is in it |
 | --- | --- |
 | `spec/` | The specification of Sakuban itself |
+| `docs/adr/` | Why the code is the way it is: one decision record per decision |
 | `src/core/` | Parsing, lossless edits, links and the context compiler. Shared by the server and the browser |
 | `src/features/`, `src/store/` | The interface |
 | `server/` | The local server: files, git, agents and runs. `server/desktop.ts` is the same server as the desktop app's helper |

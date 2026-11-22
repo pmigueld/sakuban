@@ -30,7 +30,6 @@ interface AppearanceProps {
   onAccent: (accent: Accent) => void;
 }
 
-/** Stays open while the reader tries options, so each change can be seen before the menu is closed. */
 function AppearanceMenu({ theme, mode, palette, accent, onTheme, onMode, onPalette, onAccent }: AppearanceProps) {
   return (
     <Menu>
@@ -108,7 +107,6 @@ const VIEW_OPTIONS: SegmentedOption<ViewChoice>[] = [
   { value: 'ledger', label: 'Ledger' },
 ];
 
-/** The thin header: where you are, what git and the agents are doing, and the few global switches. */
 export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProps) {
   const info = useApp((s) => s.info);
   const git = useApp((s) => s.git);

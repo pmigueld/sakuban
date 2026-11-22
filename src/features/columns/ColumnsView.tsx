@@ -26,19 +26,12 @@ interface CardProps {
   readOnly: boolean;
   runCount: number;
   runActive: boolean;
-  /** This card is the one being dragged. */
   dragging: boolean;
-  /** What a drop here would do, when this card is the target of the drag. */
   drop: DropMark | null;
-  /** This card is where the dragged section would end up beneath. */
   dropParent: boolean;
   onHeadPointerDown: (ref: string, event: ReactPointerEvent<HTMLElement>) => void;
 }
 
-/**
- * One section as a card: its heading and its own body. How brightly it is drawn says how it
- * relates to the selection, which is the whole point of the layout.
- */
 const Card = memo(function Card({ section, chapter, light, editing, readOnly, runCount, runActive, dragging, drop, dropParent, onHeadPointerDown }: CardProps) {
   const selected = light === 'selected';
   return (
@@ -129,11 +122,6 @@ const Card = memo(function Card({ section, chapter, light, editing, readOnly, ru
   );
 });
 
-/**
- * The specification as a tree of cards, after Gingko Writer: one column per depth, columns edge to
- * edge, sibling cards stacked without gaps. Selecting a card brings its parent, itself and its
- * subsections into line across the columns, so the path through the tree reads left to right.
- */
 export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const selectedRef = useApp((s) => s.selectedRef);
@@ -156,8 +144,6 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const trail = useMemo(() => (selected ? [...getAncestors(spec, selected), selected] : []), [spec, selected]);
   const dragged = gestures.dragRef ? getSection(spec, gestures.dragRef) : undefined;
 
-  // With context highlighting on, light follows what a model would be sent instead of the tree.
-  // Section refs, plus the key of each chapter whose opening text is sent.
   const sent = useMemo(() => {
     if (!contextHighlight || !selected) return null;
     const context = compileContext(spec, selected.ref, scope);
@@ -165,7 +151,6 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
     return new Set([...context.includedRefs, ...context.parts.filter((part) => part.role === 'preamble').map((part) => part.ref)]);
   }, [contextHighlight, spec, selected, scope]);
 
-  // Bring the selection's parent, the selection and its subsections to the middle of their columns.
   useLayoutEffect(() => {
     const root = canvas.current;
     if (!root) return;
@@ -179,14 +164,12 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
       const refs = targets.get(depth);
       const cards = (refs ?? []).map((ref) => document.getElementById(cardDomId(ref))).filter((el): el is HTMLElement => el !== null);
       if (cards.length === 0) {
-        // Nothing selected: start every column at its first card. Otherwise leave an unrelated column alone.
         if (!selectedRef) col.scrollTo({ top: (col.querySelector<HTMLElement>('.gcard')?.offsetTop ?? 0) - 12, behavior });
         return;
       }
       const top = cards[0].offsetTop;
       const last = cards[cards.length - 1];
       const bottom = last.offsetTop + last.offsetHeight;
-      // Centre the block; one taller than the column starts at its top instead.
       const fits = bottom - top <= col.clientHeight - 24;
       col.scrollTo({ top: Math.max(0, fits ? (top + bottom) / 2 - col.clientHeight / 2 : top - 12), behavior });
     });
@@ -195,7 +178,6 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
     if (own) root.scrollTo({ left: Math.max(0, own.offsetLeft - (root.clientWidth - own.offsetWidth) / 2), behavior });
   }, [spec, selectedRef, selected, editingRef, scrollNonce, contentsOpen, marginOpen, resized]);
 
-  // A resized window changes what "the middle" is, so line everything up again.
   useEffect(() => {
     let frame = 0;
     const onResize = () => {
@@ -237,7 +219,6 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
                     onDoubleClick={() => {
                       if (readOnly) return;
                       window.getSelection()?.removeAllRanges();
-                      // The document scrolls to the selection, so bring it into this chapter first.
                       if (selected?.chapterKey !== group.chapterKey && group.sections[0]) select(group.sections[0].ref);
                       setLayout('page');
                       openRawChapter(group.chapterKey);

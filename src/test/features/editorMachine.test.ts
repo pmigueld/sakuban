@@ -7,7 +7,6 @@ interface PendingSave {
   reject: (error: Error) => void;
 }
 
-/** A save the test finishes by hand, so it can inspect the machine while the write is under way. */
 function manualSave() {
   const pending: PendingSave[] = [];
   const save = vi.fn(

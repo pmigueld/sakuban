@@ -6,7 +6,6 @@ import express from 'express';
 import { createApp, errorHandler, type RouteModule } from './app.ts';
 import { createContext, workspaceFor } from './context.ts';
 
-/** Where Sakuban itself is installed. Not the same as the workspace being specified. */
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function option(name: string): string | undefined {
@@ -16,7 +15,7 @@ function option(name: string): string | undefined {
 
 async function loadModules(): Promise<RouteModule[]> {
   const modules: RouteModule[] = [];
-  for (const file of ['runs/routes.ts', 'history.ts']) {
+  for (const file of ['runs/routes.ts', 'history.ts', 'branches.ts']) {
     if (!existsSync(join(appRoot, 'server', file))) continue;
     const loaded = (await import(`./${file}`)) as { register?: RouteModule };
     if (loaded.register) modules.push(loaded.register);
@@ -24,10 +23,8 @@ async function loadModules(): Promise<RouteModule[]> {
   return modules;
 }
 
-/** The longest a stop waits for the run engine: a command's grace period, its kill, and some room. */
 const SHUTDOWN_LIMIT_MS = 10_000;
 
-/** Closes the run engine, when this build has one. */
 async function closeRuns(ctx: ReturnType<typeof createContext>): Promise<void> {
   if (!existsSync(join(appRoot, 'server', 'runs/routes.ts'))) return;
   const { engineFor } = (await import('./runs/routes.ts')) as typeof import('./runs/routes.ts');
@@ -36,14 +33,13 @@ async function closeRuns(ctx: ReturnType<typeof createContext>): Promise<void> {
 
 async function main(): Promise<void> {
   const built = existsSync(join(appRoot, 'dist', 'index.html'));
-  // Without a build there is nothing to serve but the source, so fall back to development mode.
   const dev = process.argv.includes('--dev') || !built;
   const positional = process.argv.slice(2).find((arg, i, all) => !arg.startsWith('--') && !all[i - 1]?.match(/^--(root|port)$/));
   const root = option('--root') ?? positional ?? process.env.SAKUBAN_ROOT ?? process.cwd();
   const port = Number(option('--port') ?? process.env.SAKUBAN_PORT ?? process.env.PORT ?? 3000);
 
-  // A specification folder opens the project it belongs to, see `workspaceFor`.
-  const ctx = createContext(workspaceFor(root));
+  const runMode = process.argv.includes('--runs') || process.argv.includes('--dev') ? 'execute' : 'read-only';
+  const ctx = createContext(workspaceFor(root), { runMode });
   const { app, close } = await createApp(ctx, await loadModules());
   const server = createServer(app);
 
@@ -57,8 +53,6 @@ async function main(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const dist = join(appRoot, 'dist');
-    // The page can start agents, so it may only run its own script. Markdown never becomes HTML,
-    // and this is the backstop if that ever fails.
     app.use((_req, res, next) => {
       res.setHeader(
         'Content-Security-Policy',
@@ -85,7 +79,8 @@ async function main(): Promise<void> {
   server.listen(port, '127.0.0.1', () => {
     const given = resolve(root);
     const stepped = given !== ctx.root ? `\n              (${given} is its specification folder)` : '';
-    console.log(`\n  策 Sakuban  http://localhost:${port}\n  workspace   ${ctx.root}${stepped}\n  spec        ${ctx.specDir}/\n`);
+    const runs = ctx.runMode === 'execute' ? 'started from this page' : 'shown only; agents run from the desktop app (or start with --runs)';
+    console.log(`\n  策 Sakuban  http://localhost:${port}\n  workspace   ${ctx.root}${stepped}\n  spec        ${ctx.specDir}/\n  runs        ${runs}\n`);
   });
 
   let stopping = false;
@@ -93,10 +88,8 @@ async function main(): Promise<void> {
     if (stopping) return;
     stopping = true;
     close();
-    // A setup or check command stops with the server; the engine says when it is gone, which can
-    // take its grace period. Agents carry on by themselves.
     void closeRuns(ctx).finally(() => server.close(() => process.exit(0)));
-    server.closeAllConnections?.(); // the event stream never ends on its own
+    server.closeAllConnections?.();
     setTimeout(() => process.exit(0), SHUTDOWN_LIMIT_MS).unref();
   };
   process.on('SIGINT', shutdown);

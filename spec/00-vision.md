@@ -16,6 +16,16 @@ The older answer is a directory of markdown files that every agent is told to re
 
 Sakuban is the next step after that directory. The files stay. They gain a reading surface, stable addresses, and a record of every execution made against them.
 
+## Alongside a chat <!-- section:id="alongside-chat" status="done" -->
+
+Chat harnesses such as T3 Code and Cindy are good at what Sakuban deliberately is not: the back and forth of a thread, steering an agent while it works, reaching the machine from a phone. Sakuban does not try to be one. It keeps the specification, starts runs that can be compared, and takes back what a thread changed in the specification.
+
+- Any agent can be handed exactly the slice it should read, with the same compiler a run uses: `sakuban context`, see [[02-context]].
+- Specification edits made on any branch, a harness thread's included, come back as [[03-execution#branch-proposals|proposals]] the author accepts or declines one by one.
+- Agents run from the [[06-desktop|desktop app]]. A copy of Sakuban opened in a browser shows the document and the record of runs, and starts nothing, see [[05-server#run-mode|Running agents or only reading]].
+
+A thread outside Sakuban is not a run, and nothing typed into it becomes part of the specification by itself, see [[#author-owns]].
+
 ## Principles <!-- section:id="principles" status="done" -->
 
 These decide every design question below. When two of them pull apart, the earlier one wins.

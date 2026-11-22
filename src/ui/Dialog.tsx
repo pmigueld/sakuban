@@ -11,14 +11,12 @@ export interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  /** Keeps the title for screen readers only. */
   hideTitle?: boolean;
   description?: ReactNode;
   className?: string;
   children: ReactNode;
 }
 
-/** A modal panel over the page. Escape and a press outside it ask to close through onOpenChange. */
 export function Dialog({
   open,
   onOpenChange,

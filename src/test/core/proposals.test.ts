@@ -32,7 +32,6 @@ const BASE = [
   '',
 ].join('\n');
 
-/** The same chapter as an agent left it: one section reworded, one added, one removed with its subsection. */
 const THEIRS = BASE.replace('A run is one model.', 'A run is one model implementing one slice.')
   .replace('## Agents\n', '## Limits <!-- section:id="limits" -->\n\nAt most three at once.\n\n## Agents\n')
   .replace('## Old idea\n\nTo be dropped.\n\n### Detail\n\nAlso dropped.\n', '');
@@ -51,9 +50,7 @@ describe('listProposals', () => {
     ]);
     const [change, add, remove] = proposals;
     expect(change).toMatchObject({ current: '## Runs\n\nA run is one model.', proposed: '## Runs\n\nA run is one model implementing one slice.', edited: false });
-    // An addition is shown without its marker but written with it, in front of the section that follows it.
     expect(add).toMatchObject({ proposed: '## Limits\n\nAt most three at once.', insert: '## Limits <!-- section:id="limits" -->\n\nAt most three at once.', beforeId: 'agents' });
-    // A removal takes what is beneath the section with it, and is one proposal, not one per subsection.
     expect(remove).toMatchObject({ current: '## Old idea\n\nTo be dropped.\n\n### Detail\n\nAlso dropped.', proposed: '', edited: false });
   });
 
@@ -78,19 +75,15 @@ describe('listProposals', () => {
       expect.objectContaining({ kind: 'new-chapter', key: path, title: 'Fresh', proposed: '# Fresh\n\nText.\n', insert: '# Fresh\n\nText.\n' }),
     ]);
     expect(one(BASE, null, BASE).proposals).toEqual([expect.objectContaining({ kind: 'remove-chapter', key: path, current: BASE, edited: false })]);
-    // Already gone here: nothing to offer.
     expect(one(BASE, null, null)).toEqual({ proposals: [], beyond: [] });
   });
 
   it('points at the file diff for what cannot be taken a section at a time', () => {
     const retitled = THEIRS.replace('title: Engine', 'title: The engine');
     expect(one(BASE, retitled, BASE).beyond).toEqual([path]);
-    // The author deleted the chapter after the run started.
     expect(one(BASE, THEIRS, null)).toEqual({ proposals: [], beyond: [path] });
-    // The run kept a subsection of a section it removed.
     const keptChild = BASE.replace('## Old idea\n\nTo be dropped.\n\n', '');
     expect(one(BASE, keptChild, BASE)).toEqual({ proposals: [], beyond: [path] });
-    // The run moved a section.
     const moved = BASE.replace('## Agents\n\nCommand-line tools.\n\n', '').replace('## Runs', '## Agents\n\nCommand-line tools.\n\n## Runs');
     expect(one(BASE, moved, BASE).beyond).toEqual([path]);
   });

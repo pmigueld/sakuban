@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMachine } from '@xstate/react';
 import { ArrowLeft, CornerDownRight, Download, FolderX, RotateCw, Square, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
 import { FileChange, Run, RunEvent, ScriptResult, shortRevision } from '../../core';
 import { api } from '../../api/client';
-import { applyRunCode, cancelRun, continueRun, deleteRun, openRun, removeRunWorktree, resumeRun, setVerdict } from '../../store/actions';
+import { applyRunCode, bringOutAgain, cancelRun, continueRun, deleteRun, openRun, removeRunWorktree, resumeRun, setVerdict } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatCost, formatDateTime, formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
 import { canResume, checkState, endingLabel, isActive, runDurationMs, runLabel, scriptDurationMs, staleness } from '../../lib/runs';
+import { ISOLATION_EXPLAINED, ISOLATION_WORD, runIsolationMode, runIsolationName } from '../../lib/isolation';
 import { Button } from '../../ui/Button';
 import { confirm } from '../../ui/confirm';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '../../ui/Tabs';
 import { Markdown } from '../document/Markdown';
 import { RunFileDiff } from '../runs/RunFileDiff';
 import { CopyButton, RunStatusBadge, TokenFigures, runDrift } from '../runs/RunBits';
+import { bringOutMachine } from './bringOutMachine';
 import { Proposals } from './Proposals';
 
 type DetailTab = 'summary' | 'changes' | 'proposals' | 'log' | 'context';
@@ -29,7 +32,6 @@ const END_REASON: Record<string, string> = {
   'spawn-failed': 'The agent could not be started.',
 };
 
-/** Re-renders once a second while a run is in progress, so durations keep counting. */
 function useTick(active: boolean): void {
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -39,7 +41,6 @@ function useTick(active: boolean): void {
   }, [active]);
 }
 
-/** A setup or check command: its result in words, how long it ran, the command, and its output on request. */
 function ScriptRow({ label, script }: { label: string; script: ScriptResult }) {
   const [showOutput, setShowOutput] = useState(false);
   const duration = scriptDurationMs(script);
@@ -170,37 +171,55 @@ function ContextText({ runId }: { runId: string }) {
   );
 }
 
-/** Everything about one run: what it cost, where it lives in git, what it said and what it changed. */
 export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const runs = useApp((s) => s.runs);
+  const runMode = useApp((s) => s.runMode);
+  const mayChange = !readOnly && runMode === 'execute';
   const [tab, setTab] = useState<DetailTab>('summary');
   const [applying, setApplying] = useState(false);
   const branch = useApp((s) => s.git?.branch ?? null);
   const active = isActive(run);
   const checkRunning = checkState(run) === 'running';
-  // Stop, the verdict and deletion wait for the check too: it is still working in the worktree.
   const busy = active || checkRunning;
   useTick(busy);
+  const latestBringOut = useRef<() => Promise<boolean>>(async () => false);
+  latestBringOut.current = () => bringOutAgain(run.id);
+  const [bringOut, sendBringOut] = useMachine(bringOutMachine, { input: { bring: () => latestBringOut.current() } });
+  const bringingOut = bringOut.matches('bringingOut');
+  useEffect(() => sendBringOut({ type: 'RESET' }), [run.id, sendBringOut]);
 
   useEffect(() => setTab(isActive(run) ? 'log' : 'summary'), [run.id]);
 
   const drift = useMemo(() => runDrift(spec, run), [spec, run]);
+  const isolationMode = runIsolationMode(run.isolation);
+  const isolationName = runIsolationName(run.isolation);
+  const isolationNote = run.isolation?.mode === 'container' ? `Docker volume, image ${run.isolation.image}` : 'Docker Sandbox';
   const section = spec.sectionByRef.get(run.sectionRef);
   const parent = run.parentRunId ? runs.find((r) => r.id === run.parentRunId) : undefined;
   const hasChild = runs.some((r) => r.parentRunId === run.id);
+  const placeHolder = runs.some((r) => r.parentRunId === run.id && (isActive(r) || r.startedAt !== null));
   const files = run.outcome?.files ?? [];
   const specFiles = run.outcome?.specFiles ?? [];
   const models = Object.entries(run.usage.byModel);
-  // Continue and resume exclude each other: continue only once the specification has changed, resume only while it has not.
   const stale = staleness(spec, run);
-  const canContinue = !readOnly && !busy && drift.kind === 'stale' && run.sessionId !== null && !run.worktreeRemoved && !hasChild;
-  const showResume = !readOnly && canResume(run, runs, stale);
+  const canContinue =
+    mayChange &&
+    !busy &&
+    !bringingOut &&
+    drift.kind === 'stale' &&
+    run.startedAt !== null &&
+    run.endReason !== 'setup-failed' &&
+    run.endReason !== 'spawn-failed' &&
+    run.sessionId !== null &&
+    run.sessionSaved !== false &&
+    !run.worktreeRemoved &&
+    !hasChild;
+  const showResume = mayChange && !bringingOut && canResume(run, runs, stale);
 
   const tabs: Array<[DetailTab, string]> = [
     ['summary', 'Summary'],
     ['changes', files.length > 0 ? `Changes ${files.length}` : 'Changes'],
-    // No count here: proposals are per section, and how many are left depends on the author's text.
     ...(specFiles.length > 0 ? ([['proposals', 'Proposals']] as Array<[DetailTab, string]>) : []),
     ['log', 'Log'],
     ['context', 'Context'],
@@ -227,6 +246,23 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
         <p className="mt-1 text-[12.5px] leading-snug text-ink-2">
           {run.resetsAt ? `The limit resets ${formatDateTime(run.resetsAt)}.` : 'The agent did not say when the limit resets.'}
         </p>
+      )}
+      {mayChange && run.endReason === 'bring-out-failed' && run.isolation && run.agentEnding && !placeHolder && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={bringOut.matches('failed') ? 'default' : 'primary'}
+            disabled={bringingOut}
+            title="Reads the work out of its container or sandbox again, keeping what it left there. The run’s own ending comes back when the work does."
+            onClick={() => sendBringOut({ type: 'BRING_OUT' })}
+          >
+            <Download size={12} />{' '}
+            {bringingOut ? 'Bringing the work out…' : bringOut.matches('failed') ? 'Try bringing it out again' : 'Bring the work out again'}
+          </Button>
+          {bringOut.matches('failed') && bringOut.context.error && (
+            <span className="text-[11.5px] leading-snug text-bad">{bringOut.context.error}</span>
+          )}
+        </div>
       )}
 
       <div className="ui-card mt-3 p-3">
@@ -290,6 +326,19 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
             {!run.worktreeRemoved && <CopyButton text={run.worktreePath} label="Copy the worktree path" />}
           </Row>
         )}
+        <Row label="Isolation">
+          <span className="shrink-0" title={ISOLATION_EXPLAINED[isolationMode]}>
+            {ISOLATION_WORD[isolationMode]}
+          </span>
+          {isolationName && (
+            <>
+              <span className="num min-w-0 flex-1 truncate text-[11.5px] text-ink-2" title={isolationNote}>
+                {isolationName}
+              </span>
+              <CopyButton text={isolationName} label={isolationMode === 'container' ? 'Copy the volume name' : 'Copy the sandbox name'} />
+            </>
+          )}
+        </Row>
         {parent && (
           <Row label={run.continuation === 'resume' ? 'Resumes' : 'Continues'}>
             <button type="button" className="wikilink text-left" onClick={() => openRun(parent.id)}>
@@ -307,7 +356,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
         {run.check && <ScriptRow label="Check" script={run.check} />}
       </dl>
 
-      {!readOnly && (
+      {mayChange && (
         <div className="mt-3 flex flex-wrap gap-1.5">
           {busy && (
             <Button size="sm" onClick={() => void cancelRun(run.id)}>
@@ -411,7 +460,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
               <span className="num text-ok">+{run.outcome.added}</span> <span className="num text-bad">−{run.outcome.removed}</span>
             </p>
           )}
-          {!readOnly && !busy && files.length > 0 && (
+          {mayChange && !busy && files.length > 0 && (
             <div className="mb-2.5 flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
@@ -434,7 +483,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
         </TabsPanel>
         {specFiles.length > 0 && (
           <TabsPanel value="proposals" className="pt-3">
-            <Proposals run={run} readOnly={readOnly} />
+            <Proposals run={run} readOnly={!mayChange} />
             <h4 className="mb-1 mt-4 border-t border-rule pt-3 text-[12px] text-ink-3">Files the run changed</h4>
             <FileList runId={run.id} files={specFiles} scope="spec" />
           </TabsPanel>

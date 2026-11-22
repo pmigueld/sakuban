@@ -1,5 +1,3 @@
-/* The margin: its frame and the row buttons its tabs share. Tabs themselves are styled by the kit. */
-
 @layer components {
   .margin {
     width: 392px;
@@ -15,7 +13,6 @@
     font-family: var(--font-display);
   }
 
-  /* A full-width row that opens something: a section, a link, a context part. */
   .margin-row {
     display: flex;
     align-items: center;
@@ -33,7 +30,6 @@
   }
 
   .margin-row[data-active='true'] {
-    /* The fill is darker than a sheet: tertiary text inside takes the secondary colour to stay readable. */
     --ink-3: var(--ink-2);
     background: var(--quiet-active);
   }

@@ -1,7 +1,3 @@
-/**
- * `sakuban context`: the same compiler the interface uses, on the command line. It lets any agent
- * session, not only a Sakuban run, be handed exactly the slice of the specification it should read.
- */
 import { compileContext } from '../src/core/context.ts';
 import { buildWorkspace } from '../src/core/workspace.ts';
 import { createContext, workspaceFor } from './context.ts';
@@ -12,8 +8,7 @@ function option(args: string[], name: string): string | undefined {
   return index !== -1 ? args[index + 1] : undefined;
 }
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2);
+export async function runContextCommand(args: string[]): Promise<void> {
   const root = option(args, '--root') ?? process.env.SAKUBAN_ROOT ?? process.cwd();
   const scope = args.includes('--chain') ? 'chain' : 'slice';
   const ref = args.find((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--root');
@@ -41,7 +36,11 @@ async function main(): Promise<void> {
   process.stdout.write(context.text);
 }
 
-main().catch((error) => {
-  console.error(`sakuban: ${error instanceof Error ? error.message : error}`);
-  process.exit(1);
-});
+export function contextCommandMain(args: string[]): void {
+  runContextCommand(args).catch((error) => {
+    console.error(`sakuban: ${error instanceof Error ? error.message : error}`);
+    process.exit(1);
+  });
+}
+
+if (process.argv[1] && /[\\/]cli\.(ts|js|mjs)$/.test(process.argv[1])) contextCommandMain(process.argv.slice(2));

@@ -1,0 +1,23 @@
+# Pi stays on the machine; its four tools run in the run's container, with no fallback to the host
+
+In a container run Pi keeps its sign-in and model calls on the author's machine, and an extension (`server/agents/pi-container-tools.ts`) sends its `read`, `write`, `edit` and `bash` tools into the run's container. Pi loads the extension and provides `@earendil-works/pi-coding-agent`, so the extension imports nothing else but Node built-ins. Its types for that package are declared by hand in `server/agents/pi-coding-agent.d.ts`, copied from Pi 1.5.2 (`src/core/tools/{read,write,edit,bash}.ts` and `docs/extensions.md`), so `tsc` checks the extension without installing Pi.
+
+**Nothing runs on the host.** Every path is mapped into the container before Pi sees it, and a docker failure is an error for the tool, never a fallback to the host. If no container is configured, the extension throws when Pi loads it, so Pi fails to start instead of running its tools on the machine.
+
+- The docker program is an absolute path, so the program that runs is the one Sakuban chose. A container name that starts with a dash is refused, because docker would read it as a flag. The docker client gets only `PATH`, `HOME`, `DOCKER_HOST`, `DOCKER_CONTEXT` and `DOCKER_CONFIG`, so it reaches the Docker that Sakuban made the container in and nothing else of the session reaches it.
+- The container is checked once with `docker inspect` and must exist and be running. Every later call uses the id that check found, so a container of the same name that replaces it is refused. A failed check is not remembered, so the next tool call checks again.
+- File content goes in on standard input, never on a command line.
+- Bash does not get Pi's session environment: those `PI_*` variables are host-side and never reach the container.
+
+**Paths.** A path inside Pi's folder on the host is rebased onto the workspace in the container; a relative path starts in the workspace; any other absolute path is used as it stands, inside the container, a drive letter becoming a directory name. `..` is resolved before deciding, so a path that climbs out of Pi's folder is never rebased into the workspace by accident. This is string work only; nothing is looked up on the host. The file tools are given the container path before Pi resolves it.
+
+**The boundary has a known gap.** Pi itself still runs on the host, and its read probe (`resolveReadPathAsync` in `path-utils.ts`) checks on the host whether a workspace path exists, and may use a variant of its name if one does. The boundary covers file contents and commands; it does not hide whether a host path exists.
+
+**Stopping a bash command.** Killing the docker client stops nothing inside the container, so:
+
+- The command runs in a session of its own (`setsid`), so it and everything it starts share one process group led by the command. Job control cannot provide that, because a shell started by `docker exec` has no terminal and dash, Debian's `sh`, then turns `set -m` off. `setsid` is in util-linux and busybox; an image without it is refused, because its commands could never be stopped. A background child of a shell without job control is not a group leader, so `setsid` makes the new session in the same process instead of forking, and the id recorded is the group's.
+- The command's id is written to a file so a later docker call can stop it. A command whose id cannot be recorded is stopped at once. The command's stderr joins its stdout, so docker's stderr is only docker's own messages.
+- A claim is made before the command starts. A stop that reaches the container first takes the claim, and the command then exits without running: a slow `docker exec` cannot start a command a stop has already reported as stopped. On its way out the command removes its id file before its claim, so a stop that finds no claim knows the command has ended.
+- A stop sends TERM to the whole group, then KILL after two seconds, and exits non-zero when the command cannot be stopped or never records itself, so that is an error and never a silent success. The group is named as a negative id after the signal, with no `--`: dash's `kill` reads `--` as a bad number and sends nothing, while dash, bash and busybox all read a negative id after the signal as a group.
+- An abort or a timeout waits for the stop to finish before reporting, so the result never describes the group still running. Only the first stop reason counts, and nothing changes after the command has ended. Pi does not ship XState, so this lifecycle is a plain value with named events rather than a statechart.
+- A process that starts its own session leaves the group, so a stop does not reach it: it runs until the container is removed at the end of the run.

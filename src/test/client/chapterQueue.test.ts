@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SpecFileData, WriteFileRequest } from '../../core';
 import { hashText, sectionSource } from '../../core';
 
-// Keep the real ApiError and the rest of the client; only the write is under the test's control.
 vi.mock('../../api/client', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/client')>();
   return { ...original, api: { ...original.api, writeFile: vi.fn() } };
@@ -19,13 +18,11 @@ const OTHER = ['# Other <!-- section:id="other" -->', '', 'Elsewhere.'].join('\n
 
 interface PendingWrite {
   body: WriteFileRequest;
-  /** Answers the request the way the server would: the text it was given, hashed. */
   resolve(): void;
 }
 
 let pending: PendingWrite[] = [];
 
-/** Lets every queued microtask run, so a write that should not have started yet would have done so. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
@@ -69,20 +66,16 @@ describe('edits to a chapter', () => {
     expect(chapter?.content).toContain('status="done"');
     expect(getState().spec.sectionByRef.get('01-one#one')?.status).toBe('ready');
     expect(getState().spec.sectionByRef.get('01-one#two')?.status).toBe('done');
-    // Nobody else touched the file, so nothing was reported as a conflict.
     expect(getState().notices).toEqual([]);
   });
 
   it('checks a save against the text it is written into, not the text it was asked for on', async () => {
-    // A chapter that ends with a newline, as files on disk do: adding a section after "Two" then leaves the text of "Two" as it was.
     setFiles([file('01-one.md', `${ONE}\n`), file('02-other.md', OTHER)]);
     const chapter = getState().spec.chapterByKey.get('01-one')!;
     const base = sectionSource(chapter, chapter.sections[1]);
 
     const held = setStatus('01-one#one', 'ready');
-    // Queued behind the held write: a new section after the last one.
     const adding = addSection('01-one#two', false);
-    // Asked for while "Two" is still the last section, so its unclosed fence has nothing after it to swallow yet.
     const saving = saveSectionSource('01-one#two', base, `${base}\n\`\`\`\nunclosed\n`);
 
     await settle();
@@ -92,7 +85,6 @@ describe('edits to a chapter', () => {
     pending[1].resolve();
     await adding;
     await settle();
-    // Were the save let through it would be writing now; answer it so the test ends either way.
     pending[2]?.resolve();
 
     expect(await saving).toBe(false);

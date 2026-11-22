@@ -15,10 +15,6 @@ const TABS: Array<[MarginTab, string]> = [
   ['links', 'Links'],
 ];
 
-/**
- * The margin: everything about the selected section that is not its text. Implementation lives
- * here, beside the document rather than inside it.
- */
 export function Margin({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const selectedRef = useApp((s) => s.selectedRef);

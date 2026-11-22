@@ -283,7 +283,6 @@ describe('structuralDamage', () => {
   it('names the sections an unclosed code fence would swallow', () => {
     const c = parse(DOC);
     const edited = parse(replaceSectionSource(c, find(c, 'alpha'), '# Alpha\n\n```\nnever closed'));
-    // The stray fence runs until the closing fence inside Beta, so Beta is lost and the rest survive.
     expect(structuralDamage(c, edited, 'alpha')).toEqual(['Beta']);
     const tail = parse(replaceSectionSource(c, find(c, 'gamma'), '## Gamma\n\n~~~\nnever closed'));
     expect(structuralDamage(c, tail, 'gamma')).toEqual(['Delta']);
@@ -352,7 +351,6 @@ describe('insertSection before a section', () => {
     const one = chapter.sections.find((s) => s.title === 'One')!;
     const first = insertSection(chapter, { after: null, before: one });
     expect(first.content).toBe(content.replace('# One', '# New section\n\n# One'));
-    // The chapter's opening text stays above the new first section.
     expect(parseChapter({ path: 'a.md', content: first.content }).preamble).toBe('Opening text.');
   });
 });

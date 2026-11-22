@@ -12,7 +12,6 @@ import { Menu } from '../../ui/Menu';
 import { confirm } from '../../ui/confirm';
 import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel } from '../../ui/Tree';
 
-/** The chapter's opening heading stands for the chapter itself, so it is not listed twice. */
 function titleSection(chapter: Chapter): Section | null {
   const first = chapter.sections[0];
   return first && first.level === 1 && first.title === chapter.title ? first : null;
@@ -25,13 +24,9 @@ interface Outline {
 
 interface ChapterOutline {
   chapter: Chapter;
-  /** The opening heading that stands for the chapter, when it has one. The chapter row is that section. */
   title: Section | null;
-  /** The tree value of the chapter row: the title section's ref, else a value that is no ref. */
   value: string;
-  /** The sections under the chapter, nested as their headings are. */
   roots: Outline[];
-  /** Refs of the sections that have subsections. They stay expanded. */
   branches: string[];
 }
 
@@ -90,7 +85,6 @@ function Outlines({ nodes, context }: { nodes: Outline[]; context: OutlineContex
   });
 }
 
-/** The contents column: every chapter in order, each opening to its outline. */
 export function Contents({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const selectedRef = useApp((s) => s.selectedRef);
@@ -118,7 +112,6 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
   const hereChapter = viewRef ? viewRef.slice(0, viewRef.indexOf('#')) : null;
   const context: OutlineContext = { selectedRef, viewRef, lineage, runs: runsByRef };
 
-  // Chapters stay expanded unless the reader closed them; sections with subsections always do.
   const expanded = outlines.flatMap((outline) =>
     closed[outline.chapter.key] ? outline.branches : [outline.value, ...outline.branches]
   );
@@ -143,7 +136,6 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
           aria-label="Chapters and sections"
           value={selectedRef}
           onValueChange={(value) => {
-            // A chapter with no title section has a row of its own; choosing it goes to its first section.
             const own = outlines.find((outline) => outline.title === null && outline.value === value);
             const ref = own ? own.chapter.sections[0]?.ref : value;
             if (ref && getSection(spec, ref)) select(ref, { scroll: true });
@@ -171,7 +163,6 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
                 {isRenaming ? (
                   <form
                     className="contents-rename"
-                    // The tree reads arrows, Enter and typing; the field keeps them for itself.
                     onClick={(event) => event.stopPropagation()}
                     onKeyDown={(event) => event.stopPropagation()}
                     onSubmit={(event) => {

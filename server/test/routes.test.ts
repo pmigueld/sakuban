@@ -49,7 +49,7 @@ describe('run routes', () => {
 
     const agents = await call(base, 'GET', '/api/agents');
     expect(agents.data.find((a: { id: string }) => a.id === 'fake')).toMatchObject({ available: true, models: [{ id: 'ok', label: 'ok' }], defaultModel: 'ok' });
-    expect(agents.data.map((a: { id: string }) => a.id)).toEqual(['claude', 'opencode', 'fake']);
+    expect(agents.data.map((a: { id: string }) => a.id)).toEqual(['claude', 'pi', 'opencode', 'fake']);
 
     const started = await call(base, 'POST', '/api/runs', { sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'fake', model: 'spec' }] });
     expect(started.status).toBe(200);
@@ -61,7 +61,6 @@ describe('run routes', () => {
     const diff = await call(base, 'GET', `/api/runs/${id}/diff?scope=spec`);
     expect(diff.data.files.map((f: { path: string }) => f.path)).toEqual(['spec/01-intro.md']);
 
-    // Validation: a path that would be a git option, ids that would be paths.
     const probe = join(ws.root, 'probe.txt');
     const injected = await call(base, 'GET', `/api/runs/${id}/diff?path=${encodeURIComponent(`--output=${probe}`)}`);
     expect(injected.status).toBe(400);
@@ -86,7 +85,6 @@ describe('run routes', () => {
     const removed = await call(base, 'POST', `/api/runs/${id}/remove-worktree`, {});
     expect(removed.data.worktreeRemoved).toBe(true);
     expect(existsSync(started.data.runs[0].worktreePath)).toBe(false);
-    // The branch survives a worktree removal, so the diff still answers.
     expect((await call(base, 'GET', `/api/runs/${id}/diff?scope=code`)).data.files.length).toBe(2);
 
     expect((await call(base, 'DELETE', `/api/runs/${id}`, {})).data).toEqual({ ok: true });
@@ -120,7 +118,6 @@ describe('run routes', () => {
       contents.map((content) => call(base, 'PUT', '/api/files', { path: '03-new.md', content, baseHash: null }))
     );
     expect(attempts.map((a) => a.status).sort()).toEqual([200, 409, 409, 409, 409]);
-    // The chapter is the text of the one request that got through, not a mixture of them.
     const winner = attempts.find((a) => a.status === 200);
     expect(contents).toContain(ws.read('spec/03-new.md'));
     expect(ws.read('spec/03-new.md')).toBe(winner?.data.file.content);

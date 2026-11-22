@@ -5,18 +5,19 @@ import { holdsSlot, isFollowed, runLifecycle, type LifecycleEvent, type Lifecycl
 
 const GRACE = 5000;
 
-/** A run's lifecycle with every effect replaced by a spy and time under the test's control. */
 function life(from: LifecycleInput['from'] = 'preparing') {
   const effects = { launch: vi.fn(), announceStop: vi.fn(), signalStop: vi.fn(), kill: vi.fn(), finish: vi.fn() };
   const clock = new SimulatedClock();
   const actor = createActor(runLifecycle.provide({ actions: effects }), { input: { id: 'run-1', from, killGraceMs: GRACE }, clock });
   actor.start();
-  const phase = () => actor.getSnapshot().value;
+  const phase = () => {
+    const value = actor.getSnapshot().value;
+    return typeof value === 'string' ? value : Object.keys(value)[0];
+  };
   const context = () => actor.getSnapshot().context;
   return { actor, effects, clock, phase, context, send: actor.send.bind(actor) };
 }
 
-/** Walks a new run to the phase a test starts from. */
 function at(phase: 'waiting' | 'starting' | 'running' | 'stopping' | 'finishing') {
   const run = life();
   run.send({ type: 'READY' });
@@ -59,7 +60,7 @@ describe('a run’s lifecycle', () => {
 
   it('starts the agent only once, and only when it is waiting for a slot', () => {
     const run = life();
-    run.send({ type: 'LAUNCH' }); // the worktree is not made yet
+    run.send({ type: 'LAUNCH' });
     expect(run.phase()).toBe('preparing');
     run.send({ type: 'READY' });
     run.send({ type: 'LAUNCH' });
@@ -107,14 +108,30 @@ describe('cancelling', () => {
 
   it('while the agent is being started is kept until there is a process to stop', () => {
     const run = at('starting');
+    expect(run.actor.getSnapshot().value).toEqual({ starting: 'launching' });
     run.send({ type: 'CANCEL' });
-    expect(run.phase()).toBe('starting');
+    expect(run.actor.getSnapshot().value).toEqual({ starting: 'cancelling' });
     expect(run.effects.signalStop).not.toHaveBeenCalled();
     run.send({ type: 'STARTED' });
     expect(run.phase()).toBe('stopping');
     expect(run.context().stopReason).toBe('cancelled');
     expect(run.effects.announceStop).toHaveBeenCalledTimes(1);
     expect(run.effects.signalStop).toHaveBeenCalledTimes(1);
+  });
+
+  it('a run that fails while its cancel is waiting still ends as failed', () => {
+    const starting = at('starting');
+    starting.send({ type: 'CANCEL' });
+    starting.send({ type: 'FAILED', error: 'The agent could not be started.' });
+    expect(starting.phase()).toBe('finishing');
+    expect(starting.context().unstarted).toMatchObject({ status: 'failed', endReason: 'spawn-failed' });
+
+    const preparing = life();
+    preparing.send({ type: 'CANCEL' });
+    expect(preparing.actor.getSnapshot().value).toEqual({ preparing: 'cancelling' });
+    preparing.send({ type: 'FAILED', error: 'The worktree could not be created.' });
+    expect(preparing.phase()).toBe('finishing');
+    expect(preparing.context().unstarted).toMatchObject({ status: 'failed', endReason: 'spawn-failed' });
   });
 
   it('a running agent asks it to stop once, however often it is asked', () => {
@@ -216,17 +233,17 @@ describe('what the engine asks about a run', () => {
     const run = life();
     const holds = () => holdsSlot(run.actor.getSnapshot());
     const followed = () => isFollowed(run.actor.getSnapshot());
-    expect([holds(), followed()]).toEqual([false, false]); // preparing
+    expect([holds(), followed()]).toEqual([false, false]);
     run.send({ type: 'READY' });
-    expect([holds(), followed()]).toEqual([false, false]); // waiting
+    expect([holds(), followed()]).toEqual([false, false]);
     run.send({ type: 'LAUNCH' });
-    expect([holds(), followed()]).toEqual([true, false]); // starting
+    expect([holds(), followed()]).toEqual([true, false]);
     run.send({ type: 'STARTED' });
-    expect([holds(), followed()]).toEqual([true, true]); // running
+    expect([holds(), followed()]).toEqual([true, true]);
     run.send({ type: 'CANCEL' });
-    expect([holds(), followed()]).toEqual([true, true]); // stopping
+    expect([holds(), followed()]).toEqual([true, true]);
     run.send({ type: 'EXITED' });
-    expect([holds(), followed()]).toEqual([true, false]); // finishing: its work is still being committed and measured
+    expect([holds(), followed()]).toEqual([true, false]);
     run.send({ type: 'FINISHED' });
     expect([holds(), followed()]).toEqual([false, false]);
   });
@@ -239,10 +256,6 @@ describe('what the engine asks about a run', () => {
   });
 });
 
-/**
- * A lifecycle whose setup and check commands are stand-ins: each records what it was told and
- * when it was stopped, and the test says when the command has ended.
- */
 function scripted(setup = true) {
   const effects = { launch: vi.fn(), announceStop: vi.fn(), signalStop: vi.fn(), kill: vi.fn(), finish: vi.fn() };
   const told: Record<'setUp' | 'check', string[]> = { setUp: [], check: [] };
@@ -268,7 +281,6 @@ function scripted(setup = true) {
     phase: () => actor.getSnapshot().value,
     context: () => actor.getSnapshot().context,
     holds: () => holdsSlot(actor.getSnapshot()),
-    /** The command running now has ended this way. */
     end: (passed: boolean, error: string | null = null) => done!({ passed, error }),
   };
 }
@@ -282,18 +294,18 @@ describe('the setup command', () => {
     expect(run.phase()).toEqual({ settingUp: 'running' });
     expect(run.holds()).toBe(true);
     expect(run.effects.launch).not.toHaveBeenCalled();
-    run.send({ type: 'LAUNCH' }); // a second slot changes nothing
+    run.send({ type: 'LAUNCH' });
     run.end(true);
-    expect(run.phase()).toBe('starting');
+    expect(run.phase()).toEqual({ starting: 'launching' });
     expect(run.effects.launch).toHaveBeenCalledTimes(1);
-    expect(run.stopped.setUp).toBe(1); // its actor is done with once the state is left
+    expect(run.stopped.setUp).toBe(1);
   });
 
   it('is skipped when the run has none, as for a continuation', () => {
     const run = scripted(false);
     run.send({ type: 'READY' });
     run.send({ type: 'LAUNCH' });
-    expect(run.phase()).toBe('starting');
+    expect(run.phase()).toEqual({ starting: 'launching' });
   });
 
   it('that fails ends the run as setup failed, without starting the agent or holding a slot', () => {
@@ -316,7 +328,6 @@ describe('the setup command', () => {
     expect(run.phase()).toEqual({ settingUp: 'stopping' });
     expect(run.told.setUp).toEqual(['STOP']);
     expect(run.effects.finish).not.toHaveBeenCalled();
-    // It finished anyway before the stop reached it: still cancelled, the agent never starts.
     run.end(true);
     expect(run.phase()).toBe('finishing');
     expect(run.context().unstarted).toMatchObject({ status: 'cancelled', endReason: 'cancelled' });
@@ -333,7 +344,6 @@ describe('the setup command', () => {
 });
 
 describe('the check command', () => {
-  /** A run whose agent exited and whose record is written. */
   function finished(check: boolean) {
     const run = scripted(false);
     run.send({ type: 'READY' });

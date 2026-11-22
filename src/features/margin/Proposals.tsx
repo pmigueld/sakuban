@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Check, Undo2, X } from 'lucide-react';
-import { Proposal, ProposalFile, ProposalKind, Run, chapterKeyOf, listProposals } from '../../core';
+import { Proposal, ProposalDecision, ProposalFile, ProposalKind, Run, chapterKeyOf, listProposals } from '../../core';
 import { api } from '../../api/client';
 import { acceptProposal, askAboutChapter, decideProposal, select } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { plural } from '../../lib/format';
+import { useResource } from '../../lib/useResource';
 import { Button } from '../../ui/Button';
 import { confirm } from '../../ui/confirm';
 import { TextDiff } from '../runs/DiffView';
@@ -25,7 +26,12 @@ const ACCEPT: Record<ProposalKind, string> = {
   'remove-chapter': 'Remove the chapter',
 };
 
-function ProposalCard({ run, proposal, readOnly }: { run: Run; proposal: Proposal; readOnly: boolean }) {
+interface ProposalActions {
+  onAccept: (proposal: Proposal) => Promise<boolean>;
+  onDecide: (key: string, decision: ProposalDecision | null) => Promise<void>;
+}
+
+function ProposalCard({ proposal, readOnly, editedSince, onAccept, onDecide }: ProposalActions & { proposal: Proposal; readOnly: boolean; editedSince: string }) {
   const [busy, setBusy] = useState(false);
   const chapterKey = chapterKeyOf(proposal.path);
   const ref = proposal.sectionId ? `${chapterKey}#${proposal.sectionId}` : null;
@@ -45,7 +51,7 @@ function ProposalCard({ run, proposal, readOnly }: { run: Run; proposal: Proposa
     )
       return;
     setBusy(true);
-    await acceptProposal(run.id, proposal);
+    await onAccept(proposal);
     setBusy(false);
   };
 
@@ -67,7 +73,7 @@ function ProposalCard({ run, proposal, readOnly }: { run: Run; proposal: Proposa
       </header>
       {proposal.edited && (
         <p className="mt-1.5 text-[11.5px] leading-snug text-warn">
-          You have changed this text since the run started. The comparison is with your text as it is now; accepting replaces it.
+          You have changed this text since {editedSince}. The comparison is with your text as it is now; accepting replaces it.
         </p>
       )}
       <div className="mt-2">
@@ -78,7 +84,7 @@ function ProposalCard({ run, proposal, readOnly }: { run: Run; proposal: Proposa
           <Button variant="primary" size="sm" disabled={busy} onClick={() => void accept()}>
             <Check size={12} /> {ACCEPT[proposal.kind]}
           </Button>
-          <Button size="sm" disabled={busy} title="Leave your text as it is and take this off the list" onClick={() => void decideProposal(run.id, proposal.key, 'declined')}>
+          <Button size="sm" disabled={busy} title="Leave your text as it is and take this off the list" onClick={() => void onDecide(proposal.key, 'declined')}>
             <X size={12} /> Decline
           </Button>
         </div>
@@ -87,67 +93,80 @@ function ProposalCard({ run, proposal, readOnly }: { run: Run; proposal: Proposa
   );
 }
 
-/**
- * A run's edits to the specification, one section at a time, each compared with the author's text
- * as it is now. Nothing here is part of the specification until the author accepts it.
- */
-export function Proposals({ run, readOnly }: { run: Run; readOnly: boolean }) {
-  const files = useApp((s) => s.files);
-  const [changed, setChanged] = useState<ProposalFile[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [showDeclined, setShowDeclined] = useState(false);
-  const head = run.outcome?.headCommit ?? null;
+export interface ProposalListProps extends ProposalActions {
+  files: ProposalFile[] | null;
+  decisions: Record<string, ProposalDecision>;
+  readOnly: boolean;
+  note: string;
+  editedSince: string;
+  loadingText: string;
+  proposedBy: string;
+  showBeyond?: boolean;
+  error: string | null;
+}
 
-  useEffect(() => {
-    let cancelled = false;
-    setChanged(null);
-    setError(null);
-    api
-      .runProposals(run.id)
-      .then((result) => !cancelled && setChanged(result.files))
-      .catch((e: Error) => !cancelled && setError(e.message));
-    return () => {
-      cancelled = true;
-    };
-  }, [run.id, head]);
+export function ProposalList({
+  files,
+  decisions,
+  readOnly,
+  note,
+  editedSince,
+  loadingText,
+  proposedBy,
+  showBeyond = false,
+  error,
+  onAccept,
+  onDecide,
+}: ProposalListProps) {
+  const chapters = useApp((s) => s.files);
+  const [showDeclined, setShowDeclined] = useState(false);
 
   const set = useMemo(() => {
-    if (!changed) return null;
-    const byPath = new Map(files.map((f) => [f.path, f.content]));
-    return listProposals(changed, (path) => byPath.get(path) ?? null);
-  }, [changed, files]);
+    if (!files) return null;
+    const byPath = new Map(chapters.map((f) => [f.path, f.content]));
+    return listProposals(files, (path) => byPath.get(path) ?? null);
+  }, [files, chapters]);
 
   if (error) return <p className="text-[12.5px] text-bad">{error}</p>;
-  if (!set) return <p className="text-[12.5px] text-ink-3">Reading what the run proposes…</p>;
+  if (!set) return <p className="text-[12.5px] text-ink-3">{loadingText}</p>;
 
-  const decisions = run.proposalDecisions ?? {};
   const open = set.proposals.filter((p) => decisions[p.key] !== 'declined');
   const declined = set.proposals.filter((p) => decisions[p.key] === 'declined');
   const accepted = Object.values(decisions).filter((d) => d === 'accepted').length;
 
   return (
     <div className="space-y-2.5">
-      <p className="text-[12px] leading-snug text-ink-3">
-        This run edited the specification in its worktree. Each edit is offered here on its own and compared with your text as it is now. Nothing
-        becomes part of your specification unless you accept it.
-      </p>
+      <p className="text-[12px] leading-snug text-ink-3">{note}</p>
       {open.length === 0 && (
         <p className="text-[12.5px] text-ink-2">
           {set.proposals.length === 0 && set.beyond.length === 0 && accepted === 0
-            ? 'Your specification already says everything this run proposed.'
+            ? `Your specification already says everything ${proposedBy} proposed.`
             : 'Nothing is waiting for a decision.'}
           {accepted > 0 ? ` ${plural(accepted, 'proposal')} accepted.` : ''}
         </p>
       )}
       {open.map((proposal) => (
-        <ProposalCard key={proposal.key} run={run} proposal={proposal} readOnly={readOnly} />
+        <ProposalCard key={proposal.key} proposal={proposal} readOnly={readOnly} editedSince={editedSince} onAccept={onAccept} onDecide={onDecide} />
       ))}
       {set.beyond.length > 0 && (
         <p className="run-note text-[12px] leading-snug text-ink-2">
-          Some changes cannot be taken a section at a time: front matter or opening text, sections that were moved, or a chapter you no longer have.
-          The file diff below shows them in <span className="num">{set.beyond.join(', ')}</span>.
+          Some changes cannot be taken a section at a time: front matter or opening text, sections that were moved, or a chapter you no longer have.{' '}
+          {showBeyond ? 'The whole files are compared below.' : <>The file diff below shows them in <span className="num">{set.beyond.join(', ')}</span>.</>}
         </p>
       )}
+      {showBeyond &&
+        set.beyond.map((path) => {
+          const file = files?.find((candidate) => candidate.path === path);
+          if (!file) return null;
+          return (
+            <details key={path} className="ui-card p-2.5">
+              <summary className="num cursor-pointer text-[12px] text-ink-2">{path}</summary>
+              <div className="mt-2">
+                <TextDiff before={file.base ?? ''} after={file.proposed ?? ''} />
+              </div>
+            </details>
+          );
+        })}
       {declined.length > 0 && (
         <div>
           <Button variant="quiet" size="sm" className="-ml-1.5" aria-expanded={showDeclined} onClick={() => setShowDeclined((v) => !v)}>
@@ -160,7 +179,7 @@ export function Proposals({ run, readOnly }: { run: Run; readOnly: boolean }) {
                   {proposal.title} <span className="text-ink-3">· {KIND[proposal.kind].toLowerCase()}</span>
                 </span>
                 {!readOnly && (
-                  <Button variant="quiet" size="sm" className="shrink-0" onClick={() => void decideProposal(run.id, proposal.key, null)}>
+                  <Button variant="quiet" size="sm" className="shrink-0" onClick={() => void onDecide(proposal.key, null)}>
                     <Undo2 size={12} /> Reconsider
                   </Button>
                 )}
@@ -169,5 +188,29 @@ export function Proposals({ run, readOnly }: { run: Run; readOnly: boolean }) {
         </div>
       )}
     </div>
+  );
+}
+
+export function Proposals({ run, readOnly }: { run: Run; readOnly: boolean }) {
+  const head = run.outcome?.headCommit ?? null;
+  const proposals = useResource(`run:${run.id}`, () => api.runProposals(run.id), head);
+  return (
+    <>
+      {proposals.status === 'failed' && proposals.data !== undefined && (
+        <p className="mb-2 text-[11.5px] text-warn">The run’s proposals could not be read again: {proposals.error}</p>
+      )}
+      <ProposalList
+        files={proposals.data?.files ?? null}
+        decisions={run.proposalDecisions ?? {}}
+        readOnly={readOnly}
+        note="This run edited the specification in its worktree. Each edit is offered here on its own and compared with your text as it is now. Nothing becomes part of your specification unless you accept it."
+        editedSince="the run started"
+        loadingText="Reading what the run proposes…"
+        proposedBy="this run"
+        error={proposals.status === 'failed' && proposals.data === undefined ? proposals.error : null}
+        onAccept={(proposal) => acceptProposal(run.id, proposal)}
+        onDecide={(key, decision) => decideProposal(run.id, key, decision)}
+      />
+    </>
   );
 }

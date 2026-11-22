@@ -1,9 +1,3 @@
-//! Where the window may go, and how a link in the document leaves it.
-//!
-//! The window shows the packaged interface and nothing else. It never navigates to another
-//! address and never opens a second window: a page from elsewhere inside this window would sit
-//! one bug away from the shell's commands. A link the author clicks opens in their own browser.
-
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -11,21 +5,17 @@ use std::time::{Duration, Instant};
 use tauri::Url;
 
 const MAX_URL_BYTES: usize = 2048;
-/// A page gone wrong must not be able to bury the author in browser tabs.
 const MAX_OPENS: usize = 8;
 const OPENS_WINDOW: Duration = Duration::from_secs(10);
 
 static RECENT_OPENS: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
 
-/// Whether `url` is the packaged interface. `dev` is the development server's address, in a
-/// development build only.
 pub fn is_app_url(url: &Url, dev: Option<&Url>) -> bool {
     if let Some(dev) = dev {
         if url.scheme() == dev.scheme() && url.host_str() == dev.host_str() && url.port_or_known_default() == dev.port_or_known_default() {
             return true;
         }
     }
-    // The interface is served from the app's own scheme; on Windows that scheme is spelled as a host.
     match (url.scheme(), url.host_str()) {
         ("tauri", Some("localhost")) => url.port().is_none(),
         #[cfg(windows)]
@@ -34,7 +24,6 @@ pub fn is_app_url(url: &Url, dev: Option<&Url>) -> bool {
     }
 }
 
-/// Checks that `input` is an ordinary web address, the only kind of link handed to the system.
 pub fn external_url(input: &str) -> Result<Url, String> {
     if input.len() > MAX_URL_BYTES {
         return Err("That link is too long to open".into());
@@ -65,7 +54,6 @@ fn allow_another_open() -> bool {
     true
 }
 
-/// Opens a web link in the author's browser.
 #[tauri::command]
 pub fn open_external(url: String) -> Result<(), String> {
     let url = external_url(&url)?;
@@ -107,7 +95,6 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn a_host_named_like_the_scheme_is_not_the_interface() {
-        // The mistake behind CVE-2026-42184: a remote host whose first label matches the scheme.
         assert!(!is_app_url(&url("http://tauri.localhost/"), None));
         assert!(!is_app_url(&url("http://tauri.localhost.evil.com/"), None));
     }

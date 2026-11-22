@@ -31,6 +31,7 @@ An agent is a command-line coding harness installed on the machine. Sakuban does
 | Agent | Invocation | Reports |
 | --- | --- | --- |
 | Claude Code | `claude -p --output-format stream-json --verbose`, context on standard input | Per-model input, output, cache read and cache write tokens; cost at list price; turns |
+| Pi | `pi --mode json` with only its read, write, edit and shell tools, and none of its own extensions, skills, prompt templates, instruction files or MCP servers; context on standard input | Per-message input, output, reasoning, cache read and cache write tokens; cost; turns |
 | opencode | `opencode run --format json`, context on standard input | Per-step input, output, reasoning, cache read and cache write tokens; cost |
 | Custom | Any command from the author's settings | Whatever its output parser understands; plain text otherwise |
 
@@ -40,7 +41,7 @@ Agents that are not installed are shown as unavailable, with the reason. Each ag
 
 ### Adapters <!-- section:id="adapters" status="done" -->
 
-Each agent is one adapter: how it is found and started, how its output is read, and what it can do. What it can do is declared, not inferred from its name: whether a run can be carried on in the same session, whether Sakuban chooses the session id before the agent starts or the agent reports its own, whether it reports token usage, and whether it keeps its own record of a session to read back once it exits. The engine asks those questions and never which agent it is, so adding an agent is adding an adapter.
+Each agent is one adapter: how it is found and started, how its output is read, and what it can do. What it can do is declared, not inferred from its name: whether a run can be carried on in the same session, whether Sakuban chooses the session id before the agent starts or the agent reports its own, whether it reports token usage, whether it keeps its own record of a session to read back once it exits, and which [[#isolation|isolation]] modes it supports. The engine asks those questions and never which agent it is, so adding an agent is adding an adapter.
 
 ### Bring your own subscription <!-- section:id="sign-in" status="done" -->
 
@@ -48,11 +49,36 @@ Sakuban never asks for an API key, never stores one and has no setting for one. 
 
 This is a rule, not a gap to fill later. Support for a new model provider arrives as support for an agent tool that can reach it, never as a place to paste a key.
 
+A subscription is not always billed the same way through every tool. Pi warns that a Claude subscription used through it draws on paid extra usage rather than the plan, while Claude Code itself uses the plan; the interface repeats such a warning where the agent gives one.
+
 ### Permissions <!-- section:id="permissions" status="done" -->
 
 A run has nobody to ask, so an agent is started with one standing permission: it may edit files and run commands inside its worktree, and it may not push. For Claude Code that is its `auto` permission mode, in which each action is reviewed before it runs, with prompts turned off and `git push` denied. For opencode it is `--auto`.
 
+Pi has no permission system: it never asks before an action and has no sandbox of its own. It is started with its four tools only, read, write, edit and a shell, and by default those tools run in a container, see [[#isolation]].
+
+With isolation `off`, Sakuban cannot stop Pi from pushing or reaching the network: Pi's shell is an ordinary shell with the author's network and git credentials. An author who needs that enforced uses `container`.
+
 The author can change these flags, but only in their own settings folder, see [[05-server#config|Configuration]]. A workspace cannot: opening someone else's repository must not change what pressing Run executes.
+
+### Isolation <!-- section:id="isolation" status="done" -->
+
+A permission mode is the agent reviewing itself. Isolation puts a boundary around the run instead, so that what the agent does cannot reach the author's machine. Each agent has one isolation mode, set in the author's own settings and never by a workspace, see [[05-server#config|Configuration]].
+
+| Mode | Where the work happens | The sign-in | Network | Agents |
+| --- | --- | --- | --- | --- |
+| Off | The agent and its commands run on the author's machine, in the run's worktree | With the agent, on the machine | Open | Every agent |
+| Container | The agent runs on the author's machine; its file and shell tools run in a Docker container holding a copy of the run's work and nothing of the machine | With the agent, outside the container | None | Pi |
+| Sandbox | The agent and its commands run in a Docker Sandbox, a virtual machine per run holding a copy of the run's work | In the author's keychain; the sandbox adds it to the agent's requests | Blocked, except what the agent needs and the author allows | Claude Code |
+
+Pi's mode is Container unless the author chooses otherwise; every other agent's is Off. When an agent's mode cannot be used, because Docker is not running or the sandbox tool is missing or signed out, the agent is shown as unavailable with the reason, and its runs are refused rather than started without their boundary. Off is always the author's choice, never a fallback.
+
+Both isolated modes keep one rule: nothing the agent wrote is ever run on the author's machine. The agent works in a copy. When it ends, its work is committed inside, brought out as git objects, checked, and put on the run's branch. Git itself is never run on the author's machine in a folder the agent could write to, since a folder's own git settings can name programs to run.
+
+- **Container.** Each run has a Docker volume holding a clone of its branch, and a container with no network, no folder of the author's mounted, no added privileges, running as an ordinary user. Pi stays on the author's machine with its sign-in and is given an extension that sends its four tools into the container. What Pi itself does stays outside the boundary: it reads its own settings, and writes its session and the files it keeps long command output in on the author's machine. Pi's sessions for container runs are kept in the author's Sakuban folder, so a chat harness that picks up Pi sessions does not resume one with its tools on the machine. The container's image is `node:24-bookworm` unless the author names another. Docker pulls it once, on the machine; the container itself has no network. The boundary covers what the tools read and write and what commands run: a file's contents and the commands run in the container, and nothing of the machine. It does not hide whether a path exists on the machine: for some file paths Pi still checks the machine, and it can then use a variant of the name. A timeout or an abort stops the command and the processes still in its process group. A process that starts its own session keeps running until the container is removed when the run ends.
+- **Sandbox.** Each run has a [Docker Sandbox](https://docs.docker.com/ai/sandboxes/) made from a copy of its branch alone, so nothing else of the author's repository is inside, and no file git does not track, such as `.env`. No SSH agent and no GitHub sign-in reach it, the repository's own remotes are blocked for it, and the agent's own MCP servers are turned off. Signing the agent in is done once, in the sandbox tool; the sign-in stays on the machine and a sandbox run uses the same subscription as the agent itself. What else a sandbox may reach is the author's policy in the sandbox tool, which Sakuban reports and never changes. The sandbox is kept, stopped, after the agent ends, so the run can be continued.
+
+Neither mode runs the workspace's setup or check commands for now, since they would run the agent's code on the author's machine, and a run's changes are shown when its agent ends rather than as it works.
 
 ## Worktrees and branches <!-- section:id="worktrees" status="done" -->
 
@@ -62,7 +88,9 @@ Worktrees are kept outside the workspace, under `~/.sakuban/worktrees/<workspace
 
 A run starts from the current commit. If the specification has uncommitted changes, a snapshot commit holding them is made for the run to start from, without touching the author's index or files, so the agent sees the same text the author sees and the run's diff contains only the agent's work. The context is compiled from that same snapshot.
 
-Removing a run's worktree keeps its branch. Deleting a run removes the worktree, the branch and the record.
+An [[#isolation|isolated]] run has a worktree too, and its result arrives there: the agent works in a copy inside the container or sandbox, and the worktree is brought up to date with the run's branch once the agent ends.
+
+Removing a run's worktree keeps its branch, and removes an isolated run's copy as well. Deleting a run removes the worktree, the copy, the branch and the record.
 
 Runs need a git repository with at least one commit, and are refused while a merge or rebase is in progress. The interface says which of these is the case.
 
@@ -71,11 +99,11 @@ Runs need a git repository with at least one commit, and are refused while a mer
 A run is `queued`, then `running`, then one of `succeeded`, `failed` or `cancelled`.
 
 1. The specification is snapshotted and the context is compiled from the snapshot. If the result is not the revision the author was shown, nothing is started.
-2. The branch and worktree are created at once, for every model chosen, so all of them start from the same place.
-3. When a slot is free, the workspace's setup command runs in the worktree, if there is one, and then the agent is started. At most a configured number of runs execute at once; the rest wait as `queued`.
+2. The branch and worktree are created at once, for every model chosen, so all of them start from the same place. An [[#isolation|isolated]] run's container volume or sandbox is made then too, from the same branch.
+3. When a slot is free, the workspace's setup command runs in the worktree, if there is one and the run is not isolated, and then the agent is started. At most a configured number of runs execute at once; the rest wait as `queued`.
 4. The agent's output is written to a file as it arrives, parsed line by line into events (text, tool calls, usage), and appended to the run's log.
-5. When the agent exits, the run is finalised: the time it exited is kept, anything it left uncommitted is committed on its branch, the diff against the starting commit is measured, changes to specification files are set apart as proposals, and the closing summary is kept.
-6. If the agent succeeded and the workspace has a check command, it runs in the worktree, and its result is kept with the run.
+5. When the agent exits, the run is finalised: the time it exited is kept, anything it left uncommitted is committed on its branch (inside the container or sandbox for an isolated run, whose branch is then brought out), the diff against the starting commit is measured, changes to specification files are set apart as proposals, and the closing summary is kept.
+6. If the agent succeeded, the run is not isolated, and the workspace has a check command, it runs in the worktree, and its result is kept with the run.
 
 A run is `succeeded` when the agent exited cleanly and, where it reports one, said it finished without error. Every other ending is `failed` or `cancelled`, with the reason recorded. Finalising happens for every ending, so a cancelled or failed run still shows what it had written.
 
@@ -116,6 +144,7 @@ A failed run says why, from what its agent reported, never guessed from wording 
 | Signed out | The agent is not signed in, or its sign-in was refused. Signing in again is done in the agent's own tool. |
 | Provider error | The model provider failed: it was overloaded, answered with a server error, or could not be reached. |
 | Setup failed | The workspace's setup command failed, so the agent was never started. |
+| Work not brought out | The agent ended, but its work could not be brought out of its container or sandbox. The work stays there, and the author can bring it out again from the run; a continuation or a resume also brings it out when that run ends. When the work comes out, the run takes back the ending its agent's work had. |
 | Time limit, cancelled, interrupted, could not start | As in [[#lifecycle]]. |
 
 Only an agent error says something about the model's work. The others are the account's, the provider's, the machine's or the workspace's, so a tally of how a model's runs turned out leaves them out, and such a run can be [[#resuming|resumed]] as it stands. A run stopped at the time limit while its agent waited on a usage limit ended on the usage limit.
@@ -131,6 +160,8 @@ While either runs, the run holds its slot and can be cancelled. Their output is 
 
 A command still running when the server stops is stopped with it, and the server lets go of the workspace only once the command is gone and what a check changed is undone, so the next server never finds a worktree something is still writing in. A server that dies cannot stop its command; the next one stops what it left behind, its leader or whatever the leader started, before recording it as interrupted and undoing what a check changed.
 
+An [[#isolation|isolated]] run skips both commands and says so in its log: run on the author's machine, they would run the agent's code outside its boundary.
+
 ## Proposals <!-- section:id="proposals" status="done" -->
 
 An agent may edit specification files in its worktree. Those edits are reported apart from its code, as proposals, and are never part of the author's specification unless the author accepts them. They are how an agent says the specification is wrong, incomplete or could be split.
@@ -140,6 +171,12 @@ A proposal is one section: reworded, added, or removed together with what is ben
 Accepting a proposal writes that one section into the document. Declining takes it off the list and can be undone. A proposal the document already matches is not listed, so the list shrinks as proposals are accepted. Both decisions are kept on the run's record.
 
 Markers and status belong to the author, so a run that only changes them proposes nothing. Changes that are not a section's own text (front matter, a chapter's opening text, sections moved around) are not offered one by one; the comparison of the whole file shows them.
+
+### From any branch <!-- section:id="branch-proposals" status="done" -->
+
+Specification edits do not only come from runs. An agent in a [[00-vision#alongside-chat|chat harness]] works on a branch of its own, and so does a person. Any local branch that changed the specification can be reviewed the way a run is: its changes to specification files, from where it left the author's current commit (their merge base) to its tip, are listed as proposals, compared with the author's text as it is now, and accepted or declined one by one.
+
+Nothing is checked out and nothing on the branch changes. The decisions are kept in the author's own Sakuban folder, by branch, since a branch name can come from anyone's repository and a decision is the author's alone. A run's own branch is reviewed through its run.
 
 ## Usage <!-- section:id="usage" status="done" -->
 
@@ -189,5 +226,8 @@ Ideas that fit the principles and are not designed yet.
 
 - Comments on lines of a run's diff, sent to the agent when the run is continued.
 - A direct diff between two runs of the same file.
-- A Codex adapter: its command-line tool signs in with a ChatGPT plan and reports events as JSON, so it can be a third built-in agent with token counts and continuation. Planned for the next version, as an [[#adapters|adapter]].
-- Running each agent inside a container, such as Docker, with only its worktree mounted. Agents run unattended and are trusted to stay in their worktree; a container would enforce that instead of relying on the agent's own permission mode.
+- A Codex adapter. Codex models are reached through Pi, which signs in with a ChatGPT plan; the Codex tool itself could still be an [[#adapters|adapter]] of its own.
+- The workspace's setup and check commands inside an isolated run's container or sandbox.
+- Pi in a sandbox. The sandbox can keep a Claude sign-in out of it today; Pi's ChatGPT sign-in reads the token itself, which the sandbox never hands over.
+- The whole agent in a container, for agents that cannot send their tools elsewhere, with the sign-in inside it and the author told so.
+- Threads from a chat harness shown beside a section's runs.

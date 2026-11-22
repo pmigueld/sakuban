@@ -117,7 +117,6 @@ describe('continuing a run', () => {
     expect(note).toContain('+Build a feature that also logs. See [[02-other#detail]].');
     expect(note).not.toContain('<brief>');
 
-    // Measured from the original base, so the diff holds both turns; usage is this turn's own.
     expect(end.outcome!.files.map((f) => f.path)).toEqual(['work.txt']);
     expect(end.outcome!.added).toBe(2);
     expect(end.usage).toMatchObject({ inputTokens: 10, outputTokens: 20, complete: true });

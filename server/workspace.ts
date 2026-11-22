@@ -10,10 +10,6 @@ import type { GitState, SpecFileData } from '../src/core/types.ts';
 import { HttpError, type ServerContext } from './context.ts';
 import { serial } from './serial.ts';
 
-/**
- * Validates a chapter path from a request and returns it normalised.
- * Paths are relative to the spec folder, use posix separators, end in `.md` and never leave the folder.
- */
 export function safeSpecPath(input: unknown): string {
   if (typeof input !== 'string' || input.trim() === '') throw new HttpError(400, 'path is required');
   const raw = input.replace(/\\/g, '/');
@@ -29,7 +25,6 @@ export function safeSpecPath(input: unknown): string {
   return normal;
 }
 
-/** Resolves symlinks in the deepest existing part of a path, so a link cannot point a write elsewhere. */
 async function realTarget(abs: string): Promise<string> {
   let existing = abs;
   const missing: string[] = [];
@@ -46,10 +41,6 @@ async function realTarget(abs: string): Promise<string> {
   }
 }
 
-/**
- * The real location of a chapter on disk. Refuses a path that, once symlinks are followed, sits
- * outside the specification folder.
- */
 async function resolveInsideSpec(ctx: ServerContext, path: string): Promise<string> {
   const [specReal, target] = await Promise.all([realTarget(ctx.specPath), realTarget(join(ctx.specPath, path))]);
   const rel = relative(specReal, target);
@@ -59,14 +50,12 @@ async function resolveInsideSpec(ctx: ServerContext, path: string): Promise<stri
   return target;
 }
 
-/** Writes through a temporary file so a reader never sees half a chapter, keeping the file's mode. */
 async function writeAtomic(target: string, content: string): Promise<void> {
   await mkdir(dirname(target), { recursive: true });
   const mode = await stat(target).then(
     (info) => info.mode & 0o777,
     () => null
   );
-  // The random part keeps two writes that start in the same millisecond in one folder apart.
   const temp = join(dirname(target), `.${process.pid}-${Date.now()}-${randomBytes(6).toString('hex')}.sakuban-tmp`);
   try {
     await writeFile(temp, content, 'utf8');
@@ -115,10 +104,6 @@ export function readSpecFile(ctx: ServerContext, path: string): Promise<SpecFile
   return readSpecFileAt(ctx, safeSpecPath(path));
 }
 
-/**
- * Writes a chapter if `baseHash` still matches what is on disk (null means "create").
- * Throws a 409 carrying the current file otherwise, so the caller never overwrites newer text.
- */
 export async function writeSpecFile(
   ctx: ServerContext,
   pathInput: unknown,
@@ -129,8 +114,6 @@ export async function writeSpecFile(
   if (typeof content !== 'string') throw new HttpError(400, 'content must be a string');
   if (baseHash !== null && typeof baseHash !== 'string') throw new HttpError(400, 'baseHash must be a string or null');
 
-  // Containment is checked before anything is read: a conflict answer carries the current text,
-  // and that must never be the text of a file a symlink points at outside the folder.
   const target = await resolveInsideSpec(ctx, path);
   const current = await readSpecFileAt(ctx, path);
   const currentHash = current ? current.hash : null;
@@ -159,16 +142,10 @@ export async function renameSpecFile(ctx: ServerContext, fromInput: unknown, toI
 
 export interface RenameResult {
   file: SpecFileData;
-  /** Other chapters whose links were rewritten to the new name. */
   rewritten: SpecFileData[];
-  /** Chapters that changed on disk meanwhile, so their links still use the old name. */
   skipped: string[];
 }
 
-/**
- * Renames a chapter and rewrites every link that named it, in every chapter including itself, so
- * a rename never leaves a broken link behind.
- */
 export async function renameChapter(ctx: ServerContext, fromInput: unknown, toInput: unknown): Promise<RenameResult> {
   const before = await listSpecFiles(ctx);
   let file = await renameSpecFile(ctx, fromInput, toInput);
@@ -204,20 +181,14 @@ export async function deleteSpecFile(ctx: ServerContext, pathInput: unknown, bas
   if (current.hash !== baseHash) {
     throw new HttpError(409, 'The chapter changed on disk', { error: 'conflict', file: current });
   }
-  // Remove the entry itself: deleting a chapter that is a symlink must not delete what it points at.
   await rm(join(ctx.specPath, path));
 }
 
 export interface SpecWatcher {
-  /** Rescan now and publish whatever changed. Resolves once the event has been published. */
   flush(): Promise<void>;
   close(): void;
 }
 
-/**
- * Watches the spec folder and publishes a `files` event whenever chapters change on disk, whoever
- * changed them. Changes are detected by content hash, so a touch without an edit is silent.
- */
 export async function watchSpec(
   ctx: ServerContext,
   gitState: () => Promise<GitState | null>
@@ -284,7 +255,6 @@ export async function watchSpec(
     }
   };
   start();
-  // The folder may not exist yet, or the watcher may die when it is replaced. A slow poll covers both.
   poll = setInterval(() => {
     if (!watcher) start();
     schedule();
@@ -301,11 +271,6 @@ export async function watchSpec(
   };
 }
 
-/**
- * Runs one change to the specification folder at a time. A write checks the file's hash and then
- * replaces it; without this, two requests could both pass the check and the second would overwrite
- * the first without ever seeing it.
- */
 export function specChange<T>(ctx: ServerContext, task: () => Promise<T>): Promise<T> {
   return serial(`spec:${ctx.specPath}`, task);
 }

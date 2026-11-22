@@ -11,7 +11,6 @@ import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { RunFileDiff } from '../runs/RunFileDiff';
 import { CheckWord, RunStatusBadge, costLabel, runDrift } from '../runs/RunBits';
 
-/** The largest value of each count among the runs, so their bars share one scale. */
 export function peakTokens(runs: Run[]): TokenCounts {
   const peak = emptyTokenCounts();
   for (const run of runs) {
@@ -23,7 +22,6 @@ export function peakTokens(runs: Run[]): TokenCounts {
   return peak;
 }
 
-/** Every file changed by any of the runs, with each run's change to it. */
 export function unionFiles(runs: Run[]): Array<{ path: string; byRun: Record<string, FileChange> }> {
   const files = new Map<string, Record<string, FileChange>>();
   for (const run of runs) {
@@ -43,7 +41,6 @@ const COUNTS: Array<{ key: keyof TokenCounts; label: string; hint: string }> = [
   { key: 'cacheWriteTokens', label: 'Cache write', hint: 'Input tokens written to the prompt cache' },
 ];
 
-/** The four token counts, each with a meter scaled to the largest of the compared runs. */
 function TokenMeters({ usage, peak }: { usage: TokenCounts; peak: TokenCounts }) {
   return (
     <dl className="compare-counts">
@@ -67,15 +64,12 @@ function FileDiff({ run, path, changed }: { run: Run; path: string; changed: boo
   return <RunFileDiff runId={run.id} path={path} scope="code" />;
 }
 
-/**
- * Runs side by side, with the section's text pinned as the first column: the instruction on the
- * left, each model's answer to its right, and the same file readable across all of them.
- */
 export function CompareView() {
   const spec = useApp((s) => s.spec);
   const allRuns = useApp((s) => s.runs);
   const compareIds = useApp((s) => s.compareIds);
   const selectedRef = useApp((s) => s.selectedRef);
+  const runMode = useApp((s) => s.runMode);
   const runs = useMemo(
     () => compareIds.map((id) => allRuns.find((r) => r.id === id)).filter((r): r is Run => r !== undefined),
     [compareIds, allRuns]
@@ -103,8 +97,6 @@ export function CompareView() {
     );
   }
 
-  // Columns share the width evenly and wrap their text; a diff scrolls inside its own column. The
-  // whole grid only scrolls sideways when there are more runs than fit at a readable width.
   const columns = `minmax(17rem, 23rem) repeat(${runs.length}, minmax(0, 1fr))`;
   const minWidth = `${19 + runs.length * 22}rem`;
   return (
@@ -122,7 +114,6 @@ export function CompareView() {
 
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="grid gap-x-4 px-4 pb-16 pt-4" style={{ gridTemplateColumns: columns, gridTemplateRows: 'auto auto auto', minWidth }}>
-          {/* The instruction, pinned. */}
           <div className="compare-pinned sticky left-0 z-10 self-start pr-4" style={{ gridRow: '1 / span 3', gridColumn: 1 }}>
             <div className="ui-label mb-2">The specification</div>
             {section && chapter ? (
@@ -185,20 +176,24 @@ export function CompareView() {
                   <CheckWord run={run} />
                 </div>
                 <div className="mt-2 flex gap-1.5">
-                  <Button
-                    size="sm"
-                    aria-pressed={run.verdict === 'adopted'}
-                    onClick={() => void setVerdict(run.id, run.verdict === 'adopted' ? null : 'adopted')}
-                  >
-                    <ThumbsUp size={12} className={run.verdict === 'adopted' ? 'text-ok' : ''} /> Adopted
-                  </Button>
-                  <Button
-                    size="sm"
-                    aria-pressed={run.verdict === 'rejected'}
-                    onClick={() => void setVerdict(run.id, run.verdict === 'rejected' ? null : 'rejected')}
-                  >
-                    <ThumbsDown size={12} className={run.verdict === 'rejected' ? 'text-bad' : ''} /> Rejected
-                  </Button>
+                  {runMode === 'execute' && (
+                    <>
+                      <Button
+                        size="sm"
+                        aria-pressed={run.verdict === 'adopted'}
+                        onClick={() => void setVerdict(run.id, run.verdict === 'adopted' ? null : 'adopted')}
+                      >
+                        <ThumbsUp size={12} className={run.verdict === 'adopted' ? 'text-ok' : ''} /> Adopted
+                      </Button>
+                      <Button
+                        size="sm"
+                        aria-pressed={run.verdict === 'rejected'}
+                        onClick={() => void setVerdict(run.id, run.verdict === 'rejected' ? null : 'rejected')}
+                      >
+                        <ThumbsDown size={12} className={run.verdict === 'rejected' ? 'text-bad' : ''} /> Rejected
+                      </Button>
+                    </>
+                  )}
                   <Button variant="quiet" size="sm" className="ml-auto" title="Take this run out of the comparison" onClick={() => toggleCompare(run.id)}>
                     Remove
                   </Button>

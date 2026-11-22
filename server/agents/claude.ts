@@ -1,8 +1,3 @@
-/**
- * Claude Code: `claude -p --output-format stream-json --verbose`, with the context on standard
- * input. It takes a session id from Sakuban when it starts and keeps the session to resume it,
- * and its own result reports the token usage, so nothing is read back after it exits.
- */
 import { reportedVersion, toolNotInstalled, type AgentAdapter } from './types.ts';
 
 export const CLAUDE_MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
@@ -11,7 +6,8 @@ export const CLAUDE_DEFAULT_DISALLOWED = ['Bash(git push *)'];
 
 export const claudeAdapter: AgentAdapter = {
   parser: 'claude-stream-json',
-  capabilities: { resumeSession: true, presetSessionId: true, reportsUsage: true, readBack: false },
+  capabilities: { resumeSession: true, presetSessionId: true, reportsUsage: true, readBack: false, isolation: ['off', 'sandbox'] },
+  defaultIsolation: 'off',
   defaultModel: () => null,
   notFound: toolNotInstalled,
 
@@ -40,6 +36,7 @@ export const claudeAdapter: AgentAdapter = {
       ...(input.resume ? ['--resume', input.sessionId] : ['--session-id', input.sessionId]),
       ...(input.model ? ['--model', input.model] : []),
       ...(input.effort ? ['--effort', input.effort] : []),
+      ...(input.isolation.mode === 'sandbox' ? ['--strict-mcp-config'] : []),
       ...extra,
     ];
     return { argv, display: [...argv], stdin: true };

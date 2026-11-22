@@ -1,7 +1,3 @@
-/**
- * The history of the specification is its git history: commits touching a chapter, the versions of
- * one section, and checkpoints (the author's own commit of the specification folder).
- */
 import type { Express } from 'express';
 import { sectionSource } from '../src/core/edit.ts';
 import { parseChapter, slugify } from '../src/core/parse.ts';
@@ -15,7 +11,6 @@ import { listSpecFiles, safeSpecPath } from './workspace.ts';
 const LOG_LIMIT = 200;
 const SECTION_LOG_LIMIT = 150;
 
-/** Commits touching one chapter (following renames), or the whole specification folder. */
 export async function chapterHistory(ctx: ServerContext, pathInput: unknown): Promise<Commit[]> {
   const repo = await repoInfo(ctx.root);
   if (!repo?.head) return [];
@@ -34,7 +29,6 @@ export async function chapterHistory(ctx: ServerContext, pathInput: unknown): Pr
     .filter((c): c is Commit => c !== null);
 }
 
-/** The same section in another version of its chapter: by id, then by heading text. */
 function findSection(chapter: Chapter, wanted: Section): Section | null {
   const byId = chapter.sections.find((s) => s.id === wanted.id);
   if (byId) return byId;
@@ -43,11 +37,6 @@ function findSection(chapter: Chapter, wanted: Section): Section | null {
   return byTitle.length === 1 ? byTitle[0] : null;
 }
 
-/**
- * The versions of one section, newest first: the commits in which its heading or own body changed,
- * found by reading the chapter at each commit that touched it (following renames). The working copy
- * comes first when it differs from the latest committed version.
- */
 export async function sectionHistory(ctx: ServerContext, refInput: unknown): Promise<SectionVersion[]> {
   if (typeof refInput !== 'string' || !refInput.includes('#') || refInput.length > 1000) {
     throw new HttpError(400, 'ref must be a section ref such as 03-execution#runs');
@@ -62,7 +51,6 @@ export async function sectionHistory(ctx: ServerContext, refInput: unknown): Pro
   if (!repo?.head) return [working];
   const spec = specRepoPath(ctx, repo);
   const log = await git(repo.toplevel, [
-    // Without this git writes a non-ASCII file name as an escaped, quoted string.
     '-c',
     'core.quotePath=false',
     '--literal-pathspecs',
@@ -77,7 +65,6 @@ export async function sectionHistory(ctx: ServerContext, refInput: unknown): Pro
   ]);
   if (log.code !== 0) return [working];
 
-  // Each entry: the commit, then the file's path at that commit (the new path of a rename).
   const entries: Array<{ commit: Commit; path: string }> = [];
   for (const block of log.stdout.split('\x1e')) {
     const lines = block.split('\n').filter((l) => l.trim() !== '');
@@ -85,7 +72,7 @@ export async function sectionHistory(ctx: ServerContext, refInput: unknown): Pro
     if (!commit) continue;
     const change = lines.slice(1).map((l) => l.split('\t'));
     const last = change[change.length - 1];
-    if (!last || last[0].startsWith('D')) continue; // the chapter does not exist after this commit
+    if (!last || last[0].startsWith('D')) continue;
     entries.push({ commit, path: last[last.length - 1] });
   }
 
@@ -95,7 +82,6 @@ export async function sectionHistory(ctx: ServerContext, refInput: unknown): Pro
   );
   const versions: SectionVersion[] = [];
   let previous: string | null = null;
-  // Oldest first, keeping a version only when the section's text changed.
   for (let i = entries.length - 1; i >= 0; i--) {
     const content = contents[i];
     if (content === null) continue;
@@ -113,10 +99,6 @@ export async function sectionHistory(ctx: ServerContext, refInput: unknown): Pro
   return versions;
 }
 
-/**
- * Commits the specification folder, and only it, as the author: their identity, hooks and signing
- * settings apply. Untracked chapters are included.
- */
 export async function checkpoint(ctx: ServerContext, messageInput: unknown): Promise<{ commit: Commit; git: GitState | null }> {
   if (typeof messageInput !== 'string' || !messageInput.trim()) throw new HttpError(400, 'A checkpoint needs a message');
   if (messageInput.length > 10_000) throw new HttpError(400, 'The message is too long');
@@ -131,7 +113,6 @@ export async function checkpoint(ctx: ServerContext, messageInput: unknown): Pro
     if (add.code !== 0) throw new HttpError(500, `The specification could not be staged: ${add.stderr.trim()}`);
     const staged = await git(top, ['--literal-pathspecs', 'diff', '--cached', '--quiet', '--', spec]);
     if (staged.code === 0) throw new HttpError(409, 'The specification has no uncommitted changes to checkpoint.');
-    // Only the specification: anything else the author has staged stays staged and uncommitted.
     const commit = await git(top, ['--literal-pathspecs', 'commit', '--quiet', '-m', messageInput.trim(), '--', spec], {
       env: { GIT_EDITOR: 'true' },
     });

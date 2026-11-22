@@ -15,7 +15,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** A fresh temporary folder, removed after the test. */
 function folder(): string {
   const dir = mkdtempSync(join(tmpdir(), 'sakuban-script-'));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -44,12 +43,10 @@ function run(
   return { handle, logFile };
 }
 
-/** A script run by this Node, so the tests need nothing installed. */
 function script(code: string, options: { timeoutMinutes?: number; killGraceMs?: number; onSpawn?: (pid: number) => void } = {}): Run {
   return run([process.execPath, '-e', code], options);
 }
 
-/** Whether a process with this pid is still there. */
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -87,7 +84,6 @@ describe('running a command', () => {
     expect(result.error).toBeNull();
     expect(result.outputTail).toBe('hello\nworld');
 
-    // The log names the command at its top, then holds everything it printed.
     const log = readFileSync(logFile, 'utf8');
     expect(log.split('\n')[0]).toBe(`$ ${process.execPath} -e ${code}`);
     expect(log).toContain('\nhello\nworld\n');
@@ -201,13 +197,13 @@ describe('stopping a command', () => {
     const result = await handle.done;
     expect(result.error).toBe('Stopped');
     expect(result.signal).toBe('SIGTERM');
-    handle.stop('cancelled'); // the promise has already settled
+    handle.stop('cancelled');
 
     const finished = script('process.exit(0)');
     const done = await finished.handle.done;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     finished.handle.stop('cancelled');
-    expect(warn).not.toHaveBeenCalled(); // not even the complaint of a stopped actor
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
     expect(done.passed).toBe(true);
     expect(done.error).toBeNull();
@@ -246,7 +242,6 @@ describe('stopping a command', () => {
     const result = await handle.done;
     expect(result.error).toBe('Stopped');
     expect(alive(child)).toBe(false);
-    // The reviewer's repro: it used to keep writing after the result said it had stopped.
     const size = statSync(written).size;
     await pause(400);
     expect(statSync(written).size).toBe(size);
@@ -268,7 +263,6 @@ describe('what a command leaves behind', () => {
       "const fs = require('node:fs');",
       `const child = spawn(process.execPath, ['-e', ${JSON.stringify(childCode)}], { stdio: 'ignore' });`,
       `fs.writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`,
-      // Only leave once the child is ready to ignore the request its group is about to get.
       'const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);',
       `while (!fs.existsSync(${JSON.stringify(ready)})) wait(10);`,
       'process.exit(0);',
@@ -313,8 +307,6 @@ describe('a command that cannot start', () => {
   });
 });
 
-// ───────────────────────── The phases, without processes ─────────────────────────
-
 const OPTIONS: ScriptOptions = {
   config: { command: ['the-program', 'an-argument'], timeoutMinutes: 15 },
   cwd: '/tmp',
@@ -323,7 +315,6 @@ const OPTIONS: ScriptOptions = {
   killGraceMs: 5000,
 };
 
-/** A command's phases with the process replaced by events the test sends, and time under its control. */
 function phases() {
   const effects = { signal: vi.fn(), kill: vi.fn(), finish: vi.fn() };
   let sendBack!: (event: ScriptEvent) => void;
@@ -335,7 +326,6 @@ function phases() {
         spawn: fromCallback<ScriptEvent, ScriptOptions>(({ sendBack: send }) => {
           sendBack = send;
         }),
-        // The test says when the group is gone; the machine never waits for a real one here.
         watchGroup: fromCallback<ScriptEvent, { pid: number | null }>(() => {}),
       },
     }),
@@ -360,7 +350,7 @@ describe('a command’s phases', () => {
     expect(command.phase()).toBe('running');
     command.send({ type: 'EXITED', code: 0, signal: null });
     expect(command.phase()).toEqual({ reaping: 'terming' });
-    expect(command.effects.signal).toHaveBeenCalledTimes(1); // whatever it left is asked to stop
+    expect(command.effects.signal).toHaveBeenCalledTimes(1);
     expect(command.effects.finish).not.toHaveBeenCalled();
 
     command.send({ type: 'GROUP_GONE' });
@@ -463,9 +453,6 @@ describe('a command’s phases', () => {
   });
 });
 
-// ───────────────────────── The author's workspace commands ─────────────────────────
-
-/** A settings folder holding the given `config.json`. */
 function settings(config: unknown): string {
   const dir = folder();
   writeFileSync(join(dir, 'config.json'), JSON.stringify(config));
@@ -510,15 +497,15 @@ describe('the workspace commands in the author’s settings', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const folderRoot = folder();
     const broken = [
-      ['-bun', 'install'], // the program must be named first
-      [], // nothing to run
-      ['bun', ''], // an empty argument
-      ['bun', 'a\nb'], // a line break in an argument
-      ['bun\0'], // a NUL in the program
+      ['-bun', 'install'],
+      [],
+      ['bun', ''],
+      ['bun', 'a\nb'],
+      ['bun\0'],
       { command: ['bun', 'install'], timeoutMinutes: 0 },
       { command: ['bun', 'install'], timeoutMinutes: 'fifteen' },
-      { command: ['bun', 'install'], timeoutMinutes: 100_000 }, // longer than a timer can wait
-      { timeoutMinutes: 5 }, // no command at all
+      { command: ['bun', 'install'], timeoutMinutes: 100_000 },
+      { timeoutMinutes: 5 },
     ];
     for (const setup of broken) {
       const user = loadUserConfig(settings({ workspaces: { [folderRoot]: { setup, check: ['bun', 'run', 'test'] } } }));
@@ -527,7 +514,6 @@ describe('the workspace commands in the author’s settings', () => {
         check: { command: ['bun', 'run', 'test'], timeoutMinutes: 30 },
       });
     }
-    // One report for each broken command, each naming the workspace and what is wrong with it.
     expect(warn).toHaveBeenCalledTimes(broken.length);
     for (const call of warn.mock.calls) {
       const said = String(call[0]);
@@ -553,7 +539,6 @@ describe('the workspace commands in the author’s settings', () => {
     expect(scriptsFor(loadUserConfig(settings({ workspaces: { [link]: { setup: ['bun', 'install'] } } })), real)).toEqual(SETUP);
     expect(scriptsFor(loadUserConfig(settings({ workspaces: { [real]: { setup: ['bun', 'install'] } } })), link)).toEqual(SETUP);
 
-    // On a disk that does not tell cases apart, either spelling names the same folder.
     mkdirSync(join(base, 'CaseProbe'));
     if (existsSync(join(base, 'caseprobe'))) {
       const shouted = join(base, 'MY-PROJECT');

@@ -21,7 +21,6 @@ function specOf(id: string, agents: Record<string, AgentConfig> = {}) {
   return agentSpecs(ws.ctx).find((spec) => spec.id === id)!;
 }
 
-/** A megabyte and a half: more than any command line can carry. */
 const CONTEXT = 'The whole specification. '.repeat(60_000);
 const input = (extra: Partial<LaunchInput> = {}): LaunchInput => ({
   model: null,
@@ -30,6 +29,7 @@ const input = (extra: Partial<LaunchInput> = {}): LaunchInput => ({
   resume: false,
   promptFile: '/runs/x.context.txt',
   prompt: CONTEXT,
+  isolation: { mode: 'off' },
   ...extra,
 });
 
@@ -62,13 +62,22 @@ describe('adapters', () => {
       presetSessionId: true,
       reportsUsage: true,
       readBack: false,
+      isolation: ['off', 'sandbox'],
     });
     expect(specOf('opencode').adapter.capabilities).toEqual({
       resumeSession: true,
       presetSessionId: false,
       reportsUsage: true,
       readBack: true,
+      isolation: ['off'],
     });
+  });
+
+  it('runs of each agent are isolated as the author says, or as its adapter defaults to', () => {
+    expect(specOf('claude').isolation).toBe('off');
+    expect(specOf('opencode').isolation).toBe('off');
+    expect(specOf('claude', { claude: { isolation: 'sandbox' } }).isolation).toBe('sandbox');
+    expect(specOf('claude', { claude: { isolation: 'vm' as never } }).isolation).toBe('off');
   });
 
   it('a custom agent declares nothing, whatever its parser', () => {
@@ -79,8 +88,8 @@ describe('adapters', () => {
       presetSessionId: false,
       reportsUsage: false,
       readBack: false,
+      isolation: ['off'],
     });
-    // Printing opencode's format does not let it be read back with opencode's arguments.
     expect(spec.adapter.readBack).toBeUndefined();
   });
 
@@ -94,7 +103,6 @@ describe('adapters', () => {
 });
 
 describe('opencode’s session record', () => {
-  /** A stand-in for the `opencode` executable, answering whatever the fake body says. */
   function fakeOpencode(body: string): string {
     const dir = mkdtempSync(join(tmpdir(), 'sakuban-opencode-'));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));

@@ -8,10 +8,6 @@ import { useApp } from '../../store/store';
 
 const WIKI_PREFIX = '#wiki?';
 
-/**
- * Turns `[[chapter#section|label]]` into ordinary markdown links the renderer understands, leaving
- * code untouched. The link target travels in the URL fragment and is resolved when it is drawn.
- */
 export function wikilinksToMarkdown(text: string): string {
   const lines = text.split('\n');
   const skipped = fencedLines(lines);
@@ -41,7 +37,6 @@ function parseWikiHref(href: string): { target: LinkTarget; auto: boolean } | nu
   return target ? { target, auto: query.get('auto') === '1' } : null;
 }
 
-/** A link to a section or chapter. Shows the target's title unless the author gave the link its own text. */
 function WikiLink({ chapterKey, target, auto, children }: { chapterKey: string; target: LinkTarget; auto: boolean; children: ReactNode }) {
   const spec = useApp((s) => s.spec);
   const resolved = resolveLink(spec, chapterKey, target);
@@ -93,7 +88,6 @@ function components(chapterKey: string): Components {
           target="_blank"
           rel="noreferrer noopener"
           onClick={(event) => {
-            // The desktop window never leaves the interface: the shell hands a web link to the author's browser.
             if (!isDesktop()) return;
             event.preventDefault();
             if (href) desktop.openExternal(href).catch((error: unknown) => notify('error', typeof error === 'string' ? error : 'That link could not be opened'));
@@ -108,15 +102,10 @@ function components(chapterKey: string): Components {
 
 interface MarkdownProps {
   text: string;
-  /** Chapter the text belongs to, for resolving same-chapter links. */
   chapterKey: string;
   className?: string;
 }
 
-/**
- * Renders markdown as React elements. Raw HTML in the source is never turned into markup: the
- * specification is written by agents and by other people, and this page can start processes.
- */
 export const Markdown = memo(function Markdown({ text, chapterKey, className = 'prose' }: MarkdownProps) {
   if (!text.trim()) return null;
   return (
@@ -130,7 +119,6 @@ export const Markdown = memo(function Markdown({ text, chapterKey, className = '
 
 const INLINE = ['em', 'strong', 'code', 'del', 'a'];
 
-/** A heading's text: inline formatting only, never block elements. */
 export const InlineMarkdown = memo(function InlineMarkdown({ text, chapterKey }: { text: string; chapterKey: string }) {
   return (
     <ReactMarkdown remarkPlugins={[remarkGfm]} allowedElements={INLINE} unwrapDisallowed components={components(chapterKey)}>

@@ -8,7 +8,6 @@ import { QuickSwitcher } from '../../features/shell/QuickSwitcher';
 import { TopBar } from '../../features/shell/TopBar';
 import { getState, resetState } from '../../store/store';
 
-// The app loads its workspace and opens its event stream on mount; these tests set the store themselves.
 vi.mock('../../store/actions', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../store/actions')>();
   return { ...actual, loadWorkspace: vi.fn(async () => undefined), connect: vi.fn(() => () => undefined) };
@@ -32,7 +31,6 @@ const appearance = () => ({
   onAccent: vi.fn(),
 });
 
-// `resetState` replaces the whole store, so every change to it in these tests goes through `setStore`, which keeps the fixture.
 const FIXTURE = { phase: 'ready', connected: true, layout: 'columns', view: 'document', contentsOpen: false, marginOpen: false } as const;
 const setStore = (patch: Parameters<typeof resetState>[0]) => act(() => resetState({ ...FIXTURE, spec: buildWorkspace(FILES), ...patch }));
 
@@ -94,7 +92,6 @@ describe('the toggles in the header', () => {
     expect(contents).toHaveAttribute('aria-pressed', 'true');
     expect(margin).toHaveAttribute('aria-pressed', 'true');
 
-    // The margin is only pressed over the document; the ledger has no margin to show.
     setStore({ view: 'ledger' });
     expect(margin).toHaveAttribute('aria-pressed', 'false');
 

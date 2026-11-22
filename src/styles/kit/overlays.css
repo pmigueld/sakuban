@@ -1,9 +1,4 @@
-/* Things that open over the page: menus, popovers, dialogs, confirms and toasts. Rules select UI SDK's
-   `data-slot` and state attributes, so a part looks the same wherever it is used. Every value is a
-   theme's: see src/styles/themes/modern.css for the names. */
-
 @layer components {
-  /* ── Surfaces shared by everything that floats ───────────────────────────────────────────── */
   [data-slot='menu-content'],
   [data-slot='popover-content'],
   [data-slot='dialog-content'],
@@ -24,7 +19,6 @@
     transform-origin: var(--transform-origin);
   }
 
-  /* ── Menus ───────────────────────────────────────────────────────────────────────────────── */
   [data-slot='menu-trigger'],
   [data-slot='popover-trigger'] {
     display: inline-flex;
@@ -144,7 +138,6 @@
     height: 16px;
   }
 
-  /* Without an icon, an item still lines its label up with the ones that have one. */
   [data-slot='menu-content'][data-has-icons] [data-slot='menu-item']:not([data-has-icon]) {
     padding-inline-start: calc(0.65rem + 16px + 0.5rem);
   }
@@ -188,12 +181,10 @@
     background: var(--rule);
   }
 
-  /* ── Popovers ────────────────────────────────────────────────────────────────────────────── */
   [data-slot='popover-content'] {
     padding: 8px;
   }
 
-  /* ── Dialogs and confirms ────────────────────────────────────────────────────────────────── */
   [data-slot='dialog-backdrop'],
   [data-slot='alert-dialog-backdrop'] {
     position: fixed;
@@ -285,8 +276,6 @@
     text-shadow: var(--primary-text-shadow);
   }
 
-  /* Pressed as well as hovered: from the keyboard there is no pointer over it, and the plain
-     button's pressed face would show under this label. */
   [data-slot='dialog-close'][data-variant='primary']:is(:hover, :active):not([data-pending], [data-disabled]),
   [data-slot='alert-dialog-close'][data-variant='primary']:is(:hover, :active):not([data-pending], [data-disabled]) {
     background: var(--primary-bg-hover);
@@ -311,9 +300,6 @@
     opacity: 0.5;
   }
 
-  /* ── Toasts ──────────────────────────────────────────────────────────────────────────────── */
-  /* The region is a popover UI SDK puts in the top layer; it is placed here, not by the library. Toasts
-     stack in a column with the newest at the bottom, all shown expanded. */
   [data-slot='toast-region'] {
     inset: auto;
     bottom: 1.25rem;
@@ -403,7 +389,6 @@
     }
   }
 
-  /* ── Motion: entry and exit, only where it is wanted ─────────────────────────────────────── */
   @media (prefers-reduced-motion: no-preference) {
     [data-slot='menu-content'],
     [data-slot='popover-content'],

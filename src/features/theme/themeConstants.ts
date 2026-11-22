@@ -32,7 +32,6 @@ export const ACCENT_OPTIONS: AccentOption[] = [
   { id: 'amber', name: 'Amber' },
 ];
 
-/** The header colour (`--chrome`) of each look, used for the browser's theme-color. */
 export const THEME_META_COLORS = {
   neutral: { light: '#fbfbfc', dark: '#0d0e11' },
   catppuccin: { light: '#e6e9ef', dark: '#181825' },

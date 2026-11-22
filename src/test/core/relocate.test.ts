@@ -7,10 +7,8 @@ const find = (c: Chapter, id: string): Section => {
   if (!s) throw new Error(`no section ${id}`);
   return s;
 };
-/** Each section as `id:level<parent`, in document order. */
 const shape = (content: string) => parse(content).sections.map((s) => `${s.id}:${s.level}<${s.parentId ?? ''}`);
 
-/** Moves `id` to `placement` of `target` and returns the new text, failing the test on a refusal. */
 function moved(content: string, id: string, target: string, placement: Placement): string {
   const c = parse(content);
   const result = relocateSection(c, find(c, id), find(c, target), placement);
@@ -93,7 +91,6 @@ describe('relocateSection', () => {
   it('returns to the exact original text when moved back', () => {
     const there = moved(DOC, 'delta', 'alpha', 'before');
     expect(moved(there, 'delta', 'alpha', 'after')).toBe(DOC);
-    // After Gamma is beside Gamma, one level deeper than it was.
     expect(shape(moved(there, 'delta', 'gamma', 'after'))).toEqual(['alpha:1<', 'beta:2<alpha', 'gamma:2<alpha', 'delta:2<alpha']);
     const deeper = moved(DOC, 'gamma', 'beta', 'child');
     expect(moved(deeper, 'gamma', 'beta', 'after')).toBe(DOC);

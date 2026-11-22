@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   subscribe: vi.fn(),
 }));
 
-// The machine tests below never reach the api client; the store tests in this file do.
 vi.mock('../../api/client', async (original) => {
   const real = await original<typeof import('../../api/client')>();
   return {
@@ -34,7 +33,7 @@ const SNAPSHOT: WorkspaceSnapshot = {
   specDir: 'spec',
   git: null,
   files: [file('01-engine.md', '# Engine\n\nIntro.\n\n## Runs\n\nA run uses a worktree.')],
-  runs: { available: true, reason: null },
+  runs: { available: true, reason: null }, runMode: 'execute',
 };
 
 const AGENT: AgentInfo = {
@@ -45,7 +44,7 @@ const AGENT: AgentInfo = {
   reason: null,
   models: [{ id: 'fable', label: 'Fable' }],
   efforts: [],
-  defaultModel: null,
+  defaultModel: null, isolation: 'off', isolationModes: ['off'], billingNote: null,
 };
 
 function makeRun(overrides: Partial<Run> = {}): Run {
@@ -88,7 +87,6 @@ function makeRun(overrides: Partial<Run> = {}): Run {
   };
 }
 
-/** Lets every promise callback and the machine's own microsteps run. */
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 interface Deferred<T> {
@@ -107,10 +105,6 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-/**
- * The machine with hand-driven requests: each fetch leaves a deferred the test answers, and the
- * stream hands back a way to send events as the server would.
- */
 function harness() {
   const snapshots: Deferred<WorkspaceSnapshot>[] = [];
   const runs: Deferred<Run[]>[] = [];
@@ -167,10 +161,8 @@ type Harness = ReturnType<typeof harness>;
 
 const stateOf = (h: Harness) => h.actor.getSnapshot().value;
 
-/** The last answer given, which is the one the request under way is waiting for. */
 const last = <T>(items: T[]): T => items[items.length - 1];
 
-/** Answers the request under way: the snapshot, then the runs and the agents. */
 async function answerLoad(h: Harness, snapshot: WorkspaceSnapshot = SNAPSHOT): Promise<void> {
   last(h.snapshots).resolve(snapshot);
   await tick();
@@ -203,7 +195,6 @@ describe('session machine', () => {
     expect(h.runs).toHaveLength(1);
     expect(h.agents).toHaveLength(1);
 
-    // The runs are applied as soon as they arrive: the agents can take seconds while the server probes the tools.
     h.runs[0].resolve([makeRun({ id: 'r1' })]);
     await tick();
     expect(h.actions.applyRuns).toHaveBeenCalledTimes(1);
@@ -226,7 +217,6 @@ describe('session machine', () => {
 
     expect(stateOf(h)).toEqual({ stream: 'off', workspace: 'failed' });
     expect(h.actions.showFailed).toHaveBeenCalledWith(expect.anything(), { error: failure });
-    // Nothing is under way on the error page, so events are applied but not kept: the next read is newer than them.
     expect(h.actor.getSnapshot().context.replay).toBeNull();
     h.actor.send({ type: 'SERVER_EVENT', event: { type: 'hello' } });
     expect(h.actor.getSnapshot().context.replay).toBeNull();
@@ -239,7 +229,6 @@ describe('session machine', () => {
     await tick();
     expect(stateOf(h)).toEqual({ stream: 'off', workspace: 'failed' });
 
-    // The server is reachable again, so there is no reason to wait to be asked.
     h.actor.send({ type: 'CONNECT' });
     h.deliver({ type: 'STREAM_UP' });
     expect(h.actions.showOpening).toHaveBeenCalledTimes(3);
@@ -256,7 +245,6 @@ describe('session machine', () => {
     const alsoDuringSnapshot = { type: 'run', run: makeRun({ id: 'r1' }) } as ServerEvent;
     h.deliver({ type: 'SERVER_EVENT', event: duringSnapshot });
     h.deliver({ type: 'SERVER_EVENT', event: alsoDuringSnapshot });
-    // Each is applied at once, so the screen follows the stream while the request is out.
     expect(h.actions.applyEvent).toHaveBeenCalledTimes(2);
     expect(h.actions.applyEvent.mock.calls[1][1]).toEqual({ event: alsoDuringSnapshot });
 
@@ -268,8 +256,6 @@ describe('session machine', () => {
       first: true,
     });
 
-    // The runs are asked for only now, so their answer already knows what the stream sent before:
-    // only what arrives from here on goes on top of it.
     const duringRuns = { type: 'run', run: makeRun({ id: 'r2' }) } as ServerEvent;
     h.deliver({ type: 'SERVER_EVENT', event: duringRuns });
     h.runs[0].resolve([makeRun({ id: 'r1' })]);
@@ -282,7 +268,6 @@ describe('session machine', () => {
     h.agents[0].resolve([AGENT]);
     await tick();
     expect(h.actions.applyRuns).toHaveBeenCalledTimes(1);
-    // Settled: an event now has no answer left to be applied on top of.
     expect(h.actor.getSnapshot().context.replay).toBeNull();
     h.deliver({ type: 'SERVER_EVENT', event: { type: 'hello' } });
     expect(h.actions.applyEvent).toHaveBeenCalledTimes(4);
@@ -312,10 +297,8 @@ describe('session machine', () => {
     h.deliver({ type: 'STREAM_UP' });
     expect(h.actions.showConnected).toHaveBeenCalledTimes(1);
     expect(h.actions.showConnected).toHaveBeenLastCalledWith(expect.anything(), { connected: true });
-    // Following the stream for the first time is no reason to read the workspace again.
     expect(h.snapshots).toHaveLength(0);
 
-    // The browser reports every failed reconnect attempt, not just the drop.
     h.deliver({ type: 'STREAM_DOWN' });
     h.deliver({ type: 'STREAM_DOWN' });
     expect(h.actions.showConnected).toHaveBeenCalledTimes(2);
@@ -346,7 +329,6 @@ describe('session machine', () => {
     const h = harness();
     await openWorkspace(h);
 
-    // Closed before it ever came up: nothing was being received, so nothing was missed.
     h.actor.send({ type: 'CONNECT' });
     h.actor.send({ type: 'DISCONNECT' });
     h.actor.send({ type: 'CONNECT' });
@@ -354,7 +336,6 @@ describe('session machine', () => {
     await tick();
     expect(h.snapshots).toHaveLength(1);
 
-    // Closed while it was up: whatever the server sent until it is up again is missed.
     h.actor.send({ type: 'DISCONNECT' });
     expect(h.actions.showConnected).toHaveBeenLastCalledWith(expect.anything(), { connected: false });
     h.actor.send({ type: 'CONNECT' });
@@ -396,7 +377,6 @@ describe('session machine', () => {
     expect(h.agents).toHaveLength(2);
     expect(stateOf(h)).toEqual({ stream: 'off', workspace: { ready: { syncing: { runs: 'pending', agents: 'pending' } } } });
 
-    // The reads the first sync started are gone: their answers must not land on the newer read.
     h.runs[0].resolve([makeRun({ id: 'old' })]);
     h.agents[0].resolve([]);
     await tick();
@@ -485,12 +465,10 @@ describe('session machine', () => {
         const h = harness();
         reachStream(h, stream);
         await reachWorkspace(h, where);
-        // The state reached is the one the row claims, or the matrix proves nothing.
         expect(h.actor.getSnapshot().matches(reached[where]), `${stream} / ${where}`).toBe(true);
         h.actions.applyEvent.mockClear();
 
         const event = { type: 'run', run: makeRun({ id: `${stream}-${where}` }) } as ServerEvent;
-        // Sent straight in: with the stream off nothing could deliver it, and the handler must apply it either way.
         h.actor.send({ type: 'SERVER_EVENT', event });
 
         const at = `${stream} / ${where}`;
@@ -575,7 +553,6 @@ describe('the session the store keeps', () => {
     streamEvent!({ type: 'run', run: finished });
     expect(getState().runs.find((r) => r.id === 'R')?.status).toBe('succeeded');
 
-    // The list was asked for before the run finished, so it still says running.
     answer.resolve([makeRun({ id: 'R', status: 'running' })]);
     await opening;
     expect(getState().runs.find((r) => r.id === 'R')?.status).toBe('succeeded');
@@ -592,10 +569,8 @@ describe('the session the store keeps', () => {
     await tick();
     streamStatus!(true);
     streamEvent!({ type: 'run', run: makeRun({ id: 'R', status: 'running' }) });
-    // The stream drops, so the event that the run finished never arrives.
     streamStatus!(false);
 
-    // The runs are asked for after the snapshot is in, and by then the run has finished.
     answer.resolve(SNAPSHOT);
     await opening;
     expect(getState().runs.find((r) => r.id === 'R')?.status).toBe('succeeded');
@@ -613,7 +588,6 @@ describe('the session the store keeps', () => {
     const refreshing = loadWorkspace();
     await tick();
 
-    // A chapter appears and the author starts working in it while the older answer is still on its way.
     const added = file('02-new.md', '# New\n\nJust written.\n\n## Part\n\nMore.');
     streamEvent!({ type: 'files', changed: [added], removed: [], git: null });
     setState({ selectedRef: '02-new#part', editingRef: '02-new#part', rawChapterKey: '02-new' });
@@ -648,18 +622,14 @@ describe('the session the store keeps', () => {
     connect();
     await tick();
 
-    // The author continues a run: the answer to that request adds the new run and opens it, and
-    // the server announces it on the stream.
     const started = makeRun({ id: 'NEW', status: 'queued' });
     setState((s) => ({ runs: [started, ...s.runs], openRunId: 'NEW', compareIds: ['NEW', 'GONE'] }));
     streamEvent!({ type: 'run', run: started });
 
-    // The list was asked for before that run existed.
     answer.resolve([makeRun({ id: 'OLD', status: 'succeeded' })]);
     await opening;
     expect(getState().runs.map((r) => r.id).sort()).toEqual(['NEW', 'OLD']);
     expect(getState().openRunId).toBe('NEW');
-    // A run that is in neither the list nor the events really is gone.
     expect(getState().compareIds).toEqual(['NEW']);
   });
 

@@ -1,36 +1,17 @@
-/**
- * Run records on disk, in `.sakuban/runs/`:
- *
- * - `<id>.json`          the Run
- * - `<id>.context.txt`   exactly what the agent was given (the compiled context, or a continuation note)
- * - `<id>.compiled.txt`  the full compiled context, for a continuation (the next one diffs against it)
- * - `<id>.stdout.jsonl`  the agent's raw standard output, kept so usage can be re-derived
- * - `<id>.stderr.log`    its standard error
- * - `<id>.events.jsonl`  normalised RunEvents
- * - `<id>.exit.json`     written by the process wrapper when the agent exits
- *
- * `.sakuban/` is inside the workspace, and a workspace can be somebody else's repository. So two
- * things are kept in the author's own Sakuban folder instead, where a repository cannot put them:
- *
- * - `<id>.run`           marks a run this machine created; a record without it is never read
- * - `<id>.proc.json`     process id, start time and how far the output was read
- */
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Run, RunEvent } from '../../src/core/types.ts';
 import { HttpError } from '../context.ts';
 
-/** `20261114-061502123-k3x9q2`: UTC date, time to the millisecond, random suffix. Sorts by creation. */
 export const RUN_ID_RE = /^\d{8}-\d{9}-[0-9a-z]{6}$/;
 
 let lastStamp = '';
 let sequence = 0;
 
 export function newRunId(now = new Date()): string {
-  const iso = now.toISOString(); // 2026-11-14T06:15:02.123Z
+  const iso = now.toISOString();
   let stamp = `${iso.slice(0, 10).replace(/-/g, '')}-${iso.slice(11, 23).replace(/[:.]/g, '')}`;
-  // Two ids in the same millisecond still sort in creation order.
   if (stamp <= lastStamp) {
     sequence++;
     stamp = lastStamp;
@@ -46,16 +27,9 @@ export function newRunId(now = new Date()): string {
 }
 
 const COMMIT_RE = /^[0-9a-f]{40,64}$/;
-/** A run's branch: one of the three namespaces, a slug, and the id of the run it was made for. */
 const BRANCH_RE = /^sakuban(?:\/|-runs\/|-run-)[a-z0-9._-]+-(\d{8}-\d{9}-[0-9a-z]{6})$/;
 const STATUSES: ReadonlySet<string> = new Set(['queued', 'running', 'succeeded', 'failed', 'cancelled']);
 
-/**
- * Why a record read from disk cannot be used, or null. Every field that later reaches the file
- * system, git or a process is checked here, so a loaded record can be used like one just written:
- * its worktree is the one made for it under `worktreeDir`, its branch is a run branch, and its
- * commits are commit ids, not options.
- */
 export function recordProblem(run: Run, worktreeDir: string): string | null {
   const isCommit = (value: unknown) => value === null || (typeof value === 'string' && COMMIT_RE.test(value));
   if (!STATUSES.has(run.status)) return 'status';
@@ -63,7 +37,6 @@ export function recordProblem(run: Run, worktreeDir: string): string | null {
   if (!Array.isArray(run.coveredRefs) || !Array.isArray(run.contextParts)) return 'shape';
   if (run.parentRunId !== null && (typeof run.parentRunId !== 'string' || !RUN_ID_RE.test(run.parentRunId))) return 'parentRunId';
   if (!isCommit(run.baseCommit) || !isCommit(run.startCommit)) return 'commit';
-  // A run works on the branch and in the worktree made for it, or for the run it continues.
   let madeFor = run.parentRunId === null ? run.id : null;
   if (run.branch !== null) {
     const match = typeof run.branch === 'string' ? BRANCH_RE.exec(run.branch) : null;
@@ -79,7 +52,6 @@ export function recordProblem(run: Run, worktreeDir: string): string | null {
   return null;
 }
 
-/** Validates a run id from a request before it is used in any path. */
 export function assertRunId(id: unknown): string {
   if (typeof id !== 'string' || !RUN_ID_RE.test(id)) throw new HttpError(400, 'Not a valid run id');
   return id;
@@ -87,22 +59,15 @@ export function assertRunId(id: unknown): string {
 
 export interface ProcInfo {
   pid: number;
-  /** As reported by `ps -o lstart=`, to tell the process apart from a later one reusing its pid. */
   startTime: string | null;
   spawnedAt: string;
-  /** Bytes of stdout and stderr already turned into events. */
   stdoutOffset: number;
   stderrOffset: number;
 }
 
-/**
- * The setup or check command running in a run's worktree. Kept with the agent's process record, where
- * a workspace cannot write, so a server that starts after one that died can stop what it left.
- */
 export interface ScriptProcInfo {
   kind: 'setup' | 'check';
   pid: number;
-  /** As for `ProcInfo`: tells the process apart from a later one reusing its pid. */
   startTime: string | null;
 }
 
@@ -110,7 +75,6 @@ export interface ExitInfo {
   code: number | null;
   signal: string | null;
   error?: string;
-  /** When the agent's process ended (ISO 8601). The wrapper writes it; older exit files have none. */
   at?: string;
 }
 
@@ -122,12 +86,9 @@ export interface RunPaths {
   stderr: string;
   events: string;
   proc: string;
-  /** The setup or check command running now, see `ScriptProcInfo`. */
   scriptProc: string;
   exit: string;
-  /** Output of the workspace's setup command. */
   setupLog: string;
-  /** Output of the workspace's check command. */
   checkLog: string;
 }
 
@@ -146,16 +107,13 @@ function readJson<T>(file: string): T | null {
 }
 
 export interface RunStoreOptions {
-  /** Where this workspace's run worktrees are made. */
   worktreeDir: string;
-  /** A folder outside the workspace, see the note at the top of this file. */
   stateDir: string;
 }
 
 export class RunStore {
   private runs = new Map<string, Run>();
   private seqs = new Map<string, number>();
-  /** Records found on disk at the last load that were not read. */
   ignored = 0;
 
   constructor(
@@ -190,10 +148,6 @@ export class RunStore {
     };
   }
 
-  /**
-   * Reads every record from disk, replacing what is in memory. Only records of runs this machine
-   * created are read, and only if nothing in them points outside what a run may touch.
-   */
   load(): void {
     this.runs.clear();
     this.seqs.clear();
@@ -217,7 +171,6 @@ export class RunStore {
     }
   }
 
-  /** Newest first. */
   list(): Run[] {
     return [...this.runs.values()].sort((a, b) => (a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt.localeCompare(a.createdAt)));
   }
@@ -252,7 +205,6 @@ export class RunStore {
     }
   }
 
-  /** The full compiled context a run was built from (a continuation keeps it beside its note). */
   compiledContext(id: string): string | null {
     return this.readText(id, 'compiled') ?? this.readText(id, 'context');
   }
@@ -285,9 +237,7 @@ export class RunStore {
       if (!line.trim()) continue;
       try {
         events.push(JSON.parse(line) as RunEvent);
-      } catch {
-        // A line cut short by a crash.
-      }
+      } catch {}
     }
     return events;
   }
@@ -326,7 +276,6 @@ export class RunStore {
     return existsSync(this.paths(id)[kind]);
   }
 
-  /** Deletes the record and every file belonging to the run. */
   remove(id: string): void {
     for (const file of Object.values(this.paths(id))) rmSync(file, { force: true });
     rmSync(this.marker(id), { force: true });
@@ -334,7 +283,6 @@ export class RunStore {
     this.seqs.delete(id);
   }
 
-  /** Every run, for edits that touch many records (a chapter rename). */
   all(): Run[] {
     return [...this.runs.values()];
   }

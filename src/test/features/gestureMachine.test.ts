@@ -18,7 +18,6 @@ const okAim = (over = 'b', placement: 'before' | 'after' | 'child' = 'after'): A
 });
 const refusedAim = (over = 'c'): Aim => ({ over, placement: 'after', preview: { ok: false, text: 'Sections move within their own chapter.' } });
 
-/** The effects the chart asks for, as spies, and the click that follows a gesture as the one input it is given. */
 function start() {
   const spies = {
     blockSelection: vi.fn(),
@@ -129,7 +128,6 @@ describe('the paths through the chart', () => {
 describe('selection', () => {
   it('blocks selection once on every entry to pressed, and allows it once on every way out', () => {
     const { send, spies } = start();
-    // A pan: release.
     send(PAN_PRESS());
     send(MOVE(140, 130));
     send(RELEASE);
@@ -265,7 +263,6 @@ describe('dragging', () => {
     expect(swallowed).toEqual(['click']);
   });
 
-  // Released outside the page: the next move arrives with no button held, and nothing is dropped.
   it('a drag let go where the page could not see it ends without a drop, aimed or not', () => {
     const { send, state, spies } = start();
     send(HEAD_PRESS());
@@ -288,7 +285,6 @@ describe('dragging', () => {
     expect(state().matches('settling')).toBe(true);
   });
 
-  // The page losing the pointer is a CANCEL, never a RELEASE: a release over a valid place drops.
   it('a cancel while aimed settles without dropping', () => {
     const { send, state, spies } = start();
     send(HEAD_PRESS());
@@ -371,7 +367,6 @@ describe('the press and the window it lives in', () => {
 });
 
 describe('losing the window', () => {
-  // Found in review: a pan kept the page's selection blocked after the window lost focus.
   it('ends a pan, pending or active, and lets selection go', () => {
     const { send, state, spies } = start();
     send(PAN_PRESS());

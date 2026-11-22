@@ -1,8 +1,3 @@
-/**
- * Fast, synchronous, non-cryptographic 64-bit hash (cyrb53 family) rendered as 16 hex characters.
- * Used for change detection only: file content hashes and context revisions. It runs identically
- * in Node and the browser because it works on UTF-16 code units.
- */
 export function hashText(text: string): string {
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;

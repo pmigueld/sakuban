@@ -1,5 +1,3 @@
-/* The development page that lays the kit out on each material. */
-
 @layer components {
   .gallery {
     height: 100dvh;

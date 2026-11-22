@@ -1,6 +1,3 @@
-/* The frame of the window, the header, the welcome page, and the side columns that float over the document
-   on a narrow window. Every value is a theme's: see src/styles/themes/modern.css for the names. */
-
 @layer components {
   .app {
     display: grid;
@@ -11,14 +8,11 @@
     background: var(--surface-desk);
   }
 
-  /* The loading and error states fill the window on the desk, with no header above them. */
   .app-state {
     background: var(--surface-desk);
     color: var(--desk-ink);
   }
 
-  /* What is written there is written on a sheet laid on the desk, not on the desk: the page's inks
-     are only readable on the page. */
   .app-note {
     padding: 2rem 2.25rem;
     border-radius: var(--radius-card);
@@ -42,7 +36,6 @@
     min-width: 0;
   }
 
-  /* The mark is public/logo.svg, so it is the same drawing here as in the favicon and the banner. */
   .seal {
     flex-shrink: 0;
     display: block;
@@ -62,7 +55,6 @@
     min-width: 0;
   }
 
-  /* The welcome page sits on the desk, like the rest of the window; its words are on a sheet. */
   .welcome {
     background: var(--surface-desk);
   }
@@ -94,8 +86,6 @@
     opacity: 0.5;
   }
 
-  /* The swatch of an accent names it with `data-accent`, and so is drawn in that accent as the
-     colours now showing have it. */
   .accent-swatch {
     flex: none;
     background: var(--accent);
@@ -105,7 +95,6 @@
     box-shadow: inset 0 0 0 1px var(--rule-strong);
   }
 
-  /* The document never gives up its measure: below these widths a side column floats over it instead. */
   @media (max-width: 1139px) {
     .margin {
       position: absolute;

@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SpecFileData } from '../../core';
 import { hashText } from '../../core';
 
-// Keep the real ApiError and the rest of the client; the write answers as the server would.
 vi.mock('../../api/client', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/client')>();
   return { ...original, api: { ...original.api, writeFile: vi.fn() } };
@@ -17,7 +16,6 @@ const file = (path: string, content: string): SpecFileData => ({ path, content, 
 const ONE = ['# One', '', 'First.', '', '## Two', '', 'Second.', '', '# Three', '', 'Third.', ''].join('\n');
 const OTHER = ['# Other', '', 'Elsewhere.', ''].join('\n');
 
-/** Each section of a chapter as `id:level<parent`. */
 const shape = (key: string) =>
   getState().spec.chapterByKey.get(key)!.sections.map((s) => `${s.id}:${s.level}<${s.parentId ?? ''}`);
 

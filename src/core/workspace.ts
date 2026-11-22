@@ -2,15 +2,12 @@ import { parseChapter, slugify } from './parse';
 import { Chapter, LinkTarget, ResolvedLink, Section, SpecFileData } from './types';
 
 export interface SpecWorkspace {
-  /** Chapters in reading order. */
   chapters: Chapter[];
   chapterByKey: Map<string, Chapter>;
   sectionByRef: Map<string, Section>;
-  /** Every section in reading order, across chapters. */
   sections: Section[];
 }
 
-/** Natural, deterministic path ordering: `2-foo` before `10-bar`, compared segment by segment. */
 export function comparePaths(a: string, b: string): number {
   const as = a.toLowerCase().split('/');
   const bs = b.toLowerCase().split('/');
@@ -67,7 +64,6 @@ export function sectionInChapter(chapter: Chapter, id: string): Section | null {
   return chapter.sections.find((s) => s.id === id) ?? null;
 }
 
-/** Ancestors from the top of the chapter down to the parent. */
 export function getAncestors(ws: SpecWorkspace, section: Section): Section[] {
   const chain: Section[] = [];
   let parentId = section.parentId;
@@ -80,7 +76,6 @@ export function getAncestors(ws: SpecWorkspace, section: Section): Section[] {
   return chain;
 }
 
-/** Every section beneath `section`, in document order. */
 export function getDescendants(ws: SpecWorkspace, section: Section): Section[] {
   const chapter = ws.chapterByKey.get(section.chapterKey);
   if (!chapter) return [];
@@ -95,14 +90,12 @@ export function getChildren(ws: SpecWorkspace, section: Section): Section[] {
     .filter((s): s is Section => Boolean(s));
 }
 
-/** Sections sharing `section`'s parent, in document order (the section itself included). */
 export function getSiblings(ws: SpecWorkspace, section: Section): Section[] {
   const chapter = ws.chapterByKey.get(section.chapterKey);
   if (!chapter) return [];
   return chapter.sections.filter((s) => s.parentId === section.parentId);
 }
 
-/** The three ways a link can name a chapter: full key, file name, file name without its numeric prefix. */
 function chapterNames(key: string): string[] {
   const base = key.split('/').pop() ?? key;
   return [key, base, base.replace(/^\d+[-_. ]*/, '')];
@@ -112,7 +105,6 @@ function chapterAliases(key: string): string[] {
   return chapterNames(key).map((s) => s.toLowerCase());
 }
 
-/** The key, among `keys`, of the chapter a name refers to: full key first, then file name, then name without number. */
 export function resolveChapterKey(keys: readonly string[], name: string): string | null {
   const wanted = name.trim().replace(/\.md$/i, '').toLowerCase();
   if (!wanted) return null;
@@ -124,7 +116,6 @@ export function resolveChapterKey(keys: readonly string[], name: string): string
   return null;
 }
 
-/** Finds a chapter by full key, file name, or file name without its numeric prefix. */
 export function resolveChapter(ws: SpecWorkspace, name: string): Chapter | null {
   const key = resolveChapterKey(
     ws.chapters.map((chapter) => chapter.key),
@@ -133,12 +124,6 @@ export function resolveChapter(ws: SpecWorkspace, name: string): Chapter | null 
   return key === null ? null : (ws.chapterByKey.get(key) ?? null);
 }
 
-/**
- * What a link's chapter name becomes when the chapter `fromKey` is renamed to `toKey`, or null
- * when the name does not refer to that chapter. `keys` are the chapters before the rename. The
- * author's way of naming it is kept (full key, file name, or name without its number, with or
- * without `.md`) unless that would now point at another chapter, in which case the full key is used.
- */
 export function renamedChapterName(keys: readonly string[], name: string, fromKey: string, toKey: string): string | null {
   if (resolveChapterKey(keys, name) !== fromKey) return null;
   const core = name.trim();
@@ -156,17 +141,12 @@ function toSection(section: Section): ResolvedLink {
   return { kind: 'section', ref: section.ref, chapterKey: section.chapterKey, sectionId: section.id };
 }
 
-/** One match resolves, several are ambiguous, none is undefined so the caller can try the next rule. */
 function pick(matches: Section[]): ResolvedLink | undefined {
   if (matches.length === 1) return toSection(matches[0]);
   if (matches.length > 1) return { kind: 'ambiguous', candidates: matches.map((s) => s.ref) };
   return undefined;
 }
 
-/**
- * Finds the section a fragment names inside one chapter: by id first, then by heading text
- * (so `[[file#Heading Text]]`, the form Obsidian writes, resolves too).
- */
 function resolveFragment(chapter: Chapter, fragment: string): ResolvedLink | undefined {
   const byId = sectionInChapter(chapter, fragment);
   if (byId) return toSection(byId);
@@ -174,10 +154,6 @@ function resolveFragment(chapter: Chapter, fragment: string): ResolvedLink | und
   return pick(chapter.sections.filter((s) => slugify(s.title) === slug));
 }
 
-/**
- * Resolves a wikilink written in `fromChapterKey`. A link that could mean more than one section is
- * reported as ambiguous rather than resolved by guessing.
- */
 export function resolveLink(ws: SpecWorkspace, fromChapterKey: string, link: LinkTarget): ResolvedLink {
   if (link.chapter) {
     const chapter = resolveChapter(ws, link.chapter);
@@ -192,10 +168,6 @@ export function resolveLink(ws: SpecWorkspace, fromChapterKey: string, link: Lin
   return pick(ws.sections.filter((s) => s.id === link.sectionId)) ?? { kind: 'broken' };
 }
 
-/**
- * Finds the section a stored ref points at now. Falls back to the only section carrying the same
- * id anywhere, which is what a ref becomes after its chapter is renamed or the section is moved.
- */
 export function resolveStoredRef(ws: SpecWorkspace, ref: string): Section | null {
   const exact = ws.sectionByRef.get(ref);
   if (exact) return exact;
@@ -207,7 +179,6 @@ export function resolveStoredRef(ws: SpecWorkspace, ref: string): Section | null
 
 export type LineageStep = { kind: 'preamble'; chapter: Chapter } | { kind: 'section'; section: Section };
 
-/** The section a chapter continues, from its `parent` frontmatter. */
 export function chapterParent(ws: SpecWorkspace, chapter: Chapter): Section | null {
   if (!chapter.parent) return null;
   const resolved = resolveLink(ws, chapter.key, chapter.parent);
@@ -215,10 +186,6 @@ export function chapterParent(ws: SpecWorkspace, chapter: Chapter): Section | nu
   return ws.sectionByRef.get(resolved.ref) ?? null;
 }
 
-/**
- * Everything above a section, from the top down: its chapter's parent chain (when the chapter
- * declares a `parent`), the chapter preamble, then its ancestors within the chapter.
- */
 export function getLineage(ws: SpecWorkspace, section: Section): LineageStep[] {
   const seen = new Set<string>();
   const walk = (s: Section): LineageStep[] => {
@@ -237,7 +204,6 @@ export function getLineage(ws: SpecWorkspace, section: Section): LineageStep[] {
   return walk(section);
 }
 
-/** For every section ref, the refs of the sections that link to it. */
 export function computeBacklinks(ws: SpecWorkspace): Map<string, string[]> {
   const backlinks = new Map<string, string[]>();
   for (const section of ws.sections) {
@@ -254,7 +220,6 @@ export function computeBacklinks(ws: SpecWorkspace): Map<string, string[]> {
 
 export type NavDirection = 'prev' | 'next' | 'parent' | 'child';
 
-/** Keyboard navigation over the whole document. Returns the ref to select, or null to stay put. */
 export function navigate(ws: SpecWorkspace, fromRef: string | null, direction: NavDirection): string | null {
   if (ws.sections.length === 0) return null;
   const current = getSection(ws, fromRef);

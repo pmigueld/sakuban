@@ -1,12 +1,10 @@
 import '@testing-library/jest-dom';
 
-// jsdom has no layout, so it leaves the scrolling methods out.
 if (typeof Element !== 'undefined') {
   Element.prototype.scrollTo ??= () => {};
   Element.prototype.scrollIntoView ??= () => {};
 }
 
-// Polyfill window.matchMedia for theme tests
 if (typeof window !== 'undefined') {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
@@ -22,7 +20,6 @@ if (typeof window !== 'undefined') {
     }),
   });
 
-  // Polyfill requestAnimationFrame / cancelAnimationFrame
   if (!window.requestAnimationFrame) {
     window.requestAnimationFrame = (callback: FrameRequestCallback) => {
       return setTimeout(() => callback(performance.now()), 16) as unknown as number;
@@ -35,8 +32,6 @@ if (typeof window !== 'undefined') {
   }
 }
 
-// What UI SDK popups, lists and focus management reach for and jsdom leaves out or leaves hollow.
-// Assigned rather than defaulted: jsdom has some of these without the parts that matter.
 if (typeof window !== 'undefined') {
   HTMLElement.prototype.showPopover = function () {};
   HTMLElement.prototype.hidePopover = function () {};

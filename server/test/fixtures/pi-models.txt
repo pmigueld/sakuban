@@ -1,0 +1,5 @@
+provider   model                       context  max-out  thinking  images
+anthropic  claude-sonnet-5             1M       128K     yes       yes
+deepseek   deepseek-flash              1M       384K     yes       yes
+fake       fake-model                  1M       128K     yes       yes
+No models matching "nonexistent"

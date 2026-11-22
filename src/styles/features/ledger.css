@@ -1,6 +1,3 @@
-/* The ledger: every run in the workspace as a table, and the worktrees on disk beneath it. Every
-   value is a theme's: see src/styles/themes/modern.css for the names. */
-
 @layer components {
   .ledger-view {
     background: var(--surface-page);
@@ -48,7 +45,6 @@
     background: var(--quiet-hover);
   }
 
-  /* The row takes focus and opens on Enter; its first cell carries the ring so it stays visible. */
   .ledger tbody tr:focus {
     outline: none;
   }

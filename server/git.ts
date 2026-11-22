@@ -14,14 +14,9 @@ export interface GitResult {
 
 export interface GitOptions {
   input?: string;
-  /** Extra environment, e.g. GIT_INDEX_FILE or an identity. Undefined values remove a variable. */
   env?: Record<string, string | undefined>;
 }
 
-/**
- * Every git call runs non-interactively, in English (so errors can be recognised) and without
- * optional locks, so reading status never takes the author's index lock.
- */
 function gitEnv(extra?: Record<string, string | undefined>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' };
   for (const [key, value] of Object.entries(extra ?? {})) {
@@ -31,7 +26,6 @@ function gitEnv(extra?: Record<string, string | undefined>): NodeJS.ProcessEnv {
   return env;
 }
 
-/** Runs git and resolves with its output and exit code. Never rejects on a non-zero exit. */
 export function git(cwd: string, args: string[], input?: string | GitOptions): Promise<GitResult> {
   const options: GitOptions = typeof input === 'string' ? { input } : (input ?? {});
   return new Promise((resolve, reject) => {
@@ -41,7 +35,7 @@ export function git(cwd: string, args: string[], input?: string | GitOptions): P
       { cwd, maxBuffer: 256 * 1024 * 1024, env: gitEnv(options.env) },
       (error, stdout, stderr) => {
         if (error && typeof (error as NodeJS.ErrnoException).code === 'string') {
-          reject(error); // git itself could not be started
+          reject(error);
           return;
         }
         resolve({ stdout, stderr, code: error ? ((error as { code?: number }).code ?? 1) : 0 });
@@ -51,7 +45,6 @@ export function git(cwd: string, args: string[], input?: string | GitOptions): P
   });
 }
 
-/** Like `git` but returns stdout as bytes (for blob contents, whose sizes are in bytes). */
 export function gitBuffer(cwd: string, args: string[], input?: string): Promise<{ stdout: Buffer; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = execFile(
@@ -70,12 +63,6 @@ export function gitBuffer(cwd: string, args: string[], input?: string): Promise<
   });
 }
 
-/**
- * Always closes a child's stdin, so a hook or credential helper waiting on it cannot hang the
- * server. Git often exits before reading anything; writing to its closed pipe then fails with
- * EPIPE, and an unhandled error on a stream would take the whole server down. Nothing is written
- * unless there is input, and a failed write is ignored: the exit code already tells the story.
- */
 function closeStdin(stdin: Writable | null | undefined, input: string | undefined): void {
   if (!stdin) return;
   stdin.on('error', () => undefined);
@@ -93,7 +80,6 @@ export class GitError extends Error {
   }
 }
 
-/** Runs git and returns stdout without its final newline, throwing GitError on failure. */
 export async function gitOk(cwd: string, args: string[], input?: string | GitOptions): Promise<string> {
   const result = await git(cwd, args, input);
   if (result.code !== 0) throw new GitError(args, result.stderr || result.stdout, result.code);
@@ -109,7 +95,6 @@ export function isLockError(error: unknown): boolean {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** `gitOk`, retried with backoff while another git process (the author's editor, an agent) holds a lock. */
 export async function gitRetry(cwd: string, args: string[], input?: string | GitOptions): Promise<string> {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -121,10 +106,6 @@ export async function gitRetry(cwd: string, args: string[], input?: string | Git
   }
 }
 
-/**
- * Serialises Sakuban's own git writes per repository (keyed by the shared git directory), so two
- * runs starting at once never race each other for `index.lock`, `config.lock` or a ref lock.
- */
 export function withRepoLock<T>(key: string, task: () => Promise<T>): Promise<T> {
   return serial(`repo:${key}`, task);
 }
@@ -132,21 +113,15 @@ export function withRepoLock<T>(key: string, task: () => Promise<T>): Promise<T>
 export type RepoOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert';
 
 export interface RepoInfo {
-  /** Absolute root of the working tree that contains the workspace. */
   toplevel: string;
-  /** Absolute git directory shared by every worktree of the repository. */
   commonDir: string;
-  /** Absolute git directory of this working tree. */
   gitDir: string;
-  /** The workspace's path inside the repository, `''` or ending in `/` (e.g. `packages/app/`). */
   prefix: string;
   head: string | null;
   branch: string | null;
-  /** An operation that left the repository half-way, if any. */
   operation: RepoOperation | null;
 }
 
-/** Facts about the repository holding `root`, or null when it is not inside a git working tree. */
 export async function repoInfo(root: string): Promise<RepoInfo | null> {
   let result: GitResult;
   try {
@@ -178,7 +153,6 @@ export async function repoInfo(root: string): Promise<RepoInfo | null> {
   };
 }
 
-/** The spec folder as a path from the repository root, e.g. `spec` or `packages/app/spec`. */
 export function specRepoPath(ctx: ServerContext, repo: Pick<RepoInfo, 'prefix'>): string {
   return `${repo.prefix}${ctx.specDir}`.replace(/\/+$/, '');
 }
@@ -194,7 +168,6 @@ export async function isGitRepo(ctx: ServerContext): Promise<boolean> {
 
 const prefixCache = new Map<string, string>();
 
-/** Branch, head commit and uncommitted chapters. null when the workspace is not a git repository. */
 export async function getGitState(ctx: ServerContext): Promise<GitState | null> {
   if (!(await isGitRepo(ctx))) return null;
   let prefix = prefixCache.get(ctx.root);
@@ -208,7 +181,6 @@ export async function getGitState(ctx: ServerContext): Promise<GitState | null> 
     git(ctx.root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ctx.specDir]),
   ]);
 
-  // Porcelain paths are relative to the repository root, whatever the working directory.
   const specPrefix = `${prefix}${ctx.specDir}/`;
   const dirty = new Set<string>();
   const entries = status.stdout.split('\0').filter(Boolean);
@@ -216,7 +188,6 @@ export async function getGitState(ctx: ServerContext): Promise<GitState | null> 
     const entry = entries[i];
     const code = entry.slice(0, 2);
     const path = entry.slice(3);
-    // A rename is followed by a second entry holding the original path.
     const paths = code.includes('R') || code.includes('C') ? [path, entries[++i]] : [path];
     for (const p of paths) {
       if (p && p.startsWith(specPrefix) && /\.md$/i.test(p)) dirty.add(p.slice(specPrefix.length));
@@ -230,7 +201,6 @@ export async function getGitState(ctx: ServerContext): Promise<GitState | null> 
   };
 }
 
-/** Identity for commits Sakuban makes itself: the author's own when configured, a fallback otherwise. */
 export async function commitIdentityEnv(cwd: string): Promise<Record<string, string>> {
   const [name, email] = await Promise.all([
     git(cwd, ['config', '--get', 'user.name']),
@@ -248,7 +218,6 @@ export async function commitIdentityEnv(cwd: string): Promise<Record<string, str
   return env;
 }
 
-/** Options for commits that belong to Sakuban rather than the author: never signed, no hooks. */
 export const SAKUBAN_COMMIT_CONFIG = ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
 
 const COMMIT_FORMAT = '%H%x1f%h%x1f%an%x1f%aI%x1f%s';
@@ -261,7 +230,6 @@ export function parseCommitLine(line: string): Commit | null {
 
 export { COMMIT_FORMAT };
 
-/** One blob per request, read in a single `git cat-file --batch`. Missing objects come back as null. */
 export async function readBlobs(cwd: string, specs: string[]): Promise<Array<string | null>> {
   if (specs.length === 0) return [];
   const result = await gitBuffer(cwd, ['cat-file', '--batch'], specs.join('\n') + '\n');
@@ -279,7 +247,7 @@ export async function readBlobs(cwd: string, specs: string[]): Promise<Array<str
     offset = newline + 1;
     const match = /^[0-9a-f]+ (\w+) (\d+)$/.exec(header);
     if (!match) {
-      out.push(null); // "<spec> missing" or "ambiguous"
+      out.push(null);
       continue;
     }
     const size = Number(match[2]);

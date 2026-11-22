@@ -25,7 +25,6 @@ const MODE_KEY = 'sakuban_mode';
 const PALETTE_KEY = 'sakuban_palette';
 const ACCENT_KEY = 'sakuban_active_highlight_style';
 const READ_ONLY_KEY = 'sakuban_read_only';
-// Read once to migrate readers from the five-theme build; never written again.
 const LEGACY_THEME_KEY = 'sakuban_canvas_theme';
 
 const THEMES: Theme[] = ['modern', 'retro'];
@@ -38,7 +37,6 @@ const PALETTE_CLASSES = ['palette-catppuccin', 'palette-solarized'];
 
 const SYSTEM_THEME_QUERY = '(prefers-color-scheme: dark)';
 
-/** Storage can be missing or refuse access (private browsing, disabled storage, quota). */
 function readStored(key: string): string | null {
   try {
     return localStorage.getItem(key);
@@ -47,16 +45,12 @@ function readStored(key: string): string | null {
   }
 }
 
-/** A write that fails leaves the preference in memory: it lasts for this page only. */
 function writeStored(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
-  } catch {
-    // Nothing to do; the machine still holds the choice.
-  }
+  } catch {}
 }
 
-/** A browser or test without matchMedia counts as "not dark". */
 function systemPrefersDark(): boolean {
   try {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
@@ -66,14 +60,12 @@ function systemPrefersDark(): boolean {
   }
 }
 
-/** The mode a reader had under the old five themes, so their choice of light or dark carries over. */
 function modeFromLegacyTheme(legacy: string | null): Mode {
   if (legacy === 'dark' || legacy === 'solarized-dark') return 'dark';
   if (legacy === 'paper' || legacy === 'solarized-light' || legacy === 'ocean') return 'light';
   return 'system';
 }
 
-/** The palette a reader had under the old five themes: Solarized carries over, every other look is Neutral. */
 function paletteFromLegacyTheme(legacy: string | null): Palette {
   return legacy === 'solarized-dark' || legacy === 'solarized-light' ? 'solarized' : 'neutral';
 }
@@ -91,7 +83,6 @@ function readInitialPreferences(): PreferencesContext {
   return {
     theme: chosenTheme ?? 'modern',
     mode: chosenMode ?? (chosenTheme ? 'system' : modeFromLegacyTheme(readStored(LEGACY_THEME_KEY))),
-    // The old theme speaks only while nothing newer is stored: a palette this build does not know is Neutral.
     palette: chosenPalette ?? (chosenTheme || storedPalette !== null ? 'neutral' : paletteFromLegacyTheme(readStored(LEGACY_THEME_KEY))),
     systemIsDark: systemPrefersDark(),
     accent: ACCENTS.find((accent) => accent === storedAccent) ?? 'blue',
@@ -99,7 +90,6 @@ function readInitialPreferences(): PreferencesContext {
   };
 }
 
-/** Only modern has a dark look; retro is always a light desk. */
 export function isDark(theme: Theme, mode: Mode, systemIsDark: boolean): boolean {
   if (theme !== 'modern') return false;
   return mode === 'dark' || (mode === 'system' && systemIsDark);
@@ -113,7 +103,6 @@ export function applyAppearanceToDOM(appearance: { theme: Theme; palette: Palett
 
   root.classList.remove('theme-modern', 'theme-retro', 'dark', ...PALETTE_CLASSES, ...LEGACY_THEME_CLASSES);
   root.classList.add(`theme-${theme}`);
-  // Retro is one look, so only Modern carries a palette; Neutral is the absence of a class.
   if (theme === 'modern' && palette !== 'neutral') root.classList.add(`palette-${palette}`);
   if (dark) root.classList.add('dark');
   root.style.colorScheme = dark ? 'dark' : 'light';
@@ -125,10 +114,6 @@ export function applyAppearanceToDOM(appearance: { theme: Theme; palette: Palett
   }
 }
 
-/**
- * The OS dark-mode listener lives in the machine, so the machine alone knows
- * when the system theme changes; nothing outside it has to wire this up.
- */
 const systemTheme = fromCallback(({ sendBack }) => {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
 
@@ -186,7 +171,6 @@ export const preferencesMachine = setup({
   id: 'preferences',
   initial: 'active',
   context: () => readInitialPreferences(),
-  // Paint the stored preferences once; what was just read needs no writing back.
   entry: ['applyAppearance'],
   states: {
     active: {
@@ -199,8 +183,6 @@ export const preferencesMachine = setup({
             }),
             'applyAppearance',
             'persistTheme',
-            // A mode or palette carried over from the old themes is only in memory until now; once
-            // a theme is saved it would stop being read, so both are saved with it.
             'persistMode',
             'persistPalette',
           ],

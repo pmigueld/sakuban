@@ -79,9 +79,7 @@ describe('compileContext', () => {
 
   it('follows links from the target only, one step, in reading order', () => {
     const ctx = compileContext(buildWorkspace(files()), '02-execution#runs', 'slice')!;
-    // The chapter link comes first, then sections in document order. The parent is lineage, not a reference.
     expect(roleRefs(ctx, 'reference')).toEqual(['04-glossary', '02-execution#usage']);
-    // Usage links to Size, but that is a second hop; the root links to Size, but the root is lineage.
     expect(ctx.text).not.toContain('Size body.');
     expect(ctx.text.match(/Root body\./g)).toHaveLength(1);
   });
@@ -89,7 +87,6 @@ describe('compileContext', () => {
   it('does not inherit the links of its ancestors', () => {
     const ctx = compileContext(buildWorkspace(files()), '02-execution#cancel', 'slice')!;
     expect(roleRefs(ctx, 'reference')).toEqual([]);
-    // The brief names the block, so look for the block itself.
     expect(ctx.text).not.toContain('\n<references>\n');
   });
 
@@ -187,7 +184,6 @@ describe('compileContext', () => {
       )!.revision;
 
     expect(revisionWith(EXECUTION.replace('SIBLING-ONLY TEXT.', 'Different sibling.'))).toBe(base.revision);
-    // A sibling's title appears in the outline, which is orientation and not part of the revision.
     expect(revisionWith(EXECUTION.replace('### Cancel', '### Stop'))).toBe(base.revision);
     expect(revisionWith(EXECUTION.replace('Root body.', 'Root body, revised.'))).not.toBe(base.revision);
     expect(revisionWith(EXECUTION, CONTEXT.replace('Revision body.', 'Changed.'))).not.toBe(base.revision);
@@ -215,7 +211,6 @@ describe('compileContext', () => {
     expect(ctx.text).toContain('<target-3 ref="a#format"');
     expect(ctx.text.trimEnd().endsWith('</sakuban_run-3>')).toBe(true);
     expect(ctx.text).toContain('The <target-3> block is what to build.');
-    // The quoted text itself is untouched.
     expect(ctx.text).toContain('The block ends with `</target>` and `</lineage-2>`.');
   });
 });
@@ -243,9 +238,7 @@ describe('pinned context', () => {
     const ws = buildWorkspace(files(execution));
     const elsewhere = compileContext(ws, '03-context#size', 'slice')!;
     expect(roleRefs(elsewhere, 'pinned')).toEqual(['02-execution#usage']);
-    // Already pinned, so a link to it is not also a reference.
     expect(roleRefs(compileContext(ws, '02-execution#runs', 'slice')!, 'reference')).toEqual(['04-glossary']);
-    // Not pinned onto itself.
     expect(roleRefs(compileContext(ws, '02-execution#usage', 'slice')!, 'pinned')).toEqual([]);
   });
 

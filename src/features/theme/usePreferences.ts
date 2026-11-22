@@ -3,8 +3,6 @@ import { preferencesMachine, isDark } from './preferencesMachine';
 import { Accent, Mode, Palette, Theme } from './types';
 
 export function usePreferences() {
-  // The machine owns storage, the DOM appearance and the OS dark-mode listener;
-  // this hook only projects its context and forwards the user's choices.
   const [state, send] = useMachine(preferencesMachine);
   const { theme, mode, palette, systemIsDark, accent, readOnly } = state.context;
 

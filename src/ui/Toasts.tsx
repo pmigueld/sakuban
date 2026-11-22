@@ -13,10 +13,6 @@ export interface ToastsProps {
   onDismiss: (id: number) => void;
 }
 
-/**
- * The notices the app owns, shown along the bottom edge. The store is the only clock: each toast stays
- * until its notice leaves the list, and a dismissal the reader makes is handed back through `onDismiss`.
- */
 export function Toasts({ notices, onDismiss }: ToastsProps): JSX.Element {
   const [toaster] = useState(() => createToaster());
   const shown = useRef(new Set<number>());
@@ -35,7 +31,6 @@ export function Toasts({ notices, onDismiss }: ToastsProps): JSX.Element {
         id: String(notice.id),
         type: notice.kind,
         duration: Infinity,
-        // Our own dismissals report as 'imperative'; only the reader's go back to the store.
         onDismiss: ({ reason }) => {
           if (reason !== 'imperative') onDismissRef.current(notice.id);
         },

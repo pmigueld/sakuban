@@ -1,9 +1,4 @@
-/* Dragging a card to move it. The card stays put and is marked; a ghost follows the pointer and says
-   where it lands; the target and the section it would sit beneath are marked in the hierarchy. */
-
 @layer components {
-  /* The grip is there to be seen where a press starts a drag: on hover, and always on the selected card.
-     Hidden by visibility, so the header keeps its height and nothing moves. */
   .gcard-grip {
     flex: none;
     margin: 0.12rem 0 0 -0.2rem;
@@ -20,32 +15,25 @@
     cursor: grab;
   }
 
-  /* From a press until the gesture is over, the whole page keeps text from being selected: a pan or a
-     drag selects nothing on the way, inside the canvas or out of it. The gesture sets the attribute. */
   :root[data-gesture] {
     user-select: none;
     -webkit-user-select: none;
   }
 
-  /* While a pan or a drag is under way, the grabbing hand shows everywhere on the page. */
   :root[data-gesture='panning'] *,
   :root[data-gesture='dragging'] * {
     cursor: grabbing;
   }
 
-  /* The buttons that add a card would sit on top of the bar that says where this one lands. */
   :root[data-gesture='dragging'] .gcard-add {
     visibility: hidden;
   }
 
-  /* The card being moved keeps its place and its text; only its outline says so. */
   .gcard[data-dragging] {
     outline: 1.5px dashed var(--accent);
     outline-offset: -1.5px;
   }
 
-  /* Where the dragged card would land: a bar along the edge it would be placed against. Drawn inside the
-     card, because the column clips anything that leaves it sideways. */
   .gcard[data-drop]::after {
     content: '';
     position: absolute;
@@ -76,7 +64,6 @@
     width: 3px;
   }
 
-  /* The section the dragged card would end up beneath. */
   .gcard[data-drop-parent] {
     outline: 2px solid var(--accent);
     outline-offset: -2px;

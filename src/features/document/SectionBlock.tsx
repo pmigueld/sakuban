@@ -37,7 +37,6 @@ interface SectionBlockProps {
   runActive: boolean;
 }
 
-/** Controls and popups from the kit: a press on any of them must not select or edit the section. */
 const INTERACTIVE =
   'a, button, input, textarea, select, [role="menu"], [role="menuitem"], [role="checkbox"], [role="switch"], [role="tab"], [role="option"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-slot="tooltip-content"]';
 
@@ -45,7 +44,6 @@ export function isInteractive(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(INTERACTIVE) !== null;
 }
 
-/** Asks before removing a section and everything beneath it; nothing is removed when the answer is no. */
 async function confirmRemoveSection(section: Section): Promise<void> {
   const beneath = section.childIds.length > 0 ? ' and everything beneath it' : '';
   const confirmed = await askAboutChapter(section.chapterKey, () =>
@@ -88,10 +86,6 @@ export function sectionMenu(section: Section): MenuItem[] {
   ];
 }
 
-/**
- * One section of the document: its heading, its own body, and the two small things allowed beside
- * the heading (status and run count). Everything else about a section lives in the margin.
- */
 export const SectionBlock = memo(function SectionBlock({
   section,
   chapter,
@@ -112,7 +106,6 @@ export const SectionBlock = memo(function SectionBlock({
       className={classes}
       aria-current={mark === 'selected' ? 'true' : undefined}
       onClick={(event) => {
-        // A click that ends a text selection, or lands on a control, is not a request to select the section.
         if (isInteractive(event.target) || window.getSelection()?.toString()) return;
         if (mark !== 'selected') select(section.ref);
       }}

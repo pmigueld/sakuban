@@ -19,7 +19,6 @@ import { Menu } from '../Menu';
 import { Popover } from '../Popover';
 import { Toasts, type ToastNotice } from '../Toasts';
 
-/** Every overlay in the kit, laid out for checking both themes by eye. */
 export function OverlaysGallery(): JSX.Element {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [notices, setNotices] = useState<ToastNotice[]>([

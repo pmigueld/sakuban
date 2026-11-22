@@ -1,6 +1,3 @@
-/* Two plain boxes several screens share: a card that sits on a surface, and a block of text in the
-   code face. Every value is a theme's: see src/styles/themes/modern.css for the names. */
-
 @layer components {
   .ui-card {
     border: 1px solid var(--card-border);

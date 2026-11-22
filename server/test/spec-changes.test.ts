@@ -29,7 +29,6 @@ describe('changes in turn', () => {
     expect(written).toHaveLength(1);
     expect(refused).toHaveLength(9);
     for (const refusedWrite of refused) expect((refusedWrite.reason as HttpError).status).toBe(409);
-    // The file holds the text of the one write that got through, not of a later one.
     expect(ws.read('spec/01-intro.md')).toBe(written[0].value.content);
     expect(ws.read('spec/01-intro.md')).toMatch(/^Racing write \d+\.$/m);
   });
@@ -44,7 +43,6 @@ describe('changes in turn', () => {
 
     const expected = Array.from({ length: 20 }, (_, i) => `chapter-${i}.md`).sort();
     for (let i = 0; i < 20; i++) expect(ws.read(`spec/part/chapter-${i}.md`)).toBe(`# Chapter ${i}\n`);
-    // Every write's temporary file was renamed away: none of them is still sitting in the folder.
     expect(readdirSync(join(ws.root, 'spec/part')).sort()).toEqual(expected);
   });
 });

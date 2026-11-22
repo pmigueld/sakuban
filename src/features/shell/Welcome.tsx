@@ -4,10 +4,6 @@ import { desktop, type DesktopState } from '../../desktop/bridge';
 import { Button } from '../../ui/Button';
 import { Seal } from './Seal';
 
-/**
- * What the desktop app shows when no folder is open. Opening one is the shell's work: it shows the
- * system's folder chooser, starts Sakuban for the folder and loads this page again.
- */
 export function Welcome({ state }: { state: DesktopState }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -51,7 +47,6 @@ export function Welcome({ state }: { state: DesktopState }) {
                 onClick={() => open(() => desktop.openRecent(index))}
               >
                 <span className="font-medium text-ink">{folder.name}</span>
-                {/* Cut from the left, where a path says least. The inner element keeps the path itself left to right. */}
                 <span className="min-w-0 flex-1 truncate text-right text-[11.5px] text-ink-3" dir="rtl">
                   <bdi>{folder.path}</bdi>
                 </span>

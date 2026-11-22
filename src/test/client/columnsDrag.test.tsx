@@ -6,7 +6,6 @@ import { ColumnsView } from '../../features/columns/ColumnsView';
 import { dropSection } from '../../store/actions';
 import { getState, resetState, setFiles } from '../../store/store';
 
-// The real actions, except the drop, which is only asked about here.
 vi.mock('../../store/actions', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../store/actions')>();
   return { ...original, dropSection: vi.fn(async () => true) };
@@ -19,7 +18,6 @@ const FILES = [
   file('02-two.md', ['Opening text.', '', '# Other', '', 'Elsewhere.', ''].join('\n')),
 ];
 
-/** jsdom does no layout: each card is given a box, and the pointer finds cards by these. */
 interface Box {
   left: number;
   top: number;
@@ -41,7 +39,6 @@ const marks = (ref: string) => {
 };
 const ghostText = () => document.querySelector('.gdrag-where')?.textContent ?? null;
 
-/** The buttons held since the last press, as a browser reports them on every move: a drag moves with its button down. */
 let held = 0;
 const press = (target: Element, x: number, y: number, init: PointerEventInit = {}) => {
   held = (init.button ?? 0) === 1 ? 4 : 1;
@@ -52,16 +49,13 @@ const release = (x: number, y: number) => {
   held = 0;
   return fireEvent.pointerUp(window, { clientX: x, clientY: y, buttons: 0, pointerId: 1, pointerType: 'mouse' });
 };
-/** The gesture the page is in, as the statechart writes it on the root element. */
 const gesture = () => document.documentElement.getAttribute('data-gesture');
-/** Whether a selection starting on `target` is stopped: the event's default is prevented. */
 function selectionStopped(target: Element): boolean {
   const event = new Event('selectstart', { bubbles: true, cancelable: true });
   target.dispatchEvent(event);
   return event.defaultPrevented;
 }
 
-/** The element under a point: the header of the card whose box holds it. */
 function elementAt(x: number, y: number): Element | null {
   const hit = Object.entries(BOXES).find(([, b]) => x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height);
   return hit ? HEAD(hit[0]) : null;
@@ -93,7 +87,6 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup();
   vi.unstubAllGlobals();
-  // The click after a drag is swallowed only until the browser's own click has come and gone.
   await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
@@ -137,7 +130,6 @@ describe('where the card would land', () => {
 
   it('marks the top half in front, and the right-hand zone as a subsection of that card itself', () => {
     renderColumns();
-    // Gamma goes in front of Beta; Beta is already directly in front of Gamma, which would be the same place.
     press(HEAD('01-one#gamma'), 350, 120);
     move(350, 125);
     move(350, 10);
@@ -154,13 +146,11 @@ describe('where the card would land', () => {
 });
 
 describe('ending a drag', () => {
-  // Found in review: a column scrolled under a still pointer, and the drop went where the last move had aimed.
   it('drops where the pointer is let go, even when the card under it changed since the last move', () => {
     renderColumns();
     press(HEAD('01-one#beta'), 350, 20);
     move(350, 25);
     move(350, 160);
-    // The column scrolls: at the same point, the card under the pointer is now the top half of another one.
     const gamma = BOXES['01-one#gamma'];
     document.elementFromPoint = () => HEAD('01-one#alpha');
     const alpha = document.querySelector<HTMLElement>('.gcard[data-ref="01-one#alpha"]')!;
@@ -200,7 +190,6 @@ describe('ending a drag', () => {
     expect(document.querySelectorAll('[data-dragging], [data-drop], [data-drop-parent], .gdrag-ghost')).toHaveLength(0);
     expect(gesture()).toBeNull();
 
-    // The click the browser fires after the drag does not select the card under the pointer.
     fireEvent.click(HEAD('01-one#gamma'));
     expect(getState().selectedRef).toBeNull();
   });

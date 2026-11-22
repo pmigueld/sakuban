@@ -8,7 +8,6 @@ import { alignmentTargets, buildColumns, cardLights, columnNeighbor } from '../.
 import { moveInColumn, setLayout } from '../../store/actions';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-// Keep the real client; only the write is under the test's control, as in chapterQueue.test.ts.
 vi.mock('../../api/client', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../api/client')>();
   return { ...original, api: { ...original.api, writeFile: vi.fn() } };
@@ -44,7 +43,6 @@ describe('buildColumns', () => {
       [null, '01-engine#engine', ['runs', 'agents']],
       [null, '02-interface#interface', ['margin']],
     ]);
-    // A heading that skips a level still sits one column to the right of its parent.
     expect(third.groups.map((g) => g.parentRef)).toEqual(['01-engine#runs', '02-interface#margin']);
   });
 
@@ -94,7 +92,6 @@ describe('moving and lighting', () => {
       1: ['01-engine#runs'],
       2: ['01-engine#lifecycle', '01-engine#usage'],
     });
-    // A leaf leaves the columns to its right where they are.
     expect([...alignmentTargets(spec, '01-engine#usage').keys()]).toEqual([0, 1, 2]);
     expect([...alignmentTargets(spec, '01-engine#agents').keys()]).toEqual([0, 1]);
   });
@@ -129,7 +126,6 @@ describe('ColumnsView', () => {
     expect(light(container, '01-engine#agents')).toBe('near');
     expect(light(container, '02-interface#margin')).toBe('far');
     expect([...container.querySelectorAll('.gtrail-item')].map((i) => i.textContent)).toEqual(['Engine', 'Runs']);
-    // Only the selected card offers its controls.
     expect(container.querySelectorAll('.gcard-add')).toHaveLength(3);
     expect(container.querySelector('[data-ref="01-engine#agents"] .gcard-actions')).toBeNull();
   });
@@ -154,7 +150,6 @@ describe('ColumnsView', () => {
     expect(getState().selectedRef).toBeNull();
     expect(view.getByText('Add a section')).toBeTruthy();
 
-    // The selected card offers a place above, below and beneath.
     fireEvent.click(view.container.querySelector('[data-ref="01-a#a"]')!);
     expect([...view.container.querySelectorAll('.gcard-add')].map((b) => b.getAttribute('aria-label'))).toEqual([
       'Add a section above',

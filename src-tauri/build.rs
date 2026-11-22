@@ -1,6 +1,4 @@
 fn main() {
-    // Every command the page may call is named here, which makes each one need a grant in
-    // capabilities/main.json. A command that is not granted is refused.
     let manifest = tauri_build::AppManifest::new().commands(&[
         "api_request",
         "subscribe_events",

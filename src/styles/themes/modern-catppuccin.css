@@ -1,58 +1,40 @@
-/* Catppuccin for Modern: Latte in light, Mocha in dark. The colours are the palette's own, as
-   published at catppuccin.com (palette 1.8), and each is named beside the role it fills.
-
-   A colour pair is a second set of values for the colour roles of themes/modern.css and nothing
-   else: Modern's shapes, faces and depths stay. A role takes the palette's colour wherever that
-   colour is readable in it. Where it is not, the same hue is made darker (in light) or lighter (in
-   dark) by the least that reaches 4.5:1 for text and 3:1 for the edge of a control, on every fill
-   the text can sit on: a sheet, a row under the pointer, a pressed button, a card out of the
-   light, a line of a diff. Those are marked "from": Latte needs several, Mocha one, its red. The
-   reader's accent keeps its name and takes the palette's nearest hue: blue, green, mauve and
-   peach.
-
-   src/test/styles/looks.ts lists every such pairing and themes.test.ts measures them all. */
-
-/* Latte */
 :root.palette-catppuccin {
-  /* Colour roles */
-  --desk: #dce0e8; /* crust */
-  --desk-ink: #54576f; /* from subtext1 */
-  --page: #eff1f5; /* base */
-  --panel: #e6e9ef; /* mantle */
-  --raised: #eff1f5; /* base */
-  --ink: #4c4f69; /* text */
-  --ink-2: #595c74; /* from subtext1 */
-  --ink-3: #5e6177; /* from subtext0 */
-  --rule: #ccd0da; /* surface0 */
-  --rule-strong: #bcc0cc; /* surface1 */
-  --chrome: #e6e9ef; /* mantle */
-  --chrome-ink: #4c4f69; /* text */
-  --chrome-ink-2: #585b73; /* from subtext1 */
-  --chrome-ink-3: #5d6076; /* from subtext0 */
-  --chrome-rule: #ccd0da; /* surface0 */
+  --desk: #dce0e8;
+  --desk-ink: #54576f;
+  --page: #eff1f5;
+  --panel: #e6e9ef;
+  --raised: #eff1f5;
+  --ink: #4c4f69;
+  --ink-2: #595c74;
+  --ink-3: #5e6177;
+  --rule: #ccd0da;
+  --rule-strong: #bcc0cc;
+  --chrome: #e6e9ef;
+  --chrome-ink: #4c4f69;
+  --chrome-ink-2: #585b73;
+  --chrome-ink-3: #5d6076;
+  --chrome-rule: #ccd0da;
   --chrome-hover: rgb(76 79 105 / 0.07);
   --chrome-active: rgb(76 79 105 / 0.12);
-  --code-bg: #e6e9ef; /* mantle */
-  --ok: #0c6d00; /* from green */
-  --warn: #8d4e00; /* from yellow */
-  --bad: #be022e; /* from red */
-  --info: #1159e8; /* from blue */
-  --viz: #1e66f5; /* blue */
+  --code-bg: #e6e9ef;
+  --ok: #0c6d00;
+  --warn: #8d4e00;
+  --bad: #be022e;
+  --info: #1159e8;
+  --viz: #1e66f5;
   --on-accent: #ffffff;
 
-  /* The four accents, as a fill and as text */
-  --accent-blue: #1e66f5; /* blue */
-  --accent-blue-ink: #1058e7; /* from blue */
-  --accent-emerald: #288813; /* from green */
-  --accent-emerald-ink: #157500; /* from green */
-  --accent-violet: #8839ef; /* mauve */
-  --accent-violet-ink: #8132e8; /* from mauve */
-  --accent-amber: #cd4a03; /* from peach */
-  --accent-amber-ink: #b53b00; /* from peach */
+  --accent-blue: #1e66f5;
+  --accent-blue-ink: #1058e7;
+  --accent-emerald: #288813;
+  --accent-emerald-ink: #157500;
+  --accent-violet: #8839ef;
+  --accent-violet-ink: #8132e8;
+  --accent-amber: #cd4a03;
+  --accent-amber-ink: #b53b00;
 
-  /* Controls and depth */
-  --control-border: #7c7f93; /* overlay2 */
-  --well-border: #7c7f93; /* overlay2 */
+  --control-border: #7c7f93;
+  --well-border: #7c7f93;
   --control-shadow: 0 1px 1px rgb(76 79 105 / 0.06);
   --primary-shadow: 0 1px 1px rgb(76 79 105 / 0.14);
   --thumb-shadow: 0 1px 2px rgb(76 79 105 / 0.2);
@@ -61,50 +43,46 @@
   --scrim: rgb(76 79 105 / 0.4);
 }
 
-/* Mocha */
 :root.palette-catppuccin.dark {
-  /* Colour roles */
-  --desk: #11111b; /* crust */
-  --desk-ink: #9399b2; /* overlay2 */
-  --page: #1e1e2e; /* base */
-  --panel: #181825; /* mantle */
-  --raised: #313244; /* surface0 */
-  --ink: #cdd6f4; /* text */
-  --ink-2: #bac2de; /* subtext1 */
-  --ink-3: #a6adc8; /* subtext0 */
-  --rule: #45475a; /* surface1 */
-  --rule-strong: #585b70; /* surface2 */
-  --chrome: #181825; /* mantle */
-  --chrome-ink: #cdd6f4; /* text */
-  --chrome-ink-2: #bac2de; /* subtext1 */
-  --chrome-ink-3: #a6adc8; /* subtext0 */
-  --chrome-rule: #313244; /* surface0 */
+  --desk: #11111b;
+  --desk-ink: #9399b2;
+  --page: #1e1e2e;
+  --panel: #181825;
+  --raised: #313244;
+  --ink: #cdd6f4;
+  --ink-2: #bac2de;
+  --ink-3: #a6adc8;
+  --rule: #45475a;
+  --rule-strong: #585b70;
+  --chrome: #181825;
+  --chrome-ink: #cdd6f4;
+  --chrome-ink-2: #bac2de;
+  --chrome-ink-3: #a6adc8;
+  --chrome-rule: #313244;
   --chrome-hover: rgb(205 214 244 / 0.07);
   --chrome-active: rgb(205 214 244 / 0.12);
-  --code-bg: #181825; /* mantle */
-  --ok: #a6e3a1; /* green */
-  --warn: #f9e2af; /* yellow */
-  --bad: #fc94b1; /* from red */
-  --info: #89b4fa; /* blue */
-  --viz: #89b4fa; /* blue */
-  --on-accent: #11111b; /* crust */
+  --code-bg: #181825;
+  --ok: #a6e3a1;
+  --warn: #f9e2af;
+  --bad: #fc94b1;
+  --info: #89b4fa;
+  --viz: #89b4fa;
+  --on-accent: #11111b;
 
-  /* The four accents, as a fill and as text */
-  --accent-blue: #89b4fa; /* blue */
-  --accent-blue-ink: #89b4fa; /* blue */
-  --accent-emerald: #a6e3a1; /* green */
-  --accent-emerald-ink: #a6e3a1; /* green */
-  --accent-violet: #cba6f7; /* mauve */
-  --accent-violet-ink: #cba6f7; /* mauve */
-  --accent-amber: #fab387; /* peach */
-  --accent-amber-ink: #fab387; /* peach */
+  --accent-blue: #89b4fa;
+  --accent-blue-ink: #89b4fa;
+  --accent-emerald: #a6e3a1;
+  --accent-emerald-ink: #a6e3a1;
+  --accent-violet: #cba6f7;
+  --accent-violet-ink: #cba6f7;
+  --accent-amber: #fab387;
+  --accent-amber-ink: #fab387;
 
-  /* Controls and depth */
-  --control-border: #7f849c; /* overlay1 */
-  --well-border: #7f849c; /* overlay1 */
+  --control-border: #7f849c;
+  --well-border: #7f849c;
   --control-shadow: 0 1px 1px rgb(17 17 27 / 0.35);
   --primary-shadow: 0 1px 1px rgb(17 17 27 / 0.45);
-  --thumb-bg: #45475a; /* surface1 */
+  --thumb-bg: #45475a;
   --thumb-shadow: 0 1px 2px rgb(17 17 27 / 0.55);
   --card-shadow-selected: 0 0 0 1px var(--accent), 0 12px 32px -14px rgb(17 17 27 / 0.85);
   --pop-shadow: 0 1px 2px rgb(17 17 27 / 0.45), 0 18px 44px -10px rgb(17 17 27 / 0.8);

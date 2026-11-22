@@ -6,7 +6,6 @@ import { createRunEngine, type EngineOptions, type RunEngine } from './engine.ts
 
 const engines = new WeakMap<ServerContext, RunEngine>();
 
-/** The run engine registered for a workspace (tests use this to close it). */
 export function engineFor(ctx: ServerContext): RunEngine | undefined {
   return engines.get(ctx);
 }
@@ -38,6 +37,7 @@ export async function registerRuns(app: Express, ctx: ServerContext, options: En
     '/api/runs/:id/resume',
     route(async (req) => ({ run: await engine.resume(req.params.id) }))
   );
+  app.post('/api/runs/:id/bring-out', route((req) => engine.bringOutAgain(req.params.id)));
   app.post('/api/runs/:id/verdict', route((req) => engine.setVerdict(req.params.id, req.body)));
   app.post('/api/runs/:id/apply', route((req) => engine.applyCode(req.params.id)));
   app.get('/api/runs/:id/proposals', route((req) => engine.proposals(req.params.id)));

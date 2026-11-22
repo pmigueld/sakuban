@@ -1,16 +1,6 @@
-// Starts an agent and records how it ended, so the result survives a Sakuban restart.
-//
-// The wrapper is started detached, as the leader of its own process group, with standard input
-// and output already pointing at the run's files. The agent inherits them. Stopping a run signals
-// the whole group; the wrapper forwards the signal, waits for the agent and then writes the file.
-// No shell is involved: the program and its arguments are passed through as given.
-//
-// This module has no effect when imported. `wrapper.mjs` runs it under Node; the desktop helper,
-// which is a single executable with no script beside it, runs it when started in wrapper mode.
 import { spawn } from 'node:child_process';
 import { renameSync, writeFileSync } from 'node:fs';
 
-/** @param {string[]} argv `<exit-file> <program> [args...]` */
 export function runWrapper(argv) {
   const [exitFile, program, ...args] = argv;
   let written = false;
@@ -34,9 +24,7 @@ export function runWrapper(argv) {
     process.on(signal, () => {
       try {
         child.kill(signal);
-      } catch {
-        // Already gone.
-      }
+      } catch {}
     });
   }
 

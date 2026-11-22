@@ -12,19 +12,13 @@ afterEach(() => {
   cleanups = [];
 });
 
-/**
- * Where a path really is. A project that is stepped up to is named by its real place, and the
- * temporary folder these tests work in is itself reached through a link on some systems.
- */
 const real = (path: string) => realpathSync.native(path);
 
-/** Whether this file system treats `SPEC` and `spec` as one name. */
 function ignoresCase(folder: string): boolean {
   mkdirSync(join(folder, 'CaseProbe'), { recursive: true });
   return existsSync(join(folder, 'caseprobe'));
 }
 
-/** A folder tree outside any repository. Paths are relative; a value is the file's content. */
 function tree(files: Record<string, string>): string {
   const base = real(mkdtempSync(join(tmpdir(), 'sakuban-tree-')));
   cleanups.push(() => rmSync(base, { recursive: true, force: true }));
@@ -67,7 +61,6 @@ describe('the workspace a folder belongs to', () => {
     cleanups.push(ws.cleanup);
     expect(workspaceFor(join(ws.root, 'docs', 'design'))).toBe(real(ws.root));
 
-    // The same layout with the settings one folder above the repository: that is not this project.
     const outer = makeWorkspace({ files: { 'inner/docs/design/01-intro.md': '# Intro\n', 'sakuban.config.json': JSON.stringify({ specDir: 'inner/docs/design' }) } });
     cleanups.push(outer.cleanup);
     mkdirSync(join(outer.root, 'inner', '.git'));
@@ -89,15 +82,12 @@ describe('the workspace a folder belongs to', () => {
   });
 
   it('goes by where the folder really is, not by a link in the path to it', () => {
-    // A package in one repository, and another repository that reaches it through a link and
-    // claims its specification folder as its own.
     const foreign = makeWorkspace({ files: { 'pkg/spec/01-intro.md': '# Intro\n' } });
     cleanups.push(foreign.cleanup);
     const outer = makeWorkspace({ files: { 'sakuban.config.json': JSON.stringify({ specDir: 'link/spec' }), 'readme.txt': 'outer\n' } });
     cleanups.push(outer.cleanup);
     symlinkSync(join(foreign.root, 'pkg'), join(outer.root, 'link'), 'dir');
 
-    // Chosen through the link or directly, it is the same folder and belongs to the same project.
     const project = join(real(foreign.root), 'pkg');
     expect(workspaceFor(join(foreign.root, 'pkg', 'spec'))).toBe(project);
     expect(workspaceFor(join(outer.root, 'link', 'spec'))).toBe(project);
@@ -121,17 +111,12 @@ describe('the workspace a folder belongs to', () => {
 
   it('leaves a folder alone when it is not plainly a specification folder', () => {
     const base = tree({
-      // Named like one, but with a specification folder of its own: a project called "spec".
       'one/spec/spec/01-intro.md': '# Intro\n',
       'one/spec/README.md': '# A project\n',
-      // Named like one, but empty of markdown: a new project.
       'two/spec/main.ts': 'export {};\n',
-      // Markdown, but nothing above calls it the specification.
       'three/notes/01-intro.md': '# Intro\n',
-      // The folder above keeps its specification somewhere else.
       'four/sakuban.config.json': JSON.stringify({ specDir: 'design' }),
       'four/spec/01-intro.md': '# Intro\n',
-      // Its own settings are broken: opening it has to say so.
       'five/spec/sakuban.config.json': '{ nope',
       'five/spec/01-intro.md': '# Intro\n',
     });

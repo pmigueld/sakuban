@@ -18,9 +18,7 @@ afterEach(() => {
   for (const cleanup of cleanups.reverse()) {
     try {
       cleanup();
-    } catch {
-      // Best effort.
-    }
+    } catch {}
   }
   cleanups = [];
 });
@@ -44,16 +42,13 @@ async function startOne(engine: RunEngine, scenario: string, extra: Record<strin
 
 const done = (engine: RunEngine, id: string) => waitFor(() => finished(engine.store.get(id)), `run ${id} to finish`);
 
-/** Kills a run's process group if a test left it running. */
 function killLater(engine: RunEngine, id: string) {
   cleanups.push(() => {
     const proc = engine.store.readProc(id);
     if (proc) {
       try {
         process.kill(-proc.pid, 'SIGKILL');
-      } catch {
-        // Gone.
-      }
+      } catch {}
     }
   });
 }
@@ -84,7 +79,6 @@ describe('starting runs', () => {
     expect(run.branch).toMatch(/^sakuban\/goals-\d{8}-\d{9}-[0-9a-z]{6}$/);
     expect(run.worktreePath!.startsWith(ws.ctx.worktreeDir)).toBe(true);
     expect(run.worktreePath!.startsWith(ws.root)).toBe(false);
-    // The worktree sees exactly what the author sees in the specification, and only that.
     expect(readFileSync(join(run.worktreePath!, 'spec/01-intro.md'), 'utf8')).toContain('Build a better feature.');
     expect(existsSync(join(run.worktreePath!, 'spec/03-new.md'))).toBe(true);
     expect(readFileSync(join(run.worktreePath!, 'src/app.txt'), 'utf8')).toBe('app\n');
@@ -93,17 +87,13 @@ describe('starting runs', () => {
     expect(end.status).toBe('succeeded');
     expect(end.endReason).toBe('completed');
     expect(end.exitCode).toBe(0);
-    // The snapshot is the base, so the diff holds only the agent's work.
     expect(end.outcome!.specFiles).toEqual([]);
     expect(end.outcome!.files.map((f) => f.path).sort()).toEqual(['notes.txt', 'src/feature.txt']);
     expect(end.outcome!.summary).toBe('Built the feature. Checked by reading it back.');
-    // What the agent read is what was recorded, and it carries the uncommitted text.
     const received = readFileSync(join(ws.log, `${run.id}.stdin.txt`), 'utf8');
     expect(received).toBe(engine.context(run.id).context);
     expect(received).toContain('Build a better feature.');
     expect(readFileSync(join(ws.log, `${run.id}.cwd.txt`), 'utf8')).toBe(realpathSync(run.worktreePath!));
-    // The agent must not inherit the server's PWD: an agent that follows $PWD would otherwise work
-    // in the folder Sakuban was started from, and commit there, instead of in its worktree.
     const [pwd, oldPwd, initCwd] = readFileSync(join(ws.log, `${run.id}.pwd.txt`), 'utf8').split('\n');
     expect(realpathSync(pwd)).toBe(realpathSync(run.worktreePath!));
     expect(pwd).not.toBe(process.env.PWD);
@@ -175,7 +165,6 @@ describe('starting runs', () => {
       maxParallelRuns: 1,
       agents: {
         fake: { label: 'Fake agent', command: [process.execPath, FAKE_AGENT, '{model}'], prompt: 'stdin', parser: 'claude-stream-json', models: ['ok'] },
-        // Needs a model and offers none, so it is only found out when the run is started.
         needy: { label: 'Needy agent', command: [process.execPath, FAKE_AGENT, '{model}'], prompt: 'stdin', parser: 'text' },
       },
     });
@@ -215,7 +204,7 @@ describe('starting runs', () => {
     expect(end.status).toBe('succeeded');
     expect(end.outcome!.specFiles.map((f) => f.path)).toEqual(['spec/01-intro.md']);
     expect(end.outcome!.files.map((f) => f.path).sort()).toEqual(['notes.txt', 'src/feature.txt']);
-    expect(end.outcome!.added).toBe(3); // two lines of feature, one of notes; the spec edit is not counted
+    expect(end.outcome!.added).toBe(3);
     expect(end.outcome!.commits.map((c) => c.subject)).toEqual(['Sakuban: work Fake agent left uncommitted', 'Add feature']);
     const message = ws.git('log', '-1', '--format=%B', end.outcome!.headCommit!);
     expect(message).toContain(`Sakuban-Run: ${end.id}`);
@@ -323,7 +312,6 @@ describe('restarts', () => {
     const end = second.store.get(run.id)!;
     expect(end).toMatchObject({ status: 'failed', endReason: 'interrupted' });
     expect(end.outcome!.files.map((f) => f.path)).toEqual(['partial.txt']);
-    // Killed with its wrapper, it left no note of when it ended: its last output is the nearest.
     expect(Date.parse(end.agentExitedAt!)).toBeLessThanOrEqual(Date.parse(end.finishedAt!));
   });
 
@@ -335,7 +323,6 @@ describe('restarts', () => {
     await waitFor(() => first.store.get(run.id)!.status === 'running' && existsSync(join(run.worktreePath!, 'partial.txt')), 'the agent to start');
     const pid = first.store.readProc(run.id)!.pid;
     first.close();
-    // Its wrapper outlives the agent long enough to write down when it ended.
     process.kill(-pid, 'SIGTERM');
     await waitFor(() => existsSync(first.store.paths(run.id).exit), 'the wrapper to record the exit');
     const exitedBy = Date.now();
@@ -394,11 +381,9 @@ describe('adopting a run’s work', () => {
     expect(result.run).toMatchObject({ verdict: 'adopted', appliedAt: expect.any(String) });
     expect(ws.git('status', '--porcelain', '--untracked-files=all').split('\n').sort()).toEqual(['A  notes.txt', 'A  src/feature.txt']);
     expect(ws.read('src/feature.txt')).toBe(ws.git('show', `${end.outcome!.headCommit}:src/feature.txt`) + '\n');
-    // The run's edit to the specification is a proposal, not code: it is not applied.
     expect(ws.read('spec/01-intro.md')).toBe(INTRO);
     expect(ws.git('rev-parse', 'HEAD')).toBe(end.startCommit);
 
-    // Applying again finds the files already there, and changes nothing.
     await expect(engine.applyCode(end.id)).rejects.toMatchObject({ status: 409 });
     expect(ws.git('status', '--porcelain', '--untracked-files=all').split('\n').sort()).toEqual(['A  notes.txt', 'A  src/feature.txt']);
   });
@@ -437,18 +422,15 @@ describe('adopting a run’s work', () => {
     await expect(engine.decideProposal(end.id, { key, decision: 'maybe' })).rejects.toMatchObject({ status: 400 });
     await expect(engine.decideProposal(end.id, { decision: 'declined' })).rejects.toMatchObject({ status: 400 });
 
-    // The decision is on the record, so it is still there after a restart.
     engine.close();
     const restarted = await engineOf(ws, ws.newContext());
     expect(restarted.store.get(end.id)!.proposalDecisions).toEqual({ [key]: 'declined' });
-    // A run that did not touch the specification proposes nothing.
     const plain = await done(restarted, (await startOne(restarted, 'ok')).id);
     expect(await restarted.proposals(plain.id)).toEqual({ files: [] });
   });
 });
 
 describe('records from disk', () => {
-  /** A finished record as Sakuban would write it, for a run that was never made here. */
   function plant(ws: TestWorkspace, fields: Partial<Run>): Run {
     const id = newRunId();
     const run = {
@@ -479,7 +461,6 @@ describe('records from disk', () => {
 
   it('ignores records this machine did not create, so a repository cannot bring its own', async () => {
     const ws = setup();
-    // Somebody else's checkout, with work in progress, named by a record shipped inside the workspace.
     const elsewhere = join(ws.home, 'elsewhere');
     mkdirSync(elsewhere);
     const git = (...args: string[]) => execFileSync('git', args, { cwd: elsewhere, encoding: 'utf8' }).trim();
@@ -561,7 +542,6 @@ describe('records from disk', () => {
     expect(before).toBeTruthy();
     expect(processStartTime(process.pid)).toBe(before);
     expect(processAlive(process.pid, before)).toBe(true);
-    // A time written down by an earlier version, in that server's own wording, still matches.
     expect(processAlive(process.pid, processStartTime(process.pid, false))).toBe(true);
     expect(processAlive(process.pid, 'Thu Jan  1 00:00:00 1970')).toBe(false);
   });

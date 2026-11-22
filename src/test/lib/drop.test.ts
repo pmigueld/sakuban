@@ -14,7 +14,6 @@ describe('placementAt', () => {
   const wide = { left: 100, top: 50, width: 400, height: 100 };
 
   it('is a subsection in the right-hand zone, which is capped at 72px on a wide card', () => {
-    // 400px wide: 28% would be 112px, so the zone is 72px and starts 72px in from the right.
     expect(placementAt(wide, 100 + 400 - 72, 60)).toBe('child');
     expect(placementAt(wide, 100 + 400 - 72 - 1, 60)).toBe('before');
     expect(placementAt(wide, 100 + 400 - 1, 140)).toBe('child');
@@ -74,7 +73,6 @@ describe('previewDrop', () => {
   });
 
   it('refuses a move that would take a heading past level 6', () => {
-    // Inner is level 2 with Sub beneath it; as a subsection of Six (level 6) it would be level 7.
     expect(previewDrop(spec, '03-deep#inner', '03-deep#six', 'child')).toEqual({ ok: false, text: REFUSAL_TEXT['too-deep'] });
   });
 });

@@ -90,7 +90,6 @@ describe('link resolution', () => {
     const titled = buildWorkspace([file('a.md', '# Top\n\n## Run lifecycle <!-- section:id="lifecycle" -->\n\n## Twice\n\n## Twice')]);
     expect(resolveLink(titled, 'a', { chapter: 'a', sectionId: 'Run Lifecycle', label: null })).toMatchObject({ ref: 'a#lifecycle' });
     expect(resolveLink(titled, 'a', { chapter: null, sectionId: 'Run lifecycle', label: null })).toMatchObject({ ref: 'a#lifecycle' });
-    // The id wins over a title that happens to slug the same way.
     expect(resolveLink(titled, 'a', { chapter: null, sectionId: 'twice', label: null })).toMatchObject({ ref: 'a#twice' });
   });
 
@@ -98,7 +97,6 @@ describe('link resolution', () => {
     const moved = buildWorkspace([file('05-renamed.md', '# Top <!-- section:id="top" -->\n\n## Plain'), file('06-other.md', '# Other')]);
     expect(resolveStoredRef(moved, '05-renamed#top')?.ref).toBe('05-renamed#top');
     expect(resolveStoredRef(moved, '04-old-name#top')?.ref).toBe('05-renamed#top');
-    // A derived id is not an identity, so it is never used to re-find a section.
     expect(resolveStoredRef(moved, '04-old-name#plain')).toBeNull();
     expect(resolveStoredRef(moved, '04-old-name#gone')).toBeNull();
   });
@@ -191,9 +189,7 @@ describe('renamedChapterName', () => {
   });
 
   it('falls back to the full key when the short name would point at another chapter', () => {
-    // After the rename two chapters are called "vision"; the short name would find the first one.
     expect(renamedChapterName(keys, 'execution', '03-execution', '09-vision')).toBe('09-vision');
-    // A file name that is only a number has no short form.
     expect(renamedChapterName(keys, 'execution', '03-execution', '07')).toBe('07');
   });
 });

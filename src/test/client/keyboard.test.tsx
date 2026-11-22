@@ -5,7 +5,6 @@ import { SpecFileData, hashText } from '../../core';
 import { useKeyboard } from '../../features/shell/useKeyboard';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-// Undo and redo are checked by what the keys ask for; the real ones are tested in history.test.ts.
 vi.mock('../../store/actions', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../store/actions')>();
   return { ...original, undo: vi.fn(() => Promise.resolve(false)), redo: vi.fn(() => Promise.resolve(false)) };

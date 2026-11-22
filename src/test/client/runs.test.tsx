@@ -7,13 +7,22 @@ import { formatDateTime } from '../../lib/format';
 import { api } from '../../api/client';
 import { RunsTab } from '../../features/margin/RunsTab';
 import { RunDetail } from '../../features/margin/RunDetail';
-import { getState, resetState, setFiles, setState } from '../../store/store';
+import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
 vi.mock('../../api/client', async (original) => {
   const actual = await original<typeof import('../../api/client')>();
   return {
     ...actual,
-    api: { ...actual.api, runEvents: vi.fn(), runContext: vi.fn(), deleteRun: vi.fn(), startRuns: vi.fn(), runProposals: vi.fn(), resumeRun: vi.fn() },
+    api: {
+      ...actual.api,
+      runEvents: vi.fn(),
+      runContext: vi.fn(),
+      deleteRun: vi.fn(),
+      startRuns: vi.fn(),
+      runProposals: vi.fn(),
+      resumeRun: vi.fn(),
+      bringOutRun: vi.fn(),
+    },
   };
 });
 
@@ -33,10 +42,9 @@ const AGENT: AgentInfo = {
     { id: 'model-b', label: 'model-b' },
   ],
   efforts: ['low', 'high'],
-  defaultModel: null,
+  defaultModel: null, isolation: 'off', isolationModes: ['off'], billingNote: null,
 };
 
-/** A run made against the section, built from the store's own revision so that it is current. */
 function makeRun(id: string, overrides: Partial<Run> = {}): Run {
   const revision = compileContext(getState().spec, REF, 'slice')?.revision ?? '';
   return {
@@ -91,7 +99,6 @@ function makeRun(id: string, overrides: Partial<Run> = {}): Run {
 
 const section = () => getState().spec.sectionByRef.get(REF)!;
 
-/** A finished workspace check, as the server records it. */
 function check(overrides: Partial<ScriptResult> = {}): ScriptResult {
   return {
     command: ['npm', 'test'],
@@ -108,7 +115,7 @@ function check(overrides: Partial<ScriptResult> = {}): ScriptResult {
 
 beforeEach(() => {
   localStorage.clear();
-  resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
+  resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' }, runMode: 'execute' });
   setFiles([file('01-engine.md', SPEC)]);
   setState({ agents: [AGENT], runsAvailable: { available: true, reason: null }, runs: [] });
   vi.mocked(api.runEvents).mockResolvedValue([]);
@@ -240,6 +247,20 @@ describe('RunDetail ending and resume', () => {
     expect(view.queryByRole('button', { name: 'Resume' })).toBeNull();
   });
 
+  it('offers neither for a run whose session was never saved, or whose agent never started', () => {
+    const unsaved = render(
+      <RunDetail run={makeRun('run-1', { ...LIMITED, sessionSaved: false, revision: 'an-older-revision' })} readOnly={false} />
+    );
+    expect(unsaved.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(unsaved.queryByRole('button', { name: 'Continue with spec changes' })).toBeNull();
+    unsaved.unmount();
+    const neverStarted = render(
+      <RunDetail run={makeRun('run-2', { ...LIMITED, startedAt: null, revision: 'an-older-revision' })} readOnly={false} />
+    );
+    expect(neverStarted.queryByRole('button', { name: 'Resume' })).toBeNull();
+    expect(neverStarted.queryByRole('button', { name: 'Continue with spec changes' })).toBeNull();
+  });
+
   it('offers neither for a cancelled run whose worktree was removed', () => {
     const view = render(
       <RunDetail run={makeRun('run-1', { status: 'cancelled', endReason: 'cancelled', sessionId: 'session-1', worktreeRemoved: true })} readOnly={false} />
@@ -316,5 +337,70 @@ describe('RunsTab ending and check', () => {
     expect(view.getByText('Check passed')).toBeInTheDocument();
     expect(view.getByText('Check failed')).toBeInTheDocument();
     expect(view.getByText('Checking…')).toBeInTheDocument();
+  });
+});
+
+describe('bringing a stranded run’s work out again', () => {
+  const STRANDED = {
+    status: 'failed',
+    endReason: 'bring-out-failed',
+    isolation: { mode: 'sandbox', sandbox: 'sakuban-20260101-000000000-abcdef' },
+    error: 'The work could not be brought out of its sandbox: the daemon said no. It is kept there; continuing the run, or bringing it out again, tries again.',
+    agentEnding: { status: 'succeeded', endReason: 'completed', error: null },
+  } as const;
+
+  function Detail({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
+    const run = useApp((s) => s.runs.find((r) => r.id === id));
+    return run ? <RunDetail run={run} readOnly={readOnly} /> : null;
+  }
+
+  it('offers the control, and shows the run’s own ending once the work comes out', async () => {
+    const run = makeRun('run-1', STRANDED as never);
+    setState({ runs: [run] });
+    vi.mocked(api.bringOutRun).mockResolvedValue(makeRun('run-1', { status: 'succeeded', endReason: 'completed' }));
+    const view = render(<Detail id="run-1" />);
+
+    fireEvent.click(view.getByRole('button', { name: 'Bring the work out again' }));
+    await waitFor(() => expect(api.bringOutRun).toHaveBeenCalledWith('run-1'));
+    await waitFor(() => expect(view.queryByRole('button', { name: /Bring the work out again|Try bringing it out again/ })).toBeNull());
+    expect(getState().runs[0].status).toBe('succeeded');
+    expect(view.getByText('Succeeded')).toBeInTheDocument();
+    expect(view.queryByText(/could not be brought out/)).toBeNull();
+  });
+
+  it('offers the attempt again when the work still does not come out', async () => {
+    const run = makeRun('run-1', STRANDED as never);
+    setState({ runs: [run] });
+    vi.mocked(api.bringOutRun).mockResolvedValue({
+      ...run,
+      error: 'The work could not be brought out of its sandbox: the volume is still there. It is kept there; bringing it out again may work.',
+    });
+    const view = render(<Detail id="run-1" />);
+
+    fireEvent.click(view.getByRole('button', { name: 'Bring the work out again' }));
+    await waitFor(() => expect(view.getByRole('button', { name: 'Try bringing it out again' })).toBeInTheDocument());
+    expect(getState().runs[0].error).toContain('bringing it out again may work');
+  });
+
+  it('is not offered in a copy that only reads runs', () => {
+    setState({ runs: [makeRun('run-1', STRANDED as never)], runMode: 'read-only' });
+    const view = render(<Detail id="run-1" />);
+    expect(view.queryByRole('button', { name: /work out|bringing it out/i })).toBeNull();
+  });
+
+  it('is not offered once a continuation that started holds the place', () => {
+    const parent = makeRun('run-1', STRANDED as never);
+    const child = makeRun('run-2', { parentRunId: 'run-1', startedAt: '2026-11-14T07:00:00.000Z' } as never);
+    setState({ runs: [parent, child] });
+    const view = render(<Detail id="run-1" />);
+    expect(view.queryByRole('button', { name: /work out|bringing it out/i })).toBeNull();
+  });
+
+  it('is offered when the continuation never started, so nothing else can bring the work out', () => {
+    const parent = makeRun('run-1', STRANDED as never);
+    const child = makeRun('run-2', { parentRunId: 'run-1', status: 'failed', startedAt: null } as never);
+    setState({ runs: [parent, child] });
+    const view = render(<Detail id="run-1" />);
+    expect(view.getByRole('button', { name: 'Bring the work out again' })).toBeInTheDocument();
   });
 });

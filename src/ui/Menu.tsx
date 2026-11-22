@@ -14,14 +14,11 @@ export interface MenuItem {
   onSelect: () => void;
   danger?: boolean;
   disabled?: boolean;
-  /** Draws a rule above this item. */
   separated?: boolean;
-  /** Short note shown at the right edge, such as the current value or a shortcut. */
   hint?: string;
 }
 
 export interface MenuProps {
-  /** Accessible name of the trigger button. */
   label: string;
   trigger: ReactNode;
   items: MenuItem[];
@@ -30,10 +27,8 @@ export interface MenuProps {
   triggerClassName?: string;
 }
 
-// The menu sits inside clickable cards, so its clicks must not reach them.
 const keepClickHere = (event: MouseEvent) => event.stopPropagation();
 
-/** A button that opens a short list of actions. Choosing an item runs it and closes the menu. */
 export function Menu({
   label,
   trigger,

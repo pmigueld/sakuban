@@ -32,7 +32,6 @@ export function CommandPalette<T>({
 }: CommandPaletteProps<T>) {
   const keys = items.map(itemKey);
   const first = keys[0] ?? null;
-  // The first item is highlighted again whenever the palette opens or the list of items changes.
   const signature = JSON.stringify([open, keys]);
   const [highlight, setHighlight] = useState<string | null>(first);
   const [seen, setSeen] = useState(signature);
@@ -49,7 +48,6 @@ export function CommandPalette<T>({
         className="on-page"
         data-variant="palette"
         onKeyDownCapture={(event) => {
-          // Escape closes even while a query is typed, rather than only clearing it.
           if (event.key !== 'Escape') return;
           event.preventDefault();
           event.stopPropagation();

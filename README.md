@@ -109,7 +109,7 @@ bun run test:desktop   # cargo: the desktop shell
 bun run lint           # type-check the client and the server, and refuse new code comments
 ```
 
-The code carries no comments. A design decision goes in [`docs/adr/`](docs/adr/); `scripts/comment-ratchet.json` holds the files that still have comments to the number they have, and `/delete-comment` clears them.
+The code carries no comments. A design decision goes in [`docs/adr/`](docs/adr/). `scripts/comment-ratchet.json` can hold a file that still has comments to the number it has, and `/delete-comment` clears them.
 
 | Folder | What is in it |
 | --- | --- |

@@ -2,16 +2,16 @@
 name: delete-comment
 description: Sort every code comment in a scope into tautology, stale, excuse or decision record, act on each, delete them, and tighten the comment ratchet.
 disable-model-invocation: true
-argument-hint: "[files or folders; default: every file in scripts/comment-ratchet.json]"
+argument-hint: "[files or folders; default: every file that has comments]"
 ---
 
 # Delete comments
 
-The code carries no prose comments (ADR `docs/adr/0001-decisions-live-in-adrs-not-comments.md`). `scripts/comments.mjs` finds them with a real parser, and `scripts/comment-ratchet.json` holds each file that still has some to the number of comment lines it has. This skill clears a scope and tightens the ratchet. Directives the tools act on (`DIRECTIVES` in `scripts/comments.mjs`) are not comments and stay.
+The code carries no prose comments (ADR `docs/adr/0001-decisions-live-in-adrs-not-comments.md`). `scripts/comments.mjs` finds them with a real parser, and `bun run lint` fails on any file with more comment lines than `scripts/comment-ratchet.json` allows (none, unless a file is listed there). This skill clears a scope and tightens the ratchet. Directives the tools act on (`DIRECTIVES` in `scripts/comments.mjs`) are not comments and stay.
 
 ## 1. Fix the scope
 
-The scope is the paths in the arguments, or else every file in `scripts/comment-ratchet.json`. Leave out files that an open pull request changes (`gh pr list --state open`, then `gh pr view <n> --json files`), so this pass does not conflict with them; the ratchet keeps holding those. Include them anyway only if the user asks.
+The scope is the paths in the arguments, or else every file that has comments: the files `node scripts/comments.mjs --list` names, which include those `bun run lint` reports and those the ratchet holds. Leave out files that an open pull request changes (`gh pr list --state open`, then `gh pr view <n> --json files`), so this pass does not conflict with them; the ratchet keeps holding those. Include them anyway only if the user asks.
 
 Done when you have the final file list and know which files were left out and why.
 

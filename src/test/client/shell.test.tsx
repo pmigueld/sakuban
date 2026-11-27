@@ -45,6 +45,21 @@ afterEach(() => {
 });
 
 describe('the view switch', () => {
+  it.each([
+    ['Columns', 'document', 'columns'],
+    ['Document', 'document', 'page'],
+    ['Ledger', 'ledger', 'columns'],
+  ] as const)('leaves every view unselected in Compare until %s is clicked', async (label, view, layout) => {
+    const user = userEvent.setup();
+    render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
+    setStore({ view: 'compare' });
+    const group = screen.getByRole('radiogroup', { name: 'View' });
+    expect(group.querySelector('[data-checked], [aria-checked="true"]')).toBeNull();
+    expect(group.querySelector('[data-slot="segmented-control-indicator"]')).toBeNull();
+    await user.click(within(group).getByRole('radio', { name: label }));
+    expect(getState()).toMatchObject({ view, layout });
+  });
+
   it('shows the layout in use, and Ledger when the ledger is open', async () => {
     render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
     const group = screen.getByRole('radiogroup', { name: 'View' });

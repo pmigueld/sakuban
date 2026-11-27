@@ -4,7 +4,7 @@ import { cleanup, render, screen, fireEvent, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { SpecFileData, hashText } from '../../core';
 import { DocumentView } from '../../features/document/DocumentView';
-import { isInteractive } from '../../features/document/SectionBlock';
+import { SectionBlock, isInteractive, sectionMenu } from '../../features/document/SectionBlock';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
@@ -47,6 +47,25 @@ describe('DocumentView', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it('disables Add subsection on the deepest heading', () => {
+    setFiles([file('deep.md', '##### Parent\n###### Child')]);
+    const [parent, child] = getState().spec.sections;
+    const addChild = (section: typeof parent) => sectionMenu(section).find(item => item.label === 'Add subsection');
+    expect(addChild(parent)?.disabled).toBeFalsy();
+    expect(addChild(child)?.disabled).toBe(true);
+  });
+
+  it.each(['running', 'queued', 'succeeded', 'failed', 'cancelled'] as const)('pairs the %s run dot with its status word', (status) => {
+    const chapter = getState().spec.chapters[0];
+    const count = status === 'succeeded' || status === 'failed' ? 2 : 1;
+    const label = count === 2 ? '2 runs' : '1 run';
+    render(<SectionBlock chapter={chapter} section={chapter.sections[0]} mark={null} dim={false}
+      editing={false} readOnly runCount={count} runStatus={status} />);
+    const button = screen.getByRole('button', { name: `${label} · ${status}` });
+    expect(button).toHaveAttribute('title', `${label}, ${status}. Show this section's runs.`);
+    expect(button.querySelector('.ui-dot')).toHaveAttribute('data-run', status);
   });
 
   it('renders every chapter in order as one page, without markers', () => {

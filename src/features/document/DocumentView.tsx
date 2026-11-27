@@ -3,7 +3,7 @@ import { FileCode2, Plus } from 'lucide-react';
 import { Chapter, compileContext, getDescendants, getLineage, getSection } from '../../core';
 import { addFirstSection, createChapter, openRawChapter } from '../../store/actions';
 import { getState, setState, useApp } from '../../store/store';
-import { groupRunsByRef, isActive } from '../../lib/runs';
+import { groupRunsByRef, sectionRunStatus } from '../../lib/runs';
 import { Button, IconButton } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { Seal } from '../shell/Seal';
@@ -172,7 +172,7 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
         {spec.chapters.map((chapter) => (
           <ChapterBlock key={chapter.key} chapter={chapter} readOnly={readOnly} raw={rawChapterKey === chapter.key}>
             {chapter.sections.map((section) => {
-              const sectionRuns = runsByRef.get(section.ref);
+              const sectionRuns = runsByRef.get(section.ref) ?? [];
               return (
                 <SectionBlock
                   key={section.ref}
@@ -182,8 +182,8 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
                   dim={lit !== null && !lit.has(section.ref)}
                   editing={!readOnly && editingRef === section.ref}
                   readOnly={readOnly}
-                  runCount={sectionRuns?.length ?? 0}
-                  runActive={sectionRuns?.some(isActive) ?? false}
+                  runCount={sectionRuns.length}
+                  runStatus={sectionRunStatus(sectionRuns)}
                 />
               );
             })}

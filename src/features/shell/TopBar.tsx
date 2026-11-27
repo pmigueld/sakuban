@@ -141,7 +141,7 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
       <Segmented<ViewChoice>
         label="View"
         className="ml-3"
-        value={view === 'ledger' ? 'ledger' : layout}
+        value={view === 'compare' ? null : view === 'ledger' ? 'ledger' : layout}
         onValueChange={chooseView}
         options={VIEW_OPTIONS}
       />

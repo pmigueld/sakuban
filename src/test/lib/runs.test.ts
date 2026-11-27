@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Run, RunEndReason, ScriptResult } from '../../core';
-import { ENDING_LABEL, canResume, checkState, endingLabel, runDurationMs, scriptDurationMs } from '../../lib/runs';
+import { Run, RunEndReason, RunStatus, ScriptResult } from '../../core';
+import { ENDING_LABEL, canResume, checkState, endingLabel, runDurationMs, scriptDurationMs, sectionRunStatus } from '../../lib/runs';
 
 function makeRun(overrides: Partial<Run> & { id: string }): Run {
   return {
@@ -65,6 +65,21 @@ function script(overrides: Partial<ScriptResult> = {}): ScriptResult {
     ...overrides,
   };
 }
+
+describe('sectionRunStatus', () => {
+  const cases: [RunStatus[], RunStatus | null][] = [
+    [[], null], [['running'], 'running'], [['queued'], 'queued'], [['failed'], 'failed'],
+    [['succeeded'], 'succeeded'], [['cancelled'], 'cancelled'],
+    [['failed', 'running'], 'running'], [['queued', 'running'], 'running'],
+    [['failed', 'queued'], 'queued'], [['failed', 'succeeded'], 'failed'],
+    [['succeeded', 'failed'], 'succeeded'], [['cancelled', 'failed'], 'cancelled'],
+  ];
+
+  it.each(cases)('summarizes newest-first statuses %j as %s', (statuses, expected) => {
+    const runs = statuses.map((status, index) => makeRun({ id: String(index), status }));
+    expect(sectionRunStatus(runs)).toBe(expected);
+  });
+});
 
 describe('runDurationMs', () => {
   it('ends at the moment the agent exited, not when Sakuban finished recording the run', () => {

@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { ArrowDown, ArrowUp, CornerDownRight, IndentDecrease, IndentIncrease, MoreHorizontal, Pencil, Play, Plus, Trash2 } from 'lucide-react';
-import { Chapter, SECTION_STATUSES, Section, sectionSource } from '../../core';
+import { Chapter, type RunStatus, SECTION_STATUSES, Section, sectionSource } from '../../core';
 import {
   addSection,
   addSectionAbove,
@@ -14,6 +14,7 @@ import {
   startEditing,
 } from '../../store/actions';
 import { plural } from '../../lib/format';
+import { RUN_STATUS_LABEL } from '../../lib/runs';
 import { IconButton } from '../../ui/Button';
 import { confirm } from '../../ui/confirm';
 import { Menu, type MenuItem } from '../../ui/Menu';
@@ -34,7 +35,7 @@ interface SectionBlockProps {
   editing: boolean;
   readOnly: boolean;
   runCount: number;
-  runActive: boolean;
+  runStatus: RunStatus | null;
 }
 
 const INTERACTIVE =
@@ -62,7 +63,7 @@ export function sectionMenu(section: Section): MenuItem[] {
   return [
     { label: 'Add section above', icon: <Plus size={14} />, hint: '⌘ ⇧ Enter', onSelect: () => void addSectionAbove(ref) },
     { label: 'Add section below', icon: <Plus size={14} />, hint: '⌘ Enter', onSelect: () => void addSection(ref, false) },
-    { label: 'Add subsection', icon: <CornerDownRight size={14} />, hint: '⌘ →', onSelect: () => void addSection(ref, true) },
+    { label: 'Add subsection', icon: <CornerDownRight size={14} />, hint: '⌘ →', disabled: section.level >= 6, onSelect: () => void addSection(ref, true) },
     { label: 'Move up', icon: <ArrowUp size={14} />, hint: '⌥ ↑', separated: true, onSelect: () => void reorderSection(ref, 'up') },
     { label: 'Move down', icon: <ArrowDown size={14} />, hint: '⌥ ↓', onSelect: () => void reorderSection(ref, 'down') },
     { label: 'Promote', icon: <IndentDecrease size={14} />, disabled: section.level <= 1, onSelect: () => void shiftLevel(ref, -1) },
@@ -94,8 +95,10 @@ export const SectionBlock = memo(function SectionBlock({
   editing,
   readOnly,
   runCount,
-  runActive,
+  runStatus,
 }: SectionBlockProps) {
+  const countLabel = plural(runCount, 'run');
+  const statusLabel = runStatus && RUN_STATUS_LABEL[runStatus].toLowerCase();
   const Heading = `h${Math.min(section.level, 6)}` as 'h1';
   const classes = ['sec', mark ? `is-${mark}` : '', dim ? 'is-dim' : ''].filter(Boolean).join(' ');
 
@@ -130,18 +133,18 @@ export const SectionBlock = memo(function SectionBlock({
                   <span className="status-word">{section.status}</span>
                 </span>
               )}
-              {runCount > 0 && (
+              {runStatus && (
                 <button
                   type="button"
                   className="sec-runs"
-                  title="Show this section's runs"
+                  title={`${countLabel}, ${statusLabel}. Show this section's runs.`}
                   onClick={() => {
                     select(section.ref);
                     openMargin('runs');
                   }}
                 >
-                  <span className="ui-dot" data-run={runActive ? 'running' : 'succeeded'} />
-                  {plural(runCount, 'run')}
+                  <span className="ui-dot" data-run={runStatus} />
+                  {countLabel} · {statusLabel}
                 </button>
               )}
               {!readOnly && (

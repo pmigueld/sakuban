@@ -137,6 +137,7 @@ afterEach(() => {
 describe('RunsTab launcher', () => {
   it('explains failed discovery and retries through loading to an empty agent list', async () => {
     resetSession();
+    setState({ agentDiscovery: { status: 'loading' } });
     vi.mocked(api.workspace).mockResolvedValue({
       name: 'ws', root: '/ws', specDir: 'spec', files: getState().files, git: null, runMode: 'execute',
       runs: { available: true, reason: null },
@@ -164,10 +165,26 @@ describe('RunsTab launcher', () => {
   });
 
   it('opens History when the first checkpoint can be made', () => {
-    setState({ git: { head: null, branch: 'main', dirtySpecFiles: ['01-engine.md'] }, runsAvailable: { available: false, reason: 'Make a first commit.' } });
+    setState({
+      git: { head: null, branch: 'main', dirtySpecFiles: ['01-engine.md'] },
+      runsAvailable: { available: false, reason: 'Make a first commit.', blocker: 'no-commits' },
+    });
     const view = render(<RunsTab section={section()} readOnly={false} />);
     fireEvent.click(view.getByRole('button', { name: 'Open History to make a checkpoint' }));
     expect(getState().marginTab).toBe('history');
+  });
+
+  it('offers History only where a first checkpoint is what runs are waiting for', () => {
+    const unborn = { head: null, branch: 'main', dirtySpecFiles: ['01-engine.md'] };
+    setState({ git: unborn, runsAvailable: { available: false, reason: 'Another Sakuban server is managing runs for this workspace.', blocker: 'other-server' } });
+    const view = render(<RunsTab section={section()} readOnly={false} />);
+    expect(view.container.querySelector('.run-note')).toHaveTextContent('Another Sakuban server');
+    expect(view.queryByRole('button', { name: /checkpoint/i })).not.toBeInTheDocument();
+    view.unmount();
+
+    setState({ git: { ...unborn, dirtySpecFiles: [] }, runsAvailable: { available: false, reason: 'Make a first commit.', blocker: 'no-commits' } });
+    const clean = render(<RunsTab section={section()} readOnly={false} />);
+    expect(clean.queryByRole('button', { name: /checkpoint/i })).not.toBeInTheDocument();
   });
 
   it('reports the scope the author chose', () => {

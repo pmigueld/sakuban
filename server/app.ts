@@ -117,7 +117,7 @@ export async function createApp(ctx: ServerContext, modules: RouteModule[] = [],
   app.get(
     '/api/workspace',
     route(async (): Promise<WorkspaceSnapshot> => {
-      const { files, git, runs } = await watcher.flush();
+      const { files, git, runs } = await watcher.open();
       return { name: ctx.name, root: ctx.root, specDir: ctx.specDir, git, files, runs, runMode: ctx.runMode };
     })
   );

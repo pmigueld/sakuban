@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFi
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { hashText } from '../src/core/hash.ts';
-import type { IsolationMode, RunMode, ServerEvent } from '../src/core/types.ts';
+import type { IsolationMode, RunMode, RunsAvailability, ServerEvent } from '../src/core/types.ts';
 import type { RepoInfo } from './git.ts';
 
 export interface AgentConfig {
@@ -77,7 +77,7 @@ export interface ServerContext {
   scripts: WorkspaceScripts;
   runMode: RunMode;
   bus: EventBus;
-  runsAvailability: (repo: RepoInfo | null) => Promise<{ available: boolean; reason: string | null }>;
+  runsAvailability: (repo: RepoInfo | null, options?: { passive?: boolean }) => Promise<RunsAvailability>;
   onChapterRenamed: (fromPath: string, toPath: string) => Promise<void>;
 }
 
@@ -338,7 +338,7 @@ export function createContext(rootArg: string, options: ContextOptions = {}): Se
     scripts: scriptsFor(user, root),
     runMode: options.runMode ?? 'execute',
     bus: createBus(),
-    runsAvailability: async () => ({ available: false, reason: 'Runs are not available in this build.' }),
+    runsAvailability: async () => ({ available: false, reason: 'Runs are not available in this build.', blocker: 'unsupported' }),
     onChapterRenamed: async () => {},
   };
 }

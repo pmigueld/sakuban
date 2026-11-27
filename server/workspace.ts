@@ -8,7 +8,7 @@ import { chapterKeyOf } from '../src/core/parse.ts';
 import { renamedChapterName } from '../src/core/workspace.ts';
 import type { RepositoryState, SpecFileData } from '../src/core/types.ts';
 import { HttpError, type ServerContext } from './context.ts';
-import { readRepository } from './git.ts';
+import { readGitState, repoInfo, repositoryMark, repositoryState, type RepoInfo } from './git.ts';
 import { serial } from './serial.ts';
 
 export function safeSpecPath(input: unknown): string {
@@ -187,20 +187,26 @@ export async function deleteSpecFile(ctx: ServerContext, pathInput: unknown, bas
 
 type WorkspaceContents = RepositoryState & { files: SpecFileData[] };
 
+type ScanMode = 'tick' | 'flush' | 'open';
+
+const MODE_RANK: Record<ScanMode, number> = { tick: 0, flush: 1, open: 2 };
+
 export interface SpecWatcher {
+  open(): Promise<WorkspaceContents>;
   flush(): Promise<WorkspaceContents>;
+  tick(): Promise<void>;
   close(): void;
 }
 
 export async function watchSpec(ctx: ServerContext): Promise<SpecWatcher> {
   let known = new Map<string, string>();
   for (const file of await listSpecFiles(ctx)) known.set(file.path, file.hash);
-  let previousRepository: string | undefined;
-  let scanning: Promise<WorkspaceContents> | null = null;
-  let again = false;
+  let seen: { state: RepositoryState; repo: RepoInfo | null; revision: string; mark: string } | null = null;
+  let running: Promise<WorkspaceContents> | null = null;
+  let queued: { mode: ScanMode; result: Promise<WorkspaceContents> } | null = null;
 
-  async function scan(): Promise<WorkspaceContents> {
-    const [files, repository] = await Promise.all([listSpecFiles(ctx), readRepository(ctx)]);
+  async function scan(mode: ScanMode): Promise<WorkspaceContents> {
+    const files = await listSpecFiles(ctx);
     const next = new Map<string, string>();
     const changed: SpecFileData[] = [];
     for (const file of files) {
@@ -209,42 +215,60 @@ export async function watchSpec(ctx: ServerContext): Promise<SpecWatcher> {
     }
     const removed = [...known.keys()].filter((path) => !next.has(path));
     known = next;
-    const revision = JSON.stringify(repository);
-    if (changed.length > 0 || removed.length > 0) {
-      ctx.bus.publish({ type: 'files', changed, removed, ...repository });
-    } else if (revision !== previousRepository) {
-      ctx.bus.publish({ type: 'git', ...repository });
+    const filesChanged = changed.length > 0 || removed.length > 0;
+
+    if (mode === 'tick' && !seen) {
+      if (filesChanged) ctx.bus.publish({ type: 'files', changed, removed, git: await readGitState(ctx, await repoInfo(ctx.root)) });
+      return { files, git: null, runs: { available: false, reason: null } };
     }
-    previousRepository = revision;
-    return { files, ...repository };
+    if (mode === 'tick' && seen && !filesChanged && (await repositoryMark(ctx.root, seen.repo)) === seen.mark) {
+      return { files, ...seen.state };
+    }
+
+    const repo = await repoInfo(ctx.root);
+    const state = await repositoryState(ctx, repo, { passive: mode !== 'open' });
+    const revision = JSON.stringify(state);
+    if (filesChanged) ctx.bus.publish({ type: 'files', changed, removed, ...state });
+    else if (seen && revision !== seen.revision) ctx.bus.publish({ type: 'git', ...state });
+    seen = { state, repo, revision, mark: await repositoryMark(ctx.root, repo) };
+    return { files, ...state };
   }
 
-  function flush(): Promise<WorkspaceContents> {
-    if (scanning) {
-      again = true;
-      return scanning;
-    }
-    scanning = (async () => {
-      try {
-        let contents: WorkspaceContents;
-        do {
-          again = false;
-          contents = await scan();
-        } while (again);
-        return contents;
-      } finally {
-        scanning = null;
-      }
-    })();
-    return scanning;
+  function begin(mode: ScanMode): Promise<WorkspaceContents> {
+    const current = scan(mode).finally(() => {
+      if (running === current) running = null;
+    });
+    running = current;
+    return current;
   }
+
+  function request(mode: ScanMode): Promise<WorkspaceContents> {
+    if (queued) {
+      if (MODE_RANK[mode] > MODE_RANK[queued.mode]) queued.mode = mode;
+      return queued.result;
+    }
+    if (!running) return begin(mode);
+    const waiting = { mode, result: Promise.resolve() as unknown as Promise<WorkspaceContents> };
+    waiting.result = running
+      .catch(() => undefined)
+      .then(() => {
+        queued = null;
+        return begin(waiting.mode);
+      });
+    queued = waiting;
+    return waiting.result;
+  }
+
+  const open = () => request('open');
+  const flush = () => request('flush');
+  const tick = () => request('tick').then(() => undefined);
 
   let timer: NodeJS.Timeout | null = null;
   const schedule = () => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      flush().catch((error) => console.error('[sakuban] spec scan failed:', error));
+      tick().catch((error) => console.error('[sakuban] spec scan failed:', error));
     }, 80);
   };
 
@@ -269,7 +293,9 @@ export async function watchSpec(ctx: ServerContext): Promise<SpecWatcher> {
   poll.unref();
 
   return {
+    open,
     flush,
+    tick,
     close() {
       if (timer) clearTimeout(timer);
       if (poll) clearInterval(poll);

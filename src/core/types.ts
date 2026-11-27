@@ -117,13 +117,21 @@ export interface WorktreeInfo {
   isMain: boolean;
 }
 
+export type RunBlocker = 'read-only' | 'other-server' | 'no-repository' | 'no-commits' | 'operation' | 'unsupported';
+
+export interface RunsAvailability {
+  available: boolean;
+  reason: string | null;
+  blocker?: RunBlocker;
+}
+
 export interface WorkspaceSnapshot {
   name: string;
   root: string;
   specDir: string;
   git: GitState | null;
   files: SpecFileData[];
-  runs: { available: boolean; reason: string | null };
+  runs: RunsAvailability;
   runMode: RunMode;
 }
 

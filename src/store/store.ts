@@ -8,6 +8,7 @@ import {
   RunEvent,
   RunMode,
   RunScope,
+  RunsAvailability,
   SpecFileData,
   SpecWorkspace,
   buildWorkspace,
@@ -46,7 +47,7 @@ export interface AppState {
   git: GitState | null;
   runs: Run[];
   agentDiscovery: AgentDiscovery;
-  runsAvailable: { available: boolean; reason: string | null };
+  runsAvailable: RunsAvailability;
   runMode: RunMode;
   liveEvents: Record<string, RunEvent[]>;
 

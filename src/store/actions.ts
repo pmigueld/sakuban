@@ -208,11 +208,11 @@ const sessionLogic = sessionMachine.provide({
         };
       });
     },
-    discoveringAgents: () => setState({ agentDiscovery: { status: 'loading' } }),
+    discoveringAgents: () => setState((s) => (s.agentDiscovery.status === 'ready' ? {} : { agentDiscovery: { status: 'loading' } })),
     noAgents: () => setState({ agentDiscovery: { status: 'empty' } }),
     agentLookupFailed: (_args, { error }) => {
       const reason = error instanceof Error && error.message ? error.message : 'The agent list could not be read.';
-      setState({ agentDiscovery: { status: 'failed', reason } });
+      setState((s) => (s.agentDiscovery.status === 'ready' ? {} : { agentDiscovery: { status: 'failed', reason } }));
     },
     applyAgents: (_args, { agents }) => setState({ agentDiscovery: { status: 'ready', agents } }),
     showOpening: () => setState({ phase: 'loading', error: null }),

@@ -23,7 +23,7 @@ vi.mock('../../api/client', async (original) => {
 });
 
 import { ApiError } from '../../api/client';
-import { checkpoint, connect, loadWorkspace, resetSession } from '../../store/actions';
+import { checkpoint, connect, loadRunsAndAgents, loadWorkspace, resetSession } from '../../store/actions';
 import { getState, resetState, setState } from '../../store/store';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
@@ -575,6 +575,45 @@ describe('the session the store keeps', () => {
     answer.resolve(SNAPSHOT);
     await opening;
     expect(getState().runs.find((r) => r.id === 'R')?.status).toBe('succeeded');
+  });
+
+  it('keeps the agents it found on screen through a later lookup, even one that fails', async () => {
+    mocks.workspace.mockResolvedValue(SNAPSHOT);
+    mocks.runs.mockResolvedValue([]);
+    mocks.agents.mockResolvedValueOnce([AGENT]);
+    await loadWorkspace();
+    expect(getState().agentDiscovery).toEqual({ status: 'ready', agents: [AGENT] });
+
+    const later = deferred<AgentInfo[]>();
+    mocks.agents.mockReturnValueOnce(later.promise);
+    const again = loadRunsAndAgents();
+    await tick();
+    expect(getState().agentDiscovery).toEqual({ status: 'ready', agents: [AGENT] });
+    const renamed = { ...AGENT, label: 'Claude Code, updated' };
+    later.resolve([renamed]);
+    await again;
+    expect(getState().agentDiscovery).toEqual({ status: 'ready', agents: [renamed] });
+
+    mocks.agents.mockRejectedValueOnce(new Error('The server did not answer'));
+    await loadRunsAndAgents();
+    expect(getState().agentDiscovery).toEqual({ status: 'ready', agents: [renamed] });
+  });
+
+  it('says it is looking again when the author retries a lookup that failed', async () => {
+    mocks.workspace.mockResolvedValue(SNAPSHOT);
+    mocks.runs.mockResolvedValue([]);
+    mocks.agents.mockRejectedValueOnce(new Error('The server did not answer'));
+    await loadWorkspace();
+    expect(getState().agentDiscovery).toEqual({ status: 'failed', reason: 'The server did not answer' });
+
+    const retry = deferred<AgentInfo[]>();
+    mocks.agents.mockReturnValueOnce(retry.promise);
+    const again = loadRunsAndAgents();
+    await tick();
+    expect(getState().agentDiscovery).toEqual({ status: 'loading' });
+    retry.resolve([AGENT]);
+    await again;
+    expect(getState().agentDiscovery).toEqual({ status: 'ready', agents: [AGENT] });
   });
 
   it('opens an empty workspace with both side panels closed, and leaves them as the author sets them after', async () => {

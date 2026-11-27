@@ -143,7 +143,7 @@ function Launcher({ section }: { section: Section }) {
   const agents = discovery.status === 'ready' ? discovery.agents : [];
   const scope = useApp((s) => s.scope);
   const available = useApp((s) => s.runsAvailable);
-  const canMakeFirstCheckpoint = useApp((s) => s.git?.head === null && s.git.dirtySpecFiles.length > 0);
+  const canMakeFirstCheckpoint = useApp((s) => s.runsAvailable.blocker === 'no-commits' && (s.git?.dirtySpecFiles.length ?? 0) > 0);
   const [choice, setChoice] = useState<Choice>(loadChoice);
   const [launch, send] = useMachine(launchLogic);
   const starting = launch.matches('starting');

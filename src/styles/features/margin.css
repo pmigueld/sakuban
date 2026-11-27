@@ -9,6 +9,15 @@
     border-left: 1px solid var(--rule);
   }
 
+  .history-version-toggle {
+    border-radius: calc(var(--radius-card) - 1px);
+  }
+
+  .history-version-toggle[aria-expanded='true'] {
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
   .history-version-toggle:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: -2px;

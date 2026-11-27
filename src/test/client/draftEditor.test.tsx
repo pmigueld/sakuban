@@ -137,7 +137,7 @@ describe('DraftEditor saving and leaving', () => {
     fireEvent.change(body, { target: { value: 'Refused text.' } });
     fireEvent.keyDown(body, { key: 'Enter', metaKey: true });
 
-    expect(await screen.findByText('Not saved. Your text is still here. This section changed on disk while you were editing.')).toBeInTheDocument();
+    expect(await screen.findByText('Not saved. This section changed on disk while you were editing.')).toBeInTheDocument();
     expect(body.value).toBe('Refused text.');
     expect(body.readOnly).toBe(false);
     expect(ended).not.toHaveBeenCalled();

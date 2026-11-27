@@ -313,6 +313,15 @@ export function move(direction: NavDirection): void {
 }
 
 export function setView(view: View): void {
+  const session = getState().editSession;
+  if (view !== 'document' && session) {
+    session.actor.send({ type: 'LEAVE', destination: { to: 'view', view } });
+    return;
+  }
+  showView(view);
+}
+
+function showView(view: View): void {
   setState({ view });
   writeHash();
 }
@@ -381,15 +390,19 @@ type Edit = (chapter: Chapter) => EditResult;
 
 type Recording = { seq: number; selectedBefore: string | null };
 
+type Refuse = (reason: string) => void;
+
+const sayRefusal: Refuse = (reason) => notify('error', reason);
+
 let editsAsked = 0;
 
-async function writeChapterEdit(key: string, edit: Edit, stale: string, recording: Recording | null): Promise<boolean> {
+async function writeChapterEdit(key: string, edit: Edit, stale: string, recording: Recording | null, refuse: Refuse): Promise<boolean> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const chapter = getState().spec.chapterByKey.get(key);
     if (!chapter) return false;
     const result = edit(chapter);
     if (result === null) {
-      notify('error', stale);
+      refuse(stale);
       return false;
     }
     const rename = typeof result === 'string' ? null : result;
@@ -413,32 +426,33 @@ async function writeChapterEdit(key: string, edit: Edit, stale: string, recordin
         continue;
       }
       if (!rename) applyFiles([{ path: chapter.path, content: chapter.content, hash: chapter.hash, mtimeMs: Date.now() }], []);
-      reportError(error, 'The chapter could not be saved');
+      refuse(error instanceof Error && error.message ? error.message : 'The chapter could not be saved');
       return false;
     } finally {
       if (rename) pendingRenames.delete(chapter.path);
     }
   }
-  notify('error', 'The chapter kept changing on disk while saving. Nothing was overwritten; try again in a moment.');
+  refuse('The chapter kept changing on disk while saving. Nothing was overwritten; try again in a moment.');
   return false;
 }
 
 const chapterQueues = new Map<string, Promise<unknown>>();
 
-function editChapter(key: string, edit: Edit, stale: string, options: { history?: boolean } = {}): Promise<boolean> {
+function editChapter(key: string, edit: Edit, stale: string, options: { history?: boolean; refuse?: Refuse } = {}): Promise<boolean> {
+  const refuse = options.refuse ?? sayRefusal;
   const recording: Recording | null = options.history === false ? null : { seq: ++editsAsked, selectedBefore: getState().selectedRef };
   if (recording && historyDone < historyAsked) {
     const waitFor = historyAsked;
     return new Promise((resolve, reject) => {
-      waitingEdits.push({ waitFor, admit: () => queueChapterEdit(key, edit, stale, recording).then(resolve, reject) });
+      waitingEdits.push({ waitFor, admit: () => queueChapterEdit(key, edit, stale, recording, refuse).then(resolve, reject) });
     });
   }
-  return queueChapterEdit(key, edit, stale, recording);
+  return queueChapterEdit(key, edit, stale, recording, refuse);
 }
 
-function queueChapterEdit(key: string, edit: Edit, stale: string, recording: Recording | null): Promise<boolean> {
+function queueChapterEdit(key: string, edit: Edit, stale: string, recording: Recording | null, refuse: Refuse): Promise<boolean> {
   const previous = chapterQueues.get(key) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(() => writeChapterEdit(key, edit, stale, recording));
+  const next = previous.catch(() => undefined).then(() => writeChapterEdit(key, edit, stale, recording, refuse));
   const tail = next.catch(() => undefined);
   chapterQueues.set(key, tail);
   void tail.then(() => {
@@ -461,31 +475,19 @@ function onSection(ref: string, apply: (chapter: Chapter, section: Section) => E
 
 const GONE = 'That section no longer exists in the file on disk, so the change was not applied.';
 
-function refusalSince(before: ReadonlySet<number>): string | null {
-  const said = getState()
-    .notices.filter((notice) => notice.kind === 'error' && !before.has(notice.id))
-    .at(-1);
-  if (!said) return null;
-  dismissNotice(said.id);
-  return said.text;
-}
-
-async function outcomeOf(save: () => Promise<boolean>): Promise<SaveOutcome> {
-  const before = new Set(getState().notices.map((notice) => notice.id));
-  return (await save()) ? { saved: true } : { saved: false, reason: refusalSince(before) };
-}
-
 function depart(destination: Destination | null): void {
   if (!destination) return;
   if (destination.to === 'section') selectNow(destination.ref, { scroll: destination.scroll });
   else if (destination.to === 'edit') startEditing(destination.ref);
   else if (destination.to === 'chapter') openRawChapter(destination.key);
+  else if (destination.to === 'view') showView(destination.view);
+  else if (destination.to === 'run') showRun(destination.id);
 }
 
-function openEditing(session: Omit<EditSession, 'actor'>, ref: string | null, draft: SectionDraft, save: (draft: SectionDraft) => Promise<boolean>): void {
+function openEditing(session: Omit<EditSession, 'actor'>, ref: string | null, draft: SectionDraft, save: (draft: SectionDraft) => Promise<SaveOutcome>): void {
   const actor: EditSessionActor = createActor(
     editSessionMachine.provide({
-      actors: { save: fromPromise<SaveOutcome, SectionDraft>(({ input }) => outcomeOf(() => save(input))) },
+      actors: { save: fromPromise<SaveOutcome, SectionDraft>(({ input }) => save(input)) },
       actions: {
         ended: () => setState((s) => (s.editSession?.actor === actor ? { editSession: null, editingRef: null } : {})),
         depart: (_args, { destination }) => depart(destination),
@@ -494,6 +496,7 @@ function openEditing(session: Omit<EditSession, 'actor'>, ref: string | null, dr
     { input: draft }
   );
   setState({ editSession: { ...session, actor }, editingRef: ref, ...(ref ? { selectedRef: ref, rawChapterKey: null } : {}) });
+  if (ref) writeHash();
   actor.start();
 }
 
@@ -516,7 +519,7 @@ export function startEditing(ref: string): void {
 export function openFirstCard(): void {
   const { editSession, spec } = getState();
   if (editSession || spec.chapters.length > 0) return;
-  openEditing({ first: true, level: 1 }, null, { title: '', body: '' }, (draft) => createChapter(draft.title, firstChapterSource(draft)));
+  openEditing({ first: true, level: 1 }, null, { title: '', body: '' }, (draft) => writeChapter(draft.title, firstChapterSource(draft)));
 }
 
 export function settleEditing(): Promise<boolean> {
@@ -526,16 +529,12 @@ export function settleEditing(): Promise<boolean> {
   return waitFor(session.actor, (snapshot) => !snapshot.matches('saving')).then((snapshot) => snapshot.matches('closed'));
 }
 
-export async function saveSectionSource(ref: string, baseSource: string, source: string): Promise<boolean> {
+const CHANGED_MEANWHILE = 'This section changed on disk while you were editing. Copy what you wrote, discard, and edit again.';
+
+export async function saveSectionSource(ref: string, baseSource: string, source: string): Promise<SaveOutcome> {
   const firstLine = source.split(/\r?\n/).find((line) => line.trim() !== '');
-  if (firstLine === undefined) {
-    notify('error', 'A section needs its heading. To remove the section, use Delete.');
-    return false;
-  }
-  if (!parseHeadingLine(firstLine)) {
-    notify('error', 'Keep the heading on the first line (for example "## Title"). To remove the section, use Delete.');
-    return false;
-  }
+  if (firstLine === undefined) return { saved: false, reason: 'A section needs its heading. To remove the section, use Delete.' };
+  if (!parseHeadingLine(firstLine)) return { saved: false, reason: 'A section needs a heading on its first line.' };
 
   let savedRef = ref;
   let swallowed: string[] = [];
@@ -560,15 +559,19 @@ export async function saveSectionSource(ref: string, baseSource: string, source:
     }
     return { content, refs };
   });
-  if (!target) return false;
+  if (!target) return { saved: false, reason: GONE };
 
-  const ok = await editChapter(target[0], target[1], 'This section changed on disk while you were editing. Your draft is still in the editor; copy it, cancel, and edit again.');
+  let reason: string | null = null;
+  const ok = await editChapter(target[0], target[1], CHANGED_MEANWHILE, {
+    refuse: (said) => {
+      reason = said;
+    },
+  });
   if (swallowed.length > 0) {
     const names = swallowed.slice(0, 3).join(', ') + (swallowed.length > 3 ? ` and ${swallowed.length - 3} more` : '');
-    notify('error', `This edit would swallow the sections after it (${names}). Check for a code fence or comment that is not closed.`);
-    return false;
+    return { saved: false, reason: `This edit would swallow the sections after it (${names}). Check for a code fence or comment that is not closed.` };
   }
-  return ok;
+  return ok ? { saved: true } : { saved: false, reason };
 }
 
 export async function setStatus(ref: string, status: SectionStatus | null): Promise<void> {
@@ -805,20 +808,25 @@ export function suggestChapterPath(title: string): string {
   return `${numbered ? `${String(next).padStart(width, '0')}-` : ''}${slugify(title)}.md`;
 }
 
-export async function createChapter(title: string, content?: string): Promise<boolean> {
+async function writeChapter(title: string, content?: string): Promise<SaveOutcome> {
   const clean = title.trim();
-  if (!clean) return false;
+  if (!clean) return { saved: false, reason: null };
   const path = suggestChapterPath(clean);
   try {
     const { file } = await api.writeFile({ path, content: content ?? newChapterContent(clean), baseHash: null });
     applyFiles([file], []);
     const first = getState().spec.chapterByKey.get(chapterKeyOf(path))?.sections[0];
     if (first) select(first.ref, { scroll: true });
-    return true;
+    return { saved: true };
   } catch (error) {
-    reportError(error, 'The chapter could not be created');
-    return false;
+    return { saved: false, reason: error instanceof Error && error.message ? error.message : 'The chapter could not be created' };
   }
+}
+
+export async function createChapter(title: string, content?: string): Promise<boolean> {
+  const outcome = await writeChapter(title, content);
+  if (!outcome.saved && outcome.reason) notify('error', outcome.reason);
+  return outcome.saved;
 }
 
 export async function importLegacy(): Promise<boolean> {
@@ -1089,6 +1097,17 @@ export function openRun(id: string | null): void {
     setState({ openRunId: null });
     return;
   }
+  const { runs, editSession, editingRef } = getState();
+  const run = runs.find((r) => r.id === id);
+  if (!run) return;
+  if (editSession && run.sectionRef !== editingRef) {
+    editSession.actor.send({ type: 'LEAVE', destination: { to: 'run', id } });
+    return;
+  }
+  showRun(id);
+}
+
+function showRun(id: string): void {
   const { runs, spec } = getState();
   const run = runs.find((r) => r.id === id);
   if (!run) return;

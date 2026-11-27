@@ -222,6 +222,11 @@
     text-align: left;
   }
 
+  .gslot:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
   .gslot:hover {
     background: color-mix(in oklab, var(--desk-ink) 12%, transparent);
   }
@@ -232,6 +237,10 @@
 
   .ggroup > .gcard + .gslot {
     margin-top: 6px;
+  }
+
+  .gwait .gcanvas {
+    cursor: default;
   }
 
   .gwait .gcol {

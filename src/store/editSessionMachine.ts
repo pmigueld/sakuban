@@ -7,6 +7,8 @@ export type Destination =
   | { to: 'section'; ref: string | null; scroll: boolean }
   | { to: 'edit'; ref: string }
   | { to: 'chapter'; key: string }
+  | { to: 'view'; view: 'ledger' | 'compare' }
+  | { to: 'run'; id: string }
   | { to: 'rest' };
 
 export interface EditSessionContext extends SectionDraft {

@@ -278,7 +278,7 @@ export function DraftEditor({
           )}
           {refused && (
             <span className="draft-note" role="alert">
-              Not saved. Your text is still here.{refusal ? ` ${refusal}` : ''}
+              Not saved. {refusal ?? 'Your text is still here.'}
             </span>
           )}
           <span className="draft-keys">

@@ -28,13 +28,20 @@ export function openSection(source: string): OpenedSection {
   };
 }
 
+function titleText(title: string): string {
+  return title
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function draftSource(opened: OpenedSection, draft: SectionDraft): string {
-  const head = `${'#'.repeat(opened.level)} ${draft.title.trim()}`;
+  const head = `${'#'.repeat(opened.level)} ${titleText(draft.title)}`;
   const body = bodyText(draft.body);
   return body ? `${head}\n${'\n'.repeat(opened.gap)}${body}` : head;
 }
 
 export function firstChapterSource(draft: SectionDraft): string {
   const body = bodyText(draft.body);
-  return `# ${draft.title.trim()}\n${body ? `\n${body}\n` : ''}`;
+  return `# ${titleText(draft.title)}\n${body ? `\n${body}\n` : ''}`;
 }

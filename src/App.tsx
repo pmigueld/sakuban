@@ -56,9 +56,13 @@ export default function App() {
     };
   }, [inDesktop]);
 
-  useEffect(() => {
-    if (readOnly) void settleEditing();
-  }, [readOnly]);
+  const toggleReading = () => {
+    if (readOnly) toggleReadOnly();
+    else
+      void settleEditing().then((closed) => {
+        if (closed) toggleReadOnly();
+      });
+  };
 
   useKeyboard(readOnly);
 
@@ -76,7 +80,7 @@ export default function App() {
     <div className="app">
       <TopBar
         readOnly={readOnly}
-        onToggleReadOnly={toggleReadOnly}
+        onToggleReadOnly={toggleReading}
         theme={theme}
         mode={mode}
         palette={palette}

@@ -50,7 +50,7 @@ Pressing Enter on the selected section, or double-clicking it, replaces its rend
 
 Cmd or Ctrl + Enter saves. Escape closes an editor in which nothing was changed; once the text has changed it asks first, and a second Escape discards while typing on keeps the text. While a save is under way the text cannot be changed and saving again does nothing, so a draft is written once.
 
-The editor belongs to the workspace, not to the view that shows it. Changing between the columns and the document keeps it open with its text. Everything that leaves it saves the draft first rather than losing it: selecting another section, editing another one, opening the chapter's raw text, turning on reading mode, and starting a run, which is then given the text just saved. If the draft cannot be saved, the editor stays open with the text and the reason, the author stays where they were, and no run is started.
+The editor belongs to the workspace, not to the view that shows it. Changing between the columns and the document keeps it open with its text. Everything that leaves it saves the draft first rather than losing it: selecting another section, editing another one, opening the chapter's raw text, the ledger or a comparison, following a run to another section, turning on reading mode, and starting a run, which is then given the text just saved. If the draft cannot be saved, the editor stays open with the text and the reason, the author stays where they were, reading mode stays off, and no run is started.
 
 A chapter can also be opened as raw text and edited whole.
 

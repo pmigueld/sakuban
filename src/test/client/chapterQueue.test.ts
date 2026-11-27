@@ -56,7 +56,7 @@ describe('edits to a chapter', () => {
       const save = saveSectionSource(ref, '# New section', '# Saving a link');
       await settle();
       pending[0]?.resolve();
-      expect(await save).toBe(true);
+      expect(await save).toEqual({ saved: true });
     } finally {
       stop();
     }
@@ -76,7 +76,8 @@ describe('edits to a chapter', () => {
     setState({ selectedRef: ref, editingRef: ref, viewRef: ref });
     window.history.replaceState(null, '', `#/s/${ref}`);
     vi.mocked(api.writeFile).mockRejectedValue(new Error('Permission denied'));
-    expect(await saveSectionSource(ref, '# New section', '# Saving a link')).toBe(false);
+    expect(await saveSectionSource(ref, '# New section', '# Saving a link')).toEqual({ saved: false, reason: 'Permission denied' });
+    expect(getState().notices).toEqual([]);
     expect(getState()).toMatchObject({ selectedRef: ref, editingRef: ref, viewRef: ref });
     expect(window.location.hash).toBe(`#/s/${ref}`);
   });
@@ -134,10 +135,10 @@ describe('edits to a chapter', () => {
     await settle();
     pending[2]?.resolve();
 
-    expect(await saving).toBe(false);
+    expect(await saving).toEqual({ saved: false, reason: expect.stringMatching(/would swallow the sections after it \(New section\)/) });
     expect(api.writeFile).toHaveBeenCalledTimes(2);
     expect(getState().spec.chapterByKey.get('01-one')?.sections.map((section) => section.title)).toEqual(['One', 'Two', 'New section']);
-    expect(getState().notices.map((notice) => notice.text).join(' ')).toMatch(/would swallow the sections after it/);
+    expect(getState().notices).toEqual([]);
   });
 
   it('does not hold up an edit to another chapter', async () => {

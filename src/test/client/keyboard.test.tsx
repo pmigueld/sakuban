@@ -46,6 +46,9 @@ function Page() {
       <div role="dialog" aria-label="Confirm">
         <button type="button">Cancel</button>
       </div>
+      <div className="draft">
+        <button type="button">Save the draft</button>
+      </div>
     </div>
   );
 }
@@ -73,6 +76,7 @@ describe('document shortcuts', () => {
     ['a segment', () => screen.getByRole('radio', { name: 'Columns' })],
     ['the trigger of a select', () => screen.getByRole('combobox', { name: 'Filter' })],
     ['a button in a dialog', () => screen.getByRole('button', { name: 'Cancel' })],
+    ['a button of the open editor', () => screen.getByRole('button', { name: 'Save the draft' })],
   ])('leave the keys to %s', (_name, target) => {
     setState({ openRunId: 'run-1' });
     for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'j', 'k', 'h', 'l', 'r', 'x', '[', ']', 'Escape', 'Enter']) {

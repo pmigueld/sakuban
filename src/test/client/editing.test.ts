@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RunTarget, SpecFileData, WriteFileRequest } from '../../core';
+import type { Run, RunTarget, SpecFileData, WriteFileRequest } from '../../core';
 import { compileContext, hashText } from '../../core';
 
 vi.mock('../../api/client', async (importOriginal) => {
@@ -12,14 +12,16 @@ import {
   createChapter,
   openFirstCard,
   openRawChapter,
+  openRun,
   removeSection,
   select,
   setLayout,
+  setView,
   settleEditing,
   startEditing,
   startRuns,
 } from '../../store/actions';
-import { getState, resetState, setFiles } from '../../store/store';
+import { getState, resetState, setFiles, setState } from '../../store/store';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
@@ -40,6 +42,8 @@ const ENGINE = [
 const RUNS = '01-engine#runs';
 const AGENTS = '01-engine#agents';
 const TARGETS: RunTarget[] = [{ agentId: 'claude', model: 'model-a' }];
+
+const runOf = (id: string, sectionRef: string) => ({ id, sectionRef, status: 'succeeded', createdAt: '2026-11-27T00:00:00.000Z' }) as Run;
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const editor = () => getState().editSession!.actor;
@@ -177,6 +181,49 @@ describe('leaving the editor', () => {
     await settle();
     expect(written()[0].content).toContain('A longer run.');
     expect(getState()).toMatchObject({ rawChapterKey: '01-engine', editingRef: null, editSession: null });
+  });
+
+  it('saves before the ledger or a comparison replaces the document, and stays if it cannot', async () => {
+    startEditing(RUNS);
+    type('A longer run.');
+    setView('ledger');
+    expect(getState().view).toBe('document');
+    await settle();
+    expect(written()[0].content).toContain('A longer run.');
+    expect(getState()).toMatchObject({ view: 'ledger', editingRef: null, editSession: null });
+
+    setView('document');
+    vi.mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
+    startEditing(RUNS);
+    type('More.');
+    setView('compare');
+    await settle();
+    expect(getState()).toMatchObject({ view: 'document', editingRef: RUNS });
+    expect(editor().getSnapshot().context.refusal).toBe('The disk is full');
+  });
+
+  it('saves before a run elsewhere is opened, so the selection never leaves the editor behind', async () => {
+    setState({ runs: [runOf('run-agents', AGENTS), runOf('run-runs', RUNS)] });
+    startEditing(RUNS);
+    type('A longer run.');
+
+    openRun('run-runs');
+    expect(getState()).toMatchObject({ openRunId: 'run-runs', selectedRef: RUNS, editingRef: RUNS });
+    expect(api.writeFile).not.toHaveBeenCalled();
+
+    openRun('run-agents');
+    expect(getState()).toMatchObject({ selectedRef: RUNS, editingRef: RUNS });
+    await settle();
+    expect(written()[0].content).toContain('A longer run.');
+    expect(getState()).toMatchObject({ openRunId: 'run-agents', selectedRef: AGENTS, editingRef: null, editSession: null });
+  });
+
+  it('puts the address on the section whose editor opens after another was saved', async () => {
+    startEditing(RUNS);
+    type('A longer run.');
+    startEditing(AGENTS);
+    await settle();
+    expect(window.location.hash).toBe(`#/s/${AGENTS}`);
   });
 
   it('settles: saves and closes, and says whether the editor is closed', async () => {

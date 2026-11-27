@@ -40,6 +40,13 @@ describe('draftSource', () => {
     expect(draftSource(opened, { title: 'Saving a link', body: 'Paste it.' })).toBe('## Saving a link\n\nPaste it.');
   });
 
+  it('keeps a marker typed or pasted into the title out of the heading line', () => {
+    const opened = openSection('## Runs\n\nText.');
+    expect(draftSource(opened, { title: 'Runs <!-- section:id="hijacked" --> and branches', body: 'Text.' })).toBe('## Runs and branches\n\nText.');
+    expect(draftSource(opened, { title: 'Runs <!-- never closed', body: 'Text.' })).toBe('## Runs\n\nText.');
+    expect(firstChapterSource({ title: 'Shelf <!-- section:id="x" -->', body: '' })).toBe('# Shelf\n');
+  });
+
   it('writes only the heading when the body is emptied', () => {
     const opened = openSection('## Runs\n\nText.');
     expect(draftSource(opened, { title: 'Runs', body: '  \n\n' })).toBe('## Runs');

@@ -27,7 +27,6 @@ export interface Notice {
 
 export interface EditSession {
   first: boolean;
-  level: number;
   actor: EditSessionActor;
 }
 

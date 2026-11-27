@@ -50,7 +50,7 @@ import { Destination, EditSessionActor, SaveOutcome, editSessionMachine, hasUnsa
 import { sessionMachine } from './sessionMachine';
 import { clearHistory, pushRedo, pushUndo, recordEdit, takeRedo, takeUndo } from './history';
 import type { HistoryEntry } from './history';
-import { EditSession, Layout, MarginTab, View, getState, setFiles, setState } from './store';
+import { Layout, MarginTab, View, getState, setFiles, setState } from './store';
 
 let noticeId = 0;
 
@@ -484,7 +484,7 @@ function depart(destination: Destination | null): void {
   else if (destination.to === 'run') showRun(destination.id);
 }
 
-function openEditing(session: Omit<EditSession, 'actor'>, ref: string | null, draft: SectionDraft, save: (draft: SectionDraft) => Promise<SaveOutcome>): void {
+function openEditing(first: boolean, ref: string | null, draft: SectionDraft, save: (draft: SectionDraft) => Promise<SaveOutcome>): void {
   const actor: EditSessionActor = createActor(
     editSessionMachine.provide({
       actors: { save: fromPromise<SaveOutcome, SectionDraft>(({ input }) => save(input)) },
@@ -495,7 +495,7 @@ function openEditing(session: Omit<EditSession, 'actor'>, ref: string | null, dr
     }),
     { input: draft }
   );
-  setState({ editSession: { ...session, actor }, editingRef: ref, ...(ref ? { selectedRef: ref, rawChapterKey: null } : {}) });
+  setState({ editSession: { first, actor }, editingRef: ref, ...(ref ? { selectedRef: ref, rawChapterKey: null } : {}) });
   if (ref) writeHash();
   actor.start();
 }
@@ -511,7 +511,7 @@ export function startEditing(ref: string): void {
   if (!section || !chapter) return;
   const base = sectionSource(chapter, section);
   const opened = openSection(base);
-  openEditing({ first: false, level: section.level }, ref, opened.draft, (draft) =>
+  openEditing(false, ref, opened.draft, (draft) =>
     saveSectionSource(getState().editingRef ?? ref, base, draftSource(opened, draft))
   );
 }
@@ -519,7 +519,7 @@ export function startEditing(ref: string): void {
 export function openFirstCard(): void {
   const { editSession, spec } = getState();
   if (editSession || spec.chapters.length > 0) return;
-  openEditing({ first: true, level: 1 }, null, { title: '', body: '' }, (draft) => writeChapter(draft.title, firstChapterSource(draft)));
+  openEditing(true, null, { title: '', body: '' }, (draft) => writeChapter(draft.title, firstChapterSource(draft)));
 }
 
 export function settleEditing(): Promise<boolean> {

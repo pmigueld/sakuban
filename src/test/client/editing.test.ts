@@ -62,12 +62,12 @@ beforeEach(() => {
 });
 
 describe('editing a section', () => {
-  it('opens it as a title and a body, selects it and keeps its level', () => {
+  it('opens it as a title and a body, and selects it', () => {
     startEditing(RUNS);
     const { editSession, editingRef, selectedRef } = getState();
     expect(editingRef).toBe(RUNS);
     expect(selectedRef).toBe(RUNS);
-    expect(editSession).toMatchObject({ first: false, level: 2 });
+    expect(editSession).toMatchObject({ first: false });
     expect(editor().getSnapshot().context).toMatchObject({ title: 'Runs', body: 'A run.' });
   });
 
@@ -316,7 +316,7 @@ describe('the first card of an empty workspace', () => {
 
   it('opens with nothing in it, and only where there are no chapters', () => {
     openFirstCard();
-    expect(getState().editSession).toMatchObject({ first: true, level: 1 });
+    expect(getState().editSession).toMatchObject({ first: true });
     expect(getState().editingRef).toBeNull();
     expect(editor().getSnapshot().context).toMatchObject({ title: '', body: '' });
 

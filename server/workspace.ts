@@ -226,7 +226,7 @@ export async function watchSpec(ctx: ServerContext): Promise<SpecWatcher> {
     }
 
     const repo = await repoInfo(ctx.root);
-    const state = await repositoryState(ctx, repo, { passive: mode !== 'open' });
+    const state = await repositoryState(ctx, repo, { passive: mode === 'tick' || (mode === 'flush' && seen !== null) });
     const revision = JSON.stringify(state);
     if (filesChanged) ctx.bus.publish({ type: 'files', changed, removed, ...state });
     else if (seen && revision !== seen.revision) ctx.bus.publish({ type: 'git', ...state });

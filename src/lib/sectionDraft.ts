@@ -28,7 +28,7 @@ export function openSection(source: string): OpenedSection {
   };
 }
 
-function titleText(title: string): string {
+export function titleText(title: string): string {
   return title
     .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
     .replace(/\s+/g, ' ')

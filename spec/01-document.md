@@ -42,7 +42,7 @@ A section's ref is its chapter key and id joined by `#`: `03-execution#runs`. Re
 
 A derived id changes when its title changes, so it is never relied on once something points at it. Sakuban writes a marker the first time an id has to survive an edit: when a section is renamed through the interface, when its status is set, when a link to it is inserted from the link list, and when a run is started against it. Writing a marker is an edit to the file like any other.
 
-A section added from the interface starts with a placeholder title and no marker. Nothing can point at it yet, so its id is the one its first real title gives it, and the placeholder's id is never the one that survives.
+A section added from the interface starts with a placeholder title and no marker. Until a marker is written for it, nothing can point at it, so its id is the one its first real title gives it and not the placeholder's.
 
 ### Markers <!-- section:id="markers" status="done" -->
 

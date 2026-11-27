@@ -342,6 +342,25 @@ describe('the first card of an empty workspace', () => {
     expect(getState().notices).toEqual([]);
   });
 
+  it('is saved and then gives way to the ledger when the author goes there, with its section selected', async () => {
+    openFirstCard();
+    editor().send({ type: 'TITLE', value: 'Bookmark shelf' });
+    setView('ledger');
+    await settle();
+
+    expect(written()).toHaveLength(1);
+    expect(getState()).toMatchObject({ view: 'ledger', selectedRef: '00-bookmark-shelf#bookmark-shelf', editingRef: null, editSession: null });
+  });
+
+  it('asks for a title when the title holds nothing but a comment', () => {
+    openFirstCard();
+    editor().send({ type: 'TITLE', value: '<!-- section:id="x" -->' });
+    editor().send({ type: 'SAVE' });
+
+    expect(editor().getSnapshot().matches({ editing: 'untitled' })).toBe(true);
+    expect(api.writeFile).not.toHaveBeenCalled();
+  });
+
   it('keeps what was typed when the file cannot be created', async () => {
     vi.mocked(api.writeFile).mockRejectedValue(new Error('The folder is read-only'));
     openFirstCard();

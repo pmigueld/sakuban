@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useSelector } from '@xstate/react';
+import { titleText } from '../../lib/sectionDraft';
 import { openFirstCard, suggestChapterPath } from '../../store/actions';
 import type { EditSessionActor } from '../../store/editSessionMachine';
 import { useApp } from '../../store/store';
@@ -7,7 +8,7 @@ import { DraftEditor } from '../document/DraftEditor';
 
 function FirstCard({ actor }: { actor: EditSessionActor }) {
   const specDir = useApp((s) => s.info?.specDir ?? 'spec');
-  const title = useSelector(actor, (snapshot) => snapshot.context.title.trim());
+  const title = useSelector(actor, (snapshot) => titleText(snapshot.context.title));
 
   return (
     <div className="ggroup">

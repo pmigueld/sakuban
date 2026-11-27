@@ -1,5 +1,5 @@
 import { assign, fromPromise, setup, type ActorRefFrom, type SnapshotFrom } from 'xstate';
-import type { SectionDraft } from '../lib/sectionDraft';
+import { titleText, type SectionDraft } from '../lib/sectionDraft';
 
 export type SaveOutcome = { saved: true } | { saved: false; reason: string | null };
 
@@ -39,7 +39,7 @@ export const editSessionMachine = setup({
   guards: {
     changed: ({ context }) => context.title !== context.opened.title || context.body !== context.opened.body,
     unchanged: ({ context }) => context.title === context.opened.title && context.body === context.opened.body,
-    untitled: ({ context }) => context.title.trim() === '',
+    untitled: ({ context }) => titleText(context.title) === '',
   },
 }).createMachine({
   id: 'editSession',

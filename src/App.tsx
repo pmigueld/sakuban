@@ -19,7 +19,7 @@ import { Button } from './ui/Button';
 import { ConfirmHost } from './ui/confirm';
 
 export default function App() {
-  const { theme, mode, palette, accent, readOnly, setTheme, setMode, setPalette, setAccent, toggleReadOnly } = usePreferences();
+  const { theme, mode, palette, accent, readOnly, setTheme, setMode, setPalette, setAccent, setReadOnly } = usePreferences();
   const phase = useApp((s) => s.phase);
   const error = useApp((s) => s.error);
   const view = useApp((s) => s.view);
@@ -57,10 +57,10 @@ export default function App() {
   }, [inDesktop]);
 
   const toggleReading = () => {
-    if (readOnly) toggleReadOnly();
+    if (readOnly) setReadOnly(false);
     else
       void settleEditing().then((closed) => {
-        if (closed) toggleReadOnly();
+        if (closed) setReadOnly(true);
       });
   };
 

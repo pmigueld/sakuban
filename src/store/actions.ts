@@ -45,7 +45,7 @@ import {
 } from '../core';
 import { LEGACY_HANDLED_KEY, legacyToMarkdown, pendingLegacy } from '../lib/legacy';
 import { columnNeighbor } from '../lib/columns';
-import { SectionDraft, draftSource, firstChapterSource, openSection } from '../lib/sectionDraft';
+import { SectionDraft, draftSource, firstChapterSource, openSection, titleText } from '../lib/sectionDraft';
 import { Destination, EditSessionActor, SaveOutcome, editSessionMachine, hasUnsavedText } from './editSessionMachine';
 import { sessionMachine } from './sessionMachine';
 import { clearHistory, pushRedo, pushUndo, recordEdit, takeRedo, takeUndo } from './history';
@@ -809,14 +809,15 @@ export function suggestChapterPath(title: string): string {
 }
 
 async function writeChapter(title: string, content?: string): Promise<SaveOutcome> {
-  const clean = title.trim();
+  const clean = titleText(title);
   if (!clean) return { saved: false, reason: null };
   const path = suggestChapterPath(clean);
   try {
     const { file } = await api.writeFile({ path, content: content ?? newChapterContent(clean), baseHash: null });
     applyFiles([file], []);
     const first = getState().spec.chapterByKey.get(chapterKeyOf(path))?.sections[0];
-    if (first) select(first.ref, { scroll: true });
+    if (first && getState().editSession?.first) selectNow(first.ref, { scroll: true });
+    else if (first) select(first.ref, { scroll: true });
     return { saved: true };
   } catch (error) {
     return { saved: false, reason: error instanceof Error && error.message ? error.message : 'The chapter could not be created' };

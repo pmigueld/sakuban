@@ -486,7 +486,7 @@ export class RunEngine {
   }
 
   async availability(repo?: RepoInfo | null, options: { passive?: boolean } = {}): Promise<RunsAvailability> {
-    const standingBy = options.passive === true && !this.owner && this.holder !== null;
+    const standingBy = options.passive === true && !this.owner;
     if (standingBy || !(await this.own())) {
       return { available: false, reason: this.notOwnerReason(), blocker: this.ctx.runMode === 'read-only' ? 'read-only' : 'other-server' };
     }

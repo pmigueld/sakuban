@@ -7,6 +7,7 @@ import type { SessionEvent } from '../../store/sessionMachine';
 
 const mocks = vi.hoisted(() => ({
   workspace: vi.fn(),
+  checkpoint: vi.fn(),
   runs: vi.fn(),
   agents: vi.fn(),
   subscribe: vi.fn(),
@@ -16,13 +17,13 @@ vi.mock('../../api/client', async (original) => {
   const real = await original<typeof import('../../api/client')>();
   return {
     ...real,
-    api: { ...real.api, workspace: mocks.workspace, runs: mocks.runs, agents: mocks.agents },
+    api: { ...real.api, workspace: mocks.workspace, checkpoint: mocks.checkpoint, runs: mocks.runs, agents: mocks.agents },
     subscribeToServer: mocks.subscribe,
   };
 });
 
 import { ApiError } from '../../api/client';
-import { connect, loadWorkspace, resetSession } from '../../store/actions';
+import { checkpoint, connect, loadWorkspace, resetSession } from '../../store/actions';
 import { getState, resetState, setState } from '../../store/store';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
@@ -529,7 +530,7 @@ describe('the session the store keeps', () => {
     expect(getState().files.map((f) => f.path)).toEqual(['01-engine.md']);
     expect(getState().spec.chapters.map((c) => c.key)).toEqual(['01-engine']);
     expect(getState().runs.map((r) => r.id)).toEqual(['r1']);
-    expect(getState().agents).toEqual([AGENT]);
+    expect(getState().agentDiscovery).toEqual({ status: 'ready', agents: [AGENT] });
     expect(mocks.subscribe).toHaveBeenCalledTimes(1);
 
     streamStatus!(true);
@@ -644,6 +645,34 @@ describe('the session the store keeps', () => {
     await loadWorkspace();
     expect(getState().runs).toEqual([]);
     expect(getState().openRunId).toBeNull();
+  });
+
+  it('keeps a newer readiness event when a checkpoint response arrives late', async () => {
+    const answer = deferred<{ git: null; runs: WorkspaceSnapshot['runs'] }>();
+    mocks.checkpoint.mockReturnValueOnce(answer.promise);
+    connect();
+    const saving = checkpoint('First checkpoint');
+    const runs = { available: false, reason: 'A merge is in progress.' };
+    streamEvent!({ type: 'git', git: null, runs });
+    answer.resolve({ git: null, runs: SNAPSHOT.runs });
+    expect(await saving).toBe(true);
+    expect(getState().runsAvailable).toEqual(runs);
+  });
+
+  it('keeps live run readiness when a workspace snapshot arrives late', async () => {
+    const answer = deferred<WorkspaceSnapshot>();
+    mocks.workspace.mockReturnValueOnce(answer.promise);
+    mocks.runs.mockResolvedValueOnce([]);
+    mocks.agents.mockResolvedValueOnce([]);
+    const opening = loadWorkspace();
+    connect();
+    const runs = { available: false, reason: 'Make a first commit.' };
+    streamEvent!({ type: 'git', git: null, runs });
+    answer.resolve(SNAPSHOT);
+    await opening;
+    expect(getState().runsAvailable).toEqual(runs);
+    streamEvent!({ type: 'files', changed: [], removed: [], git: null, runs: SNAPSHOT.runs });
+    expect(getState().runsAvailable).toEqual(SNAPSHOT.runs);
   });
 
   it('keeps a files event that arrived while the snapshot was on its way', async () => {

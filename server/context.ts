@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { hashText } from '../src/core/hash.ts';
 import type { IsolationMode, RunMode, ServerEvent } from '../src/core/types.ts';
+import type { RepoInfo } from './git.ts';
 
 export interface AgentConfig {
   label?: string;
@@ -76,7 +77,7 @@ export interface ServerContext {
   scripts: WorkspaceScripts;
   runMode: RunMode;
   bus: EventBus;
-  runsAvailability: () => Promise<{ available: boolean; reason: string | null }>;
+  runsAvailability: (repo: RepoInfo | null) => Promise<{ available: boolean; reason: string | null }>;
   onChapterRenamed: (fromPath: string, toPath: string) => Promise<void>;
 }
 

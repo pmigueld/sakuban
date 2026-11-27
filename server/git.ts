@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import type { Writable } from 'node:stream';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import type { Commit, GitState } from '../src/core/types.ts';
+import type { Commit, GitState, RepositoryState } from '../src/core/types.ts';
 import type { ServerContext } from './context.ts';
 import { serial } from './serial.ts';
 
@@ -166,22 +166,16 @@ export async function isGitRepo(ctx: ServerContext): Promise<boolean> {
   }
 }
 
-const prefixCache = new Map<string, string>();
+export async function readRepository(ctx: ServerContext): Promise<RepositoryState> {
+  const repo = await repoInfo(ctx.root);
+  const [git, runs] = await Promise.all([readGitState(ctx, repo), ctx.runsAvailability(repo)]);
+  return { git, runs };
+}
 
-export async function getGitState(ctx: ServerContext): Promise<GitState | null> {
-  if (!(await isGitRepo(ctx))) return null;
-  let prefix = prefixCache.get(ctx.root);
-  if (prefix === undefined) {
-    prefix = (await git(ctx.root, ['rev-parse', '--show-prefix'])).stdout.trim();
-    prefixCache.set(ctx.root, prefix);
-  }
-  const [branch, head, status] = await Promise.all([
-    git(ctx.root, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
-    git(ctx.root, ['rev-parse', '--verify', '--quiet', 'HEAD']),
-    git(ctx.root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ctx.specDir]),
-  ]);
-
-  const specPrefix = `${prefix}${ctx.specDir}/`;
+async function readGitState(ctx: ServerContext, repo: RepoInfo | null): Promise<GitState | null> {
+  if (!repo) return null;
+  const status = await git(ctx.root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ctx.specDir]);
+  const specPrefix = `${specRepoPath(ctx, repo)}/`;
   const dirty = new Set<string>();
   const entries = status.stdout.split('\0').filter(Boolean);
   for (let i = 0; i < entries.length; i++) {
@@ -195,8 +189,8 @@ export async function getGitState(ctx: ServerContext): Promise<GitState | null> 
   }
 
   return {
-    branch: branch.code === 0 ? branch.stdout.trim() : null,
-    head: head.code === 0 ? head.stdout.trim() : null,
+    branch: repo.branch,
+    head: repo.head,
     dirtySpecFiles: [...dirty].sort(),
   };
 }

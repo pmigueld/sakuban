@@ -6,8 +6,9 @@ import { rewriteLinkChapters } from '../src/core/edit.ts';
 import { hashText } from '../src/core/hash.ts';
 import { chapterKeyOf } from '../src/core/parse.ts';
 import { renamedChapterName } from '../src/core/workspace.ts';
-import type { GitState, SpecFileData } from '../src/core/types.ts';
+import type { RepositoryState, SpecFileData } from '../src/core/types.ts';
 import { HttpError, type ServerContext } from './context.ts';
+import { readRepository } from './git.ts';
 import { serial } from './serial.ts';
 
 export function safeSpecPath(input: unknown): string {
@@ -184,23 +185,22 @@ export async function deleteSpecFile(ctx: ServerContext, pathInput: unknown, bas
   await rm(join(ctx.specPath, path));
 }
 
+type WorkspaceContents = RepositoryState & { files: SpecFileData[] };
+
 export interface SpecWatcher {
-  flush(): Promise<void>;
+  flush(): Promise<WorkspaceContents>;
   close(): void;
 }
 
-export async function watchSpec(
-  ctx: ServerContext,
-  gitState: () => Promise<GitState | null>
-): Promise<SpecWatcher> {
+export async function watchSpec(ctx: ServerContext): Promise<SpecWatcher> {
   let known = new Map<string, string>();
   for (const file of await listSpecFiles(ctx)) known.set(file.path, file.hash);
-
-  let scanning: Promise<void> | null = null;
+  let previousRepository: string | undefined;
+  let scanning: Promise<WorkspaceContents> | null = null;
   let again = false;
 
-  async function scan(): Promise<void> {
-    const files = await listSpecFiles(ctx);
+  async function scan(): Promise<WorkspaceContents> {
+    const [files, repository] = await Promise.all([listSpecFiles(ctx), readRepository(ctx)]);
     const next = new Map<string, string>();
     const changed: SpecFileData[] = [];
     for (const file of files) {
@@ -209,22 +209,29 @@ export async function watchSpec(
     }
     const removed = [...known.keys()].filter((path) => !next.has(path));
     known = next;
+    const revision = JSON.stringify(repository);
     if (changed.length > 0 || removed.length > 0) {
-      ctx.bus.publish({ type: 'files', changed, removed, git: await gitState().catch(() => null) });
+      ctx.bus.publish({ type: 'files', changed, removed, ...repository });
+    } else if (revision !== previousRepository) {
+      ctx.bus.publish({ type: 'git', ...repository });
     }
+    previousRepository = revision;
+    return { files, ...repository };
   }
 
-  function flush(): Promise<void> {
+  function flush(): Promise<WorkspaceContents> {
     if (scanning) {
       again = true;
       return scanning;
     }
     scanning = (async () => {
       try {
+        let contents: WorkspaceContents;
         do {
           again = false;
-          await scan();
+          contents = await scan();
         } while (again);
+        return contents;
       } finally {
         scanning = null;
       }

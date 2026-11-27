@@ -23,6 +23,11 @@ export interface Notice {
   text: string;
 }
 
+export type AgentDiscovery =
+  | { status: 'loading' | 'empty' }
+  | { status: 'failed'; reason: string }
+  | { status: 'ready'; agents: AgentInfo[] };
+
 export interface AppState {
   phase: 'loading' | 'ready' | 'error';
   error: string | null;
@@ -33,7 +38,7 @@ export interface AppState {
   backlinks: Map<string, string[]>;
   git: GitState | null;
   runs: Run[];
-  agents: AgentInfo[];
+  agentDiscovery: AgentDiscovery;
   runsAvailable: { available: boolean; reason: string | null };
   runMode: RunMode;
   liveEvents: Record<string, RunEvent[]>;
@@ -89,7 +94,7 @@ export const initialState: AppState = {
   backlinks: new Map(),
   git: null,
   runs: [],
-  agents: [],
+  agentDiscovery: { status: 'loading' },
   runsAvailable: { available: false, reason: null },
   runMode: 'read-only',
   liveEvents: {},
@@ -126,9 +131,20 @@ export function setState(patch: Partial<AppState> | ((current: AppState) => Part
   for (const listener of listeners) listener();
 }
 
-export function setFiles(files: SpecFileData[]): void {
+export function setFiles(files: SpecFileData[], renamedRefs?: ReadonlyMap<string, string>): void {
   const spec = buildWorkspace(files);
-  setState({ files, spec, backlinks: computeBacklinks(spec) });
+  function retainedRef(ref: string | null): string | null {
+    if (!ref) return null;
+    const next = renamedRefs?.get(ref) ?? ref;
+    return spec.sectionByRef.has(next) ? next : null;
+  }
+  setState((s) => ({
+    files, spec, backlinks: computeBacklinks(spec),
+    selectedRef: retainedRef(s.selectedRef),
+    editingRef: retainedRef(s.editingRef),
+    viewRef: retainedRef(s.viewRef),
+    rawChapterKey: s.rawChapterKey && spec.chapterByKey.has(s.rawChapterKey) ? s.rawChapterKey : null,
+  }));
 }
 
 export function subscribe(listener: Listener): () => void {

@@ -484,10 +484,9 @@ export class RunEngine {
     if (!(await this.own())) throw new HttpError(409, this.notOwnerReason());
   }
 
-  async availability(): Promise<{ available: boolean; reason: string | null }> {
+  async availability(repo?: RepoInfo | null): Promise<{ available: boolean; reason: string | null }> {
     if (!(await this.own())) return { available: false, reason: this.notOwnerReason() };
-    const repo = await repoInfo(this.ctx.root);
-    return this.repoProblem(repo) ?? { available: true, reason: null };
+    return this.repoProblem(repo === undefined ? await repoInfo(this.ctx.root) : repo) ?? { available: true, reason: null };
   }
 
   private repoProblem(repo: RepoInfo | null): { available: false; reason: string } | null {

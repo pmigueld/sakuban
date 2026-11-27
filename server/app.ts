@@ -2,10 +2,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import type { ServerEvent, WorkspaceSnapshot } from '../src/core/types.ts';
 import { HttpError, type ServerContext } from './context.ts';
-import { getGitState } from './git.ts';
 import {
   deleteSpecFile,
-  listSpecFiles,
   renameChapter,
   watchSpec,
   writeSpecFile,
@@ -112,15 +110,14 @@ export async function createApp(ctx: ServerContext, modules: RouteModule[] = [],
   app.use(guard);
   app.use('/api', express.json({ limit: '16mb' }));
 
-  const watcher = await watchSpec(ctx, () => getGitState(ctx));
+  const watcher = await watchSpec(ctx);
 
   const change = (handler: Handler) => route((req, res) => specChange(ctx, async () => handler(req, res)));
 
   app.get(
     '/api/workspace',
     route(async (): Promise<WorkspaceSnapshot> => {
-      const [files, git] = await Promise.all([listSpecFiles(ctx), getGitState(ctx)]);
-      const runs = await ctx.runsAvailability();
+      const { files, git, runs } = await watcher.flush();
       return { name: ctx.name, root: ctx.root, specDir: ctx.specDir, git, files, runs, runMode: ctx.runMode };
     })
   );

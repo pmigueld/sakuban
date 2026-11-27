@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AgentInfo, Run, ScriptResult, SpecFileData, compileContext, hashText } from '../../core';
 import { formatDateTime } from '../../lib/format';
+import { loadWorkspace, resetSession } from '../../store/actions';
 import { api } from '../../api/client';
 import { RunsTab } from '../../features/margin/RunsTab';
 import { RunDetail } from '../../features/margin/RunDetail';
@@ -15,6 +16,9 @@ vi.mock('../../api/client', async (original) => {
     ...actual,
     api: {
       ...actual.api,
+      agents: vi.fn(),
+      workspace: vi.fn(),
+      runs: vi.fn(),
       runEvents: vi.fn(),
       runContext: vi.fn(),
       deleteRun: vi.fn(),
@@ -117,7 +121,7 @@ beforeEach(() => {
   localStorage.clear();
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' }, runMode: 'execute' });
   setFiles([file('01-engine.md', SPEC)]);
-  setState({ agents: [AGENT], runsAvailable: { available: true, reason: null }, runs: [] });
+  setState({ agentDiscovery: { status: 'ready', agents: [AGENT] }, runsAvailable: { available: true, reason: null }, runs: [] });
   vi.mocked(api.runEvents).mockResolvedValue([]);
   vi.mocked(api.runContext).mockResolvedValue({ context: 'The context text.' });
   vi.mocked(api.deleteRun).mockResolvedValue({ ok: true });
@@ -131,6 +135,41 @@ afterEach(() => {
 });
 
 describe('RunsTab launcher', () => {
+  it('explains failed discovery and retries through loading to an empty agent list', async () => {
+    resetSession();
+    vi.mocked(api.workspace).mockResolvedValue({
+      name: 'ws', root: '/ws', specDir: 'spec', files: getState().files, git: null, runMode: 'execute',
+      runs: { available: true, reason: null },
+    });
+    vi.mocked(api.runs).mockResolvedValue([]);
+    vi.mocked(api.agents).mockRejectedValueOnce(new Error('Agent discovery timed out'));
+    await loadWorkspace();
+    const view = render(<RunsTab section={section()} readOnly={false} />);
+    expect(view.getByText('Could not check which agents are installed.').closest('.run-note')).toContainElement(view.getByText('Agent discovery timed out'));
+    expect(getState().notices).toEqual([]);
+    let finish!: (agents: AgentInfo[]) => void;
+    vi.mocked(api.agents).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(view.getByRole('button', { name: /try again/i }));
+    expect(view.getByText('Looking for agents…')).toBeInTheDocument();
+    finish([]);
+    expect(await view.findByText(/No agent is installed on this machine/)).toBeInTheDocument();
+    expect(api.agents).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders the git instructions without backticks', () => {
+    setState({ git: null, runsAvailable: { available: false, reason: 'Run `git init` here and make a first commit.' } });
+    const view = render(<RunsTab section={section()} readOnly={false} />);
+    expect(view.container.querySelector('.run-note')).toHaveTextContent('Run git init here and make a first commit.');
+    expect(view.queryByRole('button', { name: /checkpoint/i })).not.toBeInTheDocument();
+  });
+
+  it('opens History when the first checkpoint can be made', () => {
+    setState({ git: { head: null, branch: 'main', dirtySpecFiles: ['01-engine.md'] }, runsAvailable: { available: false, reason: 'Make a first commit.' } });
+    const view = render(<RunsTab section={section()} readOnly={false} />);
+    fireEvent.click(view.getByRole('button', { name: 'Open History to make a checkpoint' }));
+    expect(getState().marginTab).toBe('history');
+  });
+
   it('reports the scope the author chose', () => {
     const view = render(<RunsTab section={section()} readOnly={false} />);
     const slice = view.getByRole('radio', { name: 'Slice' });

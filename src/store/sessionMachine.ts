@@ -52,6 +52,9 @@ export const sessionMachine = setup({
     applyEvent: (_args, _params: { event: ServerEvent }) => {},
     applySnapshot: (_args, _params: SnapshotParams) => {},
     applyRuns: (_args, _params: RunsParams) => {},
+    discoveringAgents: () => {},
+    noAgents: () => {},
+    agentLookupFailed: (_args, _params: { error: unknown }) => {},
     applyAgents: (_args, _params: AgentsParams) => {},
     showOpening: () => {},
     showFailed: (_args, _params: { error: unknown }) => {},
@@ -177,16 +180,25 @@ export const sessionMachine = setup({
                   initial: 'pending',
                   states: {
                     pending: {
+                      entry: 'discoveringAgents',
                       invoke: {
                         src: 'fetchAgents',
-                        onDone: {
-                          target: 'done',
-                          actions: { type: 'applyAgents', params: ({ event }) => ({ agents: event.output }) },
+                        onDone: [
+                          { guard: ({ event }) => event.output.length === 0, target: 'empty' },
+                          {
+                            target: 'found',
+                            actions: { type: 'applyAgents', params: ({ event }) => ({ agents: event.output }) },
+                          },
+                        ],
+                        onError: {
+                          target: 'failed',
+                          actions: { type: 'agentLookupFailed', params: ({ event }) => ({ error: event.error }) },
                         },
-                        onError: 'done',
                       },
                     },
-                    done: { type: 'final' },
+                    found: { type: 'final' },
+                    empty: { type: 'final', entry: 'noAgents' },
+                    failed: { type: 'final' },
                   },
                 },
               },

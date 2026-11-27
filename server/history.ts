@@ -1,11 +1,10 @@
-import type { Express } from 'express';
 import { sectionSource } from '../src/core/edit.ts';
 import { parseChapter, slugify } from '../src/core/parse.ts';
-import type { Chapter, Commit, GitState, Section, SectionVersion } from '../src/core/types.ts';
+import type { Chapter, Commit, RepositoryState, Section, SectionVersion } from '../src/core/types.ts';
 import { buildWorkspace, getSection, resolveStoredRef } from '../src/core/workspace.ts';
 import { route, type RouteModule } from './app.ts';
 import { HttpError, type ServerContext } from './context.ts';
-import { COMMIT_FORMAT, git, getGitState, parseCommitLine, readBlobs, repoInfo, specRepoPath, withRepoLock } from './git.ts';
+import { COMMIT_FORMAT, git, readRepository, parseCommitLine, readBlobs, repoInfo, specRepoPath, withRepoLock } from './git.ts';
 import { listSpecFiles, safeSpecPath } from './workspace.ts';
 
 const LOG_LIMIT = 200;
@@ -99,7 +98,11 @@ export async function sectionHistory(ctx: ServerContext, refInput: unknown): Pro
   return versions;
 }
 
-export async function checkpoint(ctx: ServerContext, messageInput: unknown): Promise<{ commit: Commit; git: GitState | null }> {
+export async function checkpoint(
+  ctx: ServerContext,
+  messageInput: unknown,
+  readState = () => readRepository(ctx)
+): Promise<{ commit: Commit } & RepositoryState> {
   if (typeof messageInput !== 'string' || !messageInput.trim()) throw new HttpError(400, 'A checkpoint needs a message');
   if (messageInput.length > 10_000) throw new HttpError(400, 'The message is too long');
   const repo = await repoInfo(ctx.root);
@@ -131,15 +134,12 @@ export async function checkpoint(ctx: ServerContext, messageInput: unknown): Pro
   const head = await git(top, ['log', '-1', `--format=${COMMIT_FORMAT}`]);
   const commit = parseCommitLine(head.stdout.trim());
   if (!commit) throw new HttpError(500, 'The checkpoint was made but could not be read back');
-  const state = await getGitState(ctx);
-  ctx.bus.publish({ type: 'git', git: state });
-  return { commit, git: state };
+  const { git: state, runs } = await readState();
+  return { commit, git: state, runs };
 }
 
-export function registerHistory(app: Express, ctx: ServerContext): void {
+export const register: RouteModule = (app, ctx, { watcher }) => {
   app.get('/api/history', route((req) => chapterHistory(ctx, req.query.path)));
   app.get('/api/history/section', route((req) => sectionHistory(ctx, req.query.ref)));
-  app.post('/api/checkpoint', route((req) => checkpoint(ctx, (req.body ?? {}).message)));
-}
-
-export const register: RouteModule = (app, ctx) => registerHistory(app, ctx);
+  app.post('/api/checkpoint', route((req) => checkpoint(ctx, (req.body ?? {}).message, watcher.flush)));
+};

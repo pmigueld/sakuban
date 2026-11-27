@@ -138,7 +138,7 @@ beforeEach(() => {
   localStorage.clear();
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' }, runMode: 'read-only' });
   setFiles([file('01-engine.md', SPEC)]);
-  setState({ agents: [CLAUDE], runsAvailable: { available: true, reason: null }, runs: [] });
+  setState({ agentDiscovery: { status: 'ready', agents: [CLAUDE] }, runsAvailable: { available: true, reason: null }, runs: [] });
   vi.mocked(api.runEvents).mockResolvedValue([]);
   vi.mocked(api.runContext).mockResolvedValue({ context: 'The context text.' });
   vi.mocked(api.runDiff).mockResolvedValue({ diff: '', files: [] });
@@ -235,20 +235,20 @@ describe('Compare in a copy that only reads runs', () => {
 
 describe('isolation', () => {
   it('says in a word how each agent is isolated, with the longer account on hover', () => {
-    setState({ agents: [CLAUDE, PI], runMode: 'execute' });
+    setState({ agentDiscovery: { status: 'ready', agents: [CLAUDE, PI] }, runMode: 'execute' });
     const view = render(<RunsTab section={section()} readOnly={false} />);
     expect(view.getByText('on your machine')).toHaveAttribute('title', ISOLATION_EXPLAINED.off);
     expect(view.getByText('tools in a container')).toHaveAttribute('title', ISOLATION_EXPLAINED.container);
   });
 
   it('shows an agent’s billing note beside it', () => {
-    setState({ agents: [PI], runMode: 'execute' });
+    setState({ agentDiscovery: { status: 'ready', agents: [PI] }, runMode: 'execute' });
     const view = render(<RunsTab section={section()} readOnly={false} />);
     expect(view.getByText(PI.billingNote!)).toBeInTheDocument();
   });
 
   it('shows the whole reason an agent is unavailable, with the word for its isolation', () => {
-    setState({ agents: [SANDBOX], runMode: 'execute' });
+    setState({ agentDiscovery: { status: 'ready', agents: [SANDBOX] }, runMode: 'execute' });
     const view = render(<RunsTab section={section()} readOnly={false} />);
     expect(view.getByText('in a sandbox')).toBeInTheDocument();
     expect(view.getByText(SANDBOX.reason!)).toBeInTheDocument();

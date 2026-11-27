@@ -3,7 +3,7 @@ import type {
   BranchInfo,
   BranchProposals,
   Commit,
-  GitState,
+  RepositoryState,
   ProposalDecision,
   ProposalFile,
   Run,
@@ -135,7 +135,7 @@ export const api = {
 
   history: (path?: string) => request<Commit[]>('GET', `/api/history${q({ path })}`),
   sectionHistory: (ref: string) => request<SectionVersion[]>('GET', `/api/history/section${q({ ref })}`),
-  checkpoint: (message: string) => request<{ commit: Commit; git: GitState | null }>('POST', '/api/checkpoint', { message }),
+  checkpoint: (message: string) => request<{ commit: Commit } & RepositoryState>('POST', '/api/checkpoint', { message }),
   worktrees: () => request<WorktreeInfo[]>('GET', '/api/git/worktrees'),
 };
 

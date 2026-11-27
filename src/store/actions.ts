@@ -3,6 +3,7 @@ import type { ActorRefFrom } from 'xstate';
 import { ApiError, api, subscribeToServer } from '../api/client';
 import {
   Chapter,
+  HeadingDepthError,
   InsertOptions,
   NavDirection,
   Placement,
@@ -47,7 +48,7 @@ import { columnNeighbor } from '../lib/columns';
 import { sessionMachine } from './sessionMachine';
 import { clearHistory, pushRedo, pushUndo, recordEdit, takeRedo, takeUndo } from './history';
 import type { HistoryEntry } from './history';
-import { AppState, Layout, MarginTab, View, getState, setFiles, setState } from './store';
+import { Layout, MarginTab, View, getState, setFiles, setState } from './store';
 
 let noticeId = 0;
 
@@ -65,24 +66,31 @@ function reportError(error: unknown, fallback: string): void {
   notify('error', error instanceof Error && error.message ? error.message : fallback);
 }
 
+interface SectionRename {
+  content: string;
+  refs: Map<string, string>;
+}
+
+const pendingRenames = new Map<string, SectionRename>();
+
 function applyFiles(changed: SpecFileData[], removed: string[]): void {
-  const byPath = new Map(getState().files.map((f) => [f.path, f]));
+  const state = getState();
+  const byPath = new Map(state.files.map((f) => [f.path, f]));
+  const renamedRefs = new Map<string, string>();
   let dirty = false;
   for (const path of removed) dirty = byPath.delete(path) || dirty;
   for (const file of changed) {
     if (byPath.get(file.path)?.hash === file.hash) continue;
     byPath.set(file.path, file);
+    const rename = pendingRenames.get(file.path);
+    if (rename?.content === file.content) {
+      for (const [from, to] of rename.refs) renamedRefs.set(from, to);
+    }
     dirty = true;
   }
   if (!dirty) return;
-  setFiles([...byPath.values()]);
-
-  const { selectedRef, editingRef, spec, rawChapterKey } = getState();
-  const patch: Partial<AppState> = {};
-  if (editingRef && !spec.sectionByRef.has(editingRef)) patch.editingRef = null;
-  if (rawChapterKey && !spec.chapterByKey.has(rawChapterKey)) patch.rawChapterKey = null;
-  if (selectedRef && !spec.sectionByRef.has(selectedRef)) patch.selectedRef = null;
-  if (Object.keys(patch).length > 0) setState(patch);
+  setFiles([...byPath.values()], renamedRefs);
+  if (state.selectedRef && renamedRefs.has(state.selectedRef)) writeHash();
 }
 
 function handleServerEvent(event: ServerEvent): void {
@@ -90,11 +98,9 @@ function handleServerEvent(event: ServerEvent): void {
     case 'hello':
       break;
     case 'files':
-      applyFiles(event.changed, event.removed);
-      setState({ git: event.git });
-      break;
     case 'git':
-      setState({ git: event.git });
+      if (event.type === 'files') applyFiles(event.changed, event.removed);
+      setState({ git: event.git, runsAvailable: event.runs ?? getState().runsAvailable });
       break;
     case 'run':
       setState((s) => {
@@ -145,13 +151,15 @@ const sessionLogic = sessionMachine.provide({
       if (first) clearHistory();
       const files = new Map(snapshot.files.map((f) => [f.path, f]));
       let git = snapshot.git;
+      let runsAvailable = snapshot.runs;
       for (const event of replay) {
         if (event.type === 'files') {
           for (const path of event.removed) files.delete(path);
           for (const changed of event.changed) files.set(changed.path, changed);
+        }
+        if (event.type === 'files' || event.type === 'git') {
           git = event.git;
-        } else if (event.type === 'git') {
-          git = event.git;
+          runsAvailable = event.runs ?? runsAvailable;
         }
       }
       applyFiles([...files.values()], getState().files.map((f) => f.path).filter((path) => !files.has(path)));
@@ -160,7 +168,7 @@ const sessionLogic = sessionMachine.provide({
         error: null,
         info: { name: snapshot.name, root: snapshot.root, specDir: snapshot.specDir },
         git,
-        runsAvailable: snapshot.runs,
+        runsAvailable,
         runMode: snapshot.runMode,
       });
       if (first) restoreFromHash();
@@ -178,7 +186,13 @@ const sessionLogic = sessionMachine.provide({
         };
       });
     },
-    applyAgents: (_args, { agents }) => setState({ agents }),
+    discoveringAgents: () => setState({ agentDiscovery: { status: 'loading' } }),
+    noAgents: () => setState({ agentDiscovery: { status: 'empty' } }),
+    agentLookupFailed: (_args, { error }) => {
+      const reason = error instanceof Error && error.message ? error.message : 'The agent list could not be read.';
+      setState({ agentDiscovery: { status: 'failed', reason } });
+    },
+    applyAgents: (_args, { agents }) => setState({ agentDiscovery: { status: 'ready', agents } }),
     showOpening: () => setState({ phase: 'loading', error: null }),
     showFailed: (_args, { error }) =>
       setState({ phase: 'error', error: error instanceof Error ? error.message : 'Could not load the workspace' }),
@@ -211,7 +225,7 @@ function whenSettled(actor: SessionActor): Promise<void> {
   );
 }
 
-function loadRunsAndAgents(): Promise<void> {
+export function loadRunsAndAgents(): Promise<void> {
   const actor = session();
   actor.send({ type: 'SYNC_RUNS' });
   return whenSettled(actor);
@@ -330,7 +344,8 @@ export function setSwitcherOpen(open: boolean): void {
   setState({ switcherOpen: open });
 }
 
-type Edit = (chapter: Chapter) => string | null;
+type EditResult = string | SectionRename | null;
+type Edit = (chapter: Chapter) => EditResult;
 
 type Recording = { seq: number; selectedBefore: string | null };
 
@@ -340,14 +355,17 @@ async function writeChapterEdit(key: string, edit: Edit, stale: string, recordin
   for (let attempt = 0; attempt < 3; attempt++) {
     const chapter = getState().spec.chapterByKey.get(key);
     if (!chapter) return false;
-    const content = edit(chapter);
-    if (content === null) {
+    const result = edit(chapter);
+    if (result === null) {
       notify('error', stale);
       return false;
     }
+    const rename = typeof result === 'string' ? null : result;
+    const content = typeof result === 'string' ? result : result.content;
     if (content === chapter.content) return true;
 
-    applyFiles([{ path: chapter.path, content, hash: hashText(content), mtimeMs: Date.now() }], []);
+    if (rename) pendingRenames.set(chapter.path, rename);
+    else applyFiles([{ path: chapter.path, content, hash: hashText(content), mtimeMs: Date.now() }], []);
     try {
       const { file } = await api.writeFile({ path: chapter.path, content, baseHash: chapter.hash });
       applyFiles([file], []);
@@ -362,9 +380,11 @@ async function writeChapterEdit(key: string, edit: Edit, stale: string, recordin
         else applyFiles([], [chapter.path]);
         continue;
       }
-      applyFiles([{ path: chapter.path, content: chapter.content, hash: chapter.hash, mtimeMs: Date.now() }], []);
+      if (!rename) applyFiles([{ path: chapter.path, content: chapter.content, hash: chapter.hash, mtimeMs: Date.now() }], []);
       reportError(error, 'The chapter could not be saved');
       return false;
+    } finally {
+      if (rename) pendingRenames.delete(chapter.path);
     }
   }
   notify('error', 'The chapter kept changing on disk while saving. Nothing was overwritten; try again in a moment.');
@@ -395,7 +415,7 @@ function queueChapterEdit(key: string, edit: Edit, stale: string, recording: Rec
   return next;
 }
 
-function onSection(ref: string, apply: (chapter: Chapter, section: Section) => string | null): [key: string, edit: Edit] | null {
+function onSection(ref: string, apply: (chapter: Chapter, section: Section) => EditResult): [key: string, edit: Edit] | null {
   const { chapterKey, sectionId } = splitRef(ref);
   if (!sectionId) return null;
   return [
@@ -428,12 +448,27 @@ export async function saveSectionSource(ref: string, baseSource: string, source:
     return false;
   }
 
+  let savedRef = ref;
   let swallowed: string[] = [];
   const target = onSection(ref, (chapter, section) => {
     if (sectionSource(chapter, section) !== baseSource) return null;
     const content = replaceSectionSource(chapter, section, source);
-    swallowed = structuralDamage(chapter, parseChapter({ path: chapter.path, content }), section.id);
-    return swallowed.length > 0 ? chapter.content : content;
+    const next = parseChapter({ path: chapter.path, content });
+    swallowed = structuralDamage(chapter, next, section.id);
+    if (swallowed.length > 0) return chapter.content;
+
+    const index = chapter.sections.indexOf(section);
+    const renamed = next.sections[index];
+    savedRef = renamed?.ref ?? ref;
+    if (savedRef === ref) return content;
+    const refs = new Map([[ref, renamed.ref]]);
+    const added = next.sections.length - chapter.sections.length;
+    for (let i = index + 1; i < chapter.sections.length; i++) {
+      const from = chapter.sections[i].ref;
+      const to = next.sections[i + added].ref;
+      if (from !== to) refs.set(from, to);
+    }
+    return { content, refs };
   });
   if (!target) return false;
 
@@ -443,7 +478,7 @@ export async function saveSectionSource(ref: string, baseSource: string, source:
     notify('error', `This edit would swallow the sections after it (${names}). Check for a code fence or comment that is not closed.`);
     return false;
   }
-  if (ok && getState().editingRef === ref) setState({ editingRef: null });
+  if (ok && getState().editingRef === savedRef) setState({ editingRef: null });
   return ok;
 }
 
@@ -472,7 +507,14 @@ async function insertAndEdit(ref: string, place: (section: Section) => InsertOpt
     headingLine = result.headingLine;
     return result.content;
   });
-  if (!target || !(await editChapter(target[0], target[1], GONE))) return;
+  if (!target) return;
+  try {
+    if (!(await editChapter(target[0], target[1], GONE))) return;
+  } catch (error) {
+    if (!(error instanceof HeadingDepthError)) throw error;
+    notify('info', error.message);
+    return;
+  }
   const created = getState().spec.chapterByKey.get(target[0])?.sections.find((s) => s.headingLine === headingLine);
   if (created) {
     select(created.ref, { scroll: true });
@@ -964,9 +1006,13 @@ export function openRun(id: string | null): void {
 }
 
 export async function checkpoint(message: string): Promise<boolean> {
+  const before = getState();
   try {
-    const { git } = await api.checkpoint(message);
-    setState({ git });
+    const { git, runs } = await api.checkpoint(message);
+    const current = getState();
+    if (current.git === before.git && current.runsAvailable === before.runsAvailable) {
+      setState({ git, runsAvailable: runs ?? current.runsAvailable });
+    }
     return true;
   } catch (error) {
     reportError(error, 'The checkpoint could not be made');

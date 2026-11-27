@@ -13,7 +13,7 @@ export function engineFor(ctx: ServerContext): RunEngine | undefined {
 export async function registerRuns(app: Express, ctx: ServerContext, options: EngineOptions = {}): Promise<RunEngine> {
   const engine = await createRunEngine(ctx, options);
   engines.set(ctx, engine);
-  ctx.runsAvailability = () => engine.availability();
+  ctx.runsAvailability = (repo) => engine.availability(repo);
   ctx.onChapterRenamed = (from, to) => engine.renameChapter(from, to);
 
   app.get('/api/agents', route(() => listAgents(ctx)));

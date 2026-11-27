@@ -12,6 +12,21 @@ You write one markdown document, split across as many files as it needs. It open
 
 The design is written down in [`spec/`](spec/), in the format Sakuban itself reads. Start with [`spec/00-vision.md`](spec/00-vision.md).
 
+## Three views
+
+The header switches between three views of the same workspace.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/screenshots/views-dark.gif">
+  <img src=".github/screenshots/views-light.gif" alt="The Columns, Document and Ledger views of Sakuban, each shown in every theme in turn" width="100%">
+</picture>
+
+- **Columns** is what a workspace opens in: the specification as a tree of cards, each section between its parent and its subsections.
+- **Document** is the same sections as one flowing page. The margin beside it holds everything about the selected section that is not its text: here, its runs.
+- **Ledger** is a table of every run in the workspace: its section and model, how it ended, what it cost and what it changed.
+
+Each view is shown in every theme in turn: Modern in its three sets of colours (Neutral, Catppuccin and Solarized) and, in light, Retro. The picture follows your light or dark setting. It shows Sakuban's own specification; the runs were made by a stand-in agent that calls no model.
+
 ## Run it
 
 Requires Node 20.11 or later and [Bun](https://bun.sh) (or npm) for installing dependencies, plus git.

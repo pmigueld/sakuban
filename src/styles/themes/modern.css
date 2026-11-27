@@ -53,6 +53,8 @@
   --surface-well: var(--raised);
   --surface-track: color-mix(in oklab, var(--ink) 7%, transparent);
 
+  --radius-xs: 2px;
+  --radius-sm: 4px;
   --radius-control: 6px;
   --radius-card: 8px;
   --radius-pop: 10px;

@@ -7,6 +7,7 @@ export interface ColumnGroup {
   label: string | null;
   preamble: string | null;
   sections: Section[];
+  slot?: string;
 }
 
 export interface Column {
@@ -48,6 +49,36 @@ export function buildColumns(spec: SpecWorkspace): Column[] {
     }
   }
   return columns;
+}
+
+export function withChildSlot(columns: Column[], spec: SpecWorkspace, ref: string | null): Column[] {
+  const parent = getSection(spec, ref);
+  if (!parent || parent.level >= 6) return columns;
+  const depth = parent.depth + 1;
+  const column = columns[depth];
+  const waiting: ColumnGroup = {
+    key: `${parent.ref}/slot`,
+    chapterKey: parent.chapterKey,
+    parentRef: parent.ref,
+    label: null,
+    preamble: null,
+    sections: [],
+    slot: parent.ref,
+  };
+  if (!column) return [...columns, { depth, groups: [waiting] }];
+
+  const beneath = column.groups.findIndex((group) => group.parentRef === parent.ref);
+  if (beneath !== -1) {
+    const groups = column.groups.map((group, index) => (index === beneath ? { ...group, slot: parent.ref } : group));
+    return columns.map((other) => (other === column ? { ...column, groups } : other));
+  }
+
+  const order = new Map(spec.sections.map((section, index) => [section.ref, index]));
+  const place = order.get(parent.ref) ?? 0;
+  const after = column.groups.findIndex((group) => (order.get(group.sections[0]?.ref ?? '') ?? -1) > place);
+  const at = after === -1 ? column.groups.length : after;
+  const groups = [...column.groups.slice(0, at), waiting, ...column.groups.slice(at)];
+  return columns.map((other) => (other === column ? { ...column, groups } : other));
 }
 
 export function columnNeighbor(spec: SpecWorkspace, ref: string | null, direction: 'up' | 'down'): string | null {

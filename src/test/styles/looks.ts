@@ -231,6 +231,7 @@ export const PAIRINGS: Pairing[] = [
   ...SHEETS.map((surface) => ({ where: 'the bar of a meter', ink: v('--viz'), on: [v(surface), v('--surface-track')], min: 3, modernOnly: true })),
 
   ...text('the first card of an empty column, under the pointer', ['--desk-ink'], [[v('--desk'), tint('--desk-ink', 12)]], true),
+  { where: 'the dashed edge of a place for a new card', ink: `color-mix(in oklab, ${v('--desk-ink')} 75%, ${v('--desk')})`, on: [v('--desk')], min: 3 },
   ...ACCENT_IDS.flatMap((id) =>
     ['--page', '--raised', '--desk'].map((surface) => ({ where: `the ${id} line round a selected card`, ink: v(`--accent-${id}`), on: [v(surface)], min: 3, modernOnly: true }))
   ),

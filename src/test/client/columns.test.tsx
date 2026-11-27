@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 import { SpecFileData, buildWorkspace, hashText } from '../../core';
 import { ColumnsView } from '../../features/columns/ColumnsView';
-import { alignmentTargets, buildColumns, cardLights, columnNeighbor } from '../../lib/columns';
+import { alignmentTargets, buildColumns, cardLights, columnNeighbor, withChildSlot } from '../../lib/columns';
 import { moveInColumn, setLayout } from '../../store/actions';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
@@ -62,6 +62,50 @@ describe('buildColumns', () => {
 
   it('is empty for an empty specification', () => {
     expect(buildColumns(buildWorkspace([]))).toEqual([]);
+  });
+});
+
+describe('withChildSlot', () => {
+  const columns = buildColumns(spec);
+  const slots = (ref: string | null) =>
+    withChildSlot(columns, spec, ref).map((column) => column.groups.map((group) => [group.parentRef, group.slot ?? null, group.sections.map((s) => s.id)]));
+
+  it('offers nothing while nothing is selected', () => {
+    expect(withChildSlot(columns, spec, null)).toBe(columns);
+  });
+
+  it('puts the slot under the children the selection already has', () => {
+    expect(slots('01-engine#runs')[2]).toEqual([
+      ['01-engine#runs', '01-engine#runs', ['lifecycle', 'usage']],
+      ['02-interface#margin', null, ['deep']],
+    ]);
+  });
+
+  it('opens a place in the next column, in reading order, for a selection with no children', () => {
+    expect(slots('01-engine#agents')[2]).toEqual([
+      ['01-engine#runs', null, ['lifecycle', 'usage']],
+      ['01-engine#agents', '01-engine#agents', []],
+      ['02-interface#margin', null, ['deep']],
+    ]);
+  });
+
+  it('opens a new column beside the deepest cards', () => {
+    const next = withChildSlot(columns, spec, '01-engine#lifecycle');
+    expect(next).toHaveLength(4);
+    expect(next[3]).toMatchObject({ depth: 3, groups: [{ parentRef: '01-engine#lifecycle', slot: '01-engine#lifecycle', sections: [] }] });
+  });
+
+  it('offers no child to a heading of the sixth level', () => {
+    const deep = buildWorkspace([file('01-deep.md', ['# A', '## B', '### C', '#### D', '##### E', '###### F'].join('\n\n'))]);
+    const deepColumns = buildColumns(deep);
+    expect(withChildSlot(deepColumns, deep, '01-deep#f')).toBe(deepColumns);
+    expect(withChildSlot(deepColumns, deep, '01-deep#e')).not.toBe(deepColumns);
+  });
+
+  it('leaves the columns it was given as they were', () => {
+    withChildSlot(columns, spec, '01-engine#agents');
+    expect(columns[2].groups).toHaveLength(2);
+    expect(columns[2].groups.every((group) => group.slot === undefined)).toBe(true);
   });
 });
 
@@ -126,8 +170,61 @@ describe('ColumnsView', () => {
     expect(light(container, '01-engine#agents')).toBe('near');
     expect(light(container, '02-interface#margin')).toBe('far');
     expect([...container.querySelectorAll('.gtrail-item')].map((i) => i.textContent)).toEqual(['Engine', 'Runs']);
-    expect(container.querySelectorAll('.gcard-add')).toHaveLength(3);
+    expect(container.querySelectorAll('.gcard-add')).toHaveLength(2);
     expect(container.querySelector('[data-ref="01-engine#agents"] .gcard-actions')).toBeNull();
+  });
+
+  it('keeps a place for a new subsection in the next column, under the children the selection has', () => {
+    const { container } = render(<ColumnsView readOnly={false} />);
+    expect(container.querySelector('.gslot')).toBeNull();
+
+    fireEvent.click(container.querySelector('[data-ref="01-engine#runs"] .gcard-title')!);
+    const [, , third] = [...container.querySelectorAll('.gcol')];
+    const group = third.querySelector('.gslot')!.parentElement!;
+    expect([...group.children].map((child) => child.getAttribute('data-ref') ?? child.className)).toEqual([
+      '01-engine#lifecycle',
+      '01-engine#usage',
+      'gslot',
+    ]);
+    expect(container.querySelectorAll('.gslot')).toHaveLength(1);
+  });
+
+  it('opens that place beside a card with no children, even where no column was', () => {
+    setState({ selectedRef: '01-engine#agents' });
+    const beside = render(<ColumnsView readOnly={false} />);
+    const third = [...beside.container.querySelectorAll('.gcol')][2];
+    expect([...third.querySelectorAll('.ggroup')].map((group) => group.querySelector('.gslot') !== null)).toEqual([false, true, false]);
+    beside.unmount();
+
+    setState({ selectedRef: '01-engine#lifecycle' });
+    const deepest = render(<ColumnsView readOnly={false} />);
+    const columns = [...deepest.container.querySelectorAll('.gcol')];
+    expect(columns).toHaveLength(4);
+    expect(columns[3].querySelectorAll('.gcard')).toHaveLength(0);
+    expect(columns[3].querySelector('.gslot')).not.toBeNull();
+  });
+
+  it('adds the subsection when the place is pressed', async () => {
+    vi.mocked(api.writeFile).mockImplementation(async (body) => ({
+      file: { path: body.path, content: body.content, hash: hashText(body.content), mtimeMs: 0 },
+    }));
+    setState({ selectedRef: '01-engine#agents' });
+    const view = render(<ColumnsView readOnly={false} />);
+    fireEvent.click(view.getByRole('button', { name: 'Add a subsection' }));
+    await waitFor(() => expect(getState().spec.sectionByRef.get('01-engine#agents')?.childIds).toHaveLength(1));
+    const added = getState().spec.chapterByKey.get('01-engine')!.sections.find((section) => section.parentId === 'agents')!;
+    expect(added).toMatchObject({ title: 'New section', level: 3 });
+  });
+
+  it('keeps no place for a subsection while a card is being edited, or when reading', () => {
+    setState({ selectedRef: '01-engine#runs', editingRef: '01-engine#runs' });
+    const editing = render(<ColumnsView readOnly={false} />);
+    expect(editing.container.querySelector('.gslot')).toBeNull();
+    editing.unmount();
+
+    setState({ selectedRef: '01-engine#runs', editingRef: null });
+    const reading = render(<ColumnsView readOnly />);
+    expect(reading.container.querySelector('.gslot')).toBeNull();
   });
 
   it('follows the compiled context instead of the tree when highlighting is on', () => {
@@ -154,8 +251,8 @@ describe('ColumnsView', () => {
     expect([...view.container.querySelectorAll('.gcard-add')].map((b) => b.getAttribute('aria-label'))).toEqual([
       'Add a section above',
       'Add a section below',
-      'Add a subsection',
     ]);
+    expect(view.getByRole('button', { name: 'Add a subsection' }).className).toBe('gslot');
     view.unmount();
     const reading = render(<ColumnsView readOnly />);
     expect(reading.queryByText('Add a section')).toBeNull();
@@ -197,14 +294,16 @@ describe('ColumnsView', () => {
 
   it('offers the selected card its controls by name, and none of them when reading', () => {
     setState({ selectedRef: '01-engine#runs' });
-    const names = ['Run this section', 'Edit this section', 'More actions', 'Add a section above', 'Add a section below', 'Add a subsection'];
+    const names = ['Run this section', 'Edit this section', 'More actions', 'Add a section above', 'Add a section below'];
     const editing = render(<ColumnsView readOnly={false} />);
     const card = editing.container.querySelector<HTMLElement>('[data-ref="01-engine#runs"]')!;
     for (const name of names) expect(within(card).getByRole('button', { name })).toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: 'Add a subsection' })).toBeNull();
+    expect(editing.getByRole('button', { name: 'Add a subsection' })).toBeInTheDocument();
     editing.unmount();
 
     const reading = render(<ColumnsView readOnly />);
-    for (const name of names) expect(reading.queryByRole('button', { name })).toBeNull();
+    for (const name of [...names, 'Add a subsection']) expect(reading.queryByRole('button', { name })).toBeNull();
   });
 
   it('adds a section below the selected card when its button is pressed', async () => {

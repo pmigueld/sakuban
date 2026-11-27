@@ -3,7 +3,7 @@
   --desk-ink: #4b6168;
   --page: #fdf6e3;
   --panel: #f5eedb;
-  --raised: #fffaeb;
+  --raised: #fffdf5;
   --ink: #073642;
   --ink-2: #36545e;
   --ink-3: #52686f;
@@ -44,7 +44,7 @@
 }
 
 :root.palette-solarized.dark {
-  --desk: #00222b;
+  --desk: #001f27;
   --desk-ink: #859698;
   --page: #002b36;
   --panel: #012730;

@@ -1,12 +1,12 @@
 :root {
-  --desk: #f3f4f6;
-  --desk-ink: #565c69;
+  --desk: #e6e9ef;
+  --desk-ink: #4b515e;
   --page: #ffffff;
-  --panel: #f9fafb;
+  --panel: #f8f9fa;
   --raised: #ffffff;
   --ink: #0f1115;
   --ink-2: #454b58;
-  --ink-3: #636a77;
+  --ink-3: #5c6370;
   --rule: #e5e7eb;
   --rule-strong: #cfd3da;
   --chrome: #fbfbfc;
@@ -46,8 +46,8 @@
   --surface-panel: var(--panel);
   --surface-page: var(--page);
   --surface-card: var(--raised);
-  --surface-card-near: color-mix(in oklab, var(--raised) 62%, var(--desk));
-  --surface-card-far: color-mix(in oklab, var(--raised) 30%, var(--desk));
+  --surface-card-near: color-mix(in oklab, var(--raised) 56%, var(--desk));
+  --surface-card-far: color-mix(in oklab, var(--raised) 26%, var(--desk));
   --card-ink-far: var(--ink-2);
   --surface-pop: var(--raised);
   --surface-well: var(--raised);
@@ -62,7 +62,7 @@
   --control-bg-hover: color-mix(in oklab, var(--ink) 4%, var(--raised));
   --control-bg-active: color-mix(in oklab, var(--ink) 9%, var(--raised));
   --control-ink: var(--ink);
-  --control-border: #858b97;
+  --control-border: #7a808c;
   --control-shadow: 0 1px 1px rgb(15 17 21 / 0.04);
   --control-shadow-active: none;
   --control-text-shadow: none;
@@ -73,7 +73,7 @@
   --primary-text-shadow: none;
   --quiet-hover: color-mix(in oklab, var(--ink) 6%, transparent);
   --quiet-active: color-mix(in oklab, var(--ink) 11%, transparent);
-  --well-border: #858b97;
+  --well-border: #7a808c;
   --well-shadow: none;
   --thumb-bg: var(--raised);
   --thumb-shadow: 0 1px 2px rgb(15 17 21 / 0.16);
@@ -94,12 +94,12 @@
   --desk-ink: #9297a3;
   --page: #111215;
   --panel: #0d0e11;
-  --raised: #17191d;
+  --raised: #1d2026;
   --ink: #ececef;
   --ink-2: #adb1bb;
-  --ink-3: #888d9a;
-  --rule: #212329;
-  --rule-strong: #32353d;
+  --ink-3: #9095a2;
+  --rule: #252830;
+  --rule-strong: #3a3e49;
   --chrome: #0d0e11;
   --chrome-ink: #ececef;
   --chrome-ink-2: #adb1bb;
@@ -123,9 +123,11 @@
   --accent-amber: #e6a23c;
   --accent-amber-ink: #f0b860;
 
-  --control-border: #6b707c;
+  --control-border: #757b88;
   --control-shadow: 0 1px 1px rgb(0 0 0 / 0.3);
-  --well-border: #6b707c;
+  --well-border: #757b88;
+  --surface-well: var(--panel);
+  --pop-border: var(--rule-strong);
   --primary-shadow: 0 1px 1px rgb(0 0 0 / 0.4);
   --thumb-bg: #2a2d34;
   --thumb-shadow: 0 1px 2px rgb(0 0 0 / 0.5);

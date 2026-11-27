@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import type { EditSessionActor } from './editSessionMachine';
 import { clearHistory } from './history';
 import {
   AgentInfo,
@@ -21,6 +22,12 @@ export interface Notice {
   id: number;
   kind: 'error' | 'info';
   text: string;
+}
+
+export interface EditSession {
+  first: boolean;
+  level: number;
+  actor: EditSessionActor;
 }
 
 export type AgentDiscovery =
@@ -49,6 +56,7 @@ export interface AppState {
   scrollNonce: number;
   viewRef: string | null;
   editingRef: string | null;
+  editSession: EditSession | null;
   rawChapterKey: string | null;
   contentsOpen: boolean;
   marginOpen: boolean;
@@ -105,6 +113,7 @@ export const initialState: AppState = {
   scrollNonce: 0,
   viewRef: null,
   editingRef: null,
+  editSession: null,
   rawChapterKey: null,
   contentsOpen: wideEnough(860) && readFlag('sakuban_contents_open', true),
   marginOpen: wideEnough(1140) && readFlag('sakuban_margin_open', true),

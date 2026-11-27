@@ -1,4 +1,4 @@
-import { assign, fromPromise, setup, type SnapshotFrom } from 'xstate';
+import { assign, fromPromise, setup } from 'xstate';
 
 export interface EditorContext {
   base: string;
@@ -39,7 +39,3 @@ export const editorMachine = setup({
     closed: { type: 'final' },
   },
 });
-
-export function draftToKeep(snapshot: SnapshotFrom<typeof editorMachine>): string | null {
-  return snapshot.matches('editing') && snapshot.context.draft !== snapshot.context.base ? snapshot.context.draft : null;
-}

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createActor, fromPromise, waitFor } from 'xstate';
-import { EditorContext, draftToKeep, editorMachine } from '../../features/document/editorMachine';
+import { EditorContext, editorMachine } from '../../features/document/editorMachine';
 
 interface PendingSave {
   resolve: (landed: boolean) => void;
@@ -118,37 +118,5 @@ describe('editorMachine', () => {
     expect(discard).toHaveBeenCalledTimes(1);
     expect(actor.getSnapshot().matches('closed')).toBe(true);
     pending[0].resolve(true);
-  });
-});
-
-describe('draftToKeep', () => {
-  it('keeps nothing when the draft is untouched', () => {
-    const { save } = manualSave();
-    const { actor } = start(save);
-    expect(draftToKeep(actor.getSnapshot())).toBeNull();
-  });
-
-  it('keeps a changed draft while editing', () => {
-    const { save } = manualSave();
-    const { actor } = start(save);
-    actor.send({ type: 'CHANGE', draft: 'first edit' });
-    expect(draftToKeep(actor.getSnapshot())).toBe('first edit');
-  });
-
-  it('keeps nothing while saving, when the text is already on its way', () => {
-    const { save, pending } = manualSave();
-    const { actor } = start(save);
-    actor.send({ type: 'CHANGE', draft: 'first edit' });
-    actor.send({ type: 'SAVE' });
-    expect(draftToKeep(actor.getSnapshot())).toBeNull();
-    pending[0].resolve(true);
-  });
-
-  it('keeps nothing once the editor is closed', () => {
-    const { save } = manualSave();
-    const { actor } = start(save);
-    actor.send({ type: 'CHANGE', draft: 'first edit' });
-    actor.send({ type: 'DISCARD' });
-    expect(draftToKeep(actor.getSnapshot())).toBeNull();
   });
 });

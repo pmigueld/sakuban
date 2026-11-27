@@ -63,7 +63,7 @@ describe('edits to a chapter', () => {
     const renamed = '01-one#saving-a-link';
     expect(getState().selectedRef).toBe(renamed);
     expect(getState().viewRef).toBe(renamed);
-    expect(getState().editingRef).toBeNull();
+    expect(getState().editingRef).toBe(renamed);
     expect(window.location.hash).toBe(`#/s/${renamed}`);
     expect(selectedTitles).not.toContain(undefined);
     expect(getState().notices).toEqual([]);

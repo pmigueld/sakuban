@@ -4,7 +4,7 @@ import { formatAgo, formatCost, formatDuration, formatExact, formatTokens, plura
 import { groupRunsByRef, isActive, runDurationMs, runLabel, staleness, sumTokens } from '../../lib/runs';
 import { peakTokens, unionFiles } from '../../features/compare/CompareView';
 import { wikilinksToMarkdown } from '../../features/document/Markdown';
-import { linkQueryAt, matchSections } from '../../features/document/SectionEditor';
+import { linkQueryAt, matchSections } from '../../features/document/sectionLinks';
 import { parseUnifiedDiff, wordChanges } from '../../features/runs/DiffView';
 import { runDrift } from '../../features/runs/RunBits';
 import { plainLine, searchSpec } from '../../features/shell/QuickSwitcher';

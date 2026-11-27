@@ -12,7 +12,7 @@ import { Welcome } from './features/shell/Welcome';
 import { desktop, isDesktop, type DesktopState } from './desktop/bridge';
 import { useKeyboard } from './features/shell/useKeyboard';
 import { usePreferences } from './features/theme';
-import { cancelEditing, connect, loadWorkspace, notify } from './store/actions';
+import { connect, loadWorkspace, notify, settleEditing } from './store/actions';
 import { useApp } from './store/store';
 import { Button } from './ui/Button';
 import { ConfirmHost } from './ui/confirm';
@@ -56,7 +56,7 @@ export default function App() {
   }, [inDesktop]);
 
   useEffect(() => {
-    if (readOnly) cancelEditing();
+    if (readOnly) void settleEditing();
   }, [readOnly]);
 
   useKeyboard(readOnly);

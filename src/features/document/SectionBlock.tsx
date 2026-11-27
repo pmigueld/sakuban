@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { ArrowDown, ArrowUp, CornerDownRight, IndentDecrease, IndentIncrease, MoreHorizontal, Pencil, Play, Plus, Trash2 } from 'lucide-react';
-import { Chapter, type RunStatus, SECTION_STATUSES, Section, sectionSource } from '../../core';
+import { Chapter, type RunStatus, SECTION_STATUSES, Section } from '../../core';
 import {
   addSection,
   addSectionAbove,
@@ -19,7 +19,8 @@ import { IconButton } from '../../ui/Button';
 import { confirm } from '../../ui/confirm';
 import { Menu, type MenuItem } from '../../ui/Menu';
 import { InlineMarkdown, Markdown } from './Markdown';
-import { SectionEditor } from './SectionEditor';
+import type { EditSessionActor } from '../../store/editSessionMachine';
+import { DraftEditor } from './DraftEditor';
 
 export function sectionDomId(ref: string): string {
   return `sec:${ref}`;
@@ -32,7 +33,7 @@ interface SectionBlockProps {
   chapter: Chapter;
   mark: SectionMark;
   dim: boolean;
-  editing: boolean;
+  editor: EditSessionActor | null;
   readOnly: boolean;
   runCount: number;
   runStatus: RunStatus | null;
@@ -92,11 +93,12 @@ export const SectionBlock = memo(function SectionBlock({
   chapter,
   mark,
   dim,
-  editing,
+  editor,
   readOnly,
   runCount,
   runStatus,
 }: SectionBlockProps) {
+  const editing = editor !== null;
   const countLabel = plural(runCount, 'run');
   const statusLabel = runStatus && RUN_STATUS_LABEL[runStatus].toLowerCase();
   const Heading = `h${Math.min(section.level, 6)}` as 'h1';
@@ -106,6 +108,7 @@ export const SectionBlock = memo(function SectionBlock({
     <section
       id={sectionDomId(section.ref)}
       data-ref={section.ref}
+      data-editing={editing || undefined}
       className={classes}
       aria-current={mark === 'selected' ? 'true' : undefined}
       onClick={(event) => {
@@ -118,8 +121,8 @@ export const SectionBlock = memo(function SectionBlock({
         startEditing(section.ref);
       }}
     >
-      {editing ? (
-        <SectionEditor sectionRef={section.ref} chapterKey={chapter.key} initial={sectionSource(chapter, section)} />
+      {editor ? (
+        <DraftEditor actor={editor} place="page" level={section.level} chapterKey={chapter.key} />
       ) : (
         <>
           <div className="sec-head">

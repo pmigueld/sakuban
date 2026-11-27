@@ -9,7 +9,7 @@ import { Input } from '../../ui/Input';
 import { Seal } from '../shell/Seal';
 import { Markdown } from './Markdown';
 import { SectionBlock, sectionDomId, type SectionMark } from './SectionBlock';
-import { RawChapterEditor } from './SectionEditor';
+import { RawChapterEditor } from './RawChapterEditor';
 
 function EmptyWorkspace({ specDir }: { specDir: string }) {
   const [title, setTitle] = useState('');
@@ -91,6 +91,7 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
   const info = useApp((s) => s.info);
   const selectedRef = useApp((s) => s.selectedRef);
   const editingRef = useApp((s) => s.editingRef);
+  const editSession = useApp((s) => s.editSession);
   const rawChapterKey = useApp((s) => s.rawChapterKey);
   const scrollNonce = useApp((s) => s.scrollNonce);
   const contextHighlight = useApp((s) => s.contextHighlight);
@@ -180,7 +181,7 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
                   chapter={chapter}
                   mark={marks.get(section.ref) ?? null}
                   dim={lit !== null && !lit.has(section.ref)}
-                  editing={!readOnly && editingRef === section.ref}
+                  editor={!readOnly && editingRef === section.ref ? (editSession?.actor ?? null) : null}
                   readOnly={readOnly}
                   runCount={sectionRuns.length}
                   runStatus={sectionRunStatus(sectionRuns)}

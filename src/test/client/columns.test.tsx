@@ -262,13 +262,19 @@ describe('ColumnsView', () => {
   it('edits a card in place on double click, but not in reading mode', () => {
     const { container, rerender } = render(<ColumnsView readOnly={false} />);
     fireEvent.doubleClick(container.querySelector('[data-ref="01-engine#engine"] .gcard-title')!);
-    const editor = container.querySelector('[data-ref="01-engine#engine"] textarea.editor') as HTMLTextAreaElement;
-    expect(editor.value.split('\n')[0]).toBe('# Engine');
+    const card = container.querySelector('[data-ref="01-engine#engine"]') as HTMLElement;
+    const title = within(card).getByLabelText('Title') as HTMLTextAreaElement;
+    expect(title.value).toBe('Engine');
+    expect(title.className).toContain('gcard-title');
+    expect((within(card).getByLabelText('Text') as HTMLTextAreaElement).value).toBe('Intro.');
+    expect(card).toHaveAttribute('data-editing', 'true');
+    expect(card.querySelector('.gcard-add')).toBeNull();
 
-    setState({ editingRef: null, selectedRef: '01-engine#runs' });
+    getState().editSession?.actor.send({ type: 'CLOSE' });
+    setState({ selectedRef: '01-engine#runs' });
     rerender(<ColumnsView readOnly />);
     fireEvent.doubleClick(container.querySelector('[data-ref="01-engine#runs"] .gcard-title')!);
-    expect(container.querySelector('textarea.editor')).toBeNull();
+    expect(container.querySelector('.draft')).toBeNull();
     expect(container.querySelector('.gcard-add')).toBeNull();
     expect(container.querySelector('.gcard-actions')).toBeNull();
   });

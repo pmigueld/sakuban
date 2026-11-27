@@ -62,7 +62,7 @@ describe('DocumentView', () => {
     const count = status === 'succeeded' || status === 'failed' ? 2 : 1;
     const label = count === 2 ? '2 runs' : '1 run';
     render(<SectionBlock chapter={chapter} section={chapter.sections[0]} mark={null} dim={false}
-      editing={false} readOnly runCount={count} runStatus={status} />);
+      editor={null} readOnly runCount={count} runStatus={status} />);
     const button = screen.getByRole('button', { name: `${label} · ${status}` });
     expect(button).toHaveAttribute('title', `${label}, ${status}. Show this section's runs.`);
     expect(button.querySelector('.ui-dot')).toHaveAttribute('data-run', status);
@@ -140,17 +140,23 @@ describe('DocumentView', () => {
     expect(dimmed).toEqual(['01-engine#usage', '02-interface#interface', '02-interface#margin']);
   });
 
-  it('opens the editor on double click, with the marker hidden, and not in reading mode', () => {
+  it('opens the editor on double click, as a title and a text in the page’s own type, and not in reading mode', () => {
     const { container, rerender } = render(<DocumentView readOnly={false} />);
     fireEvent.doubleClick(container.querySelector('[data-ref="01-engine#runs"] .sec-title')!);
-    const editor = container.querySelector('textarea.editor') as HTMLTextAreaElement;
-    expect(editor.value.split('\n')[0]).toBe('## Runs');
+    const section = container.querySelector('[data-ref="01-engine#runs"]') as HTMLElement;
+    const title = within(section).getByLabelText('Title') as HTMLTextAreaElement;
+    expect(title.value).toBe('Runs');
+    expect(title.className).toContain('sec-title h2');
+    expect(within(section).getByLabelText('Text')).toBeInTheDocument();
+    expect(section.textContent).not.toContain('section:id');
+    expect(section).toHaveAttribute('data-editing', 'true');
     expect(getState().editingRef).toBe('01-engine#runs');
 
-    setState({ editingRef: null });
+    getState().editSession?.actor.send({ type: 'CLOSE' });
+    expect(getState().editingRef).toBeNull();
     rerender(<DocumentView readOnly />);
     fireEvent.doubleClick(container.querySelector('[data-ref="01-engine#usage"] .sec-title')!);
-    expect(container.querySelector('textarea.editor')).toBeNull();
+    expect(container.querySelector('.draft')).toBeNull();
     expect(container.querySelector('.sec-actions')).toBeNull();
   });
 

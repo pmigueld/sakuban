@@ -186,11 +186,6 @@
     height: auto;
   }
 
-  .gcard .editor {
-    margin: 0 0 0.5rem;
-    font-size: 12.5px;
-  }
-
   [data-slot='button'].gcard-add {
     position: absolute;
     z-index: 3;

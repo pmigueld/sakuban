@@ -1,7 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { ChevronRight, GripVertical, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';
-import { Chapter, Section, compileContext, getAncestors, getSection, sectionSource } from '../../core';
+import { Chapter, Section, compileContext, getAncestors, getSection } from '../../core';
 import { addFirstSection, addSection, addSectionAbove, openMargin, openRawChapter, select, setLayout, startEditing } from '../../store/actions';
+import type { EditSessionActor } from '../../store/editSessionMachine';
 import { useApp } from '../../store/store';
 import { CardLight, alignmentTargets, buildColumns, cardLights, withChildSlot } from '../../lib/columns';
 import { groupRunsByRef, isActive } from '../../lib/runs';
@@ -10,7 +11,7 @@ import { Menu } from '../../ui/Menu';
 import { Tooltip } from '../../ui/Tooltip';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { isInteractive, sectionMenu } from '../document/SectionBlock';
-import { SectionEditor } from '../document/SectionEditor';
+import { DraftEditor } from '../document/DraftEditor';
 import { DragGhost } from './DragGhost';
 import { type DropMark, useCanvasGestures } from './useCanvasGestures';
 
@@ -22,7 +23,7 @@ interface CardProps {
   section: Section;
   chapter: Chapter;
   light: CardLight;
-  editing: boolean;
+  editor: EditSessionActor | null;
   readOnly: boolean;
   runCount: number;
   runActive: boolean;
@@ -32,13 +33,15 @@ interface CardProps {
   onHeadPointerDown: (ref: string, event: ReactPointerEvent<HTMLElement>) => void;
 }
 
-const Card = memo(function Card({ section, chapter, light, editing, readOnly, runCount, runActive, dragging, drop, dropParent, onHeadPointerDown }: CardProps) {
+const Card = memo(function Card({ section, chapter, light, editor, readOnly, runCount, runActive, dragging, drop, dropParent, onHeadPointerDown }: CardProps) {
   const selected = light === 'selected';
+  const editing = editor !== null;
   return (
     <article
       id={cardDomId(section.ref)}
       data-ref={section.ref}
       data-light={light}
+      data-editing={editing || undefined}
       data-dragging={dragging || undefined}
       data-drop={drop ?? undefined}
       data-drop-parent={dropParent || undefined}
@@ -54,8 +57,8 @@ const Card = memo(function Card({ section, chapter, light, editing, readOnly, ru
         startEditing(section.ref);
       }}
     >
-      {editing ? (
-        <SectionEditor sectionRef={section.ref} chapterKey={chapter.key} initial={sectionSource(chapter, section)} />
+      {editor ? (
+        <DraftEditor actor={editor} place="card" level={section.level} chapterKey={chapter.key} />
       ) : (
         <>
           <header
@@ -133,6 +136,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const selectedRef = useApp((s) => s.selectedRef);
   const editingRef = useApp((s) => s.editingRef);
+  const editSession = useApp((s) => s.editSession);
   const runs = useApp((s) => s.runs);
   const contextHighlight = useApp((s) => s.contextHighlight);
   const scope = useApp((s) => s.scope);
@@ -262,7 +266,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
                       section={section}
                       chapter={chapter}
                       light={light}
-                      editing={!readOnly && editingRef === section.ref}
+                      editor={!readOnly && editingRef === section.ref ? (editSession?.actor ?? null) : null}
                       readOnly={readOnly}
                       runCount={sectionRuns?.length ?? 0}
                       runActive={sectionRuns?.some(isActive) ?? false}

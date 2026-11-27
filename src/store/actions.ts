@@ -45,10 +45,12 @@ import {
 } from '../core';
 import { LEGACY_HANDLED_KEY, legacyToMarkdown, pendingLegacy } from '../lib/legacy';
 import { columnNeighbor } from '../lib/columns';
+import { SectionDraft, draftSource, openSection } from '../lib/sectionDraft';
+import { Destination, EditSessionActor, SaveOutcome, editSessionMachine, hasUnsavedText } from './editSessionMachine';
 import { sessionMachine } from './sessionMachine';
 import { clearHistory, pushRedo, pushUndo, recordEdit, takeRedo, takeUndo } from './history';
 import type { HistoryEntry } from './history';
-import { Layout, MarginTab, View, getState, setFiles, setState } from './store';
+import { EditSession, Layout, MarginTab, View, getState, setFiles, setState } from './store';
 
 let noticeId = 0;
 
@@ -91,6 +93,25 @@ function applyFiles(changed: SpecFileData[], removed: string[]): void {
   if (!dirty) return;
   setFiles([...byPath.values()], renamedRefs);
   if (state.selectedRef && renamedRefs.has(state.selectedRef)) writeHash();
+  closeOrphanedEditing();
+}
+
+function closeOrphanedEditing(): void {
+  const { editSession, editingRef, spec } = getState();
+  if (!editSession) return;
+  const snapshot = editSession.actor.getSnapshot();
+  const saving = snapshot.matches('saving');
+  const orphaned = editSession.first ? spec.chapters.length > 0 && !saving : editingRef === null;
+  if (!orphaned) return;
+  if (hasUnsavedText(snapshot) && !saving) {
+    notify(
+      'error',
+      editSession.first
+        ? 'A chapter appeared in the folder while you were writing the first one, so what you typed was not saved.'
+        : 'The section you were editing is no longer in the file, so what you typed was not saved.'
+    );
+  }
+  editSession.actor.send({ type: 'CLOSE' });
 }
 
 function handleServerEvent(event: ServerEvent): void {
@@ -263,13 +284,23 @@ export function restoreFromHash(): void {
 }
 
 export function select(ref: string | null, options: { scroll?: boolean } = {}): void {
+  const { editSession, editingRef } = getState();
+  const leaving = editSession !== null && (editSession.first ? ref !== null : editingRef !== ref);
+  if (leaving) {
+    editSession.actor.send({ type: 'LEAVE', destination: { to: 'section', ref, scroll: options.scroll ?? false } });
+    return;
+  }
+  selectNow(ref, options);
+}
+
+function selectNow(ref: string | null, options: { scroll?: boolean } = {}): void {
   setState((s) => ({
     selectedRef: ref,
     view: 'document',
     scrollNonce: options.scroll ? s.scrollNonce + 1 : s.scrollNonce,
     openRunId: ref === s.selectedRef ? s.openRunId : null,
     compareIds: ref === s.selectedRef ? s.compareIds : [],
-    editingRef: s.editingRef && s.editingRef !== ref ? null : s.editingRef,
+    editingRef: s.editSession ? s.editingRef : null,
   }));
   writeHash();
 }
@@ -286,7 +317,7 @@ export function setView(view: View): void {
 }
 
 export function setLayout(layout: Layout): void {
-  setState((s) => ({ view: 'document', layout, editingRef: null, rawChapterKey: null, scrollNonce: s.scrollNonce + 1 }));
+  setState((s) => ({ view: 'document', layout, rawChapterKey: null, scrollNonce: s.scrollNonce + 1 }));
   try {
     localStorage.setItem('sakuban_layout', layout);
   } catch {}
@@ -429,12 +460,63 @@ function onSection(ref: string, apply: (chapter: Chapter, section: Section) => E
 
 const GONE = 'That section no longer exists in the file on disk, so the change was not applied.';
 
-export function startEditing(ref: string): void {
-  setState({ editingRef: ref, selectedRef: ref, rawChapterKey: null });
+function refusalSince(before: ReadonlySet<number>): string | null {
+  const said = getState()
+    .notices.filter((notice) => notice.kind === 'error' && !before.has(notice.id))
+    .at(-1);
+  if (!said) return null;
+  dismissNotice(said.id);
+  return said.text;
 }
 
-export function cancelEditing(): void {
-  setState({ editingRef: null });
+async function outcomeOf(save: () => Promise<boolean>): Promise<SaveOutcome> {
+  const before = new Set(getState().notices.map((notice) => notice.id));
+  return (await save()) ? { saved: true } : { saved: false, reason: refusalSince(before) };
+}
+
+function depart(destination: Destination | null): void {
+  if (!destination) return;
+  if (destination.to === 'section') selectNow(destination.ref, { scroll: destination.scroll });
+  else if (destination.to === 'edit') startEditing(destination.ref);
+  else if (destination.to === 'chapter') openRawChapter(destination.key);
+}
+
+function openEditing(session: Omit<EditSession, 'actor'>, ref: string | null, draft: SectionDraft, save: (draft: SectionDraft) => Promise<boolean>): void {
+  const actor: EditSessionActor = createActor(
+    editSessionMachine.provide({
+      actors: { save: fromPromise<SaveOutcome, SectionDraft>(({ input }) => outcomeOf(() => save(input))) },
+      actions: {
+        ended: () => setState((s) => (s.editSession?.actor === actor ? { editSession: null, editingRef: null } : {})),
+        depart: (_args, { destination }) => depart(destination),
+      },
+    }),
+    { input: draft }
+  );
+  setState({ editSession: { ...session, actor }, editingRef: ref, ...(ref ? { selectedRef: ref, rawChapterKey: null } : {}) });
+  actor.start();
+}
+
+export function startEditing(ref: string): void {
+  const { editSession, editingRef, spec } = getState();
+  if (editSession) {
+    if (editSession.first || editingRef !== ref) editSession.actor.send({ type: 'LEAVE', destination: { to: 'edit', ref } });
+    return;
+  }
+  const section = spec.sectionByRef.get(ref);
+  const chapter = section && spec.chapterByKey.get(section.chapterKey);
+  if (!section || !chapter) return;
+  const base = sectionSource(chapter, section);
+  const opened = openSection(base);
+  openEditing({ first: false, level: section.level }, ref, opened.draft, (draft) =>
+    saveSectionSource(getState().editingRef ?? ref, base, draftSource(opened, draft))
+  );
+}
+
+export function settleEditing(): Promise<boolean> {
+  const session = getState().editSession;
+  if (!session) return Promise.resolve(true);
+  session.actor.send({ type: 'LEAVE', destination: { to: 'rest' } });
+  return waitFor(session.actor, (snapshot) => !snapshot.matches('saving')).then((snapshot) => snapshot.matches('closed'));
 }
 
 export async function saveSectionSource(ref: string, baseSource: string, source: string): Promise<boolean> {
@@ -451,6 +533,7 @@ export async function saveSectionSource(ref: string, baseSource: string, source:
   let savedRef = ref;
   let swallowed: string[] = [];
   const target = onSection(ref, (chapter, section) => {
+    savedRef = ref;
     if (sectionSource(chapter, section) !== baseSource) return null;
     const content = replaceSectionSource(chapter, section, source);
     const next = parseChapter({ path: chapter.path, content });
@@ -478,7 +561,6 @@ export async function saveSectionSource(ref: string, baseSource: string, source:
     notify('error', `This edit would swallow the sections after it (${names}). Check for a code fence or comment that is not closed.`);
     return false;
   }
-  if (ok && getState().editingRef === savedRef) setState({ editingRef: null });
   return ok;
 }
 
@@ -605,7 +687,12 @@ export async function dropSection(ref: string, targetRef: string, placement: Pla
 }
 
 export function openRawChapter(key: string | null): void {
-  setState({ rawChapterKey: key, editingRef: null });
+  const session = getState().editSession;
+  if (key !== null && session) {
+    session.actor.send({ type: 'LEAVE', destination: { to: 'chapter', key } });
+    return;
+  }
+  setState({ rawChapterKey: key });
 }
 
 export async function saveRawChapter(key: string, baseHash: string, content: string): Promise<boolean> {
@@ -785,7 +872,13 @@ export async function deleteChapter(key: string): Promise<void> {
   }
 }
 
-export async function startRuns(ref: string, scope: RunScope, targets: RunTarget[]): Promise<boolean> {
+export async function startRuns(sectionRef: string, scope: RunScope, targets: RunTarget[]): Promise<boolean> {
+  const editing = getState().editingRef === sectionRef;
+  if (!(await settleEditing())) {
+    notify('error', 'The text being edited could not be saved, so no run was started. The editor says why.');
+    return false;
+  }
+  const ref = editing ? (getState().selectedRef ?? sectionRef) : sectionRef;
   if (!getState().spec.sectionByRef.has(ref) || targets.length === 0) return false;
   if (!(await ensureMarker(ref))) return false;
   const expectedRevision = compileContext(getState().spec, ref, scope)?.revision ?? null;

@@ -28,6 +28,11 @@
     white-space: nowrap;
   }
 
+  [data-slot='tabs-tab']:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
   [data-slot='tabs-tab']:hover:not([data-disabled]) {
     color: var(--ink);
   }
@@ -148,7 +153,7 @@
     position: relative;
     display: block;
     height: 4px;
-    border-radius: 2px;
+    border-radius: var(--radius-pill);
     background: var(--surface-track);
   }
 
@@ -159,8 +164,8 @@
     min-width: min(2px, var(--meter-value));
     border-start-start-radius: 0;
     border-end-start-radius: 0;
-    border-start-end-radius: 2px;
-    border-end-end-radius: 2px;
+    border-start-end-radius: var(--radius-pill);
+    border-end-end-radius: var(--radius-pill);
     background: var(--viz);
   }
 

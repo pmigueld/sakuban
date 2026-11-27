@@ -187,7 +187,7 @@ function SectionVersions({ sectionRef, head, source }: { sectionRef: string; hea
         const expanded = open === index;
         return (
           <div key={version.commit?.sha ?? 'working'} className="ui-card overflow-hidden">
-            <button type="button" className="block w-full px-3 py-2 text-left" aria-expanded={expanded} onClick={() => setOpen(expanded ? -1 : index)}>
+            <button type="button" className="history-version-toggle block w-full px-3 py-2 text-left" aria-expanded={expanded} onClick={() => setOpen(expanded ? -1 : index)}>
               <div className="flex items-baseline justify-between gap-2">
                 <span className="min-w-0 truncate text-[12.5px] font-medium text-ink">
                   {version.commit ? version.commit.subject : 'Uncommitted changes'}
@@ -226,7 +226,7 @@ export function HistoryTab({ section }: { section: Section }) {
   if (!git) {
     return (
       <p className="p-3 text-[12.5px] leading-relaxed text-ink-2">
-        This workspace is not a git repository, so there is no history to show. Run <code className="rounded bg-code px-1">git init</code> in it to
+        This workspace is not a git repository, so there is no history to show. Run <code className="doc-path">git init</code> in it to
         keep history and to start runs.
       </p>
     );

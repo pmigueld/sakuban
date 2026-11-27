@@ -104,7 +104,8 @@ describe('CompareView', () => {
     const view = render(<CompareView />);
     expect(view.getByText('Claude Code · fable')).toBeInTheDocument();
     expect(view.getByText('Claude Code · opus')).toBeInTheDocument();
-    expect(view.container.querySelectorAll('.ui-card')).toHaveLength(2);
+    expect(view.container.querySelectorAll('.ui-card .compare-open')).toHaveLength(2);
+    expect(view.getByText('A run uses a worktree per model.').closest('.ui-card')).toBeInTheDocument();
   });
 
   it('draws a meter per token count, scaled to the largest among the runs', () => {

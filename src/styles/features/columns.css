@@ -234,6 +234,47 @@
     margin-top: 6px;
   }
 
+  .gwait .gcol {
+    display: flex;
+    flex-direction: column;
+    padding-block: 2rem;
+  }
+
+  .gwait .ggroup {
+    margin-block: auto;
+  }
+
+  .gwait .ggroup-label {
+    display: flex;
+    gap: 0.6em;
+    min-width: 0;
+  }
+
+  .gwait-path {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .gwait-state {
+    flex-shrink: 0;
+  }
+
+  .gwait .draft-body {
+    min-height: 6.5rem;
+  }
+
+  .gwait-note {
+    margin: auto;
+    max-width: 22rem;
+    padding: 0 1.5rem;
+    color: var(--desk-ink);
+    font-size: 13px;
+    line-height: 1.6;
+    text-align: center;
+  }
+
   .gcard.gpreamble {
     cursor: default;
     font-style: italic;

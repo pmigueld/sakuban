@@ -45,7 +45,7 @@ import {
 } from '../core';
 import { LEGACY_HANDLED_KEY, legacyToMarkdown, pendingLegacy } from '../lib/legacy';
 import { columnNeighbor } from '../lib/columns';
-import { SectionDraft, draftSource, openSection } from '../lib/sectionDraft';
+import { SectionDraft, draftSource, firstChapterSource, openSection } from '../lib/sectionDraft';
 import { Destination, EditSessionActor, SaveOutcome, editSessionMachine, hasUnsavedText } from './editSessionMachine';
 import { sessionMachine } from './sessionMachine';
 import { clearHistory, pushRedo, pushUndo, recordEdit, takeRedo, takeUndo } from './history';
@@ -191,6 +191,7 @@ const sessionLogic = sessionMachine.provide({
         git,
         runsAvailable,
         runMode: snapshot.runMode,
+        ...(first && files.size === 0 ? { contentsOpen: false, marginOpen: false } : {}),
       });
       if (first) restoreFromHash();
     },
@@ -510,6 +511,12 @@ export function startEditing(ref: string): void {
   openEditing({ first: false, level: section.level }, ref, opened.draft, (draft) =>
     saveSectionSource(getState().editingRef ?? ref, base, draftSource(opened, draft))
   );
+}
+
+export function openFirstCard(): void {
+  const { editSession, spec } = getState();
+  if (editSession || spec.chapters.length > 0) return;
+  openEditing({ first: true, level: 1 }, null, { title: '', body: '' }, (draft) => createChapter(draft.title, firstChapterSource(draft)));
 }
 
 export function settleEditing(): Promise<boolean> {

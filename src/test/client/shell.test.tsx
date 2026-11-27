@@ -238,15 +238,19 @@ describe('the quick switcher', () => {
 });
 
 describe('the frame', () => {
-  it('shows the invitation to start a chapter in the columns layout when there are no chapters', async () => {
-    setStore({ spec: buildWorkspace([]) });
+  it.each(['columns', 'page'] as const)('waits with one card to write when there are no chapters, in the %s layout', async (layout) => {
+    setStore({ spec: buildWorkspace([]), layout });
     render(<App />);
-    expect(await screen.findByText('Start the specification')).toBeInTheDocument();
+    const title = await screen.findByPlaceholderText('Title of your specification…');
+    expect(document.activeElement).toBe(title);
+    expect(screen.getByPlaceholderText('Start describing what to build…')).toBeInTheDocument();
+    expect(screen.getByText('spec/00-….md')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
   });
 
   it('shows the columns when there are chapters to lay out', async () => {
     setStore({});
     render(<App />);
-    expect(screen.queryByText('Start the specification')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Title of your specification…')).not.toBeInTheDocument();
   });
 });

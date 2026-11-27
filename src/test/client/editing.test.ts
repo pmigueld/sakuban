@@ -9,6 +9,8 @@ vi.mock('../../api/client', async (importOriginal) => {
 
 import { api } from '../../api/client';
 import {
+  createChapter,
+  openFirstCard,
   openRawChapter,
   removeSection,
   select,
@@ -257,5 +259,69 @@ describe('starting a run while a section is open', () => {
     expect(api.startRuns).not.toHaveBeenCalled();
     expect(getState().editingRef).toBe(RUNS);
     expect(getState().notices.map((notice) => notice.text)).toEqual(['The text being edited could not be saved, so no run was started. The editor says why.']);
+  });
+});
+
+describe('the first card of an empty workspace', () => {
+  beforeEach(() => {
+    setFiles([]);
+  });
+
+  it('opens with nothing in it, and only where there are no chapters', () => {
+    openFirstCard();
+    expect(getState().editSession).toMatchObject({ first: true, level: 1 });
+    expect(getState().editingRef).toBeNull();
+    expect(editor().getSnapshot().context).toMatchObject({ title: '', body: '' });
+
+    const open = editor();
+    openFirstCard();
+    expect(editor()).toBe(open);
+
+    resetState({ phase: 'ready' });
+    setFiles([file('01-engine.md', ENGINE)]);
+    openFirstCard();
+    expect(getState().editSession).toBeNull();
+  });
+
+  it('becomes the first chapter, named from its title, and its section is selected', async () => {
+    openFirstCard();
+    editor().send({ type: 'TITLE', value: 'Bookmark shelf' });
+    type('A small web app for saving links.');
+    editor().send({ type: 'SAVE' });
+    await settle();
+
+    expect(written()).toEqual([{ path: '00-bookmark-shelf.md', content: '# Bookmark shelf\n\nA small web app for saving links.\n', baseHash: null }]);
+    expect(getState()).toMatchObject({ selectedRef: '00-bookmark-shelf#bookmark-shelf', editingRef: null, editSession: null });
+    expect(getState().notices).toEqual([]);
+  });
+
+  it('keeps what was typed when the file cannot be created', async () => {
+    vi.mocked(api.writeFile).mockRejectedValue(new Error('The folder is read-only'));
+    openFirstCard();
+    editor().send({ type: 'TITLE', value: 'Bookmark shelf' });
+    editor().send({ type: 'SAVE' });
+    await settle();
+
+    expect(editor().getSnapshot().context).toMatchObject({ title: 'Bookmark shelf', refusal: 'The folder is read-only' });
+    expect(getState().spec.chapters).toHaveLength(0);
+  });
+
+  it('is left alone when nothing is selected', () => {
+    openFirstCard();
+    const open = editor();
+    select(null);
+    expect(getState().editSession?.actor).toBe(open);
+  });
+
+  it('gives way, saying so, to a chapter that appears in the folder while text is unsaved', async () => {
+    openFirstCard();
+    editor().send({ type: 'TITLE', value: 'Bookmark shelf' });
+    await createChapter('Written elsewhere');
+
+    expect(getState().editSession).toBeNull();
+    expect(getState().selectedRef).toBe('00-written-elsewhere#written-elsewhere');
+    expect(getState().notices.map((notice) => notice.text)).toEqual([
+      'A chapter appeared in the folder while you were writing the first one, so what you typed was not saved.',
+    ]);
   });
 });

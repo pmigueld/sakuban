@@ -159,13 +159,6 @@ describe('DocumentView', () => {
     expect(container.querySelector('.draft')).toBeNull();
     expect(container.querySelector('.sec-actions')).toBeNull();
   });
-
-  it('invites the first chapter when the specification is empty', () => {
-    resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'docs/spec' } });
-    render(<DocumentView readOnly={false} />);
-    expect(screen.getByText('Start the specification')).toBeTruthy();
-    expect(screen.getByText('docs/spec/')).toBeTruthy();
-  });
 });
 
 describe('DocumentView controls', () => {

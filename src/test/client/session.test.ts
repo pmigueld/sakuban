@@ -577,6 +577,30 @@ describe('the session the store keeps', () => {
     expect(getState().runs.find((r) => r.id === 'R')?.status).toBe('succeeded');
   });
 
+  it('opens an empty workspace with both side panels closed, and leaves them as the author sets them after', async () => {
+    setState({ contentsOpen: true, marginOpen: true });
+    mocks.workspace.mockResolvedValue({ ...SNAPSHOT, files: [] });
+    mocks.runs.mockResolvedValue([]);
+    mocks.agents.mockResolvedValue([]);
+
+    await loadWorkspace();
+    expect(getState()).toMatchObject({ phase: 'ready', contentsOpen: false, marginOpen: false });
+
+    setState({ contentsOpen: true });
+    await loadWorkspace();
+    expect(getState()).toMatchObject({ contentsOpen: true, marginOpen: false });
+  });
+
+  it('leaves the side panels alone when the workspace has chapters', async () => {
+    setState({ contentsOpen: true, marginOpen: true });
+    mocks.workspace.mockResolvedValueOnce(SNAPSHOT);
+    mocks.runs.mockResolvedValue([]);
+    mocks.agents.mockResolvedValue([]);
+
+    await loadWorkspace();
+    expect(getState()).toMatchObject({ contentsOpen: true, marginOpen: true });
+  });
+
   it('keeps a selection and an editor on what arrived while the snapshot was on its way', async () => {
     mocks.workspace.mockResolvedValueOnce(SNAPSHOT);
     mocks.runs.mockResolvedValue([]);

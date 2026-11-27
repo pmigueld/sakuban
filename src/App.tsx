@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ColumnsView } from './features/columns/ColumnsView';
+import { WaitingCard } from './features/columns/WaitingCard';
 import { CompareView } from './features/compare/CompareView';
 import { Contents } from './features/contents/Contents';
 import { DocumentView } from './features/document/DocumentView';
@@ -94,7 +95,13 @@ export default function App() {
             <CompareView />
           ) : (
             <>
-              {layout === 'columns' && spec.chapters.length > 0 ? <ColumnsView readOnly={readOnly} /> : <DocumentView readOnly={readOnly} />}
+              {spec.chapters.length === 0 ? (
+                <WaitingCard readOnly={readOnly} />
+              ) : layout === 'columns' ? (
+                <ColumnsView readOnly={readOnly} />
+              ) : (
+                <DocumentView readOnly={readOnly} />
+              )}
               {marginOpen && <Margin readOnly={readOnly} />}
             </>
           )}

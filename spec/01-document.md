@@ -42,6 +42,8 @@ A section's ref is its chapter key and id joined by `#`: `03-execution#runs`. Re
 
 A derived id changes when its title changes, so it is never relied on once something points at it. Sakuban writes a marker the first time an id has to survive an edit: when a section is renamed through the interface, when its status is set, when a link to it is inserted from the link list, and when a run is started against it. Writing a marker is an edit to the file like any other.
 
+A section added from the interface starts with a placeholder title and no marker. Nothing can point at it yet, so its id is the one its first real title gives it, and the placeholder's id is never the one that survives.
+
 ### Markers <!-- section:id="markers" status="done" -->
 
 A marker is an HTML comment at the end of a heading line. It is invisible in any markdown renderer.
@@ -83,9 +85,9 @@ Sakuban never re-serialises a chapter. Every edit is a splice of the original te
 
 ### Operations <!-- section:id="operations" status="done" -->
 
-- Edit a section's source: its heading line and own body, as raw markdown. The marker is hidden while editing and put back on save. The heading must stay on the first line.
+- Edit a section: its title, and its own body as raw markdown. The heading's level and its marker are not part of what is edited; they are kept and put back on save.
 - Set or clear a section's status.
-- Add a section before or after the selected one, or as its last child.
+- Add a section before or after the selected one, or as its last child. A heading of the sixth level cannot be given a child; that is refused, with the reason, and nothing is written.
 - Delete a section together with its subsections.
 - Move a section and its subsections up or down among its siblings.
 - Promote or demote a section and its subsections by one heading level.

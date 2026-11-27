@@ -139,4 +139,4 @@ Only roles whose value is a palette colour, or was adjusted from one, are listed
 | `--accent-amber-ink` | `#876000` from yellow | `#bf9318` from yellow |
 | `--control-border` | `#7d8b8b` from base1 | `#687e85` from base01 |
 | `--well-border` | `#7d8b8b` from base1 | `#687e85` from base01 |
-| `--raised` |  | `#073642` base02 |
+| `--raised` | `#fffdf5` from base3 | `#073642` base02 |

@@ -93,7 +93,14 @@
   }
 
   .draft-keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.6rem;
     margin-left: auto;
+  }
+
+  .draft-keys > span {
+    white-space: nowrap;
   }
 
   @container (max-width: 19rem) {

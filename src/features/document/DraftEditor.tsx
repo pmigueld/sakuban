@@ -271,6 +271,21 @@ export function DraftEditor({
               Discard
             </Button>
           )}
+          <span className="draft-keys">
+            <span>
+              <span className="ui-kbd">⌘</span> <span className="ui-kbd">Enter</span> save
+            </span>
+            {(closable || unsaved) && (
+              <span>
+                <span className="ui-kbd">Esc</span> discard
+              </span>
+            )}
+            {chapterKey !== null && (
+              <span>
+                <span className="ui-kbd">[[</span> link
+              </span>
+            )}
+          </span>
           {untitled && (
             <span className="draft-note" role="alert">
               Give it a title first.
@@ -281,21 +296,6 @@ export function DraftEditor({
               Not saved. {refusal ?? 'Your text is still here.'}
             </span>
           )}
-          <span className="draft-keys">
-            <span className="ui-kbd">⌘</span> <span className="ui-kbd">Enter</span> save
-            {(closable || unsaved) && (
-              <>
-                {' '}
-                · <span className="ui-kbd">Esc</span> discard
-              </>
-            )}
-            {chapterKey !== null && (
-              <>
-                {' '}
-                · <span className="ui-kbd">[[</span> link
-              </>
-            )}
-          </span>
         </div>
       )}
     </div>

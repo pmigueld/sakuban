@@ -321,6 +321,14 @@ function landedAsPlanned(before: Chapter, after: Chapter, section: Section, plan
   return a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
+export function keepsItsSections(before: Chapter, content: string): boolean {
+  const after = parseChapter({ path: before.path, content });
+  const titles = (chapter: Chapter) => chapter.sections.map((section) => section.title).sort();
+  const was = titles(before);
+  const is = titles(after);
+  return was.length === is.length && was.every((title, i) => title === is[i]);
+}
+
 export function newChapterContent(title: string): string {
   return `# ${title.trim() || 'Untitled'}\n`;
 }

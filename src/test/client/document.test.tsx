@@ -196,6 +196,7 @@ describe('DocumentView controls', () => {
     expect(question).toContain('Delete this section?');
     expect(question).toContain('"Usage"');
     expect(question).toContain('01-engine.md');
+    expect(question).toContain('Undo brings it back.');
     expect(getState().spec.sectionByRef.has('01-engine#usage')).toBe(true);
   });
 

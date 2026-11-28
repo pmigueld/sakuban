@@ -28,6 +28,7 @@ import {
   hashText,
   insertSection,
   insertSource,
+  keepsItsSections,
   moveSection,
   navigate,
   newChapterContent,
@@ -674,8 +675,15 @@ export async function reorderSection(ref: string, direction: 'up' | 'down'): Pro
   const section = getSection(getState().spec, ref);
   const chapter = section && getState().spec.chapterByKey.get(section.chapterKey);
   if (!section || !chapter || moveSection(chapter, section, direction) === null) return;
-  const target = onSection(ref, (c, s) => moveSection(c, s, direction) ?? c.content);
-  if (target && (await editChapter(target[0], target[1], GONE))) setState((s) => ({ scrollNonce: s.scrollNonce + 1 }));
+  let swallows = false;
+  const target = onSection(ref, (c, s) => {
+    const moved = moveSection(c, s, direction) ?? c.content;
+    swallows = !keepsItsSections(c, moved);
+    return swallows ? c.content : moved;
+  });
+  if (!target || !(await editChapter(target[0], target[1], GONE))) return;
+  if (swallows) notify('info', REFUSAL_TEXT.unsafe);
+  else setState((s) => ({ scrollNonce: s.scrollNonce + 1 }));
 }
 
 export async function shiftLevel(ref: string, delta: 1 | -1): Promise<void> {
@@ -686,8 +694,13 @@ export async function shiftLevel(ref: string, delta: 1 | -1): Promise<void> {
     notify('info', delta === 1 ? 'A subsection is already at the deepest heading level.' : 'This is already a top-level heading.');
     return;
   }
-  const target = onSection(ref, (c, s) => shiftSectionLevel(c, s, delta) ?? c.content);
-  if (target) await editChapter(target[0], target[1], GONE);
+  let swallows = false;
+  const target = onSection(ref, (c, s) => {
+    const shifted = shiftSectionLevel(c, s, delta) ?? c.content;
+    swallows = !keepsItsSections(c, shifted);
+    return swallows ? c.content : shifted;
+  });
+  if (target && (await editChapter(target[0], target[1], GONE)) && swallows) notify('info', REFUSAL_TEXT.unsafe);
 }
 
 export async function dropSection(ref: string, targetRef: string, placement: Placement): Promise<boolean> {

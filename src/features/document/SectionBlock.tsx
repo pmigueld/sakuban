@@ -14,6 +14,7 @@ import {
   startEditing,
 } from '../../store/actions';
 import { plural } from '../../lib/format';
+import { getState } from '../../store/store';
 import { RUN_STATUS_LABEL } from '../../lib/runs';
 import { IconButton } from '../../ui/Button';
 import { confirm } from '../../ui/confirm';
@@ -47,11 +48,21 @@ export function isInteractive(target: EventTarget | null): boolean {
 }
 
 async function confirmRemoveSection(section: Section): Promise<void> {
+  const { backlinks, runs } = getState();
   const beneath = section.childIds.length > 0 ? ' and everything beneath it' : '';
+  const linking = backlinks.get(section.ref)?.length ?? 0;
+  const recorded = runs.filter((run) => run.sectionRef === section.ref).length;
+  const after = [
+    linking > 0 ? `${plural(linking, 'section')} ${linking === 1 ? 'links' : 'link'} to it and will point at nothing.` : null,
+    recorded > 0 ? `Its ${plural(recorded, 'run')} ${recorded === 1 ? 'stays' : 'stay'} in the ledger.` : null,
+    'Undo brings it back.',
+  ]
+    .filter((sentence) => sentence !== null)
+    .join(' ');
   const confirmed = await askAboutChapter(section.chapterKey, () =>
     confirm({
       title: 'Delete this section?',
-      body: `This removes "${section.title}"${beneath} from ${section.chapterKey}.md.`,
+      body: `This removes "${section.title}"${beneath} from ${section.chapterKey}.md. ${after}`,
       confirmLabel: 'Delete section',
       danger: true,
     })

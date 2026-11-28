@@ -8,7 +8,7 @@ The interface has one job: keep the specification readable while making everythi
 
 ## Layout <!-- section:id="layout" status="done" -->
 
-Three columns under a thin header.
+Three columns under a thin header. The window itself never scrolls; only what is inside the columns does.
 
 - **Contents**, on the left: the chapters and their section outline.
 - **The document**, in the centre: every chapter in order, as one continuous page.
@@ -34,7 +34,7 @@ The specification is written by agents and by other people, and this page can st
 
 Clicking a section selects it. The selected section carries an accent rule in the left margin; its ancestors carry a fainter one, and the sections beneath it a fainter one still, so the path from the top of the chapter to the selection is visible while scrolling. Selecting text with the mouse does not change the selection.
 
-The contents column follows the selection and marks the section at the top of the view. The selected section is part of the page address, so a link to it can be kept or shared.
+The contents column follows the selection and, while the document is what is shown, marks the section at the top of the view. The selected section is part of the page address, so a link to it can be kept or shared.
 
 ### Showing context <!-- section:id="context-highlight" status="done" -->
 
@@ -52,9 +52,11 @@ Cmd or Ctrl + Enter saves. Escape closes an editor in which nothing was changed;
 
 The editor belongs to the workspace, not to the view that shows it. Changing between the columns and the document keeps it open with its text. Everything that leaves it saves the draft first rather than losing it: selecting another section, editing another one, opening the chapter's raw text, the ledger or a comparison, following a run to another section, turning on reading mode, and starting a run, which is then given the text just saved. If the draft cannot be saved, the editor stays open with the text and the reason, the author stays where they were, reading mode stays off, and no run is started.
 
-A chapter can also be opened as raw text and edited whole.
+A chapter can also be opened as raw text and edited whole, under the same rules. It has no box of its own, and its Save and Discard stay in view beneath it however long the file is. Escape asks before changed text is discarded. Everything that leaves it saves first: another chapter's raw text, a section's editor, the columns, the ledger or a comparison, a run followed elsewhere, reading mode, starting a run, renaming the chapter, and its own button pressed again. Selecting a section does not leave it. It is saved against the file as it was when it was opened, so a change made on disk meanwhile is never written over: the editor says so as soon as the file changes, the save is refused, and the text is kept.
 
-In reading mode all editing affordances are removed and the document cannot be changed.
+A copy open in a browser asks before its page is closed while an editor holds unsaved text.
+
+In reading mode all editing affordances are removed and the document cannot be changed. Where the launcher was, a line says that reading mode is on; a comparison shows each verdict as a word and offers no way to set one.
 
 ### Undo <!-- section:id="undo" status="done" -->
 
@@ -96,7 +98,7 @@ The card brings its subsections with it, and every heading among them changes le
 
 The contents column lists chapters in order, each expandable to its outline, as a tree: the arrow keys walk it and Enter chooses. Each section shows its status and how many runs it has. Chapters can be created, renamed and deleted here.
 
-The quick switcher (Cmd or Ctrl + K) finds any chapter or section by title, by id, or by words in its text, and jumps to it.
+The quick switcher (Cmd or Ctrl + K) finds any chapter or section by title, by id, or by words in its text, and jumps to it. A title that is exactly what was typed comes first, then titles that begin with it.
 
 ## The margin <!-- section:id="margin" status="done" -->
 
@@ -110,11 +112,11 @@ Each agent says how its runs are [[03-execution#isolation|isolated]], in a word 
 
 In a copy of Sakuban that [[05-server#run-mode|only reads runs]], the launcher is replaced by one line saying that agents run from the desktop app, and nothing that starts, stops or changes a run is offered anywhere. Everything that can be read still can.
 
-Below it are the section's runs, newest first. Each shows the model, status and, for a failed run, [[03-execution#endings|why it failed]], duration, the four token counts as figures, lines added and removed, whether it proposes changes to the specification, whether its check passed, the verdict, and a mark when the specification has changed since. Runs of a chain higher up that cover this section are listed beneath. Ticking two or more runs enables [[#compare|Compare]].
+Below it are the section's runs, newest first. Each shows the model, status and, for a failed run, [[03-execution#endings|why it failed]], duration, the four token counts as figures, lines added and removed, whether it proposes changes to the specification, whether its check passed, the verdict, and a mark when the specification has changed since. Runs of a chain higher up that cover this section are listed beneath. Ticking two or more runs enables [[#compare|Compare]]. If the record of runs cannot be read, the tab and the ledger say so, with the reason, and do not claim that nothing has been run.
 
 Token counts are shown as figures rather than a proportional bar: cache reads are routinely a hundred times larger than everything else, and a bar would hide the numbers that matter.
 
-Opening a run shows its detail: how it ended and, after a usage limit, when the limit resets; the token counts, cost and turns; what it started from, its branch and worktree with copy buttons, how it was isolated and the name of its container or sandbox, and the command that started it; its revision and what has changed since; the result of the workspace's [[03-execution#scripts|setup and check commands]], with the last lines of their output; the model's closing summary; the changed files with their diffs, and a button that [[03-execution#adopting|applies them]] to the author's checkout, staged; its [[03-execution#proposals|proposals]], each compared with the author's text and accepted or declined on its own; the live log; and the exact context it was given. From here a run can be stopped, [[03-execution#continuing|continued]] or [[03-execution#resuming|resumed]], given a verdict, have its worktree removed, or be deleted. Only one of continue and resume is offered at a time: continue when the specification has changed, resume when it has not and the run stopped before it finished.
+Opening a run shows its detail: how it ended and, after a usage limit, when the limit resets; the token counts, cost and turns; what it started from, its branch and worktree with copy buttons, how it was isolated and the name of its container or sandbox, and the command that started it; its revision and what has changed since; the result of the workspace's [[03-execution#scripts|setup and check commands]], with the last lines of their output; the model's closing summary; the changed files with their diffs, and a button that [[03-execution#adopting|applies them]] to the author's checkout, staged; its [[03-execution#proposals|proposals]], each compared with the author's text and accepted or declined on its own; the live log; and the exact context it was given. From here a run can be stopped, [[03-execution#continuing|continued]] or [[03-execution#resuming|resumed]], given a verdict, have its worktree removed, or be deleted. Only one of continue and resume is offered at a time: continue when the specification has changed, resume when it has not and the run stopped before it finished. A run whose section is no longer in the specification is shown under that section's last title, marked as gone, and never under whichever section happens to be selected.
 
 ### Context <!-- section:id="context-tab" status="done" -->
 
@@ -132,7 +134,7 @@ The sections this one links to, with broken and ambiguous links called out, and 
 
 Compare lays runs side by side as columns, with the section's text pinned as the first column: the instruction on the left, the answers to its right. While it is open no view is chosen in the header, and choosing any of them leaves it.
 
-Each run column shows the model, status and why a failed run failed, duration, cost, the four token counts with a bar scaled to the largest among the compared runs, files and lines changed, whether its check passed, the verdict, and the closing summary. The first column lists every file changed by any of the runs; choosing a file shows each run's diff of that file in its column, so the same change can be read across models. Runs made against different revisions can be compared; each says so.
+Each run column shows the model, status and why a failed run failed, duration, cost, the four token counts with a bar scaled to the largest among the compared runs, the revision of the specification it was given, files and lines changed, whether its check passed, the verdict, and the closing summary. The first column lists every file changed by any of the runs; choosing a file shows each run's diff of that file in its column, so the same change can be read across models. Runs made against different revisions can be compared; each says so.
 
 ## Ledger view <!-- section:id="ledger-view" status="done" -->
 
@@ -146,7 +148,7 @@ Beneath them are the other branches that [[03-execution#branch-proposals|changed
 
 The page follows the server's [[05-server#api-events|event stream]], so a change made on disk by an editor, an agent or git appears without reloading.
 
-- When the stream is interrupted the header says so. When it returns the page reads the workspace again, because changes may have been missed.
+- When the stream is interrupted the header says so. When it returns the page reads the workspace again, because changes may have been missed, and an open run's log with it, so no line written meanwhile is missing.
 - Events that arrive while the page is reading the workspace or the list of runs are applied again on top of the answer. An answer is a picture of one moment; whichever is newer, the answer or an event, the page ends up showing the newest. A run that finishes at that moment is never left looking as if it were still running.
 - If the workspace cannot be read when the page opens, the page says why, and tries again by itself as soon as the server can be reached.
 - Edits to one chapter are written one at a time, each starting from the text the one before it left, so edits made in quick succession never collide with each other.

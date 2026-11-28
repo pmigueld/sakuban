@@ -72,6 +72,57 @@
     color: var(--ink-3);
   }
 
+  .draft[data-place='raw'] {
+    position: relative;
+    margin: 0.5rem 0 0;
+    padding: 0 3.5rem;
+  }
+
+  .draft[data-place='raw']::before {
+    content: '';
+    position: absolute;
+    left: 1.6rem;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+  }
+
+  .draft-raw {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0.25rem 0 0.75rem;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--font-code);
+    font-size: 13.5px;
+    font-variant-ligatures: none;
+    line-height: 1.65;
+    resize: none;
+    overflow: hidden;
+  }
+
+  .draft-raw:focus-visible {
+    outline: none;
+  }
+
+  .draft[data-place='raw'] .draft-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin: 0 -3.5rem;
+    padding: 0.55rem 3.5rem 0.65rem;
+    background: var(--surface-page);
+    font-size: 12px;
+  }
+
+  .draft-aside {
+    color: var(--ink-3);
+  }
+
   .draft[data-place='page'] .draft-bar {
     margin-bottom: 0.9rem;
     font-size: 12px;

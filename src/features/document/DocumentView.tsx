@@ -2,17 +2,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileCode2, Plus } from 'lucide-react';
 import { Chapter, compileContext, getDescendants, getLineage, getSection } from '../../core';
 import { addFirstSection, openRawChapter } from '../../store/actions';
-import { getState, setState, useApp } from '../../store/store';
+import { getState, setState, useApp, type EditSession } from '../../store/store';
 import { groupRunsByRef, sectionRunStatus } from '../../lib/runs';
 import { Button, IconButton } from '../../ui/Button';
 import { Markdown } from './Markdown';
 import { SectionBlock, sectionDomId, type SectionMark } from './SectionBlock';
 import { RawChapterEditor } from './RawChapterEditor';
 
+type RawSession = Extract<EditSession, { what: 'chapter' }>;
+
 interface ChapterBlockProps {
   chapter: Chapter;
   readOnly: boolean;
-  raw: boolean;
+  raw: RawSession | null;
   children: React.ReactNode;
 }
 
@@ -25,9 +27,9 @@ function ChapterBlock({ chapter, readOnly, raw, children }: ChapterBlockProps) {
           <span className="chapter-actions">
             <IconButton
               label="Edit this chapter as raw text"
-              tooltip={raw ? 'Close the raw text' : 'Edit this chapter as raw text'}
+              tooltip={raw ? 'Save and close the raw text' : 'Edit this chapter as raw text'}
               size="sm"
-              pressed={raw}
+              pressed={raw !== null}
               onClick={() => openRawChapter(raw ? null : chapter.key)}
             >
               <FileCode2 size={13} />
@@ -36,7 +38,7 @@ function ChapterBlock({ chapter, readOnly, raw, children }: ChapterBlockProps) {
         )}
       </div>
       {raw ? (
-        <RawChapterEditor chapterKey={chapter.key} initial={chapter.content} baseHash={chapter.hash} />
+        <RawChapterEditor actor={raw.actor} changedOnDisk={chapter.hash !== raw.baseHash} />
       ) : (
         <>
           {chapter.preamble && (
@@ -64,6 +66,7 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
   const editingRef = useApp((s) => s.editingRef);
   const editSession = useApp((s) => s.editSession);
   const rawChapterKey = useApp((s) => s.rawChapterKey);
+  const rawSession = editSession?.what === 'chapter' ? editSession : null;
   const scrollNonce = useApp((s) => s.scrollNonce);
   const contextHighlight = useApp((s) => s.contextHighlight);
   const scope = useApp((s) => s.scope);
@@ -141,7 +144,7 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
     <div ref={scroller} className="doc-scroll" tabIndex={-1}>
       <div className="sheet">
         {spec.chapters.map((chapter) => (
-          <ChapterBlock key={chapter.key} chapter={chapter} readOnly={readOnly} raw={rawChapterKey === chapter.key}>
+          <ChapterBlock key={chapter.key} chapter={chapter} readOnly={readOnly} raw={!readOnly && rawSession && rawChapterKey === chapter.key ? rawSession : null}>
             {chapter.sections.map((section) => {
               const sectionRuns = runsByRef.get(section.ref) ?? [];
               return (

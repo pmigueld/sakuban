@@ -287,28 +287,6 @@
     cursor: help;
   }
 
-  .editor {
-    display: block;
-    width: 100%;
-    margin: 0.75rem 0;
-    padding: 0.85rem 1rem;
-    border-radius: var(--radius-control);
-    border: 1px solid var(--focus);
-    background: var(--surface-well);
-    box-shadow: var(--well-shadow);
-    color: var(--ink);
-    font-family: var(--font-code);
-    font-size: 13.5px;
-    line-height: 1.65;
-    resize: none;
-    overflow: hidden;
-  }
-
-  .editor:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: 0;
-  }
-
   .doc-links {
     position: absolute;
     z-index: 50;

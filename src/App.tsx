@@ -14,7 +14,8 @@ import { desktop, isDesktop, type DesktopState } from './desktop/bridge';
 import { useKeyboard } from './features/shell/useKeyboard';
 import { usePreferences } from './features/theme';
 import { connect, loadWorkspace, notify, settleEditing } from './store/actions';
-import { useApp } from './store/store';
+import { hasUnsavedText } from './store/editSessionMachine';
+import { getState, useApp } from './store/store';
 import { Button } from './ui/Button';
 import { ConfirmHost } from './ui/confirm';
 
@@ -55,6 +56,15 @@ export default function App() {
       disconnect?.();
     };
   }, [inDesktop]);
+
+  useEffect(() => {
+    const keepUnsavedText = (event: BeforeUnloadEvent) => {
+      const session = getState().editSession;
+      if (session && hasUnsavedText(session.actor.getSnapshot())) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', keepUnsavedText);
+    return () => window.removeEventListener('beforeunload', keepUnsavedText);
+  }, []);
 
   const toggleReading = () => {
     if (readOnly) setReadOnly(false);

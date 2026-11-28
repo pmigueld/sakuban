@@ -8,6 +8,7 @@ export type Destination =
   | { to: 'edit'; ref: string }
   | { to: 'chapter'; key: string }
   | { to: 'view'; view: 'ledger' | 'compare' }
+  | { to: 'layout'; layout: 'columns' }
   | { to: 'run'; id: string }
   | { to: 'rest' };
 

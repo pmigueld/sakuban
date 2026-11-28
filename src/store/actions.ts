@@ -50,7 +50,7 @@ import { Destination, EditSessionActor, SaveOutcome, editSessionMachine, hasUnsa
 import { sessionMachine } from './sessionMachine';
 import { clearHistory, pushRedo, pushUndo, recordEdit, takeRedo, takeUndo } from './history';
 import type { HistoryEntry } from './history';
-import { Layout, MarginTab, View, getState, setFiles, setState } from './store';
+import { EditSession, Layout, MarginTab, View, getState, setFiles, setState } from './store';
 
 let noticeId = 0;
 
@@ -96,21 +96,24 @@ function applyFiles(changed: SpecFileData[], removed: string[]): void {
   closeOrphanedEditing();
 }
 
+const ORPHANED: Record<EditSession['what'], string> = {
+  firstCard: 'A chapter appeared in the folder while you were writing the first one, so what you typed was not saved.',
+  chapter: 'The chapter you were editing is no longer in the folder, so what you typed was not saved.',
+  section: 'The section you were editing is no longer in the file, so what you typed was not saved.',
+};
+
 function closeOrphanedEditing(): void {
-  const { editSession, editingRef, spec } = getState();
+  const { editSession, editingRef, rawChapterKey, spec } = getState();
   if (!editSession) return;
   const snapshot = editSession.actor.getSnapshot();
   const saving = snapshot.matches('saving');
-  const orphaned = editSession.first ? spec.chapters.length > 0 && !saving : editingRef === null;
+  const orphaned = {
+    firstCard: spec.chapters.length > 0 && !saving,
+    chapter: rawChapterKey === null,
+    section: editingRef === null,
+  }[editSession.what];
   if (!orphaned) return;
-  if (hasUnsavedText(snapshot) && !saving) {
-    notify(
-      'error',
-      editSession.first
-        ? 'A chapter appeared in the folder while you were writing the first one, so what you typed was not saved.'
-        : 'The section you were editing is no longer in the file, so what you typed was not saved.'
-    );
-  }
+  if (hasUnsavedText(snapshot) && !saving) notify('error', ORPHANED[editSession.what]);
   editSession.actor.send({ type: 'CLOSE' });
 }
 
@@ -286,7 +289,8 @@ export function restoreFromHash(): void {
 
 export function select(ref: string | null, options: { scroll?: boolean } = {}): void {
   const { editSession, editingRef } = getState();
-  const leaving = editSession !== null && (editSession.first ? ref !== null : editingRef !== ref);
+  const leaving =
+    editSession !== null && { firstCard: ref !== null, chapter: false, section: editingRef !== ref }[editSession.what];
   if (leaving) {
     editSession.actor.send({ type: 'LEAVE', destination: { to: 'section', ref, scroll: options.scroll ?? false } });
     return;
@@ -327,7 +331,16 @@ function showView(view: View): void {
 }
 
 export function setLayout(layout: Layout): void {
-  setState((s) => ({ view: 'document', layout, rawChapterKey: null, scrollNonce: s.scrollNonce + 1 }));
+  const session = getState().editSession;
+  if (session?.what === 'chapter' && layout !== 'page') {
+    session.actor.send({ type: 'LEAVE', destination: { to: 'layout', layout } });
+    return;
+  }
+  showLayout(layout);
+}
+
+function showLayout(layout: Layout): void {
+  setState((s) => ({ view: 'document', layout, scrollNonce: s.scrollNonce + 1 }));
   try {
     localStorage.setItem('sakuban_layout', layout);
   } catch {}
@@ -481,29 +494,43 @@ function depart(destination: Destination | null): void {
   else if (destination.to === 'edit') startEditing(destination.ref);
   else if (destination.to === 'chapter') openRawChapter(destination.key);
   else if (destination.to === 'view') showView(destination.view);
+  else if (destination.to === 'layout') showLayout(destination.layout);
   else if (destination.to === 'run') showRun(destination.id);
 }
 
-function openEditing(first: boolean, ref: string | null, draft: SectionDraft, save: (draft: SectionDraft) => Promise<SaveOutcome>): void {
+type Opening =
+  | { what: 'section'; ref: string }
+  | { what: 'firstCard' }
+  | { what: 'chapter'; key: string; baseHash: string };
+
+function openEditing(opening: Opening, draft: SectionDraft, save: (draft: SectionDraft) => Promise<SaveOutcome>): void {
+  const logic = editSessionMachine.provide({
+    actors: { save: fromPromise<SaveOutcome, SectionDraft>(({ input }) => save(input)) },
+    actions: {
+      ended: () =>
+        setState((s) => (s.editSession?.actor === actor ? { editSession: null, editingRef: null, rawChapterKey: null } : {})),
+      depart: (_args, { destination }) => depart(destination),
+    },
+  });
   const actor: EditSessionActor = createActor(
-    editSessionMachine.provide({
-      actors: { save: fromPromise<SaveOutcome, SectionDraft>(({ input }) => save(input)) },
-      actions: {
-        ended: () => setState((s) => (s.editSession?.actor === actor ? { editSession: null, editingRef: null } : {})),
-        depart: (_args, { destination }) => depart(destination),
-      },
-    }),
+    opening.what === 'chapter' ? logic.provide({ guards: { untitled: () => false } }) : logic,
     { input: draft }
   );
-  setState({ editSession: { first, actor }, editingRef: ref, ...(ref ? { selectedRef: ref, rawChapterKey: null } : {}) });
-  if (ref) writeHash();
+  if (opening.what === 'section') {
+    setState({ editSession: { what: 'section', actor }, editingRef: opening.ref, selectedRef: opening.ref, rawChapterKey: null });
+    writeHash();
+  } else if (opening.what === 'chapter') {
+    setState({ editSession: { what: 'chapter', baseHash: opening.baseHash, actor }, editingRef: null, rawChapterKey: opening.key });
+  } else {
+    setState({ editSession: { what: 'firstCard', actor }, editingRef: null });
+  }
   actor.start();
 }
 
 export function startEditing(ref: string): void {
   const { editSession, editingRef, spec } = getState();
   if (editSession) {
-    if (editSession.first || editingRef !== ref) editSession.actor.send({ type: 'LEAVE', destination: { to: 'edit', ref } });
+    if (editSession.what !== 'section' || editingRef !== ref) editSession.actor.send({ type: 'LEAVE', destination: { to: 'edit', ref } });
     return;
   }
   const section = spec.sectionByRef.get(ref);
@@ -511,7 +538,7 @@ export function startEditing(ref: string): void {
   if (!section || !chapter) return;
   const base = sectionSource(chapter, section);
   const opened = openSection(base);
-  openEditing(false, ref, opened.draft, (draft) =>
+  openEditing({ what: 'section', ref }, opened.draft, (draft) =>
     saveSectionSource(getState().editingRef ?? ref, base, draftSource(opened, draft))
   );
 }
@@ -519,7 +546,7 @@ export function startEditing(ref: string): void {
 export function openFirstCard(): void {
   const { editSession, spec } = getState();
   if (editSession || spec.chapters.length > 0) return;
-  openEditing(true, null, { title: '', body: '' }, (draft) => writeChapter(draft.title, firstChapterSource(draft)));
+  openEditing({ what: 'firstCard' }, { title: '', body: '' }, (draft) => writeChapter(draft.title, firstChapterSource(draft)));
 }
 
 export function settleEditing(): Promise<boolean> {
@@ -697,22 +724,34 @@ export async function dropSection(ref: string, targetRef: string, placement: Pla
 }
 
 export function openRawChapter(key: string | null): void {
-  const session = getState().editSession;
-  if (key !== null && session) {
-    session.actor.send({ type: 'LEAVE', destination: { to: 'chapter', key } });
+  const { editSession, rawChapterKey, spec } = getState();
+  if (editSession) {
+    const open = editSession.what === 'chapter';
+    if (key === null && open) editSession.actor.send({ type: 'LEAVE', destination: { to: 'rest' } });
+    else if (key !== null && !(open && rawChapterKey === key)) editSession.actor.send({ type: 'LEAVE', destination: { to: 'chapter', key } });
     return;
   }
-  setState({ rawChapterKey: key });
+  const chapter = key === null ? undefined : spec.chapterByKey.get(key);
+  if (!chapter) return;
+  if (getState().layout !== 'page') showLayout('page');
+  const first = chapter.sections[0];
+  if (first && !getState().selectedRef?.startsWith(`${chapter.key}#`)) selectNow(first.ref, { scroll: true });
+  const baseHash = chapter.hash;
+  openEditing({ what: 'chapter', key: chapter.key, baseHash }, { title: '', body: chapter.content }, (draft) =>
+    saveRawChapter(chapter.key, baseHash, draft.body)
+  );
 }
 
-export async function saveRawChapter(key: string, baseHash: string, content: string): Promise<boolean> {
-  const ok = await editChapter(
-    key,
-    (chapter) => (chapter.hash === baseHash || chapter.content === content ? content : null),
-    'This chapter changed on disk while you were editing. Your text is still in the editor; copy it, cancel, and edit again.'
-  );
-  if (ok && getState().rawChapterKey === key) setState({ rawChapterKey: null });
-  return ok;
+const CHAPTER_CHANGED_MEANWHILE = 'This chapter changed on disk while you were editing. Copy what you wrote, discard, and edit again.';
+
+export async function saveRawChapter(key: string, baseHash: string, content: string): Promise<SaveOutcome> {
+  let reason: string | null = null;
+  const ok = await editChapter(key, (chapter) => (chapter.hash === baseHash || chapter.content === content ? content : null), CHAPTER_CHANGED_MEANWHILE, {
+    refuse: (said) => {
+      reason = said;
+    },
+  });
+  return ok ? { saved: true } : { saved: false, reason };
 }
 
 const STALE_UNDO = 'That chapter has changed since, so the edit was not undone. Nothing was overwritten.';
@@ -816,7 +855,7 @@ async function writeChapter(title: string, content?: string): Promise<SaveOutcom
     const { file } = await api.writeFile({ path, content: content ?? newChapterContent(clean), baseHash: null });
     applyFiles([file], []);
     const first = getState().spec.chapterByKey.get(chapterKeyOf(path))?.sections[0];
-    if (first && getState().editSession?.first) selectNow(first.ref, { scroll: true });
+    if (first && getState().editSession?.what === 'firstCard') selectNow(first.ref, { scroll: true });
     else if (first) select(first.ref, { scroll: true });
     return { saved: true };
   } catch (error) {
@@ -845,6 +884,7 @@ export function dismissLegacy(): void {
 }
 
 export async function renameChapter(key: string, newPath: string): Promise<void> {
+  if (getState().editSession && !(await settleEditing())) return;
   const chapter = getState().spec.chapterByKey.get(key);
   if (!chapter) return;
   let target = newPath.trim();

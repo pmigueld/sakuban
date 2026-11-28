@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { ChevronRight, GripVertical, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';
 import { Chapter, Section, compileContext, getAncestors, getSection } from '../../core';
-import { addFirstSection, addSection, addSectionAbove, openMargin, openRawChapter, select, setLayout, startEditing } from '../../store/actions';
+import { addFirstSection, addSection, addSectionAbove, openMargin, openRawChapter, select, startEditing } from '../../store/actions';
 import type { EditSessionActor } from '../../store/editSessionMachine';
 import { useApp } from '../../store/store';
 import { CardLight, alignmentTargets, buildColumns, cardLights, withChildSlot } from '../../lib/columns';
@@ -236,8 +236,6 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
                     onDoubleClick={() => {
                       if (readOnly) return;
                       window.getSelection()?.removeAllRanges();
-                      if (selected?.chapterKey !== group.chapterKey && group.sections[0]) select(group.sections[0].ref);
-                      setLayout('page');
                       openRawChapter(group.chapterKey);
                     }}
                   >

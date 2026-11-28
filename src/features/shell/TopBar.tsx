@@ -148,7 +148,7 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
 
       <div className="ml-auto flex items-center gap-2">
         {phase === 'ready' && !connected && (
-          <span className="ui-chip border-transparent text-warn" title="The connection to the Sakuban server dropped. Reconnecting.">
+          <span className="ui-chip topbar-reconnecting" title="The connection to the Sakuban server dropped. Reconnecting.">
             <WifiOff size={12} /> Reconnecting
           </span>
         )}

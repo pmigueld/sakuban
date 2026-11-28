@@ -5,6 +5,7 @@
     grid-template-rows: auto minmax(0, 1fr);
     height: 100dvh;
     overflow: hidden;
+    overflow: clip;
     background: var(--surface-desk);
   }
 
@@ -57,6 +58,14 @@
 
   .welcome {
     background: var(--surface-desk);
+  }
+
+  .topbar-reconnecting {
+    height: 26px;
+    border-color: color-mix(in oklab, var(--warn) 40%, var(--rule));
+    background: color-mix(in oklab, var(--warn) 14%, var(--page));
+    color: var(--warn);
+    text-shadow: none;
   }
 
   .welcome-title {

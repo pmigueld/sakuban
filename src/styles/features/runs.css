@@ -40,8 +40,19 @@
 
   .run-note {
     padding: 0.5rem 0.625rem;
+    border: 1px solid var(--rule);
     border-radius: var(--radius-control);
     background: var(--code-bg);
+  }
+
+  .run-tabs[data-slot='tabs-list'] {
+    margin-inline: -0.75rem;
+    padding-inline: 0.5rem;
+  }
+
+  .run-tabs [data-slot='tabs-tab'] {
+    padding: 0 0.45rem;
+    font-size: 12px;
   }
 
   .figures {

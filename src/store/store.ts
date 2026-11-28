@@ -25,10 +25,11 @@ export interface Notice {
   text: string;
 }
 
-export interface EditSession {
-  first: boolean;
-  actor: EditSessionActor;
-}
+export type RunRecord = { status: 'pending' } | { status: 'read' } | { status: 'unread'; reason: string };
+
+export type EditSession =
+  | { what: 'section' | 'firstCard'; actor: EditSessionActor }
+  | { what: 'chapter'; baseHash: string; actor: EditSessionActor };
 
 export type AgentDiscovery =
   | { status: 'loading' | 'empty' }
@@ -45,6 +46,8 @@ export interface AppState {
   backlinks: Map<string, string[]>;
   git: GitState | null;
   runs: Run[];
+  runsRead: number;
+  runRecord: RunRecord;
   agentDiscovery: AgentDiscovery;
   runsAvailable: RunsAvailability;
   runMode: RunMode;
@@ -102,6 +105,8 @@ export const initialState: AppState = {
   backlinks: new Map(),
   git: null,
   runs: [],
+  runsRead: 0,
+  runRecord: { status: 'pending' },
   agentDiscovery: { status: 'loading' },
   runsAvailable: { available: false, reason: null },
   runMode: 'read-only',

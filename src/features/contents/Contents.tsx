@@ -67,13 +67,13 @@ function Outlines({ nodes, context }: { nodes: Outline[]; context: OutlineContex
           <span className="min-w-0 flex-1 truncate" title={section.ref}>
             {section.title}
           </span>
-          {section.status && <span className="ui-dot" data-status={section.status} title={section.status} />}
           {sectionRuns && sectionRuns.length > 0 && (
             <span className="contents-count" title={`${sectionRuns.length} run${sectionRuns.length === 1 ? '' : 's'}`}>
               {sectionRuns.some(isActive) && <span className="ui-dot" data-run="running" />}
               {sectionRuns.length}
             </span>
           )}
+          {section.status && <span className="ui-dot" data-status={section.status} title={section.status} />}
         </TreeItemLabel>
         {children.length > 0 && (
           <TreeGroup>
@@ -88,7 +88,7 @@ function Outlines({ nodes, context }: { nodes: Outline[]; context: OutlineContex
 export function Contents({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const selectedRef = useApp((s) => s.selectedRef);
-  const viewRef = useApp((s) => s.viewRef);
+  const viewRef = useApp((s) => (s.view === 'document' && s.layout === 'page' ? s.viewRef : null));
   const runs = useApp((s) => s.runs);
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState(false);
@@ -195,13 +195,13 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
                       <ChevronRight size={13} aria-hidden="true" />
                     </TreeItemIndicator>
                     <span className="min-w-0 flex-1 truncate">{chapter.title}</span>
-                    {title?.status && <span className="ui-dot" data-status={title.status} title={title.status} />}
                     {titleRuns && titleRuns.length > 0 && (
                       <span className="contents-count">
                         {titleRuns.some(isActive) && <span className="ui-dot" data-run="running" />}
                         {titleRuns.length}
                       </span>
                     )}
+                    {title?.status && <span className="ui-dot" data-status={title.status} title={title.status} />}
                   </TreeItemLabel>
                 )}
 

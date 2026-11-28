@@ -14,7 +14,7 @@ import { confirm } from '../../ui/confirm';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '../../ui/Tabs';
 import { Markdown } from '../document/Markdown';
 import { RunFileDiff } from '../runs/RunFileDiff';
-import { CopyButton, RunStatusBadge, TokenFigures, runDrift } from '../runs/RunBits';
+import { CopyButton, LinesChanged, runDrift, RunStatusBadge, TokenFigures } from '../runs/RunBits';
 import { bringOutMachine } from './bringOutMachine';
 import { Proposals } from './Proposals';
 
@@ -39,6 +39,25 @@ function useTick(active: boolean): void {
     const timer = setInterval(() => setTick((n) => n + 1), 1000);
     return () => clearInterval(timer);
   }, [active]);
+}
+
+function CommandRow({ command }: { command: string }) {
+  const [whole, setWhole] = useState(false);
+  return (
+    <Row label="Command">
+      <button
+        type="button"
+        className={`num min-w-0 flex-1 text-left text-[11px] text-ink-2 ${whole ? 'break-all' : 'truncate'}`}
+        dir={whole ? undefined : 'rtl'}
+        aria-expanded={whole}
+        title={whole ? 'Show one line' : 'Show the whole command'}
+        onClick={() => setWhole((open) => !open)}
+      >
+        <bdi>{command}</bdi>
+      </button>
+      <CopyButton text={command} label="Copy the command" />
+    </Row>
+  );
 }
 
 function ScriptRow({ label, script }: { label: string; script: ScriptResult }) {
@@ -101,7 +120,7 @@ function FileList({ runId, files, scope }: { runId: string; files: FileChange[];
                 <span className="text-ink-3">binary</span>
               ) : (
                 <>
-                  <span className="text-ok">+{file.added}</span> <span className="text-bad">−{file.removed}</span>
+                  <LinesChanged added={file.added} removed={file.removed} />
                 </>
               )}
             </span>
@@ -120,7 +139,8 @@ function FileList({ runId, files, scope }: { runId: string; files: FileChange[];
 
 function Log({ run }: { run: Run }) {
   const live = useApp((s) => s.liveEvents[run.id]);
-  const stored = useResource(run.id, () => api.runEvents(run.id), run.status);
+  const reads = useApp((s) => s.runsRead);
+  const stored = useResource(run.id, () => api.runEvents(run.id), `${run.status}:${reads}`);
   const end = useRef<HTMLDivElement>(null);
 
   const events = useMemo(() => {
@@ -322,7 +342,13 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
         )}
         {run.worktreePath && (
           <Row label="Worktree">
-            <span className={`num min-w-0 flex-1 break-all text-[11.5px] ${run.worktreeRemoved ? 'text-ink-3 line-through' : ''}`}>{run.worktreePath}</span>
+            <span
+              className={`num min-w-0 flex-1 truncate text-left text-[11.5px] ${run.worktreeRemoved ? 'text-ink-3 line-through' : ''}`}
+              dir="rtl"
+              title={run.worktreePath}
+            >
+              <bdi>{run.worktreePath}</bdi>
+            </span>
             {!run.worktreeRemoved && <CopyButton text={run.worktreePath} label="Copy the worktree path" />}
           </Row>
         )}
@@ -347,10 +373,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
           </Row>
         )}
         {run.command.length > 0 && (
-          <Row label="Command">
-            <span className="num min-w-0 flex-1 break-all text-[11px] text-ink-2">{run.command.join(' ')}</span>
-            <CopyButton text={run.command.join(' ')} label="Copy the command" />
-          </Row>
+          <CommandRow command={run.command.join(' ')} />
         )}
         {run.setup && <ScriptRow label="Setup" script={run.setup} />}
         {run.check && <ScriptRow label="Check" script={run.check} />}
@@ -438,7 +461,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
       )}
 
       <Tabs value={tab} onValueChange={(next) => next && setTab(next as DetailTab)} className="mt-4">
-        <TabsList aria-label="Run">
+        <TabsList aria-label="Run" className="run-tabs">
           {tabs.map(([id, label]) => (
             <TabsTab key={id} value={id}>
               {label}
@@ -457,7 +480,9 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
           {run.outcome && (
             <p className="mb-2 text-[12px] text-ink-3">
               {plural(run.outcome.commits.length, 'commit')} since <span className="num">{run.baseCommit?.slice(0, 7)}</span>,{' '}
-              <span className="num text-ok">+{run.outcome.added}</span> <span className="num text-bad">−{run.outcome.removed}</span>
+              <span className="num">
+                <LinesChanged added={run.outcome.added} removed={run.outcome.removed} />
+              </span>
             </p>
           )}
           {mayChange && !busy && files.length > 0 && (
@@ -475,7 +500,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
                 <Download size={12} /> {run.appliedAt ? 'Apply again' : `Apply to ${branch ?? 'my checkout'}`}
               </Button>
               <span className="text-[11.5px] leading-snug text-ink-3">
-                {run.appliedAt ? `Applied and staged ${formatDateTime(run.appliedAt)}.` : 'Staged for you to review; not committed.'}
+                {run.appliedAt ? `Applied and staged ${formatDateTime(run.appliedAt)}.` : 'Stages them in your checkout to review. Nothing is committed.'}
               </span>
             </div>
           )}

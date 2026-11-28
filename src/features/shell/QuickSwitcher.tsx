@@ -29,9 +29,11 @@ export function searchSpec(spec: SpecWorkspace, query: string, limit = 12): Swit
   const ranked: Array<[rank: number, hit: SwitcherHit]> = [];
   for (const chapter of spec.chapters) {
     const first = chapter.sections[0];
-    if (first && (!q || chapter.title.toLowerCase().includes(q) || chapter.key.toLowerCase().includes(q))) {
+    const chapterTitle = chapter.title.toLowerCase();
+    const chapterHit = first !== undefined && (!q || chapterTitle.includes(q) || chapter.key.toLowerCase().includes(q));
+    if (chapterHit) {
       ranked.push([
-        chapter.title.toLowerCase().startsWith(q) ? 0 : 1,
+        chapterTitle === q ? 0 : chapterTitle.startsWith(q) ? 1 : 3,
         { ref: first.ref, title: chapter.title, context: chapter.path, chapter: chapter.title, kind: 'chapter' },
       ]);
     }
@@ -39,9 +41,9 @@ export function searchSpec(spec: SpecWorkspace, query: string, limit = 12): Swit
     for (const section of chapter.sections) {
       const title = section.title.toLowerCase();
       if (title.includes(q) || section.id.includes(q)) {
-        if (section === first && title === chapter.title.toLowerCase()) continue;
+        if (chapterHit && section === first && title === chapterTitle) continue;
         ranked.push([
-          title.startsWith(q) ? 2 : 3,
+          title === q ? 0 : title.startsWith(q) ? 2 : 4,
           { ref: section.ref, title: section.title, context: section.ref, chapter: chapter.title, kind: 'section' },
         ]);
         continue;
@@ -52,7 +54,7 @@ export function searchSpec(spec: SpecWorkspace, query: string, limit = 12): Swit
         const lineEnd = section.body.indexOf('\n', at);
         const line = plainLine(section.body.slice(lineStart, lineEnd === -1 ? undefined : lineEnd));
         ranked.push([
-          4,
+          5,
           { ref: section.ref, title: section.title, context: line.length > 90 ? `${line.slice(0, 90)}…` : line, chapter: chapter.title, kind: 'text' },
         ]);
       }

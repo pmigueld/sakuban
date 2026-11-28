@@ -95,7 +95,7 @@
 
   [data-slot='button'][data-variant='chip'] {
     gap: 0.35rem;
-    height: 22px;
+    height: 26px;
     padding: 0 0.5rem;
     border: 1px solid var(--rule);
     border-radius: var(--radius-pill);

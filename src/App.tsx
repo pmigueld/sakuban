@@ -14,7 +14,8 @@ import { desktop, isDesktop, type DesktopState } from './desktop/bridge';
 import { useKeyboard } from './features/shell/useKeyboard';
 import { usePreferences } from './features/theme';
 import { connect, loadWorkspace, notify, settleEditing } from './store/actions';
-import { useApp } from './store/store';
+import { hasUnsavedText } from './store/editSessionMachine';
+import { getState, useApp } from './store/store';
 import { Button } from './ui/Button';
 import { ConfirmHost } from './ui/confirm';
 
@@ -56,6 +57,15 @@ export default function App() {
     };
   }, [inDesktop]);
 
+  useEffect(() => {
+    const keepUnsavedText = (event: BeforeUnloadEvent) => {
+      const session = getState().editSession;
+      if (session && hasUnsavedText(session.actor.getSnapshot())) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', keepUnsavedText);
+    return () => window.removeEventListener('beforeunload', keepUnsavedText);
+  }, []);
+
   const toggleReading = () => {
     if (readOnly) setReadOnly(false);
     else
@@ -96,7 +106,7 @@ export default function App() {
           {view === 'ledger' ? (
             <LedgerView readOnly={readOnly} />
           ) : view === 'compare' ? (
-            <CompareView />
+            <CompareView readOnly={readOnly} />
           ) : (
             <>
               {spec.chapters.length === 0 ? (
@@ -116,7 +126,7 @@ export default function App() {
             <p className="text-[13.5px]">Opening the workspace…</p>
           ) : (
             <div className="app-note max-w-md">
-              <p className="font-serif text-xl font-semibold text-ink">The workspace could not be opened</p>
+              <p className="welcome-title text-xl font-semibold text-ink">The workspace could not be opened</p>
               <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">{error}</p>
               <div className="mt-4 flex justify-center gap-2">
                 <Button onClick={() => void loadWorkspace()}>Try again</Button>

@@ -48,7 +48,7 @@ export function WaitingCard({ readOnly }: { readOnly: boolean }) {
           {readOnly ? (
             <p className="gwait-note">Nothing is written here yet. Leave reading mode to write the first card.</p>
           ) : (
-            session?.first && <FirstCard actor={session.actor} />
+            session?.what === 'firstCard' && <FirstCard actor={session.actor} />
           )}
         </div>
       </div>

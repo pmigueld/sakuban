@@ -1,33 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useSelector } from '@xstate/react';
 import { NEW_SECTION_TITLE, type Section } from '../../core';
 import { ensureMarker } from '../../store/actions';
 import { useApp } from '../../store/store';
-import { Button } from '../../ui/Button';
 import { Tooltip } from '../../ui/Tooltip';
 import { hasUnsavedText, type EditSessionActor } from '../../store/editSessionMachine';
+import { DraftBar } from './DraftBar';
+import { useAutoGrow } from './useAutoGrow';
 import { linkQueryAt, matchSections } from './sectionLinks';
-
-function useAutoGrow(ref: RefObject<HTMLTextAreaElement | null>, value: string): void {
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const fit = () => {
-      el.style.height = 'auto';
-      el.style.height = `${el.scrollHeight}px`;
-    };
-    fit();
-    if (typeof ResizeObserver === 'undefined') return;
-    let width = el.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (el.clientWidth === width) return;
-      width = el.clientWidth;
-      fit();
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [ref, value]);
-}
 
 export type DraftPlace = 'card' | 'page';
 type Field = 'title' | 'body';
@@ -63,12 +43,10 @@ export function DraftEditor({
 }: DraftEditorProps) {
   const title = useSelector(actor, (snapshot) => snapshot.context.title);
   const body = useSelector(actor, (snapshot) => snapshot.context.body);
-  const refusal = useSelector(actor, (snapshot) => snapshot.context.refusal);
   const unsaved = useSelector(actor, hasUnsavedText);
   const saving = useSelector(actor, (snapshot) => snapshot.matches('saving'));
   const confirming = useSelector(actor, (snapshot) => snapshot.matches({ editing: 'confirmingDiscard' }));
   const untitled = useSelector(actor, (snapshot) => snapshot.matches({ editing: 'untitled' }));
-  const refused = useSelector(actor, (snapshot) => snapshot.matches({ editing: 'refused' }));
   const root = useRef<HTMLDivElement>(null);
   const titleField = useRef<HTMLTextAreaElement>(null);
   const bodyField = useRef<HTMLTextAreaElement>(null);
@@ -242,62 +220,19 @@ export function DraftEditor({
           </div>
         )}
       </div>
-      {confirming ? (
-        <div key="ask" className="draft-bar" role="alert">
-          <span className="draft-ask">
-            <strong>Discard what you wrote?</strong> <span className="ui-kbd">Esc</span> again discards it.
-          </span>
-          <Button variant="danger" size="sm" onClick={() => actor.send({ type: 'DISCARD' })}>
-            Discard
-          </Button>
-          <Button
-            variant="quiet"
-            size="sm"
-            onClick={() => {
-              actor.send({ type: 'KEEP' });
-              focusField(lastField.current);
-            }}
-          >
-            Keep writing
-          </Button>
-        </div>
-      ) : (
-        <div key="bar" className="draft-bar">
-          <Button variant="primary" size="sm" disabled={saving} onClick={() => actor.send({ type: 'SAVE' })}>
-            {saving ? 'Saving…' : 'Save'}
-          </Button>
-          {(closable || unsaved) && (
-            <Button variant="quiet" size="sm" disabled={saving} onClick={() => actor.send({ type: 'DISCARD' })}>
-              Discard
-            </Button>
-          )}
-          <span className="draft-keys">
+      <DraftBar
+        actor={actor}
+        saveLabel="Save"
+        closable={closable}
+        hints={
+          chapterKey !== null && (
             <span>
-              <span className="ui-kbd">⌘</span> <span className="ui-kbd">Enter</span> save
+              <span className="ui-kbd">[[</span> link
             </span>
-            {(closable || unsaved) && (
-              <span>
-                <span className="ui-kbd">Esc</span> discard
-              </span>
-            )}
-            {chapterKey !== null && (
-              <span>
-                <span className="ui-kbd">[[</span> link
-              </span>
-            )}
-          </span>
-          {untitled && (
-            <span className="draft-note" role="alert">
-              Give it a title first.
-            </span>
-          )}
-          {refused && (
-            <span className="draft-note" role="alert">
-              Not saved. {refusal ?? 'Your text is still here.'}
-            </span>
-          )}
-        </div>
-      )}
+          )
+        }
+        onKeep={() => focusField(lastField.current)}
+      />
     </div>
   );
 }

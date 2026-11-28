@@ -14,6 +14,7 @@ import {
   openRawChapter,
   openRun,
   removeSection,
+  renameChapter,
   select,
   setLayout,
   setView,
@@ -67,7 +68,7 @@ describe('editing a section', () => {
     const { editSession, editingRef, selectedRef } = getState();
     expect(editingRef).toBe(RUNS);
     expect(selectedRef).toBe(RUNS);
-    expect(editSession).toMatchObject({ first: false });
+    expect(editSession).toMatchObject({ what: 'section' });
     expect(editor().getSnapshot().context).toMatchObject({ title: 'Runs', body: 'A run.' });
   });
 
@@ -172,6 +173,33 @@ describe('leaving the editor', () => {
     expect(api.writeFile).not.toHaveBeenCalled();
   });
 
+  it('saves the section before its chapter is renamed, and renames nothing when it cannot', async () => {
+    vi.spyOn(api, 'runs').mockResolvedValue([]);
+    vi.spyOn(api, 'agents').mockResolvedValue([]);
+    const renamed = vi
+      .spyOn(api, 'renameFile')
+      .mockImplementation(async (_from, to) => ({ file: file(to, getState().files[0].content), rewritten: [], skipped: [] }));
+
+    startEditing(RUNS);
+    type('A longer run.');
+    await renameChapter('01-engine', '02-motor.md');
+
+    expect(written()[0].content).toContain('A longer run.');
+    expect(renamed).toHaveBeenCalledWith('01-engine.md', '02-motor.md');
+    expect(getState().editSession).toBeNull();
+    expect(getState().spec.sectionByRef.get('02-motor#runs')?.body).toBe('A longer run.');
+
+    renamed.mockClear();
+    vi.mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
+    startEditing('02-motor#runs');
+    type('Text that cannot be saved.');
+    await renameChapter('02-motor', '03-drive.md');
+
+    expect(renamed).not.toHaveBeenCalled();
+    expect(getState().editingRef).toBe('02-motor#runs');
+    expect(editor().getSnapshot().context.body).toBe('Text that cannot be saved.');
+  });
+
   it('saves the section before the chapter’s raw text is opened', async () => {
     startEditing(RUNS);
     type('A longer run.');
@@ -180,7 +208,7 @@ describe('leaving the editor', () => {
     expect(getState().rawChapterKey).toBeNull();
     await settle();
     expect(written()[0].content).toContain('A longer run.');
-    expect(getState()).toMatchObject({ rawChapterKey: '01-engine', editingRef: null, editSession: null });
+    expect(getState()).toMatchObject({ rawChapterKey: '01-engine', editingRef: null, editSession: { what: 'chapter' } });
   });
 
   it('saves before the ledger or a comparison replaces the document, and stays if it cannot', async () => {
@@ -316,7 +344,7 @@ describe('the first card of an empty workspace', () => {
 
   it('opens with nothing in it, and only where there are no chapters', () => {
     openFirstCard();
-    expect(getState().editSession).toMatchObject({ first: true });
+    expect(getState().editSession).toMatchObject({ what: 'firstCard' });
     expect(getState().editingRef).toBeNull();
     expect(editor().getSnapshot().context).toMatchObject({ title: '', body: '' });
 

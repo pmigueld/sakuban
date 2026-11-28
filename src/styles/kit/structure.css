@@ -20,6 +20,7 @@
     height: 34px;
     padding: 0 0.6rem;
     border: 0;
+    border-radius: var(--radius-control) var(--radius-control) 0 0;
     background: transparent;
     color: var(--ink-3);
     font: inherit;
@@ -245,6 +246,10 @@
     max-height: 50vh;
     padding: 6px;
     overflow-y: auto;
+  }
+
+  [data-variant='palette'] [data-slot='command-list']:empty {
+    display: none;
   }
 
   [data-variant='palette'] [data-slot='command-item'] {

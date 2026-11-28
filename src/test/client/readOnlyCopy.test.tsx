@@ -225,7 +225,7 @@ describe('Compare in a copy that only reads runs', () => {
     const first = makeRun('run-1', { agentLabel: 'Claude Code', model: 'model-a', outcome: null });
     const second = makeRun('run-2', { agentLabel: 'Claude Code', model: 'model-b', outcome: null });
     setState({ view: 'compare', runs: [first, second], compareIds: ['run-1', 'run-2'], selectedRef: REF });
-    const view = render(<CompareView />);
+    const view = render(<CompareView readOnly={false} />);
     expect(view.getByText('Claude Code · model-a')).toBeInTheDocument();
     expect(view.queryByRole('button', { name: 'Adopted' })).toBeNull();
     expect(view.queryByRole('button', { name: 'Rejected' })).toBeNull();

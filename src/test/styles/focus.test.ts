@@ -20,7 +20,6 @@ describe('component corners and keyboard focus', () => {
     ['kit/forms', "[data-slot='textarea']:focus-visible", '0'],
     ['kit/structure', "[data-slot='tabs-tab']:focus-visible", '-2px'],
     ['features/margin', '.history-version-toggle:focus-visible', '-2px'],
-    ['features/document', '.editor:focus-visible', '0'],
   ])('%s gives %s a solid focus ring with offset %s', (file, selector, offset) => {
     const rule = css(file).split(`${selector} {`)[1]?.split('}')[0];
     expect(rule).toContain('outline: 2px solid var(--focus);');

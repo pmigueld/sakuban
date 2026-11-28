@@ -94,7 +94,7 @@ Sakuban never re-serialises a chapter. Every edit is a splice of the original te
 - Edit a whole chapter as raw text.
 - Create, rename and delete chapters. Renaming a chapter rewrites every link that named it, in whichever of the three forms the author wrote, so a rename never leaves a broken link behind.
 
-An edit to one section is refused if it would change any other section, which is what an unclosed code fence or comment does to everything after it.
+An edit to one section is refused if it would change any other section, which is what an unclosed code fence or comment does to everything after it. A move or a change of level is refused for the same reason.
 
 ### Concurrent changes <!-- section:id="concurrency" status="done" -->
 

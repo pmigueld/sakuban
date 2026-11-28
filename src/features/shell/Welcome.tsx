@@ -23,14 +23,14 @@ export function Welcome({ state }: { state: DesktopState }) {
         <Seal className="welcome-seal mx-auto" />
         <h1 className="welcome-title mt-5 text-2xl font-semibold text-ink">Sakuban</h1>
         <p className="mt-2 text-[13.5px] leading-relaxed text-ink-2">
-          Open a project folder. Its specification is the markdown in its <code>spec/</code> folder; Sakuban offers to start
+          Open a project folder. Its specification is the markdown in its <code className="doc-path">spec/</code> folder; Sakuban offers to start
           one if there is none.
         </p>
         <Button variant="primary" className="mt-5" disabled={busy} onClick={() => open(desktop.openFolder)}>
           <FolderOpen size={15} /> Open a folder…
         </Button>
         {problem && (
-          <p role="alert" className="mt-4 text-[13px] leading-relaxed text-warn">
+          <p role="alert" className="mt-4 text-[13px] leading-relaxed text-bad">
             {problem}
           </p>
         )}

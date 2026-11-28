@@ -1,67 +1,57 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
-import { useMachine } from '@xstate/react';
-import { fromPromise } from 'xstate';
-import { openRawChapter, saveRawChapter } from '../../store/actions';
-import { Button } from '../../ui/Button';
-import { EditorContext, editorMachine } from './editorMachine';
+import { useEffect, useRef, type KeyboardEvent } from 'react';
+import { useSelector } from '@xstate/react';
+import type { EditSessionActor } from '../../store/editSessionMachine';
+import { DraftBar } from './DraftBar';
+import { useAutoGrow } from './useAutoGrow';
 
-function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, value: string): void {
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight + 2}px`;
-  }, [ref, value]);
-}
+export function RawChapterEditor({ actor, changedOnDisk }: { actor: EditSessionActor; changedOnDisk: boolean }) {
+  const text = useSelector(actor, (snapshot) => snapshot.context.body);
+  const saving = useSelector(actor, (snapshot) => snapshot.matches('saving'));
+  const confirming = useSelector(actor, (snapshot) => snapshot.matches({ editing: 'confirmingDiscard' }));
+  const refused = useSelector(actor, (snapshot) => snapshot.matches({ editing: 'refused' }));
+  const root = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
 
-export function RawChapterEditor({ chapterKey, initial, baseHash }: { chapterKey: string; initial: string; baseHash: string }) {
-  const [snapshot, send] = useMachine(
-    editorMachine.provide({
-      actors: {
-        save: fromPromise<boolean, EditorContext>(({ input }) => saveRawChapter(chapterKey, baseHash, input.draft)),
-      },
-      actions: { discard: () => openRawChapter(null) },
-    }),
-    { input: { initial } }
-  );
-  const { draft } = snapshot.context;
-  const saving = snapshot.matches('saving');
-  const textarea = useRef<HTMLTextAreaElement>(null);
-  useAutoGrow(textarea, draft);
+  useAutoGrow(field, text);
 
   useEffect(() => {
-    textarea.current?.focus({ preventScroll: true });
-  }, []);
+    field.current?.focus({ preventScroll: true });
+  }, [actor]);
+
+  useEffect(() => {
+    if (!root.current?.contains(document.activeElement)) field.current?.focus({ preventScroll: true });
+  }, [confirming]);
+
+  const saveOrLeave = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented) return;
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      actor.send({ type: 'SAVE' });
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      actor.send({ type: 'ESCAPE' });
+    }
+  };
 
   return (
-    <div className="px-14 pb-4">
+    <div ref={root} className="draft" data-place="raw" onKeyDown={saveOrLeave}>
       <textarea
-        ref={textarea}
-        className="editor"
-        value={draft}
+        ref={field}
+        className="draft-raw"
+        value={text}
         readOnly={saving}
         spellCheck={false}
         aria-label="Chapter source"
-        onChange={(event) => send({ type: 'CHANGE', draft: event.target.value })}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            send({ type: 'SAVE' });
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            send({ type: 'DISCARD' });
-          }
-        }}
+        onChange={(event) => actor.send({ type: 'BODY', value: event.target.value })}
       />
-      <div className="flex items-center gap-2 text-[12px] text-ink-3">
-        <Button variant="primary" size="sm" disabled={saving} onClick={() => send({ type: 'SAVE' })}>
-          {saving ? 'Saving…' : 'Save chapter'}
-        </Button>
-        <Button variant="quiet" size="sm" onClick={() => send({ type: 'DISCARD' })}>
-          Discard
-        </Button>
-        <span className="ml-auto">The whole file, exactly as it is on disk.</span>
-      </div>
+      <DraftBar actor={actor} saveLabel="Save chapter" closable onKeep={() => field.current?.focus({ preventScroll: true })}>
+        <span className="draft-aside">The whole file, exactly as it is on disk.</span>
+        {changedOnDisk && !saving && !refused && (
+          <span className="draft-note" role="status">
+            This file has changed on disk since you opened it, so saving will be refused. Copy what you wrote, discard, and edit again.
+          </span>
+        )}
+      </DraftBar>
     </div>
   );
 }

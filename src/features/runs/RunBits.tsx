@@ -26,6 +26,15 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
   );
 }
 
+export function LinesChanged({ added, removed }: { added: number; removed: number }) {
+  return (
+    <>
+      <span className={added > 0 ? 'text-ok' : 'text-ink-3'}>+{added}</span>{' '}
+      <span className={removed > 0 ? 'text-bad' : 'text-ink-3'}>−{removed}</span>
+    </>
+  );
+}
+
 export function RunStatusBadge({ status, ending }: { status: RunStatus; ending?: string | null }) {
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-ink-2">

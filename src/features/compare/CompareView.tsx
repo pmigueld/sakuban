@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, ThumbsDown, ThumbsUp } from 'lucide-react';
-import { FileChange, Run, TokenCounts, emptyTokenCounts, getSection } from '../../core';
+import { FileChange, Run, TokenCounts, emptyTokenCounts, getSection, shortRevision } from '../../core';
 import { openRun, setVerdict, setView, toggleCompare } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
@@ -9,7 +9,7 @@ import { Button } from '../../ui/Button';
 import { Meter } from '../../ui/Meter';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { RunFileDiff } from '../runs/RunFileDiff';
-import { CheckWord, RunStatusBadge, costLabel, runDrift } from '../runs/RunBits';
+import { CheckWord, costLabel, LinesChanged, runDrift, RunStatusBadge } from '../runs/RunBits';
 
 export function peakTokens(runs: Run[]): TokenCounts {
   const peak = emptyTokenCounts();
@@ -64,16 +64,18 @@ function FileDiff({ run, path, changed }: { run: Run; path: string; changed: boo
   return <RunFileDiff runId={run.id} path={path} scope="code" />;
 }
 
-export function CompareView() {
+export function CompareView({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const allRuns = useApp((s) => s.runs);
   const compareIds = useApp((s) => s.compareIds);
   const selectedRef = useApp((s) => s.selectedRef);
   const runMode = useApp((s) => s.runMode);
+  const mayJudge = !readOnly && runMode === 'execute';
   const runs = useMemo(
     () => compareIds.map((id) => allRuns.find((r) => r.id === id)).filter((r): r is Run => r !== undefined),
     [compareIds, allRuns]
   );
+  const mixedRevisions = new Set(runs.map((run) => run.revision)).size > 1;
   const files = useMemo(() => unionFiles(runs), [runs]);
   const peak = useMemo(() => peakTokens(runs), [runs]);
   const [path, setPath] = useState<string | null>(null);
@@ -114,10 +116,13 @@ export function CompareView() {
 
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="grid gap-x-4 px-4 pb-16 pt-4" style={{ gridTemplateColumns: columns, gridTemplateRows: 'auto auto auto', minWidth }}>
-          <div className="compare-pinned sticky left-0 z-10 self-start pr-4" style={{ gridRow: '1 / span 3', gridColumn: 1 }}>
+          <div
+            className="compare-pinned sticky left-0 top-4 z-10 flex max-h-[calc(100dvh-8.5rem)] flex-col self-start pr-4"
+            style={{ gridRow: '1 / span 3', gridColumn: 1 }}
+          >
             <div className="ui-label mb-2">The specification</div>
             {section && chapter ? (
-              <div className="ui-card max-h-[42vh] overflow-y-auto p-3">
+              <div className="ui-card min-h-[8rem] shrink overflow-y-auto p-3">
                 <div className="font-serif text-[17px] font-semibold leading-snug text-ink">
                   <InlineMarkdown text={section.title} chapterKey={chapter.key} />
                 </div>
@@ -129,7 +134,7 @@ export function CompareView() {
 
             <div className="ui-label mb-1 mt-5">Files changed by any run</div>
             {files.length === 0 && <p className="text-[12.5px] text-ink-3">None of these runs changed a file.</p>}
-            <div className="max-h-[38vh] overflow-y-auto">
+            <div className="max-h-[38vh] shrink-0 overflow-y-auto">
               {files.map((file) => {
                 const active = file.path === activePath;
                 return (
@@ -158,7 +163,11 @@ export function CompareView() {
                 </div>
                 <div className="mt-0.5 text-[11.5px] text-ink-3">
                   {run.scope === 'chain' ? 'Chain' : 'Slice'} · {formatDuration(runDurationMs(run))} · {costLabel(run)}
-                  {run.usage.turns !== null ? ` · ${plural(run.usage.turns, 'turn')}` : ''}
+                  {run.usage.turns !== null ? ` · ${plural(run.usage.turns, 'turn')}` : ''} ·{' '}
+                  <span className="num" title="The revision of the specification this run was given">
+                    {shortRevision(run.revision)}
+                  </span>
+                  {mixedRevisions && <span className="text-warn"> · a different revision</span>}
                 </div>
                 <div className="mt-3">
                   <TokenMeters usage={run.usage} peak={peak} />
@@ -166,7 +175,7 @@ export function CompareView() {
                 <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-rule pt-2 text-[11.5px] text-ink-3">
                   {run.outcome ? (
                     <span className="num">
-                      <span className="text-ok">+{run.outcome.added}</span> <span className="text-bad">−{run.outcome.removed}</span> in{' '}
+                      <LinesChanged added={run.outcome.added} removed={run.outcome.removed} /> in{' '}
                       {plural(run.outcome.files.length, 'file')}
                     </span>
                   ) : (
@@ -176,7 +185,13 @@ export function CompareView() {
                   <CheckWord run={run} />
                 </div>
                 <div className="mt-2 flex gap-1.5">
-                  {runMode === 'execute' && (
+                  {!mayJudge && run.verdict && (
+                    <span className="inline-flex items-center gap-1 text-[12px] text-ink-2">
+                      {run.verdict === 'adopted' ? <ThumbsUp size={12} className="text-ok" /> : <ThumbsDown size={12} className="text-bad" />}
+                      {run.verdict === 'adopted' ? 'Adopted' : 'Rejected'}
+                    </span>
+                  )}
+                  {mayJudge && (
                     <>
                       <Button
                         size="sm"

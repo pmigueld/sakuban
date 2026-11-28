@@ -1,0 +1,124 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { api, subscribeToServer } from '../../api/client';
+import { type Run, type RunEvent, emptyUsage, hashText } from '../../core';
+import { CompareView } from '../../features/compare/CompareView';
+import { LedgerView } from '../../features/ledger/LedgerView';
+import { Margin } from '../../features/margin/Margin';
+import { RunDetail } from '../../features/margin/RunDetail';
+import { connect, loadWorkspace, openRun, resetSession } from '../../store/actions';
+import { resetState, setFiles, setState, useApp } from '../../store/store';
+
+vi.mock('../../api/client', async (original) => {
+  const actual = await original<typeof import('../../api/client')>();
+  return {
+    ...actual,
+    api: { workspace: vi.fn(), agents: vi.fn(), runs: vi.fn(), worktrees: vi.fn(), branches: vi.fn(), runEvents: vi.fn(), writeFile: vi.fn(), decideProposal: vi.fn() },
+    subscribeToServer: vi.fn(() => () => {}),
+  };
+});
+
+const content = '# Billing\n\n## Terms\n\nOriginal terms.';
+const file = (source: string) => ({ path: 'billing.md', content: source, mtimeMs: 0, hash: hashText(source) });
+const ref = 'billing#terms';
+
+function run(id: string, overrides: Partial<Run> = {}): Run {
+  return {
+    id, sectionRef: ref, sectionTitle: 'Terms', scope: 'slice', coveredRefs: [ref],
+    agentId: 'fixture', agentLabel: 'Stand-in', agentVersion: null, model: id, resolvedModel: null, effort: null,
+    command: [], sessionId: null, parentRunId: null, revision: 'aaaa1111', contextChars: 0, contextTokensEstimate: 0,
+    contextParts: [], status: 'succeeded', endReason: 'completed', createdAt: '2026-11-20T10:00:00Z',
+    startedAt: '2026-11-20T10:00:00Z', finishedAt: '2026-11-20T10:01:00Z', startCommit: null, startBranch: 'main',
+    baseCommit: null, branch: 'work/terms', worktreePath: '/work/terms', worktreeRemoved: false,
+    usage: emptyUsage(), outcome: null, verdict: null, error: null, exitCode: 0, ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetState({ phase: 'ready', runMode: 'read-only', selectedRef: ref });
+  setFiles([file(content)]);
+  vi.mocked(api.workspace).mockResolvedValue({
+    name: 'Billing', root: '/billing', specDir: 'spec', files: [file(content)], git: null, runMode: 'read-only',
+    runs: { available: false, reason: null },
+  });
+  vi.mocked(api.agents).mockResolvedValue([]);
+  vi.mocked(api.worktrees).mockResolvedValue([]);
+  vi.mocked(api.branches).mockResolvedValue([]);
+  vi.mocked(api.runs).mockResolvedValue([]);
+});
+afterEach(() => { cleanup(); resetSession(); vi.restoreAllMocks(); });
+
+it('a failed run history read never says nothing has been run', async () => {
+  vi.mocked(api.runs).mockRejectedValueOnce(new Error('Run records unavailable'));
+  await loadWorkspace();
+  await act(async () => { render(<LedgerView readOnly />); });
+  expect(screen.queryByText(/Nothing has been run yet/)).not.toBeInTheDocument();
+});
+
+it('a failed run history read leaves no empty-list wording in the ledger', async () => {
+  vi.mocked(api.runs).mockRejectedValueOnce(new Error('Run records unavailable'));
+  await loadWorkspace();
+  await act(async () => { render(<LedgerView readOnly />); });
+  expect(screen.getByText(/The record of runs could not be read: Run records unavailable/)).toBeInTheDocument();
+  expect(screen.queryByText(/start a run from its margin|Runs are not available/)).not.toBeInTheDocument();
+});
+
+it('the live log fills a gap after reconnect while the same run stays active', async () => {
+  const active = run('one', { status: 'running', finishedAt: null, endReason: null });
+  const logged = (seq: number, text: string): RunEvent => ({ seq, kind: 'text', text, at: active.createdAt });
+  const first = logged(1, 'Before disconnection');
+  const missed = logged(2, 'While disconnected');
+  const last = logged(3, 'After reconnection');
+  vi.mocked(api.runs).mockResolvedValue([active]);
+  vi.mocked(api.runEvents).mockResolvedValue([first]);
+  connect();
+  const [publish, status] = vi.mocked(subscribeToServer).mock.calls[0];
+  status(true);
+  await loadWorkspace();
+  function Detail() {
+    const record = useApp((s) => s.runs[0]);
+    return <RunDetail run={record} readOnly />;
+  }
+  await act(async () => { render(<Detail />); });
+  expect(screen.getByText(first.text)).toBeInTheDocument();
+  await act(async () => {
+    status(false);
+    vi.mocked(api.runEvents).mockResolvedValue([first, missed, last]);
+    status(true);
+    publish({ type: 'run-event', runId: active.id, event: last });
+  });
+  expect(screen.getByText(last.text)).toBeInTheDocument();
+  expect(screen.queryAllByText(missed.text)).toHaveLength(1);
+});
+
+it('read-only comparison still shows which result was adopted', () => {
+  setState({ runs: [run('a', { verdict: 'adopted' }), run('b')], compareIds: ['a', 'b'] });
+  render(<CompareView readOnly={false} />);
+  expect(screen.queryAllByText(/^adopted$/i)).toHaveLength(1);
+});
+
+it('a comparison of two superseded revisions distinguishes the instructions', () => {
+  const runs = [run('a', { revision: '1111aaaa' }), run('b', { revision: '2222bbbb' })];
+  setState({ runs, compareIds: runs.map((r) => r.id) });
+  const { container } = render(<CompareView readOnly={false} />);
+  for (const record of runs) expect(container.textContent).toContain(record.revision);
+});
+
+it('reviewing a removed section never puts the run under an unrelated heading', () => {
+  setState({ runs: [run('old', { sectionRef: 'billing#removed', sectionTitle: 'Removed terms' })] });
+  openRun('old');
+  const { container } = render(<Margin readOnly />);
+  expect(container.querySelector('.margin-title')?.textContent).not.toBe('Terms');
+});
+
+it('a never-applied run does not claim that its changes have been staged', async () => {
+  const change = { path: 'invoice.ts', status: 'modified' as const, added: 2, removed: 1, binary: false };
+  const result = run('one', {
+    outcome: { summary: 'Updated invoice.', commits: [], files: [change], specFiles: [], added: 2, removed: 1, headCommit: 'abc' },
+  });
+  setState({ runs: [result], runMode: 'execute' });
+  render(<RunDetail run={result} readOnly={false} />);
+  await act(async () => { fireEvent.click(screen.getByRole('tab', { name: /Changes/ })); });
+  expect(screen.queryByText(/^Staged for you/)).not.toBeInTheDocument();
+});

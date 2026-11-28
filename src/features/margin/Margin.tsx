@@ -23,6 +23,7 @@ export function Margin({ readOnly }: { readOnly: boolean }) {
   const runs = useApp((s) => s.runs);
   const section = getSection(spec, selectedRef);
   const openRun = openRunId ? runs.find((r) => r.id === openRunId) : undefined;
+  const elsewhere = tab === 'runs' && openRun && openRun.sectionRef !== selectedRef ? openRun : null;
   const invitation = (
     <p className="p-4 text-[13px] leading-relaxed text-ink-3">
       Select a section in the document to see its runs, the context a model would be given, its history and its links.
@@ -31,9 +32,17 @@ export function Margin({ readOnly }: { readOnly: boolean }) {
 
   return (
     <aside className="margin" aria-label="Margin">
-      <div className="flex items-start gap-2 px-3 pb-2 pt-3">
+      <div className="flex min-h-[59px] items-start gap-2 px-3 pb-2 pt-3">
         <div className="min-w-0 flex-1">
-          {section ? (
+          {elsewhere ? (
+            <>
+              <div className="margin-title truncate text-[15px] font-semibold text-ink">{elsewhere.sectionTitle}</div>
+              <div className="num truncate text-[11px] text-ink-3">
+                {elsewhere.sectionRef}
+                {!spec.sectionByRef.has(elsewhere.sectionRef) && ' · no longer in the specification'}
+              </div>
+            </>
+          ) : section ? (
             <>
               <div className="margin-title truncate text-[15px] font-semibold text-ink">{section.title}</div>
               <div className="num truncate text-[11px] text-ink-3">{section.ref}</div>

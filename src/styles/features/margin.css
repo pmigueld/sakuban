@@ -18,6 +18,24 @@
     border-bottom-right-radius: 0;
   }
 
+  .history-version-toggle:hover {
+    background: var(--quiet-hover);
+  }
+
+  .history-version-body {
+    background: var(--code-bg);
+  }
+
+  .history-version-body .ui-mono {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .history-version-body > p:only-child {
+    padding: 0.65rem 0.85rem;
+  }
+
   .history-version-toggle:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: -2px;

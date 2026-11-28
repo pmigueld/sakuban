@@ -128,12 +128,12 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 
 ### Events <!-- section:id="api-events" status="done" -->
 
-`GET /events` is a server-sent event stream. The server watches the specification folder and pushes:
+`GET /events` is a server-sent event stream. The server watches the specification folder and the state of the repository, and pushes:
 
 | Event | When |
 | --- | --- |
-| `files` | Chapters changed or were removed on disk, by anyone. Carries the changed files and the git state. |
-| `git` | The branch, head or set of uncommitted chapters changed. |
+| `files` | Chapters changed or were removed on disk, by anyone. Carries the changed files, the git state and whether runs can start. |
+| `git` | The branch, head or set of uncommitted chapters changed, or whether runs can start did: a repository was made, a first commit was made, a merge or rebase began or ended. Carries the git state and whether runs can start, with the reason when they cannot. |
 | `run` | A run was created or changed. Carries the run. |
 | `run-removed` | A run was deleted. |
 | `run-event` | A line was appended to a run's log. |

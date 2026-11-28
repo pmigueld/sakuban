@@ -1,41 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileCode2, Plus } from 'lucide-react';
 import { Chapter, compileContext, getDescendants, getLineage, getSection } from '../../core';
-import { addFirstSection, createChapter, openRawChapter } from '../../store/actions';
+import { addFirstSection, openRawChapter } from '../../store/actions';
 import { getState, setState, useApp } from '../../store/store';
-import { groupRunsByRef, isActive } from '../../lib/runs';
+import { groupRunsByRef, sectionRunStatus } from '../../lib/runs';
 import { Button, IconButton } from '../../ui/Button';
-import { Input } from '../../ui/Input';
-import { Seal } from '../shell/Seal';
 import { Markdown } from './Markdown';
 import { SectionBlock, sectionDomId, type SectionMark } from './SectionBlock';
-import { RawChapterEditor } from './SectionEditor';
-
-function EmptyWorkspace({ specDir }: { specDir: string }) {
-  const [title, setTitle] = useState('');
-  return (
-    <div className="mx-auto max-w-md px-6 py-24 text-center">
-      <Seal className="mx-auto mb-5 !h-11 !w-11" />
-      <h1 className="doc-invite-title text-2xl font-semibold text-ink">Start the specification</h1>
-      <p className="mt-2 text-sm leading-relaxed text-ink-2">
-        There are no chapters in <code className="doc-path">{specDir}/</code> yet. Each chapter is a markdown file; together they read as one
-        document.
-      </p>
-      <form
-        className="mt-6 flex gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void createChapter(title);
-        }}
-      >
-        <Input placeholder="Title of the first chapter" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
-        <Button type="submit" variant="primary" disabled={!title.trim()}>
-          Create
-        </Button>
-      </form>
-    </div>
-  );
-}
+import { RawChapterEditor } from './RawChapterEditor';
 
 interface ChapterBlockProps {
   chapter: Chapter;
@@ -88,9 +60,9 @@ function ChapterBlock({ chapter, readOnly, raw, children }: ChapterBlockProps) {
 
 export function DocumentView({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
-  const info = useApp((s) => s.info);
   const selectedRef = useApp((s) => s.selectedRef);
   const editingRef = useApp((s) => s.editingRef);
+  const editSession = useApp((s) => s.editSession);
   const rawChapterKey = useApp((s) => s.rawChapterKey);
   const scrollNonce = useApp((s) => s.scrollNonce);
   const contextHighlight = useApp((s) => s.contextHighlight);
@@ -168,11 +140,10 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
   return (
     <div ref={scroller} className="doc-scroll" tabIndex={-1}>
       <div className="sheet">
-        {spec.chapters.length === 0 && <EmptyWorkspace specDir={info?.specDir ?? 'spec'} />}
         {spec.chapters.map((chapter) => (
           <ChapterBlock key={chapter.key} chapter={chapter} readOnly={readOnly} raw={rawChapterKey === chapter.key}>
             {chapter.sections.map((section) => {
-              const sectionRuns = runsByRef.get(section.ref);
+              const sectionRuns = runsByRef.get(section.ref) ?? [];
               return (
                 <SectionBlock
                   key={section.ref}
@@ -180,10 +151,10 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
                   chapter={chapter}
                   mark={marks.get(section.ref) ?? null}
                   dim={lit !== null && !lit.has(section.ref)}
-                  editing={!readOnly && editingRef === section.ref}
+                  editor={!readOnly && editingRef === section.ref ? (editSession?.actor ?? null) : null}
                   readOnly={readOnly}
-                  runCount={sectionRuns?.length ?? 0}
-                  runActive={sectionRuns?.some(isActive) ?? false}
+                  runCount={sectionRuns.length}
+                  runStatus={sectionRunStatus(sectionRuns)}
                 />
               );
             })}

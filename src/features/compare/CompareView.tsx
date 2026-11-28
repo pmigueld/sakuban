@@ -117,7 +117,7 @@ export function CompareView() {
           <div className="compare-pinned sticky left-0 z-10 self-start pr-4" style={{ gridRow: '1 / span 3', gridColumn: 1 }}>
             <div className="ui-label mb-2">The specification</div>
             {section && chapter ? (
-              <div className="max-h-[42vh] overflow-y-auto rounded-lg border border-rule p-3">
+              <div className="ui-card max-h-[42vh] overflow-y-auto p-3">
                 <div className="font-serif text-[17px] font-semibold leading-snug text-ink">
                   <InlineMarkdown text={section.title} chapterKey={chapter.key} />
                 </div>

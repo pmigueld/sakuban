@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ColumnsView } from './features/columns/ColumnsView';
+import { WaitingCard } from './features/columns/WaitingCard';
 import { CompareView } from './features/compare/CompareView';
 import { Contents } from './features/contents/Contents';
 import { DocumentView } from './features/document/DocumentView';
@@ -12,13 +13,13 @@ import { Welcome } from './features/shell/Welcome';
 import { desktop, isDesktop, type DesktopState } from './desktop/bridge';
 import { useKeyboard } from './features/shell/useKeyboard';
 import { usePreferences } from './features/theme';
-import { cancelEditing, connect, loadWorkspace, notify } from './store/actions';
+import { connect, loadWorkspace, notify, settleEditing } from './store/actions';
 import { useApp } from './store/store';
 import { Button } from './ui/Button';
 import { ConfirmHost } from './ui/confirm';
 
 export default function App() {
-  const { theme, mode, palette, accent, readOnly, setTheme, setMode, setPalette, setAccent, toggleReadOnly } = usePreferences();
+  const { theme, mode, palette, accent, readOnly, setTheme, setMode, setPalette, setAccent, setReadOnly } = usePreferences();
   const phase = useApp((s) => s.phase);
   const error = useApp((s) => s.error);
   const view = useApp((s) => s.view);
@@ -55,9 +56,13 @@ export default function App() {
     };
   }, [inDesktop]);
 
-  useEffect(() => {
-    if (readOnly) cancelEditing();
-  }, [readOnly]);
+  const toggleReading = () => {
+    if (readOnly) setReadOnly(false);
+    else
+      void settleEditing().then((closed) => {
+        if (closed) setReadOnly(true);
+      });
+  };
 
   useKeyboard(readOnly);
 
@@ -75,7 +80,7 @@ export default function App() {
     <div className="app">
       <TopBar
         readOnly={readOnly}
-        onToggleReadOnly={toggleReadOnly}
+        onToggleReadOnly={toggleReading}
         theme={theme}
         mode={mode}
         palette={palette}
@@ -94,7 +99,13 @@ export default function App() {
             <CompareView />
           ) : (
             <>
-              {layout === 'columns' && spec.chapters.length > 0 ? <ColumnsView readOnly={readOnly} /> : <DocumentView readOnly={readOnly} />}
+              {spec.chapters.length === 0 ? (
+                <WaitingCard readOnly={readOnly} />
+              ) : layout === 'columns' ? (
+                <ColumnsView readOnly={readOnly} />
+              ) : (
+                <DocumentView readOnly={readOnly} />
+              )}
               {marginOpen && <Margin readOnly={readOnly} />}
             </>
           )}

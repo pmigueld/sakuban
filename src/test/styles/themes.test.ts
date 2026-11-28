@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { ACCENT_OPTIONS, THEME_META_COLORS } from '../../features/theme/themeConstants';
 import { fadedClasses, fadedSelectors, variantsWithoutPressedFace } from './guards';
-import { ACCENT_IDS, LOOKS, PAIRINGS, PAIRS, declared, measure, modern, read, retro, withoutComments } from './looks';
+import { ACCENT_IDS, LOOKS, PAIRINGS, PAIRS, colourOf, contrast, declared, measure, modern, read, retro, withoutComments } from './looks';
 
 const styles = join(import.meta.dirname, '../../styles');
 const contract = declared(modern, ':root');
@@ -62,6 +62,26 @@ describe.each(LOOKS)('$look', (look) => {
     const ratio = measure(pairing, look);
     expect(ratio, 'every colour in it is a plain colour').not.toBeNull();
     expect(ratio!).toBeGreaterThanOrEqual(pairing.min);
+  });
+});
+
+describe.each(LOOKS.filter((look) => look.modern))('the steps of light in $look', (look) => {
+  const STEPS = ['--desk', '--surface-card-far', '--surface-card-near', '--surface-card'];
+  const between = (from: string, to: string) => {
+    const [a, b] = [colourOf(`var(${from})`, look), colourOf(`var(${to})`, look)];
+    return a && b ? contrast(a, b) : null;
+  };
+
+  test.each(STEPS.slice(1).map((to, i) => ({ from: STEPS[i], to })))('$to stands off $from', ({ from, to }) => {
+    const ratio = between(from, to);
+    expect(ratio, 'both are plain colours').not.toBeNull();
+    expect(ratio!).toBeGreaterThanOrEqual(1.03);
+  });
+
+  test('a solid card stands off the desk', () => {
+    const ratio = between('--desk', '--surface-card');
+    expect(ratio, 'both are plain colours').not.toBeNull();
+    expect(ratio!).toBeGreaterThanOrEqual(1.2);
   });
 });
 

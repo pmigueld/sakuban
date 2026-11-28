@@ -14,7 +14,7 @@ export interface SegmentedOption<T extends string> {
 
 export interface SegmentedProps<T extends string> {
   label: string;
-  value: T;
+  value: T | null;
   onValueChange: (value: T) => void;
   options: SegmentedOption<T>[];
   size?: ButtonSize;
@@ -32,7 +32,7 @@ export function Segmented<T extends string>({ label, value, onValueChange, optio
       }}
       data-size={size === 'md' ? undefined : size}
     >
-      <SegmentedControlIndicator />
+      {value !== null && <SegmentedControlIndicator />}
       {options.map((option) => (
         <SegmentedControlItem key={option.value} value={option.value} title={option.title}>
           {option.label}

@@ -4,17 +4,23 @@
     position: relative;
     display: flex;
     flex: 1;
+    flex-direction: column;
     min-width: 0;
+    background: var(--surface-desk);
   }
 
   .gcanvas {
     display: flex;
     flex: 1;
     min-width: 0;
+    min-height: 0;
     overflow-x: auto;
     overflow-y: hidden;
-    background: var(--surface-desk);
     cursor: grab;
+  }
+
+  .gcanvas:focus-visible {
+    outline: none;
   }
 
   .gcanvas::before,
@@ -54,7 +60,7 @@
   .gcard {
     position: relative;
     margin-top: 1px;
-    padding: 0.7rem 1.05rem 0.8rem;
+    padding: 0.7rem 1.05rem 0.8rem 1.25rem;
     background: var(--surface-card-far);
     color: var(--card-ink-far);
     box-shadow: var(--card-shadow);
@@ -68,7 +74,7 @@
     border-top-right-radius: var(--radius-card);
   }
 
-  .ggroup > .gcard:last-child {
+  .ggroup > .gcard:last-of-type {
     border-bottom-left-radius: var(--radius-card);
     border-bottom-right-radius: var(--radius-card);
   }
@@ -90,16 +96,6 @@
     color: var(--ink);
     box-shadow: var(--card-shadow-selected);
     cursor: default;
-  }
-
-  .gcard[data-light='selected']::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: 3px;
-    background: var(--accent);
   }
 
   .gcard[data-light='far']:hover {
@@ -169,7 +165,7 @@
     color: inherit;
   }
 
-  .gcard .prose.prose-card code {
+  .gcard .prose.prose-card :not(pre) > code {
     background: color-mix(in oklab, currentColor 9%, transparent);
     color: inherit;
   }
@@ -188,11 +184,6 @@
   .gcard .prose img {
     max-width: 100%;
     height: auto;
-  }
-
-  .gcard .editor {
-    margin: 0 0 0.5rem;
-    font-size: 12.5px;
   }
 
   [data-slot='button'].gcard-add {
@@ -216,10 +207,81 @@
     margin-left: -10px;
   }
 
-  [data-slot='button'].gcard-add.is-child {
-    right: 5px;
-    top: 50%;
-    margin-top: -10px;
+  .gslot {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.65rem 1.05rem 0.65rem 1.25rem;
+    border: 1px dashed color-mix(in oklab, var(--desk-ink) 75%, var(--desk));
+    border-radius: var(--radius-card);
+    background: transparent;
+    color: var(--desk-ink);
+    font-size: 12.5px;
+    text-align: left;
+  }
+
+  .gslot:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  .gslot:hover {
+    background: color-mix(in oklab, var(--desk-ink) 12%, transparent);
+  }
+
+  .gslot .ui-kbd {
+    margin-left: auto;
+  }
+
+  .ggroup > .gcard + .gslot {
+    margin-top: 6px;
+  }
+
+  .gwait .gcanvas {
+    cursor: default;
+  }
+
+  .gwait .gcol {
+    display: flex;
+    flex-direction: column;
+    padding-block: 2rem;
+  }
+
+  .gwait .ggroup {
+    margin-block: auto;
+  }
+
+  .gwait .ggroup-label {
+    display: flex;
+    gap: 0.6em;
+    min-width: 0;
+  }
+
+  .gwait-path {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .gwait-state {
+    flex-shrink: 0;
+  }
+
+  .gwait .draft-body {
+    min-height: 6.5rem;
+  }
+
+  .gwait-note {
+    margin: auto;
+    max-width: 22rem;
+    padding: 0 1.5rem;
+    color: var(--desk-ink);
+    font-size: 13px;
+    line-height: 1.6;
+    text-align: center;
   }
 
   .gcard.gpreamble {
@@ -243,14 +305,18 @@
     background: color-mix(in oklab, var(--desk-ink) 12%, transparent);
   }
 
+  .gtrail-strip {
+    display: flex;
+    flex: none;
+    align-items: center;
+    min-height: 2.25rem;
+    padding: 8px 10px 0;
+  }
+
   .gtrail {
-    position: absolute;
-    left: 10px;
-    top: 10px;
-    z-index: 5;
     display: flex;
     align-items: center;
-    max-width: calc(100% - 20px);
+    max-width: 100%;
     padding: 2px 4px;
     border: 1px solid var(--pop-border);
     border-radius: var(--radius-pill);

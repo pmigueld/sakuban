@@ -1,7 +1,8 @@
 @layer components {
   .gcard-grip {
-    flex: none;
-    margin: 0.12rem 0 0 -0.2rem;
+    position: absolute;
+    left: 0.25rem;
+    top: 0.85rem;
     color: var(--ink-3);
     visibility: hidden;
   }
@@ -25,13 +26,14 @@
     cursor: grabbing;
   }
 
-  :root[data-gesture='dragging'] .gcard-add {
+  :root[data-gesture='dragging'] .gcard-add,
+  :root[data-gesture='dragging'] .gslot {
     visibility: hidden;
   }
 
   .gcard[data-dragging] {
-    outline: 1.5px dashed var(--accent);
-    outline-offset: -1.5px;
+    outline: 2px dashed var(--accent);
+    outline-offset: -2px;
   }
 
   .gcard[data-drop]::after {

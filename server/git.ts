@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
 import type { Writable } from 'node:stream';
 import { existsSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
-import type { Commit, GitState } from '../src/core/types.ts';
+import type { Commit, GitState, RepositoryState } from '../src/core/types.ts';
 import type { ServerContext } from './context.ts';
 import { serial } from './serial.ts';
 
@@ -166,22 +167,46 @@ export async function isGitRepo(ctx: ServerContext): Promise<boolean> {
   }
 }
 
-const prefixCache = new Map<string, string>();
+export async function repositoryState(ctx: ServerContext, repo: RepoInfo | null, options: { passive?: boolean } = {}): Promise<RepositoryState> {
+  const [git, runs] = await Promise.all([readGitState(ctx, repo), ctx.runsAvailability(repo, options)]);
+  return { git, runs };
+}
 
-export async function getGitState(ctx: ServerContext): Promise<GitState | null> {
-  if (!(await isGitRepo(ctx))) return null;
-  let prefix = prefixCache.get(ctx.root);
-  if (prefix === undefined) {
-    prefix = (await git(ctx.root, ['rev-parse', '--show-prefix'])).stdout.trim();
-    prefixCache.set(ctx.root, prefix);
+export async function readRepository(ctx: ServerContext): Promise<RepositoryState> {
+  return repositoryState(ctx, await repoInfo(ctx.root));
+}
+
+const OPERATION_SENTINELS = ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'];
+
+async function stamp(path: string): Promise<string> {
+  try {
+    const found = await stat(path);
+    return `${found.mtimeMs}:${found.size}`;
+  } catch {
+    return '-';
   }
-  const [branch, head, status] = await Promise.all([
-    git(ctx.root, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
-    git(ctx.root, ['rev-parse', '--verify', '--quiet', 'HEAD']),
-    git(ctx.root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ctx.specDir]),
-  ]);
+}
 
-  const specPrefix = `${prefix}${ctx.specDir}/`;
+export async function repositoryMark(root: string, repo: RepoInfo | null): Promise<string> {
+  if (!repo) return `none|${await stamp(join(root, '.git'))}`;
+  const head = await readFile(join(repo.gitDir, 'HEAD'), 'utf8').then(
+    (text) => text.trim(),
+    () => ''
+  );
+  const ref = head.startsWith('ref: ') ? head.slice(5) : null;
+  const marks = await Promise.all([
+    ref ? stamp(join(repo.commonDir, ref)) : '-',
+    stamp(join(repo.commonDir, 'packed-refs')),
+    stamp(join(repo.gitDir, 'index')),
+    ...OPERATION_SENTINELS.map((name) => stamp(join(repo.gitDir, name))),
+  ]);
+  return [head, ...marks].join('|');
+}
+
+export async function readGitState(ctx: ServerContext, repo: RepoInfo | null): Promise<GitState | null> {
+  if (!repo) return null;
+  const status = await git(ctx.root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ctx.specDir]);
+  const specPrefix = `${specRepoPath(ctx, repo)}/`;
   const dirty = new Set<string>();
   const entries = status.stdout.split('\0').filter(Boolean);
   for (let i = 0; i < entries.length; i++) {
@@ -195,8 +220,8 @@ export async function getGitState(ctx: ServerContext): Promise<GitState | null> 
   }
 
   return {
-    branch: branch.code === 0 ? branch.stdout.trim() : null,
-    head: head.code === 0 ? head.stdout.trim() : null,
+    branch: repo.branch,
+    head: repo.head,
     dirtySpecFiles: [...dirty].sort(),
   };
 }

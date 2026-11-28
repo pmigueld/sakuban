@@ -19,7 +19,7 @@ export function isPanStart(target: Element, button: number, pointerType: string)
   if (pointerType === 'touch') return false;
   if (button === 1) return true;
   if (button !== 0) return false;
-  if (target.closest('.gcard, .gadd-first, .gtrail')) return false;
+  if (target.closest('.gcard, .gadd-first, .gslot, .gtrail')) return false;
   return !isInteractive(target);
 }
 

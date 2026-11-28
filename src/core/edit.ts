@@ -1,5 +1,13 @@
-import { WIKILINK_RE, fencedLines, formatHeadingLine, formatMarker, parseChapter, parseHeadingLine, parseMarker } from './parse';
+import { WIKILINK_RE, fencedLines, formatHeadingLine, formatMarker, parseChapter, parseHeadingLine, parseMarker, slugify, uniqueId } from './parse';
 import { Chapter, Section, SectionMarker, SectionStatus } from './types';
+
+export const NEW_SECTION_TITLE = 'New section';
+
+export class HeadingDepthError extends RangeError {
+  constructor() {
+    super('Markdown supports six heading levels. Add a sibling instead.');
+  }
+}
 
 function lineStarts(content: string): number[] {
   const starts = [content.charCodeAt(0) === 0xfeff ? 1 : 0];
@@ -34,6 +42,15 @@ function newMarker(section: Section, status: SectionStatus | null = null): Secti
   return { prefix: 'section', id: section.id, status, extra: [] };
 }
 
+function markerAfterTitleEdit(chapter: Chapter, section: Section, title: string): SectionMarker | null {
+  if (section.marker || section.title === title) return section.marker;
+  if (section.title !== NEW_SECTION_TITLE) return newMarker(section);
+  const base = slugify(title);
+  const taken = new Set(chapter.sections.map((other) => other.id));
+  taken.delete(section.id);
+  return taken.has(base) ? { ...newMarker(section), id: uniqueId(base, taken) } : null;
+}
+
 function toLines(text: string): string[] {
   const lines = text.split(/\r?\n/);
   while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
@@ -60,11 +77,8 @@ export function replaceSectionSource(chapter: Chapter, section: Section, newSour
 
   const heading = parseHeadingLine(lines[0]);
   if (heading && !heading.marker) {
-    if (section.marker) {
-      lines[0] = withMarker(lines[0], section.marker);
-    } else if (heading.title !== section.title) {
-      lines[0] = withMarker(lines[0], newMarker(section));
-    }
+    const marker = markerAfterTitleEdit(chapter, section, heading.title);
+    if (marker) lines[0] = withMarker(lines[0], marker);
   }
 
   const last = lastContentLine(chapter, section);
@@ -106,14 +120,15 @@ export interface InsertResult {
 }
 
 export function insertSection(chapter: Chapter, options: InsertOptions): InsertResult {
-  const { after, before: ahead = null, asChild = false, title = 'New section' } = options;
+  const { after, before: ahead = null, asChild = false, title = NEW_SECTION_TITLE } = options;
   const eol = chapter.eol;
   const starts = lineStarts(chapter.content);
+  if (after && asChild && after.level >= 6) throw new HeadingDepthError();
   const insertLine = ahead ? ahead.headingLine : after ? after.subtreeEndLine : chapter.lines.length;
   const level = ahead
     ? ahead.level
     : after
-      ? Math.min(asChild ? after.level + 1 : after.level, 6)
+      ? after.level + (asChild ? 1 : 0)
       : Math.min(Math.max(options.level ?? 1, 1), 6);
 
   const offset = starts[insertLine];
@@ -314,6 +329,8 @@ export function structuralDamage(before: Chapter, after: Chapter, editedId: stri
   const index = before.sections.findIndex((s) => s.id === editedId);
   if (index === -1) return [];
   const same = (a: Section | undefined, b: Section | undefined) => Boolean(a && b && a.id === b.id && a.level === b.level);
+  const edited = before.sections[index];
+  const namingPlaceholder = !edited.hasMarker && edited.title === NEW_SECTION_TITLE && after.sections[index]?.title !== NEW_SECTION_TITLE;
   const damaged: string[] = [];
   for (let i = 0; i < index; i++) {
     if (!same(before.sections[i], after.sections[i])) damaged.push(before.sections[i].title);
@@ -321,7 +338,12 @@ export function structuralDamage(before: Chapter, after: Chapter, editedId: stri
   const following = before.sections.slice(index + 1);
   const offset = after.sections.length - following.length;
   following.forEach((section, i) => {
-    if (!same(section, after.sections[offset + i])) damaged.push(section.title);
+    const next = after.sections[offset + i];
+    if (same(section, next)) return;
+    const renumberedPlaceholder = namingPlaceholder && !section.hasMarker && !next?.hasMarker &&
+      section.title === NEW_SECTION_TITLE && next?.title === NEW_SECTION_TITLE && section.level === next.level &&
+      before.lines.length - section.headingLine === after.lines.length - next.headingLine;
+    if (!renumberedPlaceholder) damaged.push(section.title);
   });
   return damaged;
 }

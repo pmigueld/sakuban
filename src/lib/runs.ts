@@ -69,6 +69,12 @@ export function canResume(run: Run, runs: Run[], stale: Staleness): boolean {
   return checkState(run) !== 'running';
 }
 
+export function sectionRunStatus(runs: readonly Run[]): RunStatus | null {
+  if (runs.some((run) => run.status === 'running')) return 'running';
+  if (runs.some((run) => run.status === 'queued')) return 'queued';
+  return runs[0]?.status ?? null;
+}
+
 export function groupRunsByRef(runs: Run[]): Map<string, Run[]> {
   const groups = new Map<string, Run[]>();
   for (const run of [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {

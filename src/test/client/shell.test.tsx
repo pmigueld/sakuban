@@ -6,6 +6,8 @@ import { SpecFileData, buildWorkspace, hashText } from '../../core';
 import App from '../../App';
 import { QuickSwitcher } from '../../features/shell/QuickSwitcher';
 import { TopBar } from '../../features/shell/TopBar';
+import { api } from '../../api/client';
+import { startEditing } from '../../store/actions';
 import { getState, resetState } from '../../store/store';
 
 vi.mock('../../store/actions', async (importOriginal) => {
@@ -45,6 +47,21 @@ afterEach(() => {
 });
 
 describe('the view switch', () => {
+  it.each([
+    ['Columns', 'document', 'columns'],
+    ['Document', 'document', 'page'],
+    ['Ledger', 'ledger', 'columns'],
+  ] as const)('leaves every view unselected in Compare until %s is clicked', async (label, view, layout) => {
+    const user = userEvent.setup();
+    render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
+    setStore({ view: 'compare' });
+    const group = screen.getByRole('radiogroup', { name: 'View' });
+    expect(group.querySelector('[data-checked], [aria-checked="true"]')).toBeNull();
+    expect(group.querySelector('[data-slot="segmented-control-indicator"]')).toBeNull();
+    await user.click(within(group).getByRole('radio', { name: label }));
+    expect(getState()).toMatchObject({ view, layout });
+  });
+
   it('shows the layout in use, and Ledger when the ledger is open', async () => {
     render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
     const group = screen.getByRole('radiogroup', { name: 'View' });
@@ -223,15 +240,40 @@ describe('the quick switcher', () => {
 });
 
 describe('the frame', () => {
-  it('shows the invitation to start a chapter in the columns layout when there are no chapters', async () => {
-    setStore({ spec: buildWorkspace([]) });
+  it.each(['columns', 'page'] as const)('waits with one card to write when there are no chapters, in the %s layout', async (layout) => {
+    setStore({ spec: buildWorkspace([]), layout });
     render(<App />);
-    expect(await screen.findByText('Start the specification')).toBeInTheDocument();
+    const title = await screen.findByPlaceholderText('Title of your specification…');
+    expect(document.activeElement).toBe(title);
+    expect(screen.getByPlaceholderText('Start describing what to build…')).toBeInTheDocument();
+    expect(screen.getByText('spec/00-….md')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+  });
+
+  it('goes into reading mode only once the open text is saved, and stays out of it with the editor when it cannot be', async () => {
+    const user = userEvent.setup();
+    const write = vi.spyOn(api, 'writeFile').mockRejectedValue(new Error('The disk is full'));
+    setStore({ selectedRef: '01-engine#runs' });
+    render(<App />);
+    act(() => startEditing('01-engine#runs'));
+    await user.type(screen.getByLabelText('Text'), ' More.');
+
+    await user.click(screen.getByRole('button', { name: 'Reading mode' }));
+    expect(await screen.findByText('Not saved. The disk is full')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reading mode' })).toHaveAttribute('aria-pressed', 'false');
+    expect((screen.getByLabelText('Text') as HTMLTextAreaElement).value).toBe('A run starts here. More.');
+
+    write.mockImplementation(async (body) => ({ file: { path: body.path, content: body.content, hash: hashText(body.content), mtimeMs: 0 } }));
+    await user.click(screen.getByRole('button', { name: 'Reading mode' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reading mode' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.queryByLabelText('Text')).toBeNull();
+    expect(getState().spec.sectionByRef.get('01-engine#runs')?.body).toBe('A run starts here. More.');
+    write.mockRestore();
   });
 
   it('shows the columns when there are chapters to lay out', async () => {
     setStore({});
     render(<App />);
-    expect(screen.queryByText('Start the specification')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Title of your specification…')).not.toBeInTheDocument();
   });
 });

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -10,6 +10,8 @@ import type { ServerEvent } from '../../src/core/types.ts';
 import { createApp } from '../app.ts';
 import { createContext, loadUserConfig, loadWorkspaceConfig } from '../context.ts';
 import { safeSpecPath } from '../workspace.ts';
+import { engineFor, register as registerRuns } from '../runs/routes.ts';
+import { checkpoint } from '../history.ts';
 import { INTRO, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
 
 let cleanups: Array<() => void | Promise<void>> = [];
@@ -59,6 +61,117 @@ describe('chapter paths', () => {
 });
 
 describe('workspace routes', () => {
+  it('reports repository creation, the first checkpoint and a later git operation without a chapter edit', async () => {
+    const ws = makeWorkspace({ noCommit: true });
+    cleanups.push(ws.cleanup);
+    const gitDir = join(ws.root, '.git');
+    const savedGitDir = join(ws.home, 'test-git');
+    renameSync(gitDir, savedGitDir);
+    const { watcher, close } = await createApp(ws.ctx, [registerRuns]);
+    cleanups.push(() => engineFor(ws.ctx)!.close(), close);
+    const events: ServerEvent[] = [];
+    cleanups.push(ws.ctx.bus.subscribe((event) => events.push(event)));
+    expect((await watcher.flush()).runs.reason).toMatch(/not a git repository/);
+
+    renameSync(savedGitDir, gitDir);
+    await watcher.flush();
+    expect(events.at(-1)).toMatchObject({ type: 'git', runs: { available: false, reason: expect.stringMatching(/no commits/) } });
+
+    const result = await checkpoint(ws.ctx, 'First checkpoint', watcher.flush);
+    expect(result.runs).toEqual({ available: true, reason: null });
+    expect(events.at(-1)).toMatchObject({ type: 'git', runs: result.runs });
+
+    ws.write('.git/MERGE_HEAD', result.commit.sha);
+    await watcher.flush();
+    expect(events.at(-1)).toMatchObject({ type: 'git', runs: { available: false, reason: expect.stringMatching(/merge is in progress/) } });
+  });
+
+  it('says nothing about the repository the first time it is read', async () => {
+    const ws = makeWorkspace();
+    cleanups.push(ws.cleanup);
+    const { watcher, close } = await createApp(ws.ctx, [registerRuns]);
+    cleanups.push(() => engineFor(ws.ctx)!.close(), close);
+    const events: ServerEvent[] = [];
+    cleanups.push(ws.ctx.bus.subscribe((event) => events.push(event)));
+
+    expect((await watcher.open()).runs).toEqual({ available: true, reason: null });
+    expect(events).toEqual([]);
+  });
+
+  it('asks git nothing on a tick while the repository and the chapters are as they were', async () => {
+    const ws = makeWorkspace();
+    cleanups.push(ws.cleanup);
+    const { watcher, close } = await createApp(ws.ctx, [registerRuns]);
+    cleanups.push(() => engineFor(ws.ctx)!.close(), close);
+    const events: ServerEvent[] = [];
+    cleanups.push(ws.ctx.bus.subscribe((event) => events.push(event)));
+    const availability = ws.ctx.runsAvailability;
+    let reads = 0;
+    ws.ctx.runsAvailability = (repo, options) => {
+      reads += 1;
+      return availability(repo, options);
+    };
+
+    await watcher.tick();
+    expect(reads).toBe(0);
+
+    await watcher.open();
+    expect(reads).toBe(1);
+    await watcher.tick();
+    await watcher.tick();
+    expect(reads).toBe(1);
+    expect(events).toEqual([]);
+  });
+
+  it('notices on a tick what git did outside: a repository made, a first commit, a merge begun', async () => {
+    const ws = makeWorkspace({ noCommit: true });
+    cleanups.push(ws.cleanup);
+    const gitDir = join(ws.root, '.git');
+    const savedGitDir = join(ws.home, 'test-git');
+    renameSync(gitDir, savedGitDir);
+    const { watcher, close } = await createApp(ws.ctx, [registerRuns]);
+    cleanups.push(() => engineFor(ws.ctx)!.close(), close);
+    const events: ServerEvent[] = [];
+    cleanups.push(ws.ctx.bus.subscribe((event) => events.push(event)));
+    expect((await watcher.open()).runs).toMatchObject({ available: false, blocker: 'no-repository' });
+
+    renameSync(savedGitDir, gitDir);
+    await watcher.tick();
+    expect(events.at(-1)).toMatchObject({ type: 'git', runs: { available: false, blocker: 'no-commits' } });
+
+    ws.git('add', '-A');
+    ws.git('commit', '-q', '-m', 'Made in a terminal');
+    await watcher.tick();
+    expect(events.at(-1)).toMatchObject({ type: 'git', git: { dirtySpecFiles: [] }, runs: { available: true, reason: null } });
+
+    ws.write('.git/MERGE_HEAD', ws.git('rev-parse', 'HEAD'));
+    await watcher.tick();
+    expect(events.at(-1)).toMatchObject({ type: 'git', runs: { available: false, blocker: 'operation' } });
+    expect(events).toHaveLength(3);
+  });
+
+  it('leaves the run lock with the server that has it until the workspace is opened again', async () => {
+    const ws = makeWorkspace();
+    cleanups.push(ws.cleanup);
+    const first = await createApp(ws.ctx, [registerRuns]);
+    const standby = ws.newContext();
+    const second = await createApp(standby, [registerRuns]);
+    cleanups.push(() => engineFor(standby)!.close(), second.close, first.close);
+
+    expect((await first.watcher.open()).runs.available).toBe(true);
+    expect((await second.watcher.open()).runs).toMatchObject({ available: false, blocker: 'other-server' });
+
+    await engineFor(ws.ctx)!.close();
+    ws.write('spec/01-intro.md', `${INTRO}\nA line written while the first server was stopping.\n`);
+    await second.watcher.tick();
+    expect(engineFor(standby)!.isOwner).toBe(false);
+    expect((await second.watcher.flush()).runs).toMatchObject({ available: false, blocker: 'other-server' });
+    expect(engineFor(standby)!.isOwner).toBe(false);
+
+    expect((await second.watcher.open()).runs.available).toBe(true);
+    expect(engineFor(standby)!.isOwner).toBe(true);
+  });
+
   it('serves the chapters and refuses a write based on stale text', async () => {
     const ws = makeWorkspace();
     const { base } = await serve(ws);

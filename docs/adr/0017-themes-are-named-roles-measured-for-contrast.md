@@ -14,7 +14,9 @@ Consequences of that rule in the stylesheets:
 - A switch's track is faint by design; its edge is what shows a switch is there while it is off.
 - Retro's warning colour is dark enough for the metal header, where warnings are shown, and its primary button's gloss stays in the top edge and the shadow so the white label keeps its contrast.
 
-**Palettes.** Catppuccin (palette 1.8, catppuccin.com) and Solarized (ethanschoonover.com/solarized) use their published colours wherever a colour is readable in its role. Where it is not, the same hue is made darker in light or lighter in dark by the least amount that reaches 4.5:1 for text and 3:1 for a control's edge on every fill it can sit on. Solarized's own body text is only 4.1:1 in light, so its text is set one step stronger than it prescribes. The tables below record which palette colour fills each role; "from" marks a colour adjusted from that palette colour. The surfaces Solarized does not name (the margin, the desk in dark) are the ones the app's earlier Solarized themes used.
+**Palettes.** Catppuccin (palette 1.8, catppuccin.com) and Solarized (ethanschoonover.com/solarized) use their published colours wherever a colour is readable in its role. Where it is not, the same hue is made darker in light or lighter in dark by the least amount that reaches 4.5:1 for text and 3:1 for a control's edge on every fill it can sit on. Solarized's own body text is only 4.1:1 in light, so its text is set one step stronger than it prescribes. The tables below record which palette colour fills each role; "from" marks a colour adjusted from that palette colour. The surfaces Solarized does not name (the margin, the desk in dark) are the ones the app's earlier Solarized themes used, except that the dark desk is a step darker (`#001f27`) for the reason given under the steps of light.
+
+**The steps of light.** In the Columns view a card is solid, half lit or out of the light, and the desk lies behind all three (`--surface-card`, `--surface-card-near`, `--surface-card-far`, `--desk`). Those four must read as steps, not as one surface. Measured as contrast between neighbours, Neutral light stood at 1.03, 1.03 and 1.04, with 1.10 from desk to card: a far card nearly vanished and the selection's parent barely stood out. Every Modern look now keeps at least 1.2 from desk to card, with the largest step next to the solid card: Neutral light 1.05, 1.06, 1.09 (1.22 in all), Neutral dark 1.04, 1.05, 1.11 (1.21), Latte 1.27, Mocha 1.49, Solarized 1.20 light and 1.32 dark. That is done with the desk and the card, not with new roles: Neutral's desk is darker in light and its card lighter in dark, Latte's card is lifted above its page (`#f9fafc`, lighter than `base`), Solarized's light card and dark desk move a step apart, and the half-lit and far mixes take less of the card (56% and 26%, from 62% and 30%). The desk's own text, the hint colour and the edges of controls were re-measured against the new fills and moved where they fell under their minimum. `themes.test.ts` holds every Modern look to it: each step at least 1.03 and the whole at least 1.2. Retro is unchanged: its wood and paper were already far apart.
 
 **The accent is the reader's choice** and independent of the theme. Each set of colours says what each accent is; the `[data-accent]` rules at the end of `modern.css` say which one is in use. They match any element, so a swatch in the menu is drawn in the accent it names, in whichever colours are showing. Each accent fill carries `--on-accent` text at 4.5:1. A colour pair maps the four accents to its nearest hues: blue, green, mauve and peach for Catppuccin; blue, cyan, violet and yellow for Solarized. Retro reads the accent and does not set it.
 
@@ -24,14 +26,14 @@ What each of Modern's names is for, with its light value.
 
 | Name | Light value | What it is |
 | --- | --- | --- |
-| `--desk` | `#f3f4f6` | behind the page and the cards |
-| `--desk-ink` | `#565c69` | text set straight on the desk |
+| `--desk` | `#e6e9ef` | behind the page and the cards |
+| `--desk-ink` | `#4b515e` | text set straight on the desk |
 | `--page` | `#ffffff` | the sheet the document is set on |
-| `--panel` | `#f9fafb` | the margin |
+| `--panel` | `#f8f9fa` | the margin |
 | `--raised` | `#ffffff` | cards, fields, anything that sits on a surface |
 | `--ink` | `#0f1115` | text |
 | `--ink-2` | `#454b58` | secondary text |
-| `--ink-3` | `#636a77` | hints and labels; still 4.5:1 on every surface above |
+| `--ink-3` | `#5c6370` | hints and labels; still 4.5:1 on every surface above |
 | `--rule` | `#e5e7eb` | hairlines |
 | `--rule-strong` | `#cfd3da` | edges of controls and stronger dividers |
 | `--chrome` | `#fbfbfc` | the header and the contents column |
@@ -49,24 +51,24 @@ What each of Modern's names is for, with its light value.
 | `--surface-chrome` | `var(--chrome)` | the header |
 | `--surface-sidebar` | `var(--chrome)` | the contents column |
 | `--surface-panel` | `var(--panel)` | the margin |
-| `--surface-card-near` | `color-mix(in oklab, var(--raised) 62%, var(--desk))` | a card half lit: beside or above the selection |
-| `--surface-card-far` | `color-mix(in oklab, var(--raised) 30%, var(--desk))` | a card the selection has nothing to do with |
+| `--surface-card-near` | `color-mix(in oklab, var(--raised) 56%, var(--desk))` | a card half lit: beside or above the selection |
+| `--surface-card-far` | `color-mix(in oklab, var(--raised) 26%, var(--desk))` | a card the selection has nothing to do with |
 | `--card-ink-far` | `var(--ink-2)` | text on a far card |
 | `--surface-pop` | `var(--raised)` | menus, popovers, dialogs, toasts |
 | `--surface-well` | `var(--raised)` | fields and anything text is typed or sunk into |
 | `--surface-track` | `color-mix(in oklab, var(--ink) 7%, transparent)` | behind segments, meters, switches |
 | `--control-bg` | `var(--raised)` | the face of a button |
 | `--control-bg-active` | `color-mix(in oklab, var(--ink) 9%, var(--raised))` | held down, or kept pressed |
-| `--control-border` | `#858b97` | the edge that makes a control out: 3:1 on every surface, unlike a hairline |
+| `--control-border` | `#7a808c` | the edge that makes a control out: 3:1 on every surface, unlike a hairline |
 | `--primary-bg` | `var(--accent)` | the one button that carries the action |
 | `--quiet-hover` | `color-mix(in oklab, var(--ink) 6%, transparent)` | a borderless control under the pointer |
 | `--quiet-active` | `color-mix(in oklab, var(--ink) 11%, transparent)` | the same, pressed or chosen |
-| `--well-border` | `#858b97` | likewise for a field, a checkbox, a switch |
+| `--well-border` | `#7a808c` | likewise for a field, a checkbox, a switch |
 | `--thumb-bg` | `var(--raised)` | the chosen segment, a switch's knob |
 | `--chrome-shadow` | `none` | under the header |
 | `--scrim` | `rgb(15 17 21 / 0.38)` | over the page while a dialog is open |
 
-In dark mode, `--ink-3` is `#888d9a`: also 4.5:1 on a menu item under the pointer.
+In dark mode, `--ink-3` is `#9095a2`: also 4.5:1 on a menu item under the pointer. Dark also sinks `--surface-well` to `var(--panel)`, so a field reads as recessed below the card it sits on, and draws `--pop-border` with `var(--rule-strong)`.
 
 ## Appendix: Catppuccin
 
@@ -78,10 +80,10 @@ Only roles whose value is a palette colour, or was adjusted from one, are listed
 | `--desk-ink` | `#54576f` from subtext1 | `#9399b2` overlay2 |
 | `--page` | `#eff1f5` base | `#1e1e2e` base |
 | `--panel` | `#e6e9ef` mantle | `#181825` mantle |
-| `--raised` | `#eff1f5` base | `#313244` surface0 |
+| `--raised` | `#f9fafc` from base | `#313244` surface0 |
 | `--ink` | `#4c4f69` text | `#cdd6f4` text |
 | `--ink-2` | `#595c74` from subtext1 | `#bac2de` subtext1 |
-| `--ink-3` | `#5e6177` from subtext0 | `#a6adc8` subtext0 |
+| `--ink-3` | `#5c5f76` from subtext0 | `#a6adc8` subtext0 |
 | `--rule` | `#ccd0da` surface0 | `#45475a` surface1 |
 | `--rule-strong` | `#bcc0cc` surface1 | `#585b70` surface2 |
 | `--chrome` | `#e6e9ef` mantle | `#181825` mantle |
@@ -137,4 +139,4 @@ Only roles whose value is a palette colour, or was adjusted from one, are listed
 | `--accent-amber-ink` | `#876000` from yellow | `#bf9318` from yellow |
 | `--control-border` | `#7d8b8b` from base1 | `#687e85` from base01 |
 | `--well-border` | `#7d8b8b` from base1 | `#687e85` from base01 |
-| `--raised` |  | `#073642` base02 |
+| `--raised` | `#fffdf5` from base3 | `#073642` base02 |

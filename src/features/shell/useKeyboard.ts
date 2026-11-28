@@ -33,6 +33,7 @@ const OWNS_ITS_KEYS = [
   '[role="toolbar"]',
   '[role="dialog"]',
   '[role="alertdialog"]',
+  '.draft',
 ].join(', ');
 
 function ownsItsKeys(target: EventTarget | null): boolean {

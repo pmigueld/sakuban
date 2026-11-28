@@ -117,15 +117,25 @@ export interface WorktreeInfo {
   isMain: boolean;
 }
 
+export type RunBlocker = 'read-only' | 'other-server' | 'no-repository' | 'no-commits' | 'operation' | 'unsupported';
+
+export interface RunsAvailability {
+  available: boolean;
+  reason: string | null;
+  blocker?: RunBlocker;
+}
+
 export interface WorkspaceSnapshot {
   name: string;
   root: string;
   specDir: string;
   git: GitState | null;
   files: SpecFileData[];
-  runs: { available: boolean; reason: string | null };
+  runs: RunsAvailability;
   runMode: RunMode;
 }
+
+export type RepositoryState = Pick<WorkspaceSnapshot, 'git' | 'runs'>;
 
 export type RunMode = 'execute' | 'read-only';
 
@@ -352,8 +362,8 @@ export interface RunDiff {
 
 export type ServerEvent =
   | { type: 'hello' }
-  | { type: 'files'; changed: SpecFileData[]; removed: string[]; git: GitState | null }
-  | { type: 'git'; git: GitState | null }
+  | { type: 'files'; changed: SpecFileData[]; removed: string[]; git: GitState | null; runs?: WorkspaceSnapshot['runs'] }
+  | { type: 'git'; git: GitState | null; runs?: WorkspaceSnapshot['runs'] }
   | { type: 'run'; run: Run }
   | { type: 'run-removed'; id: string }
   | { type: 'run-event'; runId: string; event: RunEvent };

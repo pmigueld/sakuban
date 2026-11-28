@@ -9,7 +9,7 @@ vi.mock('../../api/client', async (importOriginal) => {
 
 import { api } from '../../api/client';
 import { addSection, saveSectionSource, setStatus } from '../../store/actions';
-import { getState, resetState, setFiles } from '../../store/store';
+import { getState, resetState, setFiles, setState, subscribe } from '../../store/store';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
@@ -42,6 +42,54 @@ beforeEach(() => {
 });
 
 describe('edits to a chapter', () => {
+  it('keeps selection with a newly named placeholder when another placeholder follows', async () => {
+    setFiles([file('01-one.md', '# New section\n\n# New section')]);
+    const ref = '01-one#new-section';
+    setState({ selectedRef: ref, editingRef: ref, viewRef: ref });
+    window.history.replaceState(null, '', `#/s/${ref}`);
+    const selectedTitles: Array<string | undefined> = [];
+    const stop = subscribe(() => {
+      const state = getState();
+      selectedTitles.push(state.spec.sectionByRef.get(state.selectedRef!)?.title);
+    });
+    try {
+      const save = saveSectionSource(ref, '# New section', '# Saving a link');
+      await settle();
+      pending[0]?.resolve();
+      expect(await save).toEqual({ saved: true });
+    } finally {
+      stop();
+    }
+    const renamed = '01-one#saving-a-link';
+    expect(getState().selectedRef).toBe(renamed);
+    expect(getState().viewRef).toBe(renamed);
+    expect(getState().editingRef).toBe(renamed);
+    expect(window.location.hash).toBe(`#/s/${renamed}`);
+    expect(selectedTitles).not.toContain(undefined);
+    expect(getState().notices).toEqual([]);
+    expect(getState().spec.sections.map(s => s.title)).toEqual(['Saving a link', 'New section']);
+  });
+
+  it('keeps the placeholder selected and editable if its new address cannot be written', async () => {
+    setFiles([file('01-one.md', '# New section')]);
+    const ref = '01-one#new-section';
+    setState({ selectedRef: ref, editingRef: ref, viewRef: ref });
+    window.history.replaceState(null, '', `#/s/${ref}`);
+    vi.mocked(api.writeFile).mockRejectedValue(new Error('Permission denied'));
+    expect(await saveSectionSource(ref, '# New section', '# Saving a link')).toEqual({ saved: false, reason: 'Permission denied' });
+    expect(getState().notices).toEqual([]);
+    expect(getState()).toMatchObject({ selectedRef: ref, editingRef: ref, viewRef: ref });
+    expect(window.location.hash).toBe(`#/s/${ref}`);
+  });
+
+  it('explains the heading limit without writing a sibling', async () => {
+    setFiles([file('01-one.md', '###### Deep')]);
+    vi.mocked(api.writeFile).mockRejectedValue(new Error('unexpected write'));
+    await addSection('01-one#deep', true);
+    expect(api.writeFile).not.toHaveBeenCalled();
+    expect(getState().notices.at(-1)?.text).toMatch(/six heading levels/i);
+  });
+
   it('takes turns, so the second is based on the text the first left', async () => {
     const first = setStatus('01-one#one', 'ready');
     const second = setStatus('01-one#two', 'done');
@@ -87,10 +135,10 @@ describe('edits to a chapter', () => {
     await settle();
     pending[2]?.resolve();
 
-    expect(await saving).toBe(false);
+    expect(await saving).toEqual({ saved: false, reason: expect.stringMatching(/would swallow the sections after it \(New section\)/) });
     expect(api.writeFile).toHaveBeenCalledTimes(2);
     expect(getState().spec.chapterByKey.get('01-one')?.sections.map((section) => section.title)).toEqual(['One', 'Two', 'New section']);
-    expect(getState().notices.map((notice) => notice.text).join(' ')).toMatch(/would swallow the sections after it/);
+    expect(getState().notices).toEqual([]);
   });
 
   it('does not hold up an edit to another chapter', async () => {

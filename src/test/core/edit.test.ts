@@ -60,6 +60,12 @@ describe('sectionSource', () => {
 });
 
 describe('replaceSectionSource', () => {
+  it('still rejects swallowing a second placeholder into the first one', () => {
+    const before = parse('# New section\n# New section');
+    const out = replaceSectionSource(before, before.sections[0], '# New section\n\n```');
+    expect(structuralDamage(before, parse(out), before.sections[0].id)).toEqual(['New section']);
+  });
+
   it('is a no-op when the source is unchanged', () => {
     const c = parse(DOC);
     for (const s of c.sections) {
@@ -72,6 +78,20 @@ describe('replaceSectionSource', () => {
     const out = replaceSectionSource(c, find(c, 'alpha'), '# Alpha\n\nRewritten.\nTwo lines.');
     expect(out).toBe(DOC.replace('Alpha body.', 'Rewritten.\nTwo lines.'));
     expect(out).toContain('# Alpha <!-- section:id="alpha" status="ready" -->');
+  });
+
+  it('takes the first real title as the id unless the placeholder already has a marker', () => {
+    const chapter = parse('# New section');
+    const saved = replaceSectionSource(chapter, chapter.sections[0], '# Saving a link');
+    expect(parse(saved).sections[0].id).toBe('saving-a-link');
+    const marked = parse('# New section <!-- section:id="keep" -->');
+    expect(parse(replaceSectionSource(marked, marked.sections[0], '# Saving a link')).sections[0].id).toBe('keep');
+  });
+
+  it('names a placeholder without taking an existing section’s id', () => {
+    const chapter = parse('# New section\n# Saving a link');
+    const saved = replaceSectionSource(chapter, chapter.sections[0], '# Saving a link');
+    expect(parse(saved).sections.map((s) => s.id)).toEqual(['saving-a-link-2', 'saving-a-link']);
   });
 
   it('keeps the old id with a new marker when an unmarked section is renamed', () => {
@@ -198,10 +218,9 @@ describe('insertSection', () => {
     expect(insertSection(parse(''), { after: null, title: 'First' }).content).toBe('# First\n');
   });
 
-  it('caps the level at six', () => {
+  it('refuses a child at level six', () => {
     const c = parse('###### Deep');
-    const { content } = insertSection(c, { after: find(c, 'deep'), asChild: true, title: 'Deeper' });
-    expect(content).toContain('###### Deeper');
+    expect(() => insertSection(c, { after: find(c, 'deep'), asChild: true, title: 'Deeper' })).toThrow(/six heading levels/i);
   });
 });
 

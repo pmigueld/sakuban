@@ -19,6 +19,7 @@ import type {
   RunScope,
   RunStatus,
   RunTarget,
+  RunsAvailability,
   ScriptResult,
   SpecFileData,
   WorktreeInfo,
@@ -484,26 +485,30 @@ export class RunEngine {
     if (!(await this.own())) throw new HttpError(409, this.notOwnerReason());
   }
 
-  async availability(): Promise<{ available: boolean; reason: string | null }> {
-    if (!(await this.own())) return { available: false, reason: this.notOwnerReason() };
-    const repo = await repoInfo(this.ctx.root);
-    return this.repoProblem(repo) ?? { available: true, reason: null };
+  async availability(repo?: RepoInfo | null, options: { passive?: boolean } = {}): Promise<RunsAvailability> {
+    const standingBy = options.passive === true && !this.owner;
+    if (standingBy || !(await this.own())) {
+      return { available: false, reason: this.notOwnerReason(), blocker: this.ctx.runMode === 'read-only' ? 'read-only' : 'other-server' };
+    }
+    return this.repoProblem(repo === undefined ? await repoInfo(this.ctx.root) : repo) ?? { available: true, reason: null };
   }
 
-  private repoProblem(repo: RepoInfo | null): { available: false; reason: string } | null {
+  private repoProblem(repo: RepoInfo | null): (RunsAvailability & { available: false; reason: string }) | null {
     if (!repo) {
       return {
         available: false,
         reason: 'This folder is not a git repository, so runs cannot start. Run `git init` here and make a first commit.',
+        blocker: 'no-repository',
       };
     }
     if (!repo.head) {
-      return { available: false, reason: 'This repository has no commits yet. Make a first commit, then runs can start.' };
+      return { available: false, reason: 'This repository has no commits yet. Make a first commit, then runs can start.', blocker: 'no-commits' };
     }
     if (repo.operation) {
       return {
         available: false,
         reason: `A ${repo.operation} is in progress in this repository. Finish it or abort it (\`git ${repo.operation} --continue\` or \`--abort\`), then runs can start.`,
+        blocker: 'operation',
       };
     }
     return null;

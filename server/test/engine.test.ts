@@ -551,7 +551,7 @@ describe('availability', () => {
   it('explains why runs cannot start', async () => {
     const ws = setup({ noCommit: true });
     const engine = await engineOf(ws);
-    expect(await engine.availability()).toEqual({ available: false, reason: expect.stringMatching(/no commits yet/) });
+    expect(await engine.availability()).toEqual({ available: false, reason: expect.stringMatching(/no commits yet/), blocker: 'no-commits' });
     await expect(startOne(engine, 'ok')).rejects.toMatchObject({ status: 409 });
   });
 });

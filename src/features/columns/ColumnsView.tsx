@@ -1,16 +1,17 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { ChevronRight, GripVertical, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';
-import { Chapter, Section, compileContext, getAncestors, getSection, sectionSource } from '../../core';
+import { Chapter, Section, compileContext, getAncestors, getSection } from '../../core';
 import { addFirstSection, addSection, addSectionAbove, openMargin, openRawChapter, select, setLayout, startEditing } from '../../store/actions';
+import type { EditSessionActor } from '../../store/editSessionMachine';
 import { useApp } from '../../store/store';
-import { CardLight, alignmentTargets, buildColumns, cardLights } from '../../lib/columns';
+import { CardLight, alignmentTargets, buildColumns, cardLights, withChildSlot } from '../../lib/columns';
 import { groupRunsByRef, isActive } from '../../lib/runs';
 import { Button, IconButton } from '../../ui/Button';
 import { Menu } from '../../ui/Menu';
 import { Tooltip } from '../../ui/Tooltip';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { isInteractive, sectionMenu } from '../document/SectionBlock';
-import { SectionEditor } from '../document/SectionEditor';
+import { DraftEditor } from '../document/DraftEditor';
 import { DragGhost } from './DragGhost';
 import { type DropMark, useCanvasGestures } from './useCanvasGestures';
 
@@ -22,7 +23,7 @@ interface CardProps {
   section: Section;
   chapter: Chapter;
   light: CardLight;
-  editing: boolean;
+  editor: EditSessionActor | null;
   readOnly: boolean;
   runCount: number;
   runActive: boolean;
@@ -32,13 +33,15 @@ interface CardProps {
   onHeadPointerDown: (ref: string, event: ReactPointerEvent<HTMLElement>) => void;
 }
 
-const Card = memo(function Card({ section, chapter, light, editing, readOnly, runCount, runActive, dragging, drop, dropParent, onHeadPointerDown }: CardProps) {
+const Card = memo(function Card({ section, chapter, light, editor, readOnly, runCount, runActive, dragging, drop, dropParent, onHeadPointerDown }: CardProps) {
   const selected = light === 'selected';
+  const editing = editor !== null;
   return (
     <article
       id={cardDomId(section.ref)}
       data-ref={section.ref}
       data-light={light}
+      data-editing={editing || undefined}
       data-dragging={dragging || undefined}
       data-drop={drop ?? undefined}
       data-drop-parent={dropParent || undefined}
@@ -54,8 +57,8 @@ const Card = memo(function Card({ section, chapter, light, editing, readOnly, ru
         startEditing(section.ref);
       }}
     >
-      {editing ? (
-        <SectionEditor sectionRef={section.ref} chapterKey={chapter.key} initial={sectionSource(chapter, section)} />
+      {editor ? (
+        <DraftEditor actor={editor} place="card" level={section.level} chapterKey={chapter.key} />
       ) : (
         <>
           <header
@@ -109,11 +112,6 @@ const Card = memo(function Card({ section, chapter, light, editing, readOnly, ru
                   <Plus size={12} />
                 </Button>
               </Tooltip>
-              <Tooltip content="Add a subsection (Cmd/Ctrl + Right)" side="right">
-                <Button variant="primary" className="gcard-add is-child" aria-label="Add a subsection" onClick={() => void addSection(section.ref, true)}>
-                  <Plus size={12} />
-                </Button>
-              </Tooltip>
             </>
           )}
         </>
@@ -122,10 +120,23 @@ const Card = memo(function Card({ section, chapter, light, editing, readOnly, ru
   );
 });
 
+function ChildSlot({ parentRef }: { parentRef: string }) {
+  return (
+    <button type="button" className="gslot" aria-label="Add a subsection" onClick={() => void addSection(parentRef, true)}>
+      <Plus size={12} aria-hidden="true" />
+      Add a subsection
+      <span className="ui-kbd" aria-hidden="true">
+        ⌘ →
+      </span>
+    </button>
+  );
+}
+
 export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const selectedRef = useApp((s) => s.selectedRef);
   const editingRef = useApp((s) => s.editingRef);
+  const editSession = useApp((s) => s.editSession);
   const runs = useApp((s) => s.runs);
   const contextHighlight = useApp((s) => s.contextHighlight);
   const scope = useApp((s) => s.scope);
@@ -137,7 +148,8 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const settled = useRef(false);
   const [resized, setResized] = useState(0);
 
-  const columns = useMemo(() => buildColumns(spec), [spec]);
+  const tree = useMemo(() => buildColumns(spec), [spec]);
+  const columns = useMemo(() => (readOnly || editingRef ? tree : withChildSlot(tree, spec, selectedRef)), [tree, spec, selectedRef, editingRef, readOnly]);
   const lights = useMemo(() => cardLights(spec, selectedRef), [spec, selectedRef]);
   const runsByRef = useMemo(() => groupRunsByRef(runs), [runs]);
   const selected = getSection(spec, selectedRef);
@@ -162,7 +174,10 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
 
     cols.forEach((col, depth) => {
       const refs = targets.get(depth);
-      const cards = (refs ?? []).map((ref) => document.getElementById(cardDomId(ref))).filter((el): el is HTMLElement => el !== null);
+      const waiting = refs ? null : col.querySelector<HTMLElement>('.gslot');
+      const cards = waiting
+        ? [waiting]
+        : (refs ?? []).map((ref) => document.getElementById(cardDomId(ref))).filter((el): el is HTMLElement => el !== null);
       if (cards.length === 0) {
         if (!selectedRef) col.scrollTo({ top: (col.querySelector<HTMLElement>('.gcard')?.offsetTop ?? 0) - 12, behavior });
         return;
@@ -193,18 +208,20 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
 
   return (
     <div className="gcanvas-frame">
-      {trail.length > 0 && (
-        <nav className="gtrail on-page" aria-label="Path to the selected section">
-          {trail.map((section, index) => (
-            <span key={section.ref} className="inline-flex min-w-0 items-center">
-              {index > 0 && <ChevronRight size={11} className="shrink-0 text-ink-3" />}
-              <button type="button" className="gtrail-item" aria-current={index === trail.length - 1 ? 'true' : undefined} onClick={() => select(section.ref)}>
-                {section.title}
-              </button>
-            </span>
-          ))}
-        </nav>
-      )}
+      <div className="gtrail-strip">
+        {trail.length > 0 && (
+          <nav className="gtrail on-page" aria-label="Path to the selected section">
+            {trail.map((section, index) => (
+              <span key={section.ref} className="inline-flex min-w-0 items-center">
+                {index > 0 && <ChevronRight size={11} className="shrink-0 text-ink-3" />}
+                <button type="button" className="gtrail-item" aria-current={index === trail.length - 1 ? 'true' : undefined} onClick={() => select(section.ref)}>
+                  {section.title}
+                </button>
+              </span>
+            ))}
+          </nav>
+        )}
+      </div>
       <div ref={canvas} className="gcanvas" tabIndex={-1}>
         {columns.map((column) => (
           <div key={column.depth} className="gcol" data-depth={column.depth}>
@@ -249,7 +266,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
                       section={section}
                       chapter={chapter}
                       light={light}
-                      editing={!readOnly && editingRef === section.ref}
+                      editor={!readOnly && editingRef === section.ref ? (editSession?.actor ?? null) : null}
                       readOnly={readOnly}
                       runCount={sectionRuns?.length ?? 0}
                       runActive={sectionRuns?.some(isActive) ?? false}
@@ -260,6 +277,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
                     />
                   );
                 })}
+                {group.slot && <ChildSlot parentRef={group.slot} />}
               </div>
             ))}
           </div>

@@ -1,7 +1,9 @@
+import { useMachine } from '@xstate/react';
+import { fromPromise } from 'xstate';
 import { useEffect, useMemo, useState } from 'react';
 import { Columns3, Play } from 'lucide-react';
 import { AgentInfo, Run, RunTarget, Section, compileContext, getDescendants } from '../../core';
-import { openRun, setScope, setView, startRuns, toggleCompare } from '../../store/actions';
+import { loadRunsAndAgents, openRun, setMarginTab, setScope, setView, startRuns, toggleCompare } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatAgo, formatDuration, formatTokens, plural } from '../../lib/format';
 import { ISOLATION_EXPLAINED, ISOLATION_WORD } from '../../lib/isolation';
@@ -13,6 +15,11 @@ import { Segmented } from '../../ui/Segmented';
 import { Select } from '../../ui/Select';
 import { ToggleChip } from '../../ui/Toggle';
 import { CheckWord, RunStatusBadge, TokenLine, costLabel } from '../runs/RunBits';
+import { runLaunchMachine } from './runLaunchMachine';
+
+const launchLogic = runLaunchMachine.provide({
+  actors: { start: fromPromise(({ input }) => startRuns(input.ref, input.scope, input.targets)) },
+});
 
 const STORAGE_KEY = 'sakuban_run_targets';
 
@@ -128,13 +135,18 @@ function AgentModels({ agent, choice, onChange }: { agent: AgentInfo; choice: Ch
   );
 }
 
+const NO_AGENTS = 'No agent is installed on this machine. Sakuban drives command-line agents such as Claude Code or opencode.';
+
 function Launcher({ section }: { section: Section }) {
   const spec = useApp((s) => s.spec);
-  const agents = useApp((s) => s.agents);
+  const discovery = useApp((s) => s.agentDiscovery);
+  const agents = discovery.status === 'ready' ? discovery.agents : [];
   const scope = useApp((s) => s.scope);
   const available = useApp((s) => s.runsAvailable);
+  const canMakeFirstCheckpoint = useApp((s) => s.runsAvailable.blocker === 'no-commits' && (s.git?.dirtySpecFiles.length ?? 0) > 0);
   const [choice, setChoice] = useState<Choice>(loadChoice);
-  const [starting, setStarting] = useState(false);
+  const [launch, send] = useMachine(launchLogic);
+  const starting = launch.matches('starting');
 
   useEffect(() => {
     try {
@@ -151,12 +163,6 @@ function Launcher({ section }: { section: Section }) {
       return { agentId, model, effort: choice.efforts[agentId] || null };
     })
     .filter((target) => agents.some((a) => a.id === target.agentId && a.available));
-
-  const run = async () => {
-    setStarting(true);
-    await startRuns(section.ref, scope, targets);
-    setStarting(false);
-  };
 
   return (
     <div className="ui-card p-3">
@@ -187,9 +193,27 @@ function Launcher({ section }: { section: Section }) {
       </p>
 
       {!available.available ? (
-        <p className="run-note mt-3 text-[12.5px] leading-snug text-ink-2">{available.reason ?? 'Runs are not available in this workspace.'}</p>
-      ) : agents.length === 0 ? (
+        <div className="run-note mt-3 space-y-2 text-[12.5px] leading-snug text-ink-2">
+          <p>{available.reason?.split(/`([^`]+)`/).map((part, i) =>
+            i % 2 === 1 ? <code className="doc-path" key={i}>{part}</code> : part
+          ) ?? 'Runs are not available in this workspace.'}</p>
+          {canMakeFirstCheckpoint && (
+            <Button size="sm" onClick={() => setMarginTab('history')}>Open History to make a checkpoint</Button>
+          )}
+        </div>
+      ) : discovery.status === 'loading' ? (
         <p className="mt-3 text-[12.5px] text-ink-3">Looking for agents…</p>
+      ) : discovery.status === 'failed' ? (
+        <div className="run-note mt-3 space-y-2">
+          <p className="text-[12.5px]">Could not check which agents are installed.</p>
+          <p className="text-[12px] text-ink-2">{discovery.reason}</p>
+          <Button size="sm" onClick={() => void loadRunsAndAgents()}>Try again</Button>
+        </div>
+      ) : discovery.status === 'empty' ? (
+        <div className="mt-3 space-y-2">
+          <p className="text-[12.5px] leading-snug text-ink-2">{NO_AGENTS}</p>
+          <Button size="sm" onClick={() => void loadRunsAndAgents()}>Try again</Button>
+        </div>
       ) : (
         <>
           <div className="mt-3 space-y-3">
@@ -199,10 +223,15 @@ function Launcher({ section }: { section: Section }) {
           </div>
           {!agents.some((a) => a.available) && (
             <p className="mt-3 text-[12.5px] leading-snug text-ink-2">
-              No agent is installed on this machine. Sakuban drives command-line agents such as Claude Code or opencode.
+              {NO_AGENTS}
             </p>
           )}
-          <Button variant="primary" className="mt-3 w-full" disabled={targets.length === 0 || starting} onClick={() => void run()}>
+          <Button
+            variant="primary"
+            className="mt-3 w-full"
+            disabled={targets.length === 0 || starting}
+            onClick={() => send({ type: 'START', launch: { ref: section.ref, scope, targets } })}
+          >
             <Play size={13} />
             {starting ? 'Starting…' : targets.length === 0 ? 'Choose a model to run' : `Run on ${plural(targets.length, 'model')}`}
           </Button>

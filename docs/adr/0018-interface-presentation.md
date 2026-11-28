@@ -2,5 +2,11 @@
 
 - **Columns follow Gingko Writer.** One column per depth, columns edge to edge, sibling cards stacked without gaps. Selecting a card brings its parent, itself and its subsections into line across the columns, so the path through the tree reads left to right.
 - **Prose is compared by word.** Specification text is prose in long lines, so two versions of a section are compared word by word and wrap, rather than line by line and scrolling sideways.
-- **Colour never carries meaning alone.** A run's status is a dot and a word.
+- **Colour never carries meaning alone.** A run's status is a dot and a word. Beside a heading in the document, one run speaks for the section: a running one first, then a queued one, then whatever the newest ended as (`sectionRunStatus`).
+- **An editor has no box.** A section is edited as a title and a text in the type of the place it is in, a card or the page. A bordered, monospace box made the card change height and face, and in the page it put chrome between paragraphs. What marks the editor is what marks the selection, made stronger: the card's ring, or the accent rule in the page's margin at 3px.
+- **A new child's place is where it will land.** The control that adds a subsection is an empty, dashed place in the next column, not a button on the card, where it covered the menu or the end of a line. It also shows which way the tree grows.
+- **The selected card's ring is inside the card.** A column hides what overflows it sideways, so that a wide table scrolls in its card and not the column; that cut an outer ring off at both sides. Drawn inside, with the accent bar, it is whole and its corners match.
+- **The path has a strip of its own** above the columns. Laid over the canvas it covered the first column's text.
+- **An empty workspace is one card, not a form.** The first thing to do is write, so the first thing shown is a card being written, with the side columns out of the way.
+- **Every corner comes from the theme, and there is one focus ring.** `--radius-xs` to `--radius-pill` are the only sizes; a focused element keeps its own corners. Focus is a solid 2px outline in the focus colour, set inside where a container would clip it, and nothing at rest uses an outline for anything else, so a ticked row or an invalid field is never mistaken for focus.
 - **Token counts are figures, not bars.** A bar would hide the small numbers that matter, output and uncached input, behind cache reads, which are routinely a hundred times larger.

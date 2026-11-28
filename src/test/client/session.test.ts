@@ -7,6 +7,7 @@ import type { SessionEvent } from '../../store/sessionMachine';
 
 const mocks = vi.hoisted(() => ({
   workspace: vi.fn(),
+  checkpoint: vi.fn(),
   runs: vi.fn(),
   agents: vi.fn(),
   subscribe: vi.fn(),
@@ -16,13 +17,13 @@ vi.mock('../../api/client', async (original) => {
   const real = await original<typeof import('../../api/client')>();
   return {
     ...real,
-    api: { ...real.api, workspace: mocks.workspace, runs: mocks.runs, agents: mocks.agents },
+    api: { ...real.api, workspace: mocks.workspace, checkpoint: mocks.checkpoint, runs: mocks.runs, agents: mocks.agents },
     subscribeToServer: mocks.subscribe,
   };
 });
 
 import { ApiError } from '../../api/client';
-import { connect, loadWorkspace, resetSession } from '../../store/actions';
+import { checkpoint, connect, loadRunsAndAgents, loadWorkspace, resetSession } from '../../store/actions';
 import { getState, resetState, setState } from '../../store/store';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
@@ -529,7 +530,7 @@ describe('the session the store keeps', () => {
     expect(getState().files.map((f) => f.path)).toEqual(['01-engine.md']);
     expect(getState().spec.chapters.map((c) => c.key)).toEqual(['01-engine']);
     expect(getState().runs.map((r) => r.id)).toEqual(['r1']);
-    expect(getState().agents).toEqual([AGENT]);
+    expect(getState().agentDiscovery).toEqual({ status: 'ready', agents: [AGENT] });
     expect(mocks.subscribe).toHaveBeenCalledTimes(1);
 
     streamStatus!(true);
@@ -574,6 +575,69 @@ describe('the session the store keeps', () => {
     answer.resolve(SNAPSHOT);
     await opening;
     expect(getState().runs.find((r) => r.id === 'R')?.status).toBe('succeeded');
+  });
+
+  it('keeps the agents it found on screen through a later lookup, even one that fails', async () => {
+    mocks.workspace.mockResolvedValue(SNAPSHOT);
+    mocks.runs.mockResolvedValue([]);
+    mocks.agents.mockResolvedValueOnce([AGENT]);
+    await loadWorkspace();
+    expect(getState().agentDiscovery).toEqual({ status: 'ready', agents: [AGENT] });
+
+    const later = deferred<AgentInfo[]>();
+    mocks.agents.mockReturnValueOnce(later.promise);
+    const again = loadRunsAndAgents();
+    await tick();
+    expect(getState().agentDiscovery).toEqual({ status: 'ready', agents: [AGENT] });
+    const renamed = { ...AGENT, label: 'Claude Code, updated' };
+    later.resolve([renamed]);
+    await again;
+    expect(getState().agentDiscovery).toEqual({ status: 'ready', agents: [renamed] });
+
+    mocks.agents.mockRejectedValueOnce(new Error('The server did not answer'));
+    await loadRunsAndAgents();
+    expect(getState().agentDiscovery).toEqual({ status: 'ready', agents: [renamed] });
+  });
+
+  it('says it is looking again when the author retries a lookup that failed', async () => {
+    mocks.workspace.mockResolvedValue(SNAPSHOT);
+    mocks.runs.mockResolvedValue([]);
+    mocks.agents.mockRejectedValueOnce(new Error('The server did not answer'));
+    await loadWorkspace();
+    expect(getState().agentDiscovery).toEqual({ status: 'failed', reason: 'The server did not answer' });
+
+    const retry = deferred<AgentInfo[]>();
+    mocks.agents.mockReturnValueOnce(retry.promise);
+    const again = loadRunsAndAgents();
+    await tick();
+    expect(getState().agentDiscovery).toEqual({ status: 'loading' });
+    retry.resolve([AGENT]);
+    await again;
+    expect(getState().agentDiscovery).toEqual({ status: 'ready', agents: [AGENT] });
+  });
+
+  it('opens an empty workspace with both side panels closed, and leaves them as the author sets them after', async () => {
+    setState({ contentsOpen: true, marginOpen: true });
+    mocks.workspace.mockResolvedValue({ ...SNAPSHOT, files: [] });
+    mocks.runs.mockResolvedValue([]);
+    mocks.agents.mockResolvedValue([]);
+
+    await loadWorkspace();
+    expect(getState()).toMatchObject({ phase: 'ready', contentsOpen: false, marginOpen: false });
+
+    setState({ contentsOpen: true });
+    await loadWorkspace();
+    expect(getState()).toMatchObject({ contentsOpen: true, marginOpen: false });
+  });
+
+  it('leaves the side panels alone when the workspace has chapters', async () => {
+    setState({ contentsOpen: true, marginOpen: true });
+    mocks.workspace.mockResolvedValueOnce(SNAPSHOT);
+    mocks.runs.mockResolvedValue([]);
+    mocks.agents.mockResolvedValue([]);
+
+    await loadWorkspace();
+    expect(getState()).toMatchObject({ contentsOpen: true, marginOpen: true });
   });
 
   it('keeps a selection and an editor on what arrived while the snapshot was on its way', async () => {
@@ -644,6 +708,34 @@ describe('the session the store keeps', () => {
     await loadWorkspace();
     expect(getState().runs).toEqual([]);
     expect(getState().openRunId).toBeNull();
+  });
+
+  it('keeps a newer readiness event when a checkpoint response arrives late', async () => {
+    const answer = deferred<{ git: null; runs: WorkspaceSnapshot['runs'] }>();
+    mocks.checkpoint.mockReturnValueOnce(answer.promise);
+    connect();
+    const saving = checkpoint('First checkpoint');
+    const runs = { available: false, reason: 'A merge is in progress.' };
+    streamEvent!({ type: 'git', git: null, runs });
+    answer.resolve({ git: null, runs: SNAPSHOT.runs });
+    expect(await saving).toBe(true);
+    expect(getState().runsAvailable).toEqual(runs);
+  });
+
+  it('keeps live run readiness when a workspace snapshot arrives late', async () => {
+    const answer = deferred<WorkspaceSnapshot>();
+    mocks.workspace.mockReturnValueOnce(answer.promise);
+    mocks.runs.mockResolvedValueOnce([]);
+    mocks.agents.mockResolvedValueOnce([]);
+    const opening = loadWorkspace();
+    connect();
+    const runs = { available: false, reason: 'Make a first commit.' };
+    streamEvent!({ type: 'git', git: null, runs });
+    answer.resolve(SNAPSHOT);
+    await opening;
+    expect(getState().runsAvailable).toEqual(runs);
+    streamEvent!({ type: 'files', changed: [], removed: [], git: null, runs: SNAPSHOT.runs });
+    expect(getState().runsAvailable).toEqual(SNAPSHOT.runs);
   });
 
   it('keeps a files event that arrived while the snapshot was on its way', async () => {

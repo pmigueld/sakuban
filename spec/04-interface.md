@@ -42,11 +42,15 @@ With context highlighting on, the document dims everything that would not be sen
 
 ### Marginalia <!-- section:id="marginalia" status="done" -->
 
-Beside each heading the document shows only two small things: the section's status, if it has one, and a count of its runs, with a pulse while any are in progress. Nothing else about implementation appears inside the text. The controls for running and editing a section appear beside its heading only when it is selected or under the pointer.
+Beside each heading the document shows only two small things: the section's status, if it has one, and a count of its runs with a dot and a word for what they did: running or queued while any are, and otherwise how the newest one ended. Nothing else about implementation appears inside the text. The controls for running and editing a section appear beside its heading only when it is selected or under the pointer.
 
 ### Editing in place <!-- section:id="editing-in-place" status="done" -->
 
-Pressing Enter on the selected section, or double-clicking it, replaces its rendered text with an editor holding its markdown source: the heading line and its own body. Cmd or Ctrl + Enter saves; Escape discards. Leaving the editor by selecting another section saves the draft rather than losing it. Typing `[[` offers sections to link to. While a save is under way the text cannot be changed and saving again does nothing, so a draft is written once.
+Pressing Enter on the selected section, or double-clicking it, replaces its rendered text with an editor in the same type and with no box of its own: a title and, beneath it, the section's own body as markdown. The heading's level and its marker are not typed; they follow the section's place in the tree, so neither can be lost by a slip of the keys. Enter in the title goes to the body. Typing `[[` offers sections to link to.
+
+Cmd or Ctrl + Enter saves. Escape closes an editor in which nothing was changed; once the text has changed it asks first, and a second Escape discards while typing on keeps the text. While a save is under way the text cannot be changed and saving again does nothing, so a draft is written once.
+
+The editor belongs to the workspace, not to the view that shows it. Changing between the columns and the document keeps it open with its text. Everything that leaves it saves the draft first rather than losing it: selecting another section, editing another one, opening the chapter's raw text, the ledger or a comparison, following a run to another section, turning on reading mode, and starting a run, which is then given the text just saved. If the draft cannot be saved, the editor stays open with the text and the reason, the author stays where they were, reading mode stays off, and no run is started.
 
 A chapter can also be opened as raw text and edited whole.
 
@@ -64,15 +68,15 @@ The first way to see the specification is the one Gingko Writer made: a tree of 
 
 Each section is a card holding its heading and its own body. Columns go by depth: the top sections of every chapter in the first, their subsections in the second, and so on. Within a column the cards sit in reading order, grouped by the section they belong to, and each chapter's group in the first column carries its file name.
 
-Text a chapter has before its first heading is shown as a card without a heading at the top of that group. It is not a section, so it cannot be selected or run; a double click opens the chapter's raw text to edit it. A chapter with no sections yet still has its group, with a button to add the first one. A workspace with no chapters at all shows the document's invitation to start the first, whichever view is chosen.
+Text a chapter has before its first heading is shown as a card without a heading at the top of that group. It is not a section, so it cannot be selected or run; a double click opens the chapter's raw text to edit it. A chapter with no sections yet still has its group, with a button to add the first one. A workspace with no chapters at all shows one card in the middle of the desk, already being edited, in the columns and in the document alike: a title and a text, with the name of the file it will become above it, taken from the title as it is typed. Nothing is written until that card is saved; the first save makes it the first chapter and selects it. Such a workspace opens with both side columns closed, so nothing stands beside the card.
 
 Gaps are kept small on purpose. Columns touch, with no gutter between them. Sibling cards stack edge to edge with a hairline between them, and a slightly larger gap separates one group from the next. A card's place in the tree is read from position and light, not from space around it.
 
 ### Light and alignment <!-- section:id="columns-light" status="done" -->
 
-The selected card is solid and carries the accent on its left edge. Everything beneath it is solid as well. Its ancestors and its siblings are half lit. Every other card recedes into the desk, still legible but quiet. A theme names the desk and each of the three lights; on the retro theme they are a walnut desk and cream index cards, the selected one lifted off it.
+The selected card is solid and carries the accent on its left edge and as a line all round, drawn inside the card so that its column never cuts it off. Everything beneath it is solid as well. Its ancestors and its siblings are half lit. Every other card recedes into the desk, still legible but quiet. A theme names the desk and each of the three lights; on the retro theme they are a walnut desk and cream index cards, the selected one lifted off it.
 
-Selecting a card lines the tree up around it: each column scrolls so that the card's parent, the card itself and its subsections sit together across the middle of the view, and the card's column is brought to the centre. A block of subsections taller than the view starts at the top instead. Columns unrelated to the selection are left where they are. A trail at the top left names the path from the top of the chapter to the selection.
+Selecting a card lines the tree up around it: each column scrolls so that the card's parent, the card itself and its subsections sit together across the middle of the view, and the card's column is brought to the centre. A block of subsections taller than the view starts at the top instead. Columns unrelated to the selection are left where they are. A trail in a strip of its own above the columns names the path from the top of the chapter to the selection, so it never lies over a card.
 
 With [[#context-highlight|context highlighting]] on, light follows what a model would be sent rather than the tree.
 
@@ -80,7 +84,7 @@ Dragging the empty desk pans the view by hand: sideways through the columns, and
 
 ### Writing in columns <!-- section:id="columns-writing" status="done" -->
 
-Up and Down move within the column, across groups and chapters; Left goes to the parent and Right to the first subsection. Enter or a double click edits the card in place, with the same editor and the same lossless writes as the document. The selected card shows where a new one can go: above it, below it, or beneath it in the next column. A card is moved by [[#moving-cards|dragging it]], or from the keyboard: Alt with Up or Down moves it among its siblings, and its menu also moves, promotes and demotes it. Status and run count sit at the card's top right, and nothing else about implementation appears on a card.
+Up and Down move within the column, across groups and chapters; Left goes to the parent and Right to the first subsection. Enter or a double click edits the card in place, with the same editor and the same lossless writes as the document. The selected card shows where a new one can go: above it and below it on its own edges, and beneath it as an empty place in the next column, beside the card when it has no subsections and under them when it has. A heading of the sixth level, which can have none, is offered none. A card is moved by [[#moving-cards|dragging it]], or from the keyboard: Alt with Up or Down moves it among its siblings, and its menu also moves, promotes and demotes it. Status and run count sit at the card's top right, and nothing else about implementation appears on a card.
 
 ### Moving cards <!-- section:id="moving-cards" status="done" -->
 
@@ -100,7 +104,7 @@ The margin belongs to the selected section and has four tabs.
 
 ### Runs <!-- section:id="runs-tab" status="done" -->
 
-The launcher sits at the top: scope (slice or chain), the models of each installed agent as chips to tick, the size of the context that will be sent, and one button that starts a run per ticked model. The choice of models is remembered. When runs cannot be started, the launcher says why.
+The launcher sits at the top: scope (slice or chain), the models of each installed agent as chips to tick, the size of the context that will be sent, and one button that starts a run per ticked model. The choice of models is remembered. When runs cannot be started, the launcher says why, and what it says follows the repository: one made, or a first commit made, outside Sakuban lifts the block without a reload. Where a first checkpoint is what is missing, it offers the History tab. While it is looking for agents it says so; if that fails it gives the reason and a way to try again.
 
 Each agent says how its runs are [[03-execution#isolation|isolated]], in a word with the rest on hover: on the machine, tools in a container, or in a sandbox. An agent whose isolation cannot be used now is shown unavailable, with what to do about it. Where an agent warns about how its sign-in is billed, the warning is shown beside it.
 
@@ -126,7 +130,7 @@ The sections this one links to, with broken and ambiguous links called out, and 
 
 ## Compare <!-- section:id="compare" status="done" -->
 
-Compare lays runs side by side as columns, with the section's text pinned as the first column: the instruction on the left, the answers to its right.
+Compare lays runs side by side as columns, with the section's text pinned as the first column: the instruction on the left, the answers to its right. While it is open no view is chosen in the header, and choosing any of them leaves it.
 
 Each run column shows the model, status and why a failed run failed, duration, cost, the four token counts with a bar scaled to the largest among the compared runs, files and lines changed, whether its check passed, the verdict, and the closing summary. The first column lists every file changed by any of the runs; choosing a file shows each run's diff of that file in its column, so the same change can be read across models. Runs made against different revisions can be compared; each says so.
 
@@ -157,11 +161,11 @@ The page follows the server's [[05-server#api-events|event stream]], so a change
 | Cmd/Ctrl + Z | Undo the last change to the specification |
 | Cmd/Ctrl + Shift + Z, Ctrl + Y | Redo it |
 | Left / Right, or H / L | Parent section, first subsection |
-| Enter | Edit the selected section |
+| Enter | Edit the selected section; in an editor's title, go to its text |
 | Cmd/Ctrl + Enter | Save while editing; otherwise add a section below |
 | Cmd/Ctrl + Shift + Enter | Add a section above |
 | Cmd/Ctrl + Right | Add a subsection |
-| Escape | Leave the editor, close a run, stop highlighting |
+| Escape | Leave the editor, asking first if its text has changed; close a run; stop highlighting |
 | Cmd/Ctrl + K | Quick switcher |
 | R | Open the run launcher for the selected section |
 | X | Toggle context highlighting |

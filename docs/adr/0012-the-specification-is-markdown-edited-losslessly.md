@@ -7,6 +7,8 @@
 **Edits that cannot quietly damage a chapter.**
 
 - When a section without a marker gets a new title, a marker with its old id is stamped, so links and run records that point at it keep working.
+- A section added from the interface is the exception. It is written with a placeholder title (`NEW_SECTION_TITLE`) and no marker, and nothing points at it yet, so stamping its old id would keep `new-section` in the file for good. Its first real title gives it its id; a marker is written only when another section already holds that id. Naming one placeholder renumbers the others in the chapter, and that renumbering is not counted as damage to them.
+- A child is never added under a sixth-level heading. The edit throws `HeadingDepthError` instead of writing a sibling, and the interface shows its message.
 - An edit to one section is checked against the rest of the chapter: an unclosed code fence or comment in the new text would swallow the headings after it, and such an edit is refused.
 - Moving a section moves its lines verbatim, markers and ids included, and shifts every heading in the moved subtree by the same amount so the subtree keeps its shape. The result is parsed again before it is returned. If the section did not land where the plan said, or any other section changed parent or level, the move is refused rather than written.
 

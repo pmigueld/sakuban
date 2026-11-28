@@ -101,7 +101,7 @@ afterEach(() => {
 
 describe('CompareView', () => {
   it('shows one column per compared run, each naming its model', () => {
-    const view = render(<CompareView />);
+    const view = render(<CompareView readOnly={false} />);
     expect(view.getByText('Claude Code · fable')).toBeInTheDocument();
     expect(view.getByText('Claude Code · opus')).toBeInTheDocument();
     expect(view.container.querySelectorAll('.ui-card .compare-open')).toHaveLength(2);
@@ -109,7 +109,7 @@ describe('CompareView', () => {
   });
 
   it('draws a meter per token count, scaled to the largest among the runs', () => {
-    const view = render(<CompareView />);
+    const view = render(<CompareView readOnly={false} />);
     expect(view.getAllByRole('meter')).toHaveLength(8);
 
     const cacheRead = view.getAllByRole('meter', { name: 'Cache read tokens' });
@@ -123,7 +123,7 @@ describe('CompareView', () => {
 
   it('marks the chosen file, which starts on the first one', async () => {
     const user = userEvent.setup();
-    const view = render(<CompareView />);
+    const view = render(<CompareView readOnly={false} />);
     const engine = view.getByRole('button', { name: /^src\/engine\.ts/ });
     const runs = view.getByRole('button', { name: /^src\/runs\.ts/ });
     expect(engine).toHaveAttribute('aria-pressed', 'true');
@@ -136,7 +136,7 @@ describe('CompareView', () => {
 
   it('returns to the document from the button that leaves Compare', async () => {
     const user = userEvent.setup();
-    const view = render(<CompareView />);
+    const view = render(<CompareView readOnly={false} />);
     expect(getState().view).toBe('compare');
     await user.click(view.getByRole('button', { name: 'Document' }));
     expect(getState().view).toBe('document');
@@ -163,7 +163,7 @@ describe('CompareView endings and checks', () => {
         { ...OPUS, status: 'failed', endReason: 'usage-limit', check: check(false) },
       ],
     });
-    const view = render(<CompareView />);
+    const view = render(<CompareView readOnly={false} />);
     expect(view.getByText('· Usage limit')).toBeInTheDocument();
     expect(view.getByText('Check passed')).toBeInTheDocument();
     expect(view.getByText('Check failed')).toBeInTheDocument();

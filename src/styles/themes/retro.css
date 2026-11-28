@@ -119,6 +119,10 @@
     text-shadow: 0 1px 0 rgb(255 255 255 / 0.5);
   }
 
+  .theme-retro .run-tabs [data-slot='tabs-tab'] {
+    padding: 0 0.5rem;
+  }
+
   .theme-retro [data-slot='tabs-tab']:hover:not([data-disabled]) {
     background: linear-gradient(180deg, #ebdfc0 0%, #dfd2ae 100%);
     color: #2a241b;

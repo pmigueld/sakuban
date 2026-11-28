@@ -46,6 +46,8 @@ export interface AppState {
   backlinks: Map<string, string[]>;
   git: GitState | null;
   runs: Run[];
+  runsRead: number;
+  runRecord: RunRecord;
   agentDiscovery: AgentDiscovery;
   runsAvailable: RunsAvailability;
   runMode: RunMode;
@@ -103,6 +105,8 @@ export const initialState: AppState = {
   backlinks: new Map(),
   git: null,
   runs: [],
+  runsRead: 0,
+  runRecord: { status: 'pending' },
   agentDiscovery: { status: 'loading' },
   runsAvailable: { available: false, reason: null },
   runMode: 'read-only',

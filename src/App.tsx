@@ -106,7 +106,7 @@ export default function App() {
           {view === 'ledger' ? (
             <LedgerView readOnly={readOnly} />
           ) : view === 'compare' ? (
-            <CompareView />
+            <CompareView readOnly={readOnly} />
           ) : (
             <>
               {spec.chapters.length === 0 ? (

@@ -6,7 +6,7 @@ import { useApp } from '../../store/store';
 import { formatCost, formatDateTime, formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
 import { RUN_STATUS_LABEL, endingLabel, runDurationMs, runLabel, staleness, sumTokens } from '../../lib/runs';
 import { Select, type SelectOption } from '../../ui/Select';
-import { CheckWord, CopyButton, RunStatusBadge } from '../runs/RunBits';
+import { CheckWord, CopyButton, LinesChanged, RunStatusBadge } from '../runs/RunBits';
 import { Branches } from './Branches';
 
 const STATUSES: RunStatus[] = ['running', 'queued', 'succeeded', 'failed', 'cancelled'];
@@ -38,6 +38,7 @@ function Tokens({ value }: { value: number | null }) {
 
 export function LedgerView({ readOnly }: { readOnly: boolean }) {
   const runs = useApp((s) => s.runs);
+  const runRecord = useApp((s) => s.runRecord);
   const spec = useApp((s) => s.spec);
   const available = useApp((s) => s.runsAvailable);
   const root = useApp((s) => s.info?.root ?? '');
@@ -81,12 +82,17 @@ export function LedgerView({ readOnly }: { readOnly: boolean }) {
 
   return (
     <div className="ledger-view min-w-0 flex-1 overflow-auto">
-      <div className="px-6 pb-20 pt-6">
+      <div className="mx-auto max-w-[80rem] px-6 pb-20 pt-6">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="font-serif text-[1.7rem] font-semibold leading-tight text-ink">Ledger</h1>
             <p className="mt-1 text-[13px] text-ink-2">
-              Every run in this workspace. {runs.length === 0 ? 'Nothing has been run yet.' : `${plural(shown.length, 'run')} shown.`}
+              Every run in this workspace.{' '}
+              {runRecord.status === 'unread'
+                ? `The record of runs could not be read: ${runRecord.reason} It is read again when the server answers.`
+                : runs.length === 0
+                  ? 'Nothing has been run yet.'
+                  : `${plural(shown.length, 'run')} shown.`}
             </p>
           </div>
           <div className="flex gap-2">
@@ -95,7 +101,7 @@ export function LedgerView({ readOnly }: { readOnly: boolean }) {
           </div>
         </div>
 
-        {runs.length === 0 ? (
+        {runs.length === 0 && runRecord.status === 'unread' ? null : runs.length === 0 ? (
           <p className="mt-10 max-w-xl text-[13.5px] leading-relaxed text-ink-2">
             {available.available
               ? 'Select a section in the document and start a run from its margin. Each run is recorded here with its branch, its worktree and the tokens it used.'
@@ -152,13 +158,11 @@ export function LedgerView({ readOnly }: { readOnly: boolean }) {
                       <Tokens value={run.usage.cacheWriteTokens} />
                       <td className="num is-num" title={run.usage.costIsEstimate ? 'At list price; not what a subscription was charged' : undefined}>
                         {formatCost(run.usage.costUsd)}
-                        {run.usage.costUsd !== null && run.usage.costIsEstimate ? '*' : ''}
+                        <span className="ledger-est">{run.usage.costUsd !== null && run.usage.costIsEstimate ? '*' : ''}</span>
                       </td>
                       <td className="num is-num">
                         {run.outcome ? (
-                          <>
-                            <span className="text-ok">+{run.outcome.added}</span> <span className="text-bad">−{run.outcome.removed}</span>
-                          </>
+                          <LinesChanged added={run.outcome.added} removed={run.outcome.removed} />
                         ) : (
                           <span className="text-ink-3">—</span>
                         )}
@@ -184,10 +188,10 @@ export function LedgerView({ readOnly }: { readOnly: boolean }) {
                   <Tokens value={totals.cacheWriteTokens} />
                   <td className="num is-num">
                     {formatCost(totals.costUsd)}
-                    {anyEstimate ? '*' : ''}
+                    <span className="ledger-est">{anyEstimate ? '*' : ''}</span>
                   </td>
                   <td className="num is-num">
-                    <span className="text-ok">+{lines.added}</span> <span className="text-bad">−{lines.removed}</span>
+                    <LinesChanged added={lines.added} removed={lines.removed} />
                   </td>
                   <td />
                 </tr>

@@ -14,7 +14,7 @@ import { Input } from '../../ui/Input';
 import { Segmented } from '../../ui/Segmented';
 import { Select } from '../../ui/Select';
 import { ToggleChip } from '../../ui/Toggle';
-import { CheckWord, RunStatusBadge, TokenLine, costLabel } from '../runs/RunBits';
+import { CheckWord, costLabel, LinesChanged, RunStatusBadge, TokenLine } from '../runs/RunBits';
 import { runLaunchMachine } from './runLaunchMachine';
 
 const launchLogic = runLaunchMachine.provide({
@@ -271,7 +271,7 @@ function RunRow({ run, ticked, covering }: { run: Run; ticked: boolean; covering
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-ink-3">
             {run.outcome && (
               <span className="num">
-                <span className="text-ok">+{run.outcome.added}</span> <span className="text-bad">−{run.outcome.removed}</span> in {plural(files, 'file')}
+                <LinesChanged added={run.outcome.added} removed={run.outcome.removed} /> in {plural(files, 'file')}
               </span>
             )}
             {run.outcome && run.outcome.specFiles.length > 0 && <span>proposes spec changes</span>}
@@ -290,6 +290,8 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
   const spec = useApp((s) => s.spec);
   const compareIds = useApp((s) => s.compareIds);
   const runMode = useApp((s) => s.runMode);
+  const runRecord = useApp((s) => s.runRecord);
+  const unread = runRecord.status === 'unread';
 
   const { direct, covering } = useMemo(() => {
     const sorted = [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -303,40 +305,53 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
   return (
     <div className="space-y-4 p-3">
       {runMode === 'execute' ? (
-        !readOnly && <Launcher section={section} />
+        readOnly ? (
+          <p className="run-note text-[12.5px] leading-snug text-ink-2">
+            Reading mode is on, so nothing can be started or changed. Turn it off in the header to run this section.
+          </p>
+        ) : (
+          <Launcher section={section} />
+        )
       ) : (
         <p className="run-note text-[12.5px] leading-snug text-ink-2">
           Agents run from the Sakuban desktop app. This copy shows runs but does not start them.
         </p>
       )}
+      {runRecord.status === 'unread' && (
+        <p className="run-note text-[12.5px] leading-snug text-ink-2" role="alert">
+          The record of runs could not be read: {runRecord.reason} It is read again when the server answers.
+        </p>
+      )}
 
-      <div>
-        <div className="mb-2 flex items-center justify-between">
-          <span className="ui-label">{direct.length === 0 ? 'No runs yet' : plural(direct.length, 'run')}</span>
-          {compareIds.length >= 2 && (
-            <Button size="sm" onClick={() => setView('compare')}>
-              <Columns3 size={13} /> Compare {compareIds.length}
-            </Button>
-          )}
-        </div>
-        {direct.length === 0 ? (
-          <p className="text-[12.5px] leading-relaxed text-ink-3">
-            Nothing has been run against this section. Each run gets its own branch and worktree, and its tokens, log and changes are kept
-            here.
-          </p>
-        ) : (
-          <div className="space-y-2">
-            {direct.map((run) => (
-              <RunRow key={run.id} run={run} ticked={compareIds.includes(run.id)} />
-            ))}
-            {direct.length > 1 && (
-              <div className="px-1 pt-1 text-[11.5px] text-ink-3">
-                All {direct.length} runs: <TokenLine usage={totals} />
-              </div>
+      {(direct.length > 0 || !unread) && (
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <span className="ui-label">{direct.length === 0 ? 'No runs yet' : plural(direct.length, 'run')}</span>
+            {compareIds.length >= 2 && (
+              <Button size="sm" onClick={() => setView('compare')}>
+                <Columns3 size={13} /> Compare {compareIds.length}
+              </Button>
             )}
           </div>
-        )}
-      </div>
+          {direct.length === 0 ? (
+            <p className="text-[12.5px] leading-relaxed text-ink-3">
+              Nothing has been run against this section. Each run gets its own branch and worktree, and its tokens, log and changes are kept
+              here.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {direct.map((run) => (
+                <RunRow key={run.id} run={run} ticked={compareIds.includes(run.id)} />
+              ))}
+              {direct.length > 1 && (
+                <div className="px-1 pt-1 text-[11.5px] text-ink-3">
+                  All {direct.length} runs: <TokenLine usage={totals} />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {covering.length > 0 && (
         <div>

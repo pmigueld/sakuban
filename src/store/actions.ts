@@ -200,7 +200,7 @@ const sessionLogic = sessionMachine.provide({
       if (first) restoreFromHash();
     },
     applyRuns: (_args, { runs, replay }) => {
-      setState({ runs });
+      setState((s) => ({ runs, runsRead: s.runsRead + 1, runRecord: { status: 'read' } }));
       for (const event of replay) {
         if (event.type === 'run' || event.type === 'run-removed' || event.type === 'run-event') handleServerEvent(event);
       }
@@ -212,6 +212,8 @@ const sessionLogic = sessionMachine.provide({
         };
       });
     },
+    runsUnread: (_args, { error }) =>
+      setState({ runRecord: { status: 'unread', reason: error instanceof Error && error.message ? error.message : 'The server did not answer.' } }),
     discoveringAgents: () => setState((s) => (s.agentDiscovery.status === 'ready' ? {} : { agentDiscovery: { status: 'loading' } })),
     noAgents: () => setState({ agentDiscovery: { status: 'empty' } }),
     agentLookupFailed: (_args, { error }) => {
@@ -1151,10 +1153,11 @@ export function openRun(id: string | null): void {
     setState({ openRunId: null });
     return;
   }
-  const { runs, editSession, editingRef } = getState();
+  const { runs, editSession, editingRef, selectedRef, spec } = getState();
   const run = runs.find((r) => r.id === id);
   if (!run) return;
-  if (editSession && run.sectionRef !== editingRef) {
+  const elsewhere = editSession?.what === 'chapter' ? run.sectionRef !== selectedRef && spec.sectionByRef.has(run.sectionRef) : run.sectionRef !== editingRef;
+  if (editSession && elsewhere) {
     editSession.actor.send({ type: 'LEAVE', destination: { to: 'run', id } });
     return;
   }

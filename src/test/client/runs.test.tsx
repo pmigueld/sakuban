@@ -215,6 +215,21 @@ describe('RunsTab launcher', () => {
     expect(view.getByRole('button', { name: 'Run on 1 model' })).toBeEnabled();
     expect(api.startRuns).not.toHaveBeenCalled();
   });
+
+  it('says that reading mode is on where the launcher was', () => {
+    setState({ runMode: 'execute' });
+    const view = render(<RunsTab section={section()} readOnly />);
+    expect(view.getByText(/Reading mode is on, so nothing can be started or changed/)).toBeInTheDocument();
+    expect(view.queryByText('Slice')).not.toBeInTheDocument();
+  });
+
+  it('says so when the record of runs could not be read', () => {
+    setState({ runMode: 'execute', runRecord: { status: 'unread', reason: 'The server did not answer.' } });
+    const view = render(<RunsTab section={section()} readOnly={false} />);
+    expect(view.getByText(/The record of runs could not be read: The server did not answer\./)).toBeInTheDocument();
+    expect(view.queryByText('No runs yet')).not.toBeInTheDocument();
+    expect(view.queryByText(/Nothing has been run against this section/)).not.toBeInTheDocument();
+  });
 });
 
 describe('RunsTab run list', () => {

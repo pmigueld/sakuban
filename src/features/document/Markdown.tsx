@@ -97,6 +97,13 @@ function components(chapterKey: string): Components {
         </a>
       );
     },
+    table({ children }) {
+      return (
+        <div className="prose-table">
+          <table>{children}</table>
+        </div>
+      );
+    },
   };
 }
 

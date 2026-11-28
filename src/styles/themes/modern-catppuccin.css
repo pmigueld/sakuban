@@ -16,7 +16,7 @@
   --chrome-rule: #ccd0da;
   --chrome-hover: rgb(76 79 105 / 0.07);
   --chrome-active: rgb(76 79 105 / 0.12);
-  --code-bg: #e6e9ef;
+  --code-bg: #dfe3eb;
   --ok: #0c6d00;
   --warn: #8d4e00;
   --bad: #be022e;
@@ -61,7 +61,7 @@
   --chrome-rule: #313244;
   --chrome-hover: rgb(205 214 244 / 0.07);
   --chrome-active: rgb(205 214 244 / 0.12);
-  --code-bg: #181825;
+  --code-bg: #11111b;
   --ok: #a6e3a1;
   --warn: #f9e2af;
   --bad: #fc94b1;

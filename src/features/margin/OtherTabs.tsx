@@ -78,7 +78,9 @@ export function ContextTab({ section }: { section: Section }) {
                       {part.title}
                       {part.role === 'preamble' && <span className="text-ink-3"> (chapter opening)</span>}
                     </span>
-                    <span className="num text-[11px] text-ink-3">{part.chars.toLocaleString('en-US')}</span>
+                    <span className="num shrink-0 text-[11px] text-ink-3" title={`${part.chars.toLocaleString('en-US')} characters`}>
+                      {part.chars.toLocaleString('en-US')} ch
+                    </span>
                   </button>
                 );
               })}
@@ -92,7 +94,7 @@ export function ContextTab({ section }: { section: Section }) {
           <span className="ui-label">Full text</span>
           <CopyButton text={context.text} label="Copy the context" />
         </div>
-        <pre className="ui-mono max-h-[60vh] overflow-y-auto">{context.text}</pre>
+        <pre className="ui-mono">{context.text}</pre>
       </div>
     </div>
   );
@@ -199,12 +201,12 @@ function SectionVersions({ sectionRef, head, source }: { sectionRef: string; hea
               </div>
             </button>
             {expanded && (
-              <div className="border-t border-rule p-2">
+              <div className="history-version-body border-t border-rule">
                 {previous ? (
                   <TextDiff before={previous.source} after={version.source} />
                 ) : (
                   <>
-                    <p className="mb-1.5 px-1 text-[11.5px] text-ink-3">The section as first written.</p>
+                    <p className="px-3 pt-2 text-[11.5px] text-ink-3">The section as first written.</p>
                     <pre className="ui-mono">{version.source}</pre>
                   </>
                 )}

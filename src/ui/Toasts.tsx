@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { createToaster, Toast, ToastClose, ToastRegion, ToastTitle } from '@ui-sdk/react/toast';
-import { XIcon } from 'lucide-react';
+import { AlertCircle, XIcon } from 'lucide-react';
 
 export interface ToastNotice {
   id: number;
@@ -53,8 +53,9 @@ export function Toasts({ notices, onDismiss }: ToastsProps): JSX.Element {
 
   return (
     <ToastRegion toaster={toaster} side="bottom" align="center" expanded aria-label="Notifications">
-      {() => (
+      {(toast) => (
         <Toast className="on-page">
+          {toast.type === 'error' && <AlertCircle aria-hidden="true" size={15} data-slot="toast-icon" />}
           <ToastTitle />
           <ToastClose aria-label="Dismiss">
             <XIcon aria-hidden="true" size={14} />

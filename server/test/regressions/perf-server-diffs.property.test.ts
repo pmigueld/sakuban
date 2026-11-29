@@ -43,7 +43,11 @@ function apply(ws: TestWorkspace, step: Change, counter: number): void {
   if (step.kind === 'add') writeFileSync(join(ws.root, `${counter}-${step.name}`), `${step.text}\n`);
   if (step.kind === 'binary') writeFileSync(path, Buffer.from([0, 1, 2, counter % 256]));
   if (step.kind === 'delete') rmSync(path, { force: true });
-  if (step.kind === 'rename') renameSync(path, join(ws.root, `${counter}-${step.name}`));
+  if (step.kind === 'rename') {
+    try {
+      renameSync(path, join(ws.root, `${counter}-${step.name}`));
+    } catch {}
+  }
 }
 
 function workspace(): TestWorkspace {

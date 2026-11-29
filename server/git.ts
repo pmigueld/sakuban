@@ -27,12 +27,7 @@ function gitEnv(extra?: Record<string, string | undefined>): NodeJS.ProcessEnv {
   return env;
 }
 
-function gitProcess(
-  cwd: string,
-  args: string[],
-  input: string | undefined,
-  env?: Record<string, string | undefined>
-): Promise<{ stdout: Buffer; stderr: string; code: number }> {
+function gitProcess(cwd: string, args: string[], input: string | undefined, env?: Record<string, string | undefined>): Promise<{ stdout: Buffer; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       'git',
@@ -54,10 +49,6 @@ export async function git(cwd: string, args: string[], input?: string | GitOptio
   const options: GitOptions = typeof input === 'string' ? { input } : (input ?? {});
   const result = await gitProcess(cwd, args, options.input, options.env);
   return { stdout: result.stdout.toString('utf8'), stderr: result.stderr, code: result.code };
-}
-
-function gitBuffer(cwd: string, args: string[], input?: string) {
-  return gitProcess(cwd, args, input);
 }
 
 function closeStdin(stdin: Writable | null | undefined, input: string | undefined): void {
@@ -159,10 +150,6 @@ export async function repositoryState(ctx: ServerContext, repo: RepoInfo | null,
   return { git, runs };
 }
 
-export async function readRepository(ctx: ServerContext): Promise<RepositoryState> {
-  return repositoryState(ctx, await repoInfo(ctx.root));
-}
-
 const OPERATION_SENTINELS = ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'];
 
 async function stamp(path: string): Promise<string> {
@@ -244,7 +231,7 @@ export { COMMIT_FORMAT };
 
 export async function readBlobs(cwd: string, specs: string[]): Promise<Array<string | null>> {
   if (specs.length === 0) return [];
-  const result = await gitBuffer(cwd, ['cat-file', '--batch'], specs.join('\n') + '\n');
+  const result = await gitProcess(cwd, ['cat-file', '--batch'], specs.join('\n') + '\n');
   if (result.code !== 0) throw new GitError(['cat-file', '--batch'], result.stderr, result.code);
   const out: Array<string | null> = [];
   const buffer = result.stdout;

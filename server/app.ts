@@ -93,11 +93,7 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
 
 export type RouteModule = (app: Express, ctx: ServerContext, helpers: { watcher: SpecWatcher }) => void | Promise<void>;
 
-export async function createApp(
-  ctx: ServerContext,
-  modules: RouteModule[] = [],
-  options: { token?: string } = {}
-): Promise<{ app: Express; watcher: SpecWatcher; close(): void }> {
+export async function createApp(ctx: ServerContext, modules: RouteModule[] = [], options: { token?: string } = {}): Promise<{ app: Express; watcher: SpecWatcher; close(): void }> {
   const app = express();
   app.disable('x-powered-by');
   if (options.token !== undefined) app.use(requireToken(options.token));

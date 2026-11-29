@@ -4,7 +4,7 @@ import type { Chapter, Commit, RepositoryState, Section, SectionVersion } from '
 import { buildWorkspace, getSection, resolveStoredRef } from '../src/core/workspace.ts';
 import { route, type RouteModule } from './app.ts';
 import { HttpError, type ServerContext } from './context.ts';
-import { COMMIT_FORMAT, git, readRepository, parseCommitLine, readBlobs, repoInfo, specRepoPath, withRepoLock } from './git.ts';
+import { COMMIT_FORMAT, git, parseCommitLine, readBlobs, repositoryState, repoInfo, specRepoPath, withRepoLock } from './git.ts';
 import { listSpecFiles, safeSpecPath } from './workspace.ts';
 
 const LOG_LIMIT = 200;
@@ -101,7 +101,7 @@ export async function sectionHistory(ctx: ServerContext, refInput: unknown): Pro
 export async function checkpoint(
   ctx: ServerContext,
   messageInput: unknown,
-  readState = () => readRepository(ctx)
+  readState = async () => repositoryState(ctx, await repoInfo(ctx.root))
 ): Promise<{ commit: Commit } & RepositoryState> {
   if (typeof messageInput !== 'string' || !messageInput.trim()) throw new HttpError(400, 'A checkpoint needs a message');
   if (messageInput.length > 10_000) throw new HttpError(400, 'The message is too long');

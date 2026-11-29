@@ -474,7 +474,7 @@ export class RunEngine {
   private acquireLock(): boolean {
     if (this.owner) return true;
     if (this.closed) return false;
-    const me: LockFile = { pid: process.pid, startTime: null, instance: this.instance, startedAt: now() };
+    const me: LockFile = { pid: process.pid, startTime: processStartTime(process.pid), instance: this.instance, startedAt: now() };
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         writeFileSync(this.lockPath, JSON.stringify(me), { flag: 'wx' });

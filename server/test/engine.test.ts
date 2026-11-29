@@ -160,6 +160,16 @@ describe('starting runs', () => {
     expect(ends.every((r) => r.status === 'succeeded')).toBe(true);
   });
 
+  it('writes its own start time into the workspace lock, so a later process with the same id is not taken for it', async () => {
+    const ws = setup();
+    await engineOf(ws);
+    const lock = JSON.parse(readFileSync(join(ws.ctx.dataDir, 'server.lock'), 'utf8')) as { pid: number; startTime: string | null };
+    expect(lock.pid).toBe(process.pid);
+    expect(lock.startTime).toBe(processStartTime(process.pid));
+    expect(lock.startTime).not.toBeNull();
+    expect(processAlive(lock.pid, 'Thu Jan  1 00:00:00 1970')).toBe(false);
+  });
+
   it('keeps everything an agent wrote before the engine looked at it, and ends its run', async () => {
     const ws = setup({
       agents: {

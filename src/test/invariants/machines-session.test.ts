@@ -139,7 +139,7 @@ function handlersOf(event: string): string[] {
 
 describe('the session between the interface and the server', () => {
   it('reaches every phase of the stream and the workspace', () => {
-    expect(walk.snapshots.size).toBe(125);
+    expect(walk.snapshots.size).toBe(118);
     expect(walk.deadNodeIds).toEqual([]);
   });
 
@@ -200,7 +200,7 @@ describe('the session between the interface and the server', () => {
     ).toEqual([]);
   });
 
-  it.fails('a failed load forgets the load asked for while it ran', () => {
+  it('a failed load forgets the load asked for while it ran', () => {
     expect(
       breaches(walk, (state) => !hasState(state, 'workspace.failed') || context(state).loadAgain === false)
     ).toEqual([]);
@@ -281,7 +281,7 @@ describe('the session between the interface and the server', () => {
   });
 
   it('the first server events a request collects are kept, in order, for its answer', () => {
-    expect(buffered.snapshots.size).toBe(158);
+    expect(buffered.snapshots.size).toBe(157);
     expect(
       edgeBreaches(buffered, (edge, from, to) => {
         if (edge.event.type !== 'SERVER_EVENT') return true;

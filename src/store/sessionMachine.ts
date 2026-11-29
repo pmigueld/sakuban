@@ -70,6 +70,7 @@ export const sessionMachine = setup({
       replay: ({ context, event }) => (context.replay === null ? null : [...context.replay, serverEvent(event)]),
     }),
     forgetReplay: assign({ replay: null }),
+    forgetLoad: assign({ loadAgain: false }),
     beginSync: assign({ replay: () => [] }),
     loadAgain: assign({ loadAgain: true }),
     streamUp: assign({ streamUp: true }),
@@ -143,7 +144,7 @@ export const sessionMachine = setup({
           on: { LOAD: { actions: 'loadAgain' } },
         },
         failed: {
-          entry: 'forgetReplay',
+          entry: ['forgetReplay', 'forgetLoad'],
           on: { LOAD: 'opening', STREAM_UP: 'opening' },
         },
         ready: {

@@ -20,19 +20,20 @@ The specification's history is its git history: commits touching a chapter, the 
 - Whether Sakuban's two namespace refs exist comes from `for-each-ref --format=%(refname) refs/heads/sakuban refs/heads/sakuban-runs`, filtered to exact matches. `for-each-ref` matches prefixes, and a branch named `sakuban/x` must not be read as the branch `sakuban`.
 - `repositoryPaths` answers with the four paths alone, so an operation that never looks at `HEAD` (measuring a run, deleting a worktree, launching an agent) asks for nothing else. The paths it already knows are reused while the file-system mark of `knownPaths` still stands, so a cached answer costs no process at all.
 - A worktree's `index.lock` is the index lock in the git directory that `repoInfo` already reported, so counting leftovers no longer asks `rev-parse --git-path index.lock`. `GIT_INDEX_FILE` is only set for the snapshot's own temporary index, never for the worktree.
+- A diff's files and their line counts come from `git diff --raw -z --numstat -z`. The raw records carry the same status letters `--name-status` prints, renames and type changes included, and the numstat records follow in the same run; the property tests compare the two-call answer file by file across renames, binary files, symlinks, mode changes and paths with spaces or non-ASCII characters.
 
 What one call cannot collapse stays one process per real question: `status`, `diff`, `log`, `merge-base`, `ls-tree`, `cat-file --batch` (already batched), and the writes. Reading a repository from a cached path now costs one process (two on an unborn branch, where the fallback asks again), down from two or three.
 
 The test fixture copies a workspace from a template made once per run. The copy's index used to be stale, so every workspace ran `update-index --refresh` once. The template now sets `core.checkStat=minimal` and the copy preserves timestamps, so the index matches the copied files and no process is needed; a file a test changes is still seen as changed, because its timestamp (or, inside the same second, the racy-entry check) no longer matches.
 
-Measured on a ten-core Mac with `SAKUBAN_TEST_WORKERS=3`, back to back on one machine, one `--project server` run with the git shim that logs every launch, and one without it for CPU:
+Measured on a ten-core Mac with `SAKUBAN_TEST_WORKERS=3`, back to back on one machine (the same commit checked out twice), one `--project server` run with the git shim that logs every launch, and runs without it for CPU. Counts are exact; CPU varied by about ten percent between runs on the shared machine, so the ranges below are over repeated runs:
 
 | | git processes | CPU (user+sys) | wall |
 | --- | --- | --- | --- |
-| before | 8,709 | 164 s | 73 s |
-| after | 6,165 | 143 s | 67 s |
+| before | 8,710 | 164–183 s | 73–83 s |
+| after | 6,234 | 143–168 s | 67–79 s |
 
-The after run includes the seven property tests added with this change, which build repositories and start about 670 git processes of their own; without them the run starts about 5,500. Most of what is left is the real work of measuring each run (`diff` twice, `log`, `merge-base`, `status`, `ls-tree` and one batched `cat-file`) and the tests' own fixtures.
+The after run includes the ten property tests added with this change, which build repositories and start about a thousand git processes of their own; without them the run starts about 5,220 and costs about 140 s of CPU. Most of what is left is the real work of finalising each run (a diff, `log`, `merge-base`, `status`, `ls-tree` and one batched `cat-file`), one `status`, `add` and `commit` when leftovers are committed, one probe or state read per operation, and the tests' own fixtures.
 
 **Two kinds of commit.**
 

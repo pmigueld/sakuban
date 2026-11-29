@@ -99,6 +99,7 @@ export function makeWorkspace(options: WorkspaceOptions = {}): TestWorkspace {
     git('config', 'commit.gpgsign', 'false');
     git('config', 'maintenance.auto', 'false');
     git('config', 'gc.auto', '0');
+    git('config', 'core.checkStat', 'minimal');
     for (const [path, content] of Object.entries(files)) write(path, content);
     if (options.maxParallelRuns) write('sakuban.config.json', JSON.stringify({ maxParallelRuns: options.maxParallelRuns }));
     if (!options.noCommit) {
@@ -106,8 +107,7 @@ export function makeWorkspace(options: WorkspaceOptions = {}): TestWorkspace {
       git('commit', '-q', '-m', 'Initial');
     }
   });
-  cpSync(template, root, { recursive: true });
-  execFileSync('git', ['update-index', '-q', '--refresh'], { cwd: root, stdio: 'ignore' });
+  cpSync(template, root, { recursive: true, preserveTimestamps: true });
 
   const git = (...args: string[]) =>
     execFileSync('git', args, { cwd: root, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).replace(/\n$/, '');

@@ -50,6 +50,7 @@ export default defineConfig(() => {
             include: ['src/test/regressions/bugs-theme-build.property.test.ts'],
             environment: 'node',
             setupFiles: [],
+            pool: 'threads',
           },
         },
       ],

@@ -99,16 +99,16 @@ function installGeometry(options: { height?: number; width?: number; page?: numb
   Object.defineProperty(Element.prototype, 'clientWidth', {
     configurable: true,
     get(this: Element) {
-      return this.classList.contains('contents-scroll') ? viewport.width : clientWidth.get!.call(this);
+      return this.classList.contains('contents-scroll') || this.classList.contains('contents-list') ? viewport.width : clientWidth.get!.call(this);
     },
   });
   Element.prototype.getBoundingClientRect = function (this: Element) {
     const box = this.closest<HTMLElement>('.contents-scroll');
     const scrollTop = box?.scrollTop ?? 0;
-    if (this.classList.contains('contents-scroll')) return rect(0, viewport.height);
+    if (this.classList.contains('contents-scroll')) return rect(0, viewport.height, viewport.width);
     if (this.classList.contains('contents-list')) {
       const height = Number.parseFloat((this as HTMLElement).style.height || '0');
-      return rect(-scrollTop, height);
+      return rect(-scrollTop, height, viewport.width);
     }
     const row = this.classList.contains('contents-row') ? (this as HTMLElement) : this.closest<HTMLElement>('[data-contents-row]');
     if (row) {
@@ -579,14 +579,39 @@ describe('the contents column holds its window and its place under review', () =
     expect(container.querySelectorAll('[data-contents-row]').length).toBeLessThan(40);
   });
 
-  it('measures the rows again when the column width changes', async () => {
+  it('keeps the measured row gaps when the column width changes under the rows', async () => {
     const { container, box } = open();
-    const before = Number.parseFloat(container.querySelector<HTMLElement>('.contents-list')!.style.height || '0');
+    const list = () => container.querySelector<HTMLElement>('.contents-list')!;
+    const gaps = () => {
+      const rows = [...container.querySelectorAll<HTMLElement>('.contents-row')].sort(
+        (a, b) => Number(a.dataset.contentsRow) - Number(b.dataset.contentsRow)
+      );
+      return rows.slice(1).map((row, at) => row.getBoundingClientRect().top - rows[at].getBoundingClientRect().bottom);
+    };
+    expect(gaps().every((gap) => Math.abs(gap) < 0.5)).toBe(true);
+    await settle(220);
     geometry!.size(VIEW, 500);
     geometry!.resize(box);
+    geometry!.resize(list());
     await settle(80);
-    const after = Number.parseFloat(container.querySelector<HTMLElement>('.contents-list')!.style.height || '0');
-    expect(after).not.toBe(before);
-    expect(after).toBeCloseTo(ROWS * 30, 0);
+    expect(list().getBoundingClientRect().width).toBe(500);
+    expect(gaps().every((gap) => Math.abs(gap) < 0.5)).toBe(true);
+  });
+});
+
+describe('the contents outline under review, again', () => {
+  it('gives a chapter that only has its title no expander and no branch', () => {
+    const { container } = open([file('01-solo.md', ['# Solo Chapter', '', 'Just prose.'].join('\n'))]);
+    const chapter = itemOfRow(container, 0)!;
+    expect(chapter).toHaveAttribute('aria-level', '1');
+    expect(chapter).not.toHaveAttribute('aria-expanded');
+    expect(chapter).not.toHaveAttribute('data-branch');
+    expect(chapter.querySelector('[data-slot="tree-indicator"]')).toBeNull();
+    cleanup();
+    const other = open([file('01-two.md', ['# Two', '', '## Child', '', 'Words.'].join('\n'))]);
+    const withChild = itemOfRow(other.container, 0)!;
+    expect(withChild).toHaveAttribute('aria-expanded', 'true');
+    expect(withChild).toHaveAttribute('data-branch');
+    expect(withChild.querySelector('[data-slot="tree-indicator"]')).not.toBeNull();
   });
 });

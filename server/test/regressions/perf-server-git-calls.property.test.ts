@@ -1,19 +1,22 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { FileChange } from '../../../src/core/types.ts';
 import {
   commitIdentityEnv,
   existingRefs,
   git,
+  gitOk,
   headTreeAndBranch,
   repositoryPaths,
   repoInfo,
   repoInfoUncached,
 } from '../../git.ts';
+import { diffFiles } from '../../runs/engine.ts';
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -359,5 +362,137 @@ describe('one git call answers what one or two used to, about refs', () => {
       }
       expect(await existingRefs(root, refs)).toEqual(old);
     }
+  }, 60_000);
+});
+
+describe('one git call answers what two used to, about a diff', () => {
+  async function oldDiffFiles(cwd: string, base: string, head: string | null, pathspecs: string[]): Promise<FileChange[]> {
+    const range = head ? [base, head] : [base];
+    const [numstat, names] = await Promise.all([
+      gitOk(cwd, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '-M', '--numstat', '-z', ...range, '--', ...pathspecs]),
+      gitOk(cwd, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '-M', '--name-status', '-z', ...range, '--', ...pathspecs]),
+    ]);
+    const counts = new Map<string, { added: number; removed: number; binary: boolean }>();
+    const n = numstat.split('\0');
+    for (let i = 0; i < n.length; i++) {
+      const record = n[i];
+      if (!record) continue;
+      const [added, removed, path] = record.split('\t');
+      let target = path;
+      if (path === '') {
+        i += 2;
+        target = n[i];
+      }
+      if (target === undefined) continue;
+      const binary = added === '-' && removed === '-';
+      counts.set(target, { added: binary ? 0 : Number(added) || 0, removed: binary ? 0 : Number(removed) || 0, binary });
+    }
+    const files: FileChange[] = [];
+    const t = names.split('\0');
+    for (let i = 0; i < t.length; i++) {
+      const code = t[i];
+      if (!code) continue;
+      let path = t[++i];
+      let oldPath: string | undefined;
+      if (code.startsWith('R') || code.startsWith('C')) {
+        oldPath = path;
+        path = t[++i];
+      }
+      if (path === undefined) break;
+      const status: FileChange['status'] =
+        code.startsWith('A') || code.startsWith('C') ? 'added' : code.startsWith('D') ? 'deleted' : code.startsWith('R') ? 'renamed' : 'modified';
+      const c = counts.get(path) ?? { added: 0, removed: 0, binary: false };
+      files.push({ path, ...(oldPath && code.startsWith('R') ? { oldPath } : {}), status, added: c.added, removed: c.removed, binary: c.binary });
+    }
+    return files;
+  }
+
+  function baseRepo(): string {
+    const root = repo();
+    init(root, 'main');
+    mkdirSync(join(root, 'dir'));
+    mkdirSync(join(root, 'spec'));
+    writeFileSync(join(root, 'a.txt'), 'one\ntwo\n');
+    writeFileSync(join(root, 'b.txt'), 'bee\n');
+    writeFileSync(join(root, 'dir', 'c.txt'), 'see\n');
+    writeFileSync(join(root, 'bin.dat'), Buffer.from([0, 1, 2]));
+    writeFileSync(join(root, 'spec', 'chapter.md'), '# A\n\nBody.\n');
+    run(root, ['add', '-A']);
+    run(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'base']);
+    return root;
+  }
+
+  const MUTATIONS: Record<string, (root: string, step: number) => void> = {
+    change: (root, step) => writeFileSync(join(root, 'a.txt'), `one\n${step}\nthree\n`),
+    add: (root, step) => writeFileSync(join(root, `new-${step}.txt`), `new ${step}\n`),
+    delete: (root) => rmSync(join(root, 'b.txt'), { force: true }),
+    rename: (root) => renameSync(join(root, 'b.txt'), join(root, 'dir', 'moved.txt')),
+    'rename with edits': (root) => {
+      renameSync(join(root, 'b.txt'), join(root, 'dir', 'moved.txt'));
+      writeFileSync(join(root, 'dir', 'moved.txt'), 'bee\nmore\n');
+    },
+    binary: (root, step) => writeFileSync(join(root, 'bin.dat'), Buffer.from([0, 1, step % 250])),
+    mode: (root) => chmodSync(join(root, 'spec', 'chapter.md'), 0o755),
+    unicode: (root, step) => writeFileSync(join(root, `üñí-${step}.txt`), 'unicode\n'),
+    spaced: (root) => writeFileSync(join(root, 'with space.txt'), 'space\n'),
+    symlink: (root) => symlinkSync('a.txt', join(root, 'link')),
+    typechange: (root) => {
+      rmSync(join(root, 'dir', 'c.txt'));
+      symlinkSync(join(root, 'a.txt'), join(root, 'dir', 'c.txt'));
+    },
+    spec: (root, step) => writeFileSync(join(root, 'spec', 'chapter.md'), `# A\n\nBody ${step}.\n`),
+  };
+
+  async function compareAfter(root: string, apply: () => void): Promise<void> {
+    try {
+      apply();
+    } catch {}
+    run(root, ['add', '-A']);
+    run(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'change', '--allow-empty']);
+    const base = run(root, ['rev-parse', 'HEAD~1']).trim();
+    expect(await diffFiles(root, base, 'HEAD', [])).toEqual(await oldDiffFiles(root, base, 'HEAD', []));
+    expect(await diffFiles(root, base, 'HEAD', ['spec'])).toEqual(await oldDiffFiles(root, base, 'HEAD', ['spec']));
+  }
+
+  it('names the same files, statuses and counts for every kind of change', async () => {
+    for (const apply of Object.values(MUTATIONS)) {
+      const root = baseRepo();
+      await compareAfter(root, () => apply(root, 1));
+    }
+  }, 120_000);
+
+  it('names the same files, statuses and counts for any change between two commits', async () => {
+    const kinds = Object.keys(MUTATIONS);
+    await fc.assert(
+      fc.asyncProperty(fc.array(fc.constantFrom(...kinds), { minLength: 1, maxLength: 6 }), async (sequence) => {
+        const root = baseRepo();
+        let step = 0;
+        for (const kind of sequence) {
+          step += 1;
+          try {
+            MUTATIONS[kind](root, step);
+          } catch {}
+        }
+        run(root, ['add', '-A']);
+        run(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'change', '--allow-empty']);
+        const base = run(root, ['rev-parse', 'HEAD~1']).trim();
+        expect(await diffFiles(root, base, 'HEAD', [])).toEqual(await oldDiffFiles(root, base, 'HEAD', []));
+        expect(await diffFiles(root, base, 'HEAD', ['spec'])).toEqual(await oldDiffFiles(root, base, 'HEAD', ['spec']));
+      }),
+      { numRuns: 10 }
+    );
+  }, 120_000);
+
+  it('names the same worktree changes against a base, and the same empty answer', async () => {
+    const root = baseRepo();
+    const base = run(root, ['rev-parse', 'HEAD']).trim();
+    expect(await diffFiles(root, base, null, [])).toEqual(await oldDiffFiles(root, base, null, []));
+    writeFileSync(join(root, 'a.txt'), 'one\nchanged\n');
+    writeFileSync(join(root, 'dir', 'c.txt'), 'see\nmore\n');
+    expect(await diffFiles(root, base, null, [])).toEqual(await oldDiffFiles(root, base, null, []));
+    const caseOnly = baseRepo();
+    const caseBase = run(caseOnly, ['rev-parse', 'HEAD']).trim();
+    run(caseOnly, ['mv', 'a.txt', 'A.txt']);
+    expect(await diffFiles(caseOnly, caseBase, null, [])).toEqual(await oldDiffFiles(caseOnly, caseBase, null, []));
   }, 60_000);
 });

@@ -270,45 +270,47 @@ const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-relati
 
 export async function diffFiles(cwd: string, base: string, head: string | null, pathspecs: string[]): Promise<FileChange[]> {
   const range = head ? [base, head] : [base];
-  const [numstat, names] = await Promise.all([
-    gitOk(cwd, ['diff', ...DIFF_FLAGS, '--numstat', '-z', ...range, '--', ...pathspecs]),
-    gitOk(cwd, ['diff', ...DIFF_FLAGS, '--name-status', '-z', ...range, '--', ...pathspecs]),
-  ]);
+  const out = await gitOk(cwd, ['diff', ...DIFF_FLAGS, '--raw', '-z', '--numstat', '-z', ...range, '--', ...pathspecs]);
+  const tokens = out.split('\0');
+  const changes: Array<{ code: string; path: string; oldPath?: string }> = [];
+  let index = 0;
+  const raw = /^:\d+ \d+ [0-9a-f]+ [0-9a-f]+ ([A-Z][0-9]*)$/;
+  while (index < tokens.length && tokens[index].startsWith(':')) {
+    const match = raw.exec(tokens[index++]);
+    const first = tokens[index++];
+    if (!match || first === undefined) break;
+    const code = match[1];
+    if (code.startsWith('R') || code.startsWith('C')) {
+      const second = tokens[index++];
+      if (second === undefined) break;
+      changes.push({ code, oldPath: first, path: second });
+    } else {
+      changes.push({ code, path: first });
+    }
+  }
 
   const counts = new Map<string, { added: number; removed: number; binary: boolean }>();
-  const n = numstat.split('\0');
-  for (let i = 0; i < n.length; i++) {
-    const record = n[i];
-    if (!record) continue;
-    const [added, removed, path] = record.split('\t');
+  for (;;) {
+    const token = tokens[index];
+    if (token === undefined) break;
+    const [added, removed, path] = token.split('\t');
+    if (added === undefined || removed === undefined || path === undefined) break;
+    index += 1;
     let target = path;
     if (path === '') {
-      i += 2;
-      target = n[i];
+      index += 1;
+      target = tokens[index++] ?? '';
     }
-    if (target === undefined) continue;
     const binary = added === '-' && removed === '-';
     counts.set(target, { added: binary ? 0 : Number(added) || 0, removed: binary ? 0 : Number(removed) || 0, binary });
   }
 
-  const files: FileChange[] = [];
-  const t = names.split('\0');
-  for (let i = 0; i < t.length; i++) {
-    const code = t[i];
-    if (!code) continue;
-    let path = t[++i];
-    let oldPath: string | undefined;
-    if (code.startsWith('R') || code.startsWith('C')) {
-      oldPath = path;
-      path = t[++i];
-    }
-    if (path === undefined) break;
+  return changes.map(({ code, path, oldPath }) => {
     const status: FileChange['status'] =
       code.startsWith('A') || code.startsWith('C') ? 'added' : code.startsWith('D') ? 'deleted' : code.startsWith('R') ? 'renamed' : 'modified';
     const c = counts.get(path) ?? { added: 0, removed: 0, binary: false };
-    files.push({ path, ...(oldPath && code.startsWith('R') ? { oldPath } : {}), status, added: c.added, removed: c.removed, binary: c.binary });
-  }
-  return files;
+    return { path, ...(oldPath && code.startsWith('R') ? { oldPath } : {}), status, added: c.added, removed: c.removed, binary: c.binary };
+  });
 }
 
 interface DiffBundle {

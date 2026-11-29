@@ -206,4 +206,4 @@ The other colours are palettes, not themes. Each is a second set of values for t
 
 ### Controls <!-- section:id="controls" status="done" -->
 
-Buttons, toggles, menus, dialogs, tabs, the contents tree, selects, switches, tooltips, toasts, the quick switcher and the shortcut list are built on UI SDK's components, which bring the keyboard behaviour, focus handling and names that assistive technology needs. They arrive unstyled; their whole look is the theme's. Anything that asks the reader to confirm does so in a dialog of the page, never the browser's own.
+Buttons, toggles, menus, dialogs, tabs, selects, switches, tooltips, toasts, the quick switcher and the shortcut list are built on UI SDK's components, which bring the keyboard behaviour, focus handling and names that assistive technology needs. They arrive unstyled; their whole look is the theme's. Anything that asks the reader to confirm does so in a dialog of the page, never the browser's own. The contents column draws its own tree list, because it draws only the entries near its viewport, and gives them the levels, positions among siblings, expansion and selection that a tree announces.

@@ -6,6 +6,8 @@ export interface MergeConflict {
   base: string;
   mine: string;
   theirs: string;
+  mineDeleted: boolean;
+  theirsDeleted: boolean;
 }
 
 export type MergeResult = { clean: true; text: string } | { clean: false; conflicts: MergeConflict[] };
@@ -148,7 +150,13 @@ function plan(baseText: string, mineText: string, theirsText: string): { pieces:
     } else if (sameLines(mineSide, theirSide)) {
       pieces.push({ kind: 'mine', lines: mineSide });
     } else {
-      const region = { base: base.slice(group.start, group.end).join('\n'), mine: mineSide.join('\n'), theirs: theirSide.join('\n') };
+      const region = {
+        base: base.slice(group.start, group.end).join('\n'),
+        mine: mineSide.join('\n'),
+        theirs: theirSide.join('\n'),
+        mineDeleted: mineSide.length === 0,
+        theirsDeleted: theirSide.length === 0,
+      };
       conflicts.push(region);
       pieces.push({ kind: 'conflict', base: base.slice(group.start, group.end), mine: mineSide, theirs: theirSide });
     }

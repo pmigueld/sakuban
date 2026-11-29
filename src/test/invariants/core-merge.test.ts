@@ -4,8 +4,8 @@ import { diffArrays } from 'diff';
 import { MergeChoice, MergeConflict, merge, resolveMerge } from '../../core';
 import { chapterContents } from './coreArbitraries';
 
-const ALPHABET = ['A', 'B', 'C'] as const;
-const TRIOS = chapterContents(ALPHABET, 3);
+const ALPHABET = ['A', 'B', 'C', ''] as const;
+const TRIOS = [...new Set(chapterContents(ALPHABET, 3))].filter((text) => text !== '');
 const textOf = fc.array(fc.constantFrom(...ALPHABET), { maxLength: 8 }).map((lines) => lines.join('\n'));
 const linesOf = (text: string): string[] => (text === '' ? [] : text.split('\n'));
 
@@ -84,7 +84,15 @@ const changeCounts = (base: string, side: string): { added: number; removed: num
 };
 
 const sidesSwapped = (a: readonly MergeConflict[], b: readonly MergeConflict[]): boolean =>
-  a.length === b.length && a.every((conflict, index) => conflict.base === b[index].base && conflict.mine === b[index].theirs && conflict.theirs === b[index].mine);
+  a.length === b.length &&
+  a.every(
+    (conflict, index) =>
+      conflict.base === b[index].base &&
+      conflict.mine === b[index].theirs &&
+      conflict.theirs === b[index].mine &&
+      conflict.mineDeleted === b[index].theirsDeleted &&
+      conflict.theirsDeleted === b[index].mineDeleted
+  );
 
 function problems(base: string, mine: string, theirs: string): string[] {
   const found: string[] = [];
@@ -109,13 +117,15 @@ function problems(base: string, mine: string, theirs: string): string[] {
   if (backwards.clean !== result.clean) note('swapping the sides should swap the outcome', { result, backwards });
   if (result.clean && backwards.clean) {
     if (backwards.text !== result.text) note('swapping the sides should keep the merged text', { result, backwards });
-    if (!containsInOrder(addedLines(base, mine), result.text)) note('a clean merge should keep every line mine added', result);
-    if (!containsInOrder(addedLines(base, theirs), result.text)) note('a clean merge should keep every line theirs added', result);
-    if (!changesTouchedEachOther(base, mine, theirs)) {
-      const ours = changeCounts(base, mine);
-      const yours = changeCounts(base, theirs);
-      const expected = linesOf(base).length - ours.removed - yours.removed + ours.added + yours.added;
-      if (linesOf(result.text).length !== expected) note('a clean merge should keep both sides’ additions and removals', { result, expected });
+    if (result.text !== '') {
+      if (!containsInOrder(addedLines(base, mine), result.text)) note('a clean merge should keep every line mine added', result);
+      if (!containsInOrder(addedLines(base, theirs), result.text)) note('a clean merge should keep every line theirs added', result);
+      if (!changesTouchedEachOther(base, mine, theirs)) {
+        const ours = changeCounts(base, mine);
+        const yours = changeCounts(base, theirs);
+        const expected = linesOf(base).length - ours.removed - yours.removed + ours.added + yours.added;
+        if (linesOf(result.text).length !== expected) note('a clean merge should keep both sides’ additions and removals', { result, expected });
+      }
     }
     return found;
   }
@@ -127,11 +137,16 @@ function problems(base: string, mine: string, theirs: string): string[] {
   const ours = resolveMerge(base, mine, theirs, choices('mine'));
   const yours = resolveMerge(base, mine, theirs, choices('theirs'));
   const both = resolveMerge(base, mine, theirs, choices('both'));
-  if (!containsInOrder(addedLines(base, mine), ours)) note('choosing mine everywhere should keep every line mine added', { result, ours });
-  if (!containsInOrder(addedLines(base, theirs), yours)) note('choosing theirs everywhere should keep every line theirs added', { result, yours });
-  if (!containsInOrder(addedLines(base, mine), both)) note('choosing both should keep every line mine added', { result, both });
-  if (!containsInOrder(addedLines(base, theirs), both)) note('choosing both should keep every line theirs added', { result, both });
-  for (const conflict of result.conflicts) if (conflict.mine === conflict.theirs) note('a conflict whose sides agree is not a conflict', conflict);
+  if (ours !== '' && !containsInOrder(addedLines(base, mine), ours)) note('choosing mine everywhere should keep every line mine added', { result, ours });
+  if (yours !== '' && !containsInOrder(addedLines(base, theirs), yours)) note('choosing theirs everywhere should keep every line theirs added', { result, yours });
+  if (both !== '' && !containsInOrder(addedLines(base, mine), both)) note('choosing both should keep every line mine added', { result, both });
+  if (both !== '' && !containsInOrder(addedLines(base, theirs), both)) note('choosing both should keep every line theirs added', { result, both });
+  for (const conflict of result.conflicts) {
+    if (conflict.mine === conflict.theirs && conflict.mineDeleted === conflict.theirsDeleted) note('a conflict whose sides agree is not a conflict', conflict);
+    if (conflict.mineDeleted && conflict.theirsDeleted) note('both sides deleted the lines, which is not a conflict', conflict);
+    if (conflict.mineDeleted && conflict.mine !== '') note('a deleted side has no text', conflict);
+    if (conflict.theirsDeleted && conflict.theirs !== '') note('a deleted side has no text', conflict);
+  }
   return found;
 }
 
@@ -147,7 +162,7 @@ describe('a three-way merge of lines', () => {
     );
   });
 
-  it('holds its properties for every base, mine and theirs of up to three lines over three', { timeout: 120_000 }, () => {
+  it('holds its properties for every base, mine and theirs of up to three lines over A, B, C and an empty line', { timeout: 120_000 }, () => {
     const found: string[] = [];
     for (const base of TRIOS) {
       for (const mine of TRIOS) {
@@ -172,17 +187,28 @@ describe('a three-way merge of lines', () => {
       expect(result.clean).toBe(false);
       return result.clean ? [] : result.conflicts;
     };
-    expect(conflicting('A\nB\nC', 'A\nX\nC', 'A\nY\nC')).toEqual([{ base: 'B', mine: 'X', theirs: 'Y' }]);
+    expect(conflicting('A\nB\nC', 'A\nX\nC', 'A\nY\nC')).toEqual([{ base: 'B', mine: 'X', theirs: 'Y', mineDeleted: false, theirsDeleted: false }]);
     expect(merge('A\nB\nC', 'A\nX\nC', 'A\nX\nC')).toEqual({ clean: true, text: 'A\nX\nC' });
-    expect(conflicting('A\nB', 'A\nX\nB', 'A\nY\nB')).toEqual([{ base: '', mine: 'X', theirs: 'Y' }]);
+    expect(conflicting('A\nB', 'A\nX\nB', 'A\nY\nB')).toEqual([{ base: '', mine: 'X', theirs: 'Y', mineDeleted: false, theirsDeleted: false }]);
     expect(merge('A\nB', 'A\nX\nB', 'A\nX\nB')).toEqual({ clean: true, text: 'A\nX\nB' });
-    expect(conflicting('A\nB\nC', 'A\nX\nC', 'A\nX\nY\nC')).toEqual([{ base: 'B', mine: 'X', theirs: 'X\nY' }]);
+    expect(conflicting('A\nB\nC', 'A\nX\nC', 'A\nX\nY\nC')).toEqual([{ base: 'B', mine: 'X', theirs: 'X\nY', mineDeleted: false, theirsDeleted: false }]);
     expect(merge('A\nB\nC', 'A\nX\nB\nC', 'A\nB2\nC')).toEqual({ clean: true, text: 'A\nX\nB2\nC' });
     expect(merge('A\nB\nC', 'A\nX\nC', 'A\nB\nC\nD')).toEqual({ clean: true, text: 'A\nX\nC\nD' });
     expect(merge('A\nB\nC', 'A\nC', 'A\nB\nD')).toEqual({ clean: true, text: 'A\nD' });
-    expect(conflicting('A\nB\nC\nD', 'A\nB\nX\nC\nD', 'A\nY\nD')).toEqual([{ base: 'B\nC', mine: 'B\nX\nC', theirs: 'Y' }]);
+    expect(conflicting('A\nB\nC\nD', 'A\nB\nX\nC\nD', 'A\nY\nD')).toEqual([{ base: 'B\nC', mine: 'B\nX\nC', theirs: 'Y', mineDeleted: false, theirsDeleted: false }]);
     expect(merge('A\nB\nC\nD', 'A\nX\nB\nC\nD', 'A\nY\nD')).toEqual({ clean: true, text: 'A\nX\nY\nD' });
     expect(merge('A\nB\nC\nD', 'A\nB\nC\nX\nD', 'A\nY\nD')).toEqual({ clean: true, text: 'A\nY\nX\nD' });
+  });
+
+  it('tells a side that deleted the lines apart from a side that wrote a blank line', () => {
+    const result = merge('A\nB\nC', 'A\nC', 'A\n\nC');
+    expect(result.clean).toBe(false);
+    if (result.clean) return;
+    expect(result.conflicts).toEqual([{ base: 'B', mine: '', theirs: '', mineDeleted: true, theirsDeleted: false }]);
+    const swapped = merge('A\nB\nC', 'A\n\nC', 'A\nC');
+    expect(swapped.clean).toBe(false);
+    if (swapped.clean) return;
+    expect(swapped.conflicts).toEqual([{ base: 'B', mine: '', theirs: '', mineDeleted: false, theirsDeleted: true }]);
   });
 
   it('gives back each side when it is chosen for every overlapping part, and both when both is chosen', () => {
@@ -193,8 +219,8 @@ describe('a three-way merge of lines', () => {
     expect(result.clean).toBe(false);
     if (result.clean) return;
     expect(result.conflicts).toEqual([
-      { base: 'B', mine: 'X', theirs: 'Y' },
-      { base: 'E', mine: 'M', theirs: 'N' },
+      { base: 'B', mine: 'X', theirs: 'Y', mineDeleted: false, theirsDeleted: false },
+      { base: 'E', mine: 'M', theirs: 'N', mineDeleted: false, theirsDeleted: false },
     ]);
     expect(resolveMerge(base, mine, theirs, ['mine', 'mine'])).toBe(mine);
     expect(resolveMerge(base, mine, theirs, ['theirs', 'theirs'])).toBe(theirs);

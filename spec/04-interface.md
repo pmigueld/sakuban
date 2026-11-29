@@ -100,13 +100,14 @@ The card brings its subsections with it, and every heading among them changes le
 
 ## What is on screen <!-- section:id="viewport" status="done" -->
 
-Columns and the document draw only what is near the viewport. A large specification has thousands of sections, and a view has no use for the ones nobody is reading. The quick switcher and the contents column find the rest, so the owner chose the screen over the browser's own find-in-page.
+Columns, the document and the contents column draw only what is near the viewport. A large specification has thousands of sections, and a view has no use for the ones nobody is reading. The quick switcher and the contents column find the rest, so the owner chose the screen over the browser's own find-in-page.
 
 - **The document** is one list of rows: a chapter's rule, its opening text, each section, the button that adds a first section, and a raw chapter editor. The rows within the viewport and four on each side are mounted, and each is measured as it appears. The selected section, the section being edited, an open raw chapter editor and the row holding the focus are never unmounted. Each section's own markup is unchanged; the chapter's rule holds only the rule, so its raw-text button appears when the rule is pointed at rather than anywhere in the chapter. Going to a section by keyboard, link, the switcher, the contents column, undo or a new section scrolls by its row and is corrected once that row has been measured, and the section named at the top of the view is read from those measurements.
 - **The columns** virtualise each column's own rows: the chapter label, the chapter's opening card, the first-section button, the cards and the child slot. A row stays mounted while it is selected, being edited, being dragged or holding the focus. Alignment scrolls by the measured offsets, waits a frame for the rows it scrolled to to be measured, and corrects; a later selection replaces an earlier one.
+- **The contents column** draws its outline as one flat list of rows, the chapters and the sections of the open ones, and keeps the tree it showed before: levels, positions among siblings, expansion, selection, and the arrow keys, Home, End, Enter and typing moving through every entry, including one whose row is scrolled to and mounted just before it takes focus. The selected entry, the entry holding the focus and a chapter being renamed are never unmounted.
 - A view whose height has not been measured, as in a test or a window that is not laid out yet, draws every row, so a view that cannot be measured keeps its old meaning.
 
-What both views leave out: the browser's find-in-page and printing see only the mounted rows, and a scroll bar's length is estimated until its rows have been measured.
+What these views leave out: the browser's find-in-page and printing see only the mounted rows, and a scroll bar's length is estimated until its rows have been measured.
 
 ## Contents <!-- section:id="contents" status="done" -->
 

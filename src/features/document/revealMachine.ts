@@ -3,6 +3,14 @@ import { assign, fromCallback, setup } from 'xstate';
 export const READING_LINE = 72;
 const MAX_FRAMES = 30;
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+const OWNS_ITS_KEYS =
+  '[role="menu"], [role="menubar"], [role="listbox"], [role="combobox"], [role="tablist"], [role="tree"], [role="radiogroup"], [role="toolbar"], [role="dialog"], [role="alertdialog"], .draft';
+
+function typing(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
 
 export interface RevealTarget {
   box: HTMLElement;
@@ -21,7 +29,12 @@ export const documentRevealMachine = setup({
       let frame = 0;
       const stop = () => sendBack({ type: 'INTERRUPT' });
       const onKey = (event: KeyboardEvent) => {
-        if (SCROLL_KEYS.has(event.key)) stop();
+        if (event.defaultPrevented) return;
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (!SCROLL_KEYS.has(event.key)) return;
+        if (typing(event.target)) return;
+        if (event.target instanceof Element && event.target.closest(OWNS_ITS_KEYS)) return;
+        stop();
       };
       input.box.addEventListener('wheel', stop, { passive: true });
       input.box.addEventListener('pointerdown', stop, true);

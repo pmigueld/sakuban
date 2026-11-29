@@ -163,19 +163,26 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
       windowedRef.current = next;
       setWindowed(next);
     };
+    const remeasure = () => {
+      const current = virtualizerRef.current;
+      current.measure();
+      current.getVirtualItems();
+      for (const element of current.elementsCache.values()) current.measureElement(element);
+    };
     const update = () => {
       decide();
       if (windowedRef.current !== true) return;
-      const width = box.clientWidth;
+      const width = (list.current ?? box).clientWidth;
       if (width !== 0 && width !== widthRef.current) {
         widthRef.current = width;
-        virtualizerRef.current.measure();
+        remeasure();
       }
     };
     decide();
-    widthRef.current = box.clientWidth;
+    widthRef.current = (list.current ?? box).clientWidth;
     const observer = new ResizeObserver(update);
     observer.observe(box);
+    if (list.current) observer.observe(list.current);
     return () => observer.disconnect();
   }, []);
 

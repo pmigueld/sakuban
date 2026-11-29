@@ -9,7 +9,7 @@ The parts, in this order:
 3. **References**: what the target itself links to, one step deep, in reading order.
 4. **Target**, last, so it is the most recent thing the model has read.
 
-An **outline** of where the target sits is included for orientation only and is not part of the revision, and neither is the fixed **brief** every run receives. Improving either's wording therefore does not make earlier runs look out of date. If the specification quotes one of the compiler's closing tags, tag names are picked that it does not contain.
+An **outline** of where the target sits is included for orientation only and is not part of the revision, and neither is the fixed **brief** every run receives. Improving either's wording therefore does not make earlier runs look out of date. If anything the context carries (a quoted block, a title in the outline, or the specification folder the brief names) contains one of the compiler's tags, opening or closing, tag names are picked that none of it contains.
 
 The revision is the guarantee that what the author saw is what runs. A request to start runs may carry the revision the author was shown; if the server compiles a different one, the request is refused with 409.
 

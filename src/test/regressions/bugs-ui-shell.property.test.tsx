@@ -9,7 +9,7 @@ import { resetState, setFiles, setState } from '../../store/store';
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
-const WORDS = ['payment', 'terms', 'ledger', 'design', 'engine', 'margin', 'agent', 'token'] as const;
+const WORDS = ['payment', 'terms', 'worktree', 'design', 'engine', 'margin', 'agent', 'token'] as const;
 
 const OUTLINE = [file('01-a.md', ['# Alpha', 'One.', '## Beta', 'Two.', '## Gamma', 'Three.'].join('\n\n'))];
 
@@ -48,8 +48,8 @@ describe('the window stays under its header, and Find puts an exact title first 
 
   it('marks where the page is scrolled only while the Document page is showing', () => {
     fc.assert(
-      fc.property(fc.constantFrom('document', 'ledger', 'compare'), fc.constantFrom('page', 'columns'), (view, layout) => {
-        resetState({ phase: 'ready', view: view as 'document' | 'ledger' | 'compare', layout: layout as 'page' | 'columns' });
+      fc.property(fc.constantFrom('document', 'compare'), fc.constantFrom('page', 'columns'), (view, layout) => {
+        resetState({ phase: 'ready', view: view as 'document' | 'compare', layout: layout as 'page' | 'columns' });
         setFiles(OUTLINE);
         setState({ selectedRef: '01-a#alpha', viewRef: '01-a#beta' });
         const { container } = render(<Contents readOnly />);

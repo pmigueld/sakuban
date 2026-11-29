@@ -101,15 +101,18 @@ for (const size of SIZES) {
       }
     ).run(rounds(size.label === '100x100' ? 3 : 6));
 
+    const compared = runsFixture(2, [target]).map((candidate, index) => ({ ...candidate, id: `compared-${index}` }));
+    act(() => setState((s) => ({ runs: [...compared, ...s.runs], compareIds: compared.map((candidate) => candidate.id) })));
+
     await bench(
-      `switching from the document to the ledger at ${size.words}`,
+      `switching from the document to a comparison at ${size.words}`,
       () => {
-        recordSample(`switch to ledger ${size.label}`, measure(() => setView('ledger')));
+        recordSample(`switch to compare ${size.label}`, measure(() => setView('compare')));
       }
     ).run(ONCE);
 
     await bench(
-      `switching from the ledger back to the document at ${size.words}`,
+      `switching from a comparison back to the document at ${size.words}`,
       () => {
         recordSample(`switch to document ${size.label}`, measure(() => setView('document')));
       }

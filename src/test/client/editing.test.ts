@@ -211,14 +211,14 @@ describe('leaving the editor', () => {
     expect(getState()).toMatchObject({ rawChapterKey: '01-engine', editingRef: null, editSession: { what: 'chapter' } });
   });
 
-  it('saves before the ledger or a comparison replaces the document, and stays if it cannot', async () => {
+  it('saves before a comparison replaces the document, and stays if it cannot', async () => {
     startEditing(RUNS);
     type('A longer run.');
-    setView('ledger');
+    setView('compare');
     expect(getState().view).toBe('document');
     await settle();
     expect(written()[0].content).toContain('A longer run.');
-    expect(getState()).toMatchObject({ view: 'ledger', editingRef: null, editSession: null });
+    expect(getState()).toMatchObject({ view: 'compare', editingRef: null, editSession: null });
 
     setView('document');
     vi.mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
@@ -370,14 +370,14 @@ describe('the first card of an empty workspace', () => {
     expect(getState().notices).toEqual([]);
   });
 
-  it('is saved and then gives way to the ledger when the author goes there, with its section selected', async () => {
+  it('is saved and then gives way to a comparison when the author goes there, with its section selected', async () => {
     openFirstCard();
     editor().send({ type: 'TITLE', value: 'Bookmark shelf' });
-    setView('ledger');
+    setView('compare');
     await settle();
 
     expect(written()).toHaveLength(1);
-    expect(getState()).toMatchObject({ view: 'ledger', selectedRef: '00-bookmark-shelf#bookmark-shelf', editingRef: null, editSession: null });
+    expect(getState()).toMatchObject({ view: 'compare', selectedRef: '00-bookmark-shelf#bookmark-shelf', editingRef: null, editSession: null });
   });
 
   it('asks for a title when the title holds nothing but a comment', () => {

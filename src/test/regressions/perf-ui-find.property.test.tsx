@@ -108,7 +108,7 @@ function ReferenceQuickSwitcher() {
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
-const WORDS = ['workspace', 'section', 'chapter', 'context', 'lineage', 'run', 'link', 'theme', 'column', 'ledger', 'margin', 'history'];
+const WORDS = ['workspace', 'section', 'chapter', 'context', 'lineage', 'run', 'link', 'theme', 'column', 'worktree', 'margin', 'history'];
 const QUERIES = ['w', 'wo', 'work', 'workspace', 'sec', 'run', 'ch', 'led', 'the', 'a', 'xyz'];
 
 const arbFiles = (): fc.Arbitrary<SpecFileData[]> =>

@@ -28,7 +28,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const ENGINE = ['# Engine', 'Intro.', '## Runs', 'A run starts here.', ''].join('\n\n');
 
 const titleArb = fc
-  .array(fc.constantFrom('shelf', 'bookmark', 'atlas', 'notes', 'ledger'), { minLength: 1, maxLength: 2 })
+  .array(fc.constantFrom('shelf', 'bookmark', 'atlas', 'notes', 'journal'), { minLength: 1, maxLength: 2 })
   .map((words) => words.join(' '));
 
 const commentArb = fc
@@ -52,7 +52,7 @@ afterEach(cleanup);
 describe('the first card keeps where the author was going (781dab3)', () => {
   it('lands where the author asked to go after saving, with the new chapter’s section selected', async () => {
     await fc.assert(
-      fc.asyncProperty(titleArb, fc.constantFrom('ledger', 'compare') as fc.Arbitrary<'ledger' | 'compare'>, async (title, destination) => {
+      fc.asyncProperty(titleArb, fc.constant<'compare'>('compare'), async (title, destination) => {
         resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
         setFiles([]);
         vi.mocked(api.writeFile).mockClear();

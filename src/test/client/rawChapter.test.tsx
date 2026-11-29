@@ -116,7 +116,7 @@ describe('a chapter as raw text', () => {
 
   it.each([
     ['the columns', () => setLayout('columns'), { layout: 'columns' }],
-    ['the ledger', () => setView('ledger'), { view: 'ledger' }],
+    ['a comparison', () => setView('compare'), { view: 'compare' }],
     ['a section’s editor', () => startEditing('01-engine#runs'), { editingRef: '01-engine#runs' }],
   ] as const)('saves before %s takes its place', async (_name, leave, landed) => {
     typeRaw();
@@ -130,7 +130,7 @@ describe('a chapter as raw text', () => {
   it('stays open with its text when the save that leaving asked for is refused', async () => {
     typeRaw();
     vi.mocked(api.writeFile).mockRejectedValue(new ApiError(500, 'The disk is full', null));
-    act(() => setView('ledger'));
+    act(() => setView('compare'));
     await settle();
 
     expect(getState()).toMatchObject({ view: 'document', rawChapterKey: '01-engine' });

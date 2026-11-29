@@ -18,12 +18,11 @@ const appearance = () => ({
   onAccent: vi.fn(),
 });
 
-const VIEWS = ['document', 'ledger', 'compare'] as const;
+const VIEWS = ['document', 'compare'] as const;
 const LAYOUTS = ['columns', 'page'] as const;
 const OPTIONS = [
   ['Columns', 'document', 'columns'],
   ['Document', 'document', 'page'],
-  ['Ledger', 'ledger', null],
 ] as const;
 
 function setStore(view: (typeof VIEWS)[number], layout: (typeof LAYOUTS)[number]): void {
@@ -55,8 +54,7 @@ describe("say what a section's runs did, and leave Compare by any view (e2c06f5)
         const group = screen.getByRole('radiogroup', { name: 'View' });
         fireEvent.click(within(group).getByRole('radio', { name }));
         expect(getState().view).toBe(view);
-        if (choice !== null) expect(getState().layout).toBe(choice);
-        else expect(getState().layout).toBe(layout);
+        expect(getState().layout).toBe(choice);
         cleanup();
       }),
       { numRuns: 9 }

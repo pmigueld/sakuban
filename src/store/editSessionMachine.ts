@@ -7,7 +7,7 @@ export type Destination =
   | { to: 'section'; ref: string | null; scroll: boolean }
   | { to: 'edit'; ref: string }
   | { to: 'chapter'; key: string }
-  | { to: 'view'; view: 'ledger' | 'compare' }
+  | { to: 'view'; view: 'compare' }
   | { to: 'layout'; layout: 'columns' }
   | { to: 'run'; id: string }
   | { to: 'rest' };

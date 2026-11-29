@@ -300,22 +300,6 @@ export interface Run {
 
 export type ProposalDecision = 'accepted' | 'declined';
 
-export interface BranchInfo {
-  name: string;
-  tip: string;
-  tipAt: string;
-  base: string;
-  specFiles: number;
-}
-
-export interface BranchProposals {
-  branch: string;
-  base: string;
-  tip: string;
-  files: import('./proposals.ts').ProposalFile[];
-  decisions: Record<string, ProposalDecision>;
-}
-
 export type RunEventKind = 'status' | 'text' | 'thinking' | 'tool' | 'tool-result' | 'stderr' | 'error';
 
 export interface RunEvent {

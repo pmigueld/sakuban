@@ -21,11 +21,10 @@ const OTHER = ['# Else <!-- section:id="else" -->', '', 'Elsewhere.'].join('\n')
 
 const runOf = (id: string, sectionRef: string) => ({ id, sectionRef, status: 'succeeded', createdAt: '2026-11-27T00:00:00.000Z' }) as Run;
 
-type Destination = 'ledger' | 'compare' | 'select' | 'edit' | 'raw' | 'run';
+type Destination = 'compare' | 'select' | 'edit' | 'raw' | 'run';
 
 const go = (destination: Destination): void => {
-  if (destination === 'ledger') setView('ledger');
-  else if (destination === 'compare') setView('compare');
+  if (destination === 'compare') setView('compare');
   else if (destination === 'select') select(AGENTS, { scroll: true });
   else if (destination === 'edit') startEditing(AGENTS);
   else if (destination === 'raw') openRawChapter('02-other');
@@ -34,7 +33,6 @@ const go = (destination: Destination): void => {
 
 const arrived = (destination: Destination): boolean => {
   const state = getState();
-  if (destination === 'ledger') return state.view === 'ledger';
   if (destination === 'compare') return state.view === 'compare';
   if (destination === 'select' || destination === 'edit') return state.selectedRef === AGENTS;
   if (destination === 'raw') return state.rawChapterKey === '02-other';
@@ -50,7 +48,7 @@ function open(): void {
   vi.mocked(api.startRuns).mockReset();
 }
 
-const DESTINATIONS = fc.constantFrom<Destination>('ledger', 'compare', 'select', 'edit', 'raw', 'run');
+const DESTINATIONS = fc.constantFrom<Destination>('compare', 'select', 'edit', 'raw', 'run');
 
 describe('nothing leaves the editor behind, and a refusal gives its reason (ec8a7da)', () => {
   it('enters a destination only after the open text is saved, whichever destination it is', async () => {

@@ -291,8 +291,8 @@ export function connect(): () => void {
 }
 
 function writeHash(): void {
-  const { view, selectedRef } = getState();
-  const hash = view === 'ledger' ? '#/ledger' : selectedRef ? `#/s/${selectedRef}` : '#/';
+  const { selectedRef } = getState();
+  const hash = selectedRef ? `#/s/${selectedRef}` : '#/';
   if (window.location.hash !== hash) window.history.replaceState(null, '', hash);
 }
 
@@ -301,11 +301,11 @@ function restoreFromHash(): void {
   try {
     hash = decodeURIComponent(hash);
   } catch {}
-  if (hash.startsWith('#/ledger')) {
-    setState({ view: 'ledger' });
-  } else if (hash.startsWith('#/s/')) {
+  if (hash.startsWith('#/s/')) {
     const ref = hash.slice(4);
     if (getState().spec.sectionByRef.has(ref)) select(ref, { scroll: true });
+  } else if (hash.startsWith('#/ledger')) {
+    writeHash();
   }
 }
 
@@ -1063,15 +1063,6 @@ export async function acceptProposal(runId: string, proposal: Proposal): Promise
   if (!(await applyProposal(proposal))) return false;
   await decideProposal(runId, proposal.key, 'accepted');
   return true;
-}
-
-export async function acceptBranchProposal(branch: string, proposal: Proposal): Promise<boolean> {
-  if (!(await applyProposal(proposal))) return false;
-  return decideBranchProposal(branch, proposal.key, 'accepted');
-}
-
-export async function decideBranchProposal(branch: string, key: string, decision: ProposalDecision | null): Promise<boolean> {
-  return (await attempt('The decision could not be saved', () => api.decideBranchProposal(branch, key, decision))) !== null;
 }
 
 export async function decideProposal(runId: string, key: string, decision: ProposalDecision | null): Promise<void> {

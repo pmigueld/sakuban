@@ -15,7 +15,7 @@ import {
   computeBacklinks,
 } from '../core';
 
-export type View = 'document' | 'ledger' | 'compare';
+export type View = 'document' | 'compare';
 export type Layout = 'page' | 'columns';
 export type MarginTab = 'runs' | 'context' | 'history' | 'links';
 

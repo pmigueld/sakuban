@@ -4,4 +4,4 @@ A server either runs agents or only reads runs. `sakuban` in a browser serves th
 
 - **A reading server never takes up the workspace's runs.** It neither starts, follows nor changes one, and refuses every request that would (`READ_ONLY_REASON`). Since only one server manages a workspace's runs at a time (ADR 0005), a reading copy beside the desktop app shows what the app is doing.
 - **The interface offers nothing a reading server would refuse.** It is told the run mode by the server, and until it is told, it treats the server as reading only. The mode is a fact from the server, not a phase of an interaction, so it is store state rather than a statechart.
-- **Reviewing proposals is document work** and stays available in either mode (ADR 0021).
+- **Reviewing a run's proposals is document work** and stays available in either mode.

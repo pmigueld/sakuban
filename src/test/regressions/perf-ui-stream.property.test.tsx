@@ -24,8 +24,6 @@ vi.mock('../../api/client', async (original) => {
       runEvents: vi.fn(never),
       runContext: vi.fn(never),
       runs: vi.fn(never),
-      worktrees: vi.fn(never),
-      branches: vi.fn(never),
       workspace: vi.fn(never),
       agents: vi.fn(never),
     },

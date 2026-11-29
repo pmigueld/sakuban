@@ -37,8 +37,8 @@ export function ownSpecFiles(): SpecFileData[] {
     });
 }
 
-const CHAPTER_WORDS = ['Vision', 'Document', 'Context', 'Execution', 'Interface', 'Server', 'Desktop', 'Proposals', 'History', 'Isolation', 'Runs', 'Themes', 'Keyboard', 'Columns', 'Ledger'];
-const TOPIC_WORDS = ['workspace', 'section', 'chapter', 'edit', 'draft', 'marker', 'lineage', 'context', 'index', 'link', 'resolution', 'undo', 'redo', 'selection', 'scroll', 'column', 'card', 'gesture', 'drag', 'drop', 'run', 'event', 'stream', 'ledger', 'branch', 'worktree', 'theme', 'palette', 'margin', 'contents', 'switcher', 'find', 'search', 'queue', 'conflict', 'hash', 'parse', 'fence', 'preamble', 'status', 'attribution', 'isolation', 'container', 'sandbox', 'server', 'client', 'snapshot', 'replay', 'checkpoint', 'proposal', 'verdict', 'usage', 'cost'];
+const CHAPTER_WORDS = ['Vision', 'Document', 'Context', 'Execution', 'Interface', 'Server', 'Desktop', 'Proposals', 'History', 'Isolation', 'Runs', 'Themes', 'Keyboard', 'Columns', 'Journal'];
+const TOPIC_WORDS = ['workspace', 'section', 'chapter', 'edit', 'draft', 'marker', 'lineage', 'context', 'index', 'link', 'resolution', 'undo', 'redo', 'selection', 'scroll', 'column', 'card', 'gesture', 'drag', 'drop', 'run', 'event', 'stream', 'journal', 'branch', 'worktree', 'theme', 'palette', 'margin', 'contents', 'switcher', 'find', 'search', 'queue', 'conflict', 'hash', 'parse', 'fence', 'preamble', 'status', 'attribution', 'isolation', 'container', 'sandbox', 'server', 'client', 'snapshot', 'replay', 'checkpoint', 'proposal', 'verdict', 'usage', 'cost'];
 
 function titleOf(chapter: number, section: number): string {
   const one = CHAPTER_WORDS[chapter % CHAPTER_WORDS.length];

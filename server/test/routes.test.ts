@@ -78,9 +78,8 @@ describe('run routes', () => {
     expect(verdict.data.verdict).toBe('adopted');
     expect((await call(base, 'POST', `/api/runs/${id}/verdict`, { verdict: 'maybe' })).status).toBe(400);
 
-    const worktrees = await call(base, 'GET', '/api/git/worktrees');
-    expect(worktrees.data.find((w: { runId: string | null }) => w.runId === id)).toMatchObject({ branch: started.data.runs[0].branch, isMain: false });
-    expect(worktrees.data[0].isMain).toBe(true);
+    expect(existsSync(started.data.runs[0].worktreePath)).toBe(true);
+    expect(ws.git('branch', '--list', String(started.data.runs[0].branch))).not.toBe('');
 
     const removed = await call(base, 'POST', `/api/runs/${id}/remove-worktree`, {});
     expect(removed.data.worktreeRemoved).toBe(true);

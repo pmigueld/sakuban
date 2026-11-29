@@ -32,7 +32,7 @@ export function Menu({
   trigger: ReactNode;
   items: MenuItem[];
   align?: 'left' | 'right';
-  triggerVariant?: 'icon' | 'button';
+  triggerVariant?: 'icon' | 'button' | 'chip';
   triggerClassName?: string;
 }): JSX.Element {
   return (

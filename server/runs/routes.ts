@@ -44,7 +44,6 @@ export async function registerRuns(app: Express, ctx: ServerContext, options: En
   app.post('/api/runs/:id/proposals', route((req) => engine.decideProposal(req.params.id, req.body)));
   app.post('/api/runs/:id/remove-worktree', route((req) => engine.removeWorktree(req.params.id)));
   app.delete('/api/runs/:id', route((req) => engine.deleteRun(req.params.id)));
-  app.get('/api/git/worktrees', route(() => engine.worktrees()));
   return engine;
 }
 

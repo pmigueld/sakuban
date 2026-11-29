@@ -4,7 +4,6 @@ import { WaitingCard } from './features/columns/WaitingCard';
 import { CompareView } from './features/compare/CompareView';
 import { Contents } from './features/contents/Contents';
 import { DocumentView } from './features/document/DocumentView';
-import { LedgerView } from './features/ledger/LedgerView';
 import { Margin } from './features/margin/Margin';
 import { QuickSwitcher } from './features/shell/QuickSwitcher';
 import { Toasts } from './features/shell/Toasts';
@@ -101,9 +100,7 @@ export default function App() {
       {phase === 'ready' ? (
         <div className="main">
           {contentsOpen && <Contents readOnly={readOnly} />}
-          {view === 'ledger' ? (
-            <LedgerView readOnly={readOnly} />
-          ) : view === 'compare' ? (
+          {view === 'compare' ? (
             <CompareView readOnly={readOnly} />
           ) : (
             <>

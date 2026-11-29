@@ -7,7 +7,6 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { CompareView } from '../../src/features/compare/CompareView';
 import { ColumnsView } from '../../src/features/columns/ColumnsView';
 import { DocumentView } from '../../src/features/document/DocumentView';
-import { LedgerView } from '../../src/features/ledger/LedgerView';
 import type { SpecFileData } from '../../src/core';
 import { resetState, setFiles, setState, useApp } from '../../src/store/store';
 
@@ -60,7 +59,6 @@ export function WorkbenchShell() {
   const view = useApp((s) => s.view);
   const layout = useApp((s) => s.layout);
   if (phase !== 'ready') return <p>Opening the workspace…</p>;
-  if (view === 'ledger') return <LedgerView readOnly={false} />;
   if (view === 'compare') return <CompareView readOnly={false} />;
   return layout === 'columns' ? <ColumnsView readOnly={false} /> : <DocumentView readOnly={false} />;
 }

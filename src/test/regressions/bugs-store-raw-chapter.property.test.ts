@@ -21,11 +21,10 @@ const OTHER = ['# Else <!-- section:id="else" -->', '', 'Elsewhere.'].join('\n')
 
 const runOf = (id: string, sectionRef: string) => ({ id, sectionRef, status: 'succeeded', createdAt: '2026-11-27T00:00:00.000Z' }) as Run;
 
-type Way = 'ledger' | 'compare' | 'layout' | 'edit' | 'run' | 'other' | 'close';
+type Way = 'compare' | 'layout' | 'edit' | 'run' | 'other' | 'close';
 
 const leaveBy = (way: Way): void => {
-  if (way === 'ledger') setView('ledger');
-  else if (way === 'compare') setView('compare');
+  if (way === 'compare') setView('compare');
   else if (way === 'layout') setLayout('columns');
   else if (way === 'edit') startEditing('01-doc#two');
   else if (way === 'run') openRun('run-two');
@@ -35,7 +34,6 @@ const leaveBy = (way: Way): void => {
 
 const reached = (way: Way): boolean => {
   const state = getState();
-  if (way === 'ledger') return state.view === 'ledger';
   if (way === 'compare') return state.view === 'compare';
   if (way === 'layout') return state.layout === 'columns';
   if (way === 'edit') return state.selectedRef === '01-doc#two';
@@ -44,7 +42,7 @@ const reached = (way: Way): boolean => {
   return state.rawChapterKey === null && state.editSession === null;
 };
 
-const WAYS = fc.constantFrom<Way>('ledger', 'compare', 'layout', 'edit', 'run', 'other', 'close');
+const WAYS = fc.constantFrom<Way>('compare', 'layout', 'edit', 'run', 'other', 'close');
 
 const DRAFTS = fc.constantFrom(
   `${DOC}\n\n## Added\n\nA paragraph added as raw text.`,

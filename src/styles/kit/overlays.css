@@ -72,6 +72,30 @@
     color: var(--control-ink);
   }
 
+  [data-slot='menu-trigger'][data-variant='chip'] {
+    width: auto;
+    height: 26px;
+    padding: 0 0.5rem;
+    border-color: var(--rule);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-2);
+    font-size: 11.5px;
+    text-shadow: none;
+    white-space: nowrap;
+  }
+
+  [data-slot='menu-trigger'][data-variant='chip']:hover:not([data-disabled], [data-open]) {
+    background: var(--quiet-hover);
+    color: var(--ink-2);
+  }
+
+  [data-slot='menu-trigger'][data-variant='chip'][data-open] {
+    background: var(--quiet-active);
+    color: var(--ink-2);
+  }
+
   [data-slot='menu-content'] {
     min-width: 13rem;
     padding: 4px;

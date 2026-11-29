@@ -10,13 +10,15 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from '@ui-sdk/react/menu';
-import { openMargin, setLayout, setSwitcherOpen, setView, toggleContents, toggleMargin } from '../../store/actions';
-import { useApp } from '../../store/store';
-import { isActive } from '../../lib/runs';
+import { openMargin, openRun, select, setLayout, setSwitcherOpen, toggleContents, toggleMargin } from '../../store/actions';
+import { getState, useApp } from '../../store/store';
+import type { Run, SpecWorkspace } from '../../core';
+import { isActive, runLabel } from '../../lib/runs';
 import { plural } from '../../lib/format';
 import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS, type Palette as PaletteId } from '../theme/appearance';
 import type { Accent, Mode } from '../theme/types';
 import { Button, IconButton } from '../../ui/Button';
+import { Menu as OptionsMenu, type MenuItem } from '../../ui/Menu';
 import { Segmented, type SegmentedOption } from '../../ui/Segmented';
 import { Seal } from './Seal';
 
@@ -75,31 +77,46 @@ interface TopBarProps extends AppearanceProps {
   onToggleReadOnly: () => void;
 }
 
-type ViewChoice = 'columns' | 'page' | 'ledger';
+type ViewChoice = 'columns' | 'page';
 
 const VIEW_OPTIONS: SegmentedOption<ViewChoice>[] = [
   { value: 'columns', label: 'Columns', title: 'The same sections as a tree of cards in columns' },
   { value: 'page', label: 'Document', title: 'One flowing page' },
-  { value: 'ledger', label: 'Ledger' },
 ];
+
+function openActiveRun(run: Run): void {
+  if (getState().spec.sectionByRef.has(run.sectionRef)) select(run.sectionRef);
+  openMargin('runs');
+  openRun(run.id);
+}
+
+function activeRunItems(active: Run[], spec: SpecWorkspace): MenuItem[] {
+  const seen = new Map<string, number>();
+  return active.map((run) => {
+    const title = spec.sectionByRef.get(run.sectionRef)?.title ?? run.sectionTitle;
+    const base = `${title} · ${runLabel(run)}`;
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    return { label: count === 1 ? base : `${base} (${count})`, onSelect: () => openActiveRun(run) };
+  });
+}
 
 export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProps) {
   const info = useApp((s) => s.info);
   const git = useApp((s) => s.git);
   const view = useApp((s) => s.view);
   const layout = useApp((s) => s.layout);
+  const spec = useApp((s) => s.spec);
   const runs = useApp((s) => s.runs);
   const connected = useApp((s) => s.connected);
   const phase = useApp((s) => s.phase);
   const contentsOpen = useApp((s) => s.contentsOpen);
   const marginOpen = useApp((s) => s.marginOpen);
-  const active = runs.filter(isActive).length;
+  const activeRuns = runs.filter(isActive);
+  const onlyActive = activeRuns.length === 1 ? activeRuns[0] : null;
   const dirty = git?.dirtySpecFiles.length ?? 0;
 
-  const chooseView = (next: ViewChoice) => {
-    if (next === 'ledger') setView('ledger');
-    else setLayout(next);
-  };
+  const chooseView = (next: ViewChoice) => setLayout(next);
 
   return (
     <header className="topbar on-chrome">
@@ -117,7 +134,7 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
       <Segmented<ViewChoice>
         label="View"
         className="ml-3"
-        value={view === 'compare' ? null : view === 'ledger' ? 'ledger' : layout}
+        value={view === 'compare' ? null : layout}
         onValueChange={chooseView}
         options={VIEW_OPTIONS}
       />
@@ -128,11 +145,24 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
             <WifiOff size={12} /> Reconnecting
           </span>
         )}
-        {active > 0 && (
-          <Button variant="chip" title="Open the ledger" onClick={() => setView('ledger')}>
+        {onlyActive && (
+          <Button variant="chip" title="Open the run in progress" onClick={() => openActiveRun(onlyActive)}>
             <span className="ui-dot" data-run="running" />
-            {plural(active, 'run')} in progress
+            {plural(activeRuns.length, 'run')} in progress
           </Button>
+        )}
+        {activeRuns.length > 1 && (
+          <OptionsMenu
+            label={`${plural(activeRuns.length, 'run')} in progress`}
+            trigger={
+              <>
+                <span className="ui-dot" data-run="running" />
+                <span>{plural(activeRuns.length, 'run')} in progress</span>
+              </>
+            }
+            items={activeRunItems(activeRuns, spec)}
+            triggerVariant="chip"
+          />
         )}
         {git && (
           <Button

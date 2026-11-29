@@ -230,6 +230,14 @@ export type RunEndReason =
   | 'spawn-failed'
   | 'bring-out-failed';
 
+export interface RunEnding {
+  status: RunStatus;
+  endReason: RunEndReason | null;
+  error: string | null;
+  resetsAt?: string | null;
+  summary?: string | null;
+}
+
 export interface ScriptResult {
   command: string[];
   startedAt: string;
@@ -266,13 +274,7 @@ export interface Run {
   contextParts: ContextPart[];
   status: RunStatus;
   endReason: RunEndReason | null;
-  agentEnding?: {
-    status: RunStatus;
-    endReason: RunEndReason | null;
-    error: string | null;
-    resetsAt?: string | null;
-    summary?: string | null;
-  } | null;
+  agentEnding?: RunEnding | null;
   createdAt: string;
   startedAt: string | null;
   agentExitedAt?: string | null;

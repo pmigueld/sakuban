@@ -275,7 +275,7 @@ export function resolveStoredRef(ws: SpecWorkspace, ref: string): Section | null
   return moved.length === 1 ? moved[0] : null;
 }
 
-type LineageStep = { kind: 'preamble'; chapter: Chapter } | { kind: 'section'; section: Section };
+export type LineageStep = { kind: 'preamble'; chapter: Chapter } | { kind: 'section'; section: Section };
 
 function chapterParent(ws: SpecWorkspace, chapter: Chapter): Section | null {
   if (!chapter.parent) return null;

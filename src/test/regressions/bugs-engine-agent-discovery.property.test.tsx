@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render } from '@testing-library/react';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentInfo, RunBlocker, SpecFileData } from '../../core';
+import type { AgentInfo, RunsAvailability, SpecFileData } from '../../core';
 import { hashText } from '../../core';
 
 const mocks = vi.hoisted(() => ({
@@ -105,7 +105,7 @@ describe('read the repository when it changes, and keep found agents on screen (
 
 describe('read the repository when it changes, and keep found agents on screen (8cf1ac6)', () => {
   it('offers History to make a first checkpoint only when a missing first commit is what blocks runs', () => {
-    const blockers: RunBlocker[] = ['no-commits', 'no-repository', 'operation', 'other-server', 'read-only'];
+    const blockers: NonNullable<RunsAvailability['blocker']>[] = ['no-commits', 'no-repository', 'operation', 'other-server', 'read-only'];
     fc.assert(
       fc.property(fc.constantFrom(...blockers), fc.integer({ min: 0, max: 2 }), (blocker, dirty) => {
         setState({

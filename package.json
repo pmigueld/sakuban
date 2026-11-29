@@ -20,6 +20,7 @@
     "lint:comments": "node scripts/comments.mjs",
     "verify:tla": "node scripts/tla.mjs",
     "test": "vitest run",
+    "test:changed": "vitest run --changed",
     "test:desktop": "cargo test --manifest-path src-tauri/Cargo.toml",
     "test:watch": "vitest",
     "bench": "vitest bench --run"

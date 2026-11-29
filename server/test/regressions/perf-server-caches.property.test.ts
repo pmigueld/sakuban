@@ -153,6 +153,9 @@ describe('a workspace kept between requests', () => {
   it('names a chapter replaced by another of the same size and mtime as modified', async () => {
     const ws = setup({ 'spec/01-a.md': '# A\n\nAAAA\n' });
     const path = join(ws.root, 'spec', '01-a.md');
+    const old = new Date(Date.now() - 10_000);
+    utimesSync(path, old, old);
+    ws.git('update-index', '-q', '--refresh');
     const before = statSync(path);
     const replacement = join(ws.root, 'spec', '.replacement');
     writeFileSync(replacement, '# A\n\nBBBB\n');

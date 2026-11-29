@@ -2025,9 +2025,13 @@ export class RunEngine {
     if (this.collecting.has(run.id)) throw new HttpError(409, 'The run’s work is being brought out. Wait for that to finish.');
     const shared = this.store.all().some((r) => r.id !== run.id && r.branch !== null && r.branch === run.branch);
     if (!shared) {
-      let repo = await repoInfo(this.ctx.root);
+      let repo = await repositoryPaths(this.ctx.root);
       if (repo && run.branch) {
-        const elsewhere = (await this.worktrees(repo)).find(
+        const listed = await this.worktrees(repo).catch((error: unknown) => {
+          if (typeof (error as NodeJS.ErrnoException | null)?.code === 'string') return [];
+          throw error;
+        });
+        const elsewhere = listed.find(
           (w) => w.branch === run.branch && (!run.worktreePath || !samePath(w.path, run.worktreePath))
         );
         if (elsewhere) {
@@ -2036,7 +2040,7 @@ export class RunEngine {
       }
       if (run.isolation) {
         await this.places.removePlace(this.ctx, run.isolation);
-        repo = await repoInfo(this.ctx.root);
+        repo = await repositoryPaths(this.ctx.root);
       }
       if (run.worktreePath && !run.worktreeRemoved) await this.dropWorktree(run.worktreePath, repo);
       if (repo && run.branch && (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).code === 0) {

@@ -394,6 +394,7 @@ describe('one git call answers what one or two used to, about refs', () => {
     'refs/heads/sakuban-runs-old',
     'refs/heads/other',
     'refs/tags/sakuban',
+    '--bogus',
   ];
 
   const presents: string[][] = [

@@ -42,13 +42,11 @@ function outlineOf(chapter: Chapter): ChapterOutline {
   return { chapter, title, value: title?.ref ?? `chapter:${chapter.key}`, roots, branches };
 }
 
-type Runs = ReturnType<typeof groupRunsByRef>;
-
 interface OutlineContext {
   selectedRef: string | null;
   viewRef: string | null;
   lineage: Set<string>;
-  runs: Runs;
+  runs: ReturnType<typeof groupRunsByRef>;
 }
 
 function Outlines({ nodes, context }: { nodes: Outline[]; context: OutlineContext }) {

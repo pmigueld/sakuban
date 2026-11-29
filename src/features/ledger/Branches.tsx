@@ -8,12 +8,7 @@ import { formatDateTime, plural } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
 import { ProposalList } from '../margin/Proposals';
 
-interface BranchRow {
-  info: BranchInfo;
-  open: number | null;
-}
-
-async function readBranches(): Promise<BranchRow[]> {
+async function readBranches(): Promise<Array<{ info: BranchInfo; open: number | null }>> {
   const branches = await api.branches();
   const chapters = new Map(getState().files.map((file) => [file.path, file.content]));
   return Promise.all(

@@ -9,9 +9,7 @@ import { Markdown } from './Markdown';
 import { SectionBlock, sectionDomId, type SectionMark } from './SectionBlock';
 import { RawChapterEditor } from './RawChapterEditor';
 
-type RawSession = Extract<EditSession, { what: 'chapter' }>;
-
-function ChapterBlock({ chapter, readOnly, raw, children }: { chapter: Chapter; readOnly: boolean; raw: RawSession | null; children: React.ReactNode }) {
+function ChapterBlock({ chapter, readOnly, raw, children }: { chapter: Chapter; readOnly: boolean; raw: Extract<EditSession, { what: 'chapter' }> | null; children: React.ReactNode }) {
   return (
     <article className="chapter" data-chapter={chapter.key}>
       <div className="chapter-rule">

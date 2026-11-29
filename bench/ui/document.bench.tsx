@@ -23,8 +23,64 @@ stallServer();
 const ONCE = { iterations: 1, warmupIterations: 0, time: 0, warmupTime: 0 };
 const rounds = (iterations: number) => ({ iterations, warmupIterations: 1, time: 0, warmupTime: 0 });
 
+const VIEWPORT = 700;
+
+function measuredViewport(): () => void {
+  const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
+  const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!;
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      const index = this.dataset?.docRow;
+      return index === undefined ? offsetHeight.get!.call(this) : 96 + (Number(index) % 9) * 36;
+    },
+  });
+  Object.defineProperty(Element.prototype, 'clientHeight', {
+    configurable: true,
+    get(this: Element) {
+      return this.classList.contains('doc-scroll') ? VIEWPORT : clientHeight.get!.call(this);
+    },
+  });
+  return () => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight);
+    Object.defineProperty(Element.prototype, 'clientHeight', clientHeight);
+  };
+}
+
 for (const size of SIZES) {
   const files = specFiles(size);
+
+  test(`Document with a measured viewport at ${size.words}`, async ({ bench }) => {
+    const restore = measuredViewport();
+    try {
+      await bench(
+        `opening a workspace into the document with a ${VIEWPORT}px viewport at ${size.words}`,
+        () => {
+          unmountAll();
+          loadingStore({ layout: 'page' });
+          profiled(<WorkbenchShell />);
+          recordSample(`open document sized ${size.label}`, measure(() => deliverWorkspace(files)));
+        }
+      ).run(ONCE);
+
+      await bench(
+        `scrolling the ${VIEWPORT}px viewport to the middle of the document at ${size.words}`,
+        () => {
+          const box = document.querySelector<HTMLElement>('.doc-scroll');
+          recordSample(
+            `scroll document sized ${size.label}`,
+            measure(() => {
+              if (!box) return;
+              box.scrollTop = 30_000;
+              fireEvent.scroll(box);
+            })
+          );
+        }
+      ).run(ONCE);
+    } finally {
+      restore();
+    }
+  }, 3_600_000);
 
   test(`Document at ${size.words}`, async ({ bench }) => {
     await bench(

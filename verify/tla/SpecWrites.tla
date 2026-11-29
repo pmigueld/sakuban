@@ -59,9 +59,12 @@ Ask(c, v) ==
 
 Begin(c) ==
   /\ stage[c] = "queued"
+  /\ queue # <<>>
+  /\ c = Head(queue)
   /\ (Serialised => \A d \in Clients : d # c => stage[d] \in {"none", "queued"})
   /\ stage' = [stage EXCEPT ![c] = "checking"]
-  /\ UNCHANGED <<text, path, views, asked, reqBase, reqContent, checked, hold, saw, pending, queue, queued, lost, refused>>
+  /\ queue' = Tail(queue)
+  /\ UNCHANGED <<text, path, views, asked, reqBase, reqContent, checked, hold, saw, pending, queued, lost, refused>>
 
 Check(c) ==
   /\ stage[c] = "checking"
@@ -119,8 +122,9 @@ Queue(c) ==
   /\ queued' = IF saw[c] # "nothing" /\ saw[c] # checked[c] THEN Append(queued, saw[c]) ELSE queued
   /\ lost' = (lost \/ ~(pending[c] = checked[c] \/ (saw[c] # "nothing" /\ saw[c] = pending[c])))
   /\ views' = [views EXCEPT ![c] = reqContent[c]]
+  /\ hold' = [hold EXCEPT ![c] = "none"]
   /\ stage' = [stage EXCEPT ![c] = "none"]
-  /\ UNCHANGED <<text, path, asked, reqBase, reqContent, checked, hold, saw, pending, queue, refused>>
+  /\ UNCHANGED <<text, path, asked, reqBase, reqContent, checked, saw, pending, queue, refused>>
 
 OutsideAllowed ==
   /\ OutsideAtAnyTime \/ Cardinality(Writing) = 0
@@ -152,6 +156,7 @@ OutsideDelete ==
 Settle ==
   /\ \A c \in Clients : stage[c] = "none"
   /\ queue = <<>>
+  /\ \E c \in Clients : asked[c] > 0
   /\ UNCHANGED vars
 
 Advance == \E c \in Clients : Check(c) \/ Hold(c) \/ Stat(c) \/ Rename(c) \/ ReadHeld(c) \/ Queue(c)

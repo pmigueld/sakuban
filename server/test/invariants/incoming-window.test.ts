@@ -293,6 +293,40 @@ describe('the documented residual of a save', () => {
       expect(readQueue(ws.ctx)).toEqual([]);
     });
   }
+
+  it('loses only the second write in flight when a program replaces the chapter and another writes to that file before the rename', async () => {
+    const replaced = `${INTRO}The first program's text.\n`;
+    const second = `${INTRO}The second program's text.\n`;
+    const mine = `${INTRO}The author's save.\n`;
+    let linked: string | null = null;
+    let replacedFirst = false;
+    let fired = false;
+    control.before = (name, args) => {
+      if (name === 'link') {
+        linked = args[0] as string;
+        return;
+      }
+      if (linked === null) return;
+      if (name === 'stat' && !replacedFirst && args[0] === linked) {
+        replacedFirst = true;
+        const probe = join(dirname(linked), '.outside-first.tmp');
+        writeFileSync(probe, replaced);
+        renameSync(probe, linked);
+        return;
+      }
+      if (name === 'rename' && replacedFirst && !fired) {
+        fired = true;
+        writeFileSync(linked, second);
+      }
+    };
+
+    const written = await writeSpecFile(ws.ctx, CHAPTER, mine, hashText(INTRO));
+
+    expect(written.content).toBe(mine);
+    expect(readFileSync(realTarget(), 'utf8')).toBe(mine);
+    expect(readQueue(ws.ctx)).toEqual([expect.objectContaining({ base: INTRO, proposed: replaced, who: WHILE_SAVING })]);
+    expect(readQueue(ws.ctx).some((entry) => entry.proposed === second)).toBe(false);
+  });
 });
 
 describe('under any interleaving of a save and a program’s change', () => {

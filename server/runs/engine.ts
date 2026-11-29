@@ -78,7 +78,7 @@ export interface PlaceOps {
 
 const REAL_PLACES: PlaceOps = { makePlace, preparePlace, collectPlace, placeExists, removePlace, stopPlace };
 import { startScript, type ScriptHandle } from './scripts.ts';
-import { RunStore, assertRunId, newRunId, type ExitInfo } from './store.ts';
+import { RunStore, newRunId, type ExitInfo } from './store.ts';
 
 const WRAPPER = resolve(import.meta.dirname, 'wrapper.mjs');
 const STDERR_EVENT_LIMIT = 400;
@@ -124,7 +124,7 @@ function pause(ms: number): { done: Promise<void>; cancel: () => void } {
   return { done, cancel: () => clearTimeout(timer) };
 }
 
-export const isActive = (run: Pick<Run, 'status'>) => run.status === 'queued' || run.status === 'running';
+const isActive = (run: Pick<Run, 'status'>) => run.status === 'queued' || run.status === 'running';
 
 export function processStartTime(pid: number, fixedWording = true): string | null {
   try {
@@ -268,7 +268,7 @@ function describeScript(label: string, result: ScriptResult): string {
 
 const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '-M'];
 
-export async function diffFiles(cwd: string, base: string, head: string | null, pathspecs: string[]): Promise<FileChange[]> {
+async function diffFiles(cwd: string, base: string, head: string | null, pathspecs: string[]): Promise<FileChange[]> {
   const range = head ? [base, head] : [base];
   const [numstat, names] = await Promise.all([
     gitOk(cwd, ['diff', ...DIFF_FLAGS, '--numstat', '-z', ...range, '--', ...pathspecs]),
@@ -316,7 +316,7 @@ function inSpec(file: FileChange, specPath: string): boolean {
   return file.path.startsWith(prefix) || (file.status === 'deleted' && file.path.startsWith(prefix));
 }
 
-export function validateRepoPath(input: unknown): string | null {
+function validateRepoPath(input: unknown): string | null {
   if (input === undefined || input === null || input === '') return null;
   if (typeof input !== 'string' || input.length > 1024 || /[\0\r\n]/.test(input)) {
     throw new HttpError(400, 'path must be a file path inside the repository');
@@ -2168,7 +2168,6 @@ function fstatSize(file: string): number {
   }
 }
 
-export { assertRunId };
 
 export async function createRunEngine(ctx: ServerContext, options: EngineOptions = {}): Promise<RunEngine> {
   const engine = new RunEngine(ctx, options);

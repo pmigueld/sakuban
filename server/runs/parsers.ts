@@ -9,12 +9,12 @@ export interface ParsedEvent {
   isError?: boolean;
 }
 
-export interface Terminal {
+interface Terminal {
   ok: boolean;
   message: string | null;
 }
 
-export interface RunFailure {
+interface RunFailure {
   kind: 'usage-limit' | 'sign-in' | 'provider-error';
   message: string;
   resetsAt: string | null;
@@ -37,7 +37,7 @@ export interface AgentParser {
 const DETAIL_LIMIT = 4000;
 const LINE_LIMIT = 300;
 
-export function truncate(text: string, limit = DETAIL_LIMIT): string {
+function truncate(text: string, limit = DETAIL_LIMIT): string {
   return text.length > limit ? `${text.slice(0, limit)}\n… (${text.length - limit} more characters)` : text;
 }
 
@@ -149,7 +149,7 @@ function addCounts(into: TokenCounts, from: TokenCounts): void {
   into.costUsd = add(into.costUsd, from.costUsd);
 }
 
-export function describeToolInput(tool: string, input: unknown): string {
+function describeToolInput(tool: string, input: unknown): string {
   if (input && typeof input === 'object') {
     const o = input as Record<string, unknown>;
     for (const key of ['command', 'file_path', 'filePath', 'path', 'pattern', 'url', 'query', 'description', 'prompt']) {

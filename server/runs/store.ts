@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import type { Run, RunEvent } from '../../src/core/types.ts';
 import { HttpError } from '../context.ts';
 
-export const RUN_ID_RE = /^\d{8}-\d{9}-[0-9a-z]{6}$/;
+const RUN_ID_RE = /^\d{8}-\d{9}-[0-9a-z]{6}$/;
 
 let lastStamp = '';
 let sequence = 0;
@@ -52,7 +52,7 @@ export function recordProblem(run: Run, worktreeDir: string): string | null {
   return null;
 }
 
-export function assertRunId(id: unknown): string {
+function assertRunId(id: unknown): string {
   if (typeof id !== 'string' || !RUN_ID_RE.test(id)) throw new HttpError(400, 'Not a valid run id');
   return id;
 }
@@ -270,10 +270,6 @@ export class RunStore {
 
   readExit(id: string): ExitInfo | null {
     return readJson<ExitInfo>(this.paths(id).exit);
-  }
-
-  hasFile(id: string, kind: keyof RunPaths): boolean {
-    return existsSync(this.paths(id)[kind]);
   }
 
   remove(id: string): void {

@@ -8,7 +8,7 @@ import type { ServerContext } from '../context.ts';
 import { git, gitOk, withRepoLock, type RepoInfo } from '../git.ts';
 import { dockerProgram, forgetIsolationReadiness, sbxProgram } from '../isolation.ts';
 
-export const CONTAINER_WORKSPACE = '/work/repo';
+const CONTAINER_WORKSPACE = '/work/repo';
 const CONTAINER_USER = '1000:1000';
 const LOCKED_DOWN = ['--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--init'];
 
@@ -159,7 +159,7 @@ function extensionSource(): string {
   return readFileSync(join(import.meta.dirname, '..', 'agents', 'pi-container-tools.ts'), 'utf8');
 }
 
-export function piExtensionFile(ctx: ServerContext): string {
+function piExtensionFile(ctx: ServerContext): string {
   const source = extensionSource();
   const dir = join(ctx.home, 'pi');
   const file = join(dir, `container-tools-${createHash('sha256').update(source).digest('hex').slice(0, 16)}.ts`);
@@ -416,7 +416,7 @@ export function denyRules(host: string): string[] {
   return bare.includes('.') ? names.flatMap((name) => [name, `**.${name}`]) : names;
 }
 
-export function stagingFolder(ctx: ServerContext, name: string): string {
+function stagingFolder(ctx: ServerContext, name: string): string {
   return join(ctx.stateDir, `${name}.stage`);
 }
 

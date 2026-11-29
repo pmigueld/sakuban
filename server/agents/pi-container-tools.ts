@@ -225,11 +225,11 @@ export const RUN_COMMAND = [
   'exit "$status"',
 ].join('\n');
 
-export const STOP_COMMAND = [
+export const stopCommand = (recordTenths = 100) => [
   'if mkdir "$1.claim" 2>/dev/null; then exit 0; fi',
   '[ -d "$1.claim" ] || { echo "sakuban: cannot claim the command in $1" >&2; exit 1; }',
   'i=0',
-  'while [ ! -s "$1" ] && [ -d "$1.claim" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done',
+  `while [ ! -s "$1" ] && [ -d "$1.claim" ] && [ "$i" -lt ${recordTenths} ]; do sleep 0.1; i=$((i + 1)); done`,
   'if [ ! -s "$1" ]; then',
   '  [ -d "$1.claim" ] || exit 0',
   '  echo "sakuban: the command did not record itself, so it may still be running" >&2',
@@ -257,7 +257,7 @@ export const STOP_COMMAND = [
 
 async function stopInside(sandbox: Sandbox, pidFile: string): Promise<string | undefined> {
   try {
-    const result = await runInContainer(sandbox, ['sh', '-c', STOP_COMMAND, 'sh', pidFile]);
+    const result = await runInContainer(sandbox, ['sh', '-c', stopCommand(), 'sh', pidFile]);
     return result.code === 0 ? undefined : result.stderr.trim() || `exit code ${result.code}`;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);

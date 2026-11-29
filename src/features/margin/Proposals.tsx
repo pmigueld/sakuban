@@ -45,6 +45,10 @@ const CHOICES: Array<{ value: MergeChoice; label: string }> = [
   { value: 'both', label: 'Both' },
 ];
 
+const sideShape = (text: string, deleted: boolean): 'deleted' | 'blank' | 'text' => (deleted ? 'deleted' : text === '' ? 'blank' : 'text');
+
+const sideWords = (text: string, deleted: boolean): string => (deleted ? 'Deleted' : text === '' ? 'A blank line' : text);
+
 const reviewLogic = proposalReviewMachine.provide({
   actors: {
     apply: fromPromise<ProposalApplyOutcome, ProposalApplyRequest>(({ input }) =>
@@ -75,7 +79,6 @@ function ProposalCard({
     [proposal]
   );
   const conflicts: MergeConflict[] = merged && !merged.clean ? merged.conflicts : [];
-  const [pending, setPending] = useState(false);
 
   const apply: ProposalApply = async (target, options) => {
     const result = await onAccept(target, {
@@ -86,8 +89,15 @@ function ProposalCard({
   };
   const applyRef = useRef(apply);
   applyRef.current = apply;
+  const declineRef = useRef(() => Promise.resolve());
+  declineRef.current = () => onDecide(proposal.key, 'declined');
   const [review, send] = useMachine(reviewLogic, {
-    input: { proposal, conflicts: conflicts.length, apply: (target: Proposal, options: { choices: MergeChoice[] | null; consented: boolean }) => applyRef.current(target, options) },
+    input: {
+      proposal,
+      conflicts: conflicts.length,
+      apply: (target: Proposal, options: { choices: MergeChoice[] | null; consented: boolean }) => applyRef.current(target, options),
+      decline: () => declineRef.current(),
+    },
   });
   const phase = review.value as string;
   const choices = review.context.choices;
@@ -117,11 +127,7 @@ function ProposalCard({
     send({ type: 'ACCEPT', consented: destructive });
   };
 
-  const decline = async () => {
-    setPending(true);
-    await onDecide(proposal.key, 'declined');
-    setPending(false);
-  };
+  const decline = () => send({ type: 'DECLINE' });
 
   const conflictBlock = (conflict: MergeConflict, index: number) => {
     const choice = choices[index] ?? null;
@@ -151,11 +157,15 @@ function ProposalCard({
         <div className="mt-1.5 space-y-1.5">
           <div data-side="mine">
             <div className="text-[10.5px] uppercase tracking-wide text-ink-3">Yours</div>
-            <pre className="num mt-0.5 whitespace-pre-wrap break-words text-[11px] text-ink">{conflict.mine || '—'}</pre>
+            <pre className="num mt-0.5 whitespace-pre-wrap break-words text-[11px] text-ink" data-shape={sideShape(conflict.mine, conflict.mineDeleted)}>
+              {sideWords(conflict.mine, conflict.mineDeleted)}
+            </pre>
           </div>
           <div data-side="theirs">
             <div className="text-[10.5px] uppercase tracking-wide text-ink-3">The {theirWord}’s</div>
-            <pre className="num mt-0.5 whitespace-pre-wrap break-words text-[11px] text-ink">{conflict.theirs || '—'}</pre>
+            <pre className="num mt-0.5 whitespace-pre-wrap break-words text-[11px] text-ink" data-shape={sideShape(conflict.theirs, conflict.theirsDeleted)}>
+              {sideWords(conflict.theirs, conflict.theirsDeleted)}
+            </pre>
           </div>
         </div>
       </div>
@@ -200,10 +210,10 @@ function ProposalCard({
         <div className="mt-2 flex flex-wrap gap-1.5">
           {phase === 'reviewing' && (
             <>
-              <Button variant="primary" size="sm" disabled={pending} onClick={() => void accept()}>
+              <Button variant="primary" size="sm" onClick={() => void accept()}>
                 <Check size={12} /> {conflicts.length > 0 ? 'Choose what to keep' : KINDS[proposal.kind].accept}
               </Button>
-              <Button size="sm" disabled={pending} title="Leave your text as it is and take this off the list" onClick={() => void decline()}>
+              <Button size="sm" title="Leave your text as it is and take this off the list" onClick={decline}>
                 <X size={12} /> Decline
               </Button>
             </>
@@ -223,12 +233,17 @@ function ProposalCard({
               Applying…
             </Button>
           )}
+          {phase === 'declining' && (
+            <Button size="sm" disabled>
+              Declining…
+            </Button>
+          )}
           {(phase === 'refused' || phase === 'stale') && (
             <>
               <p className={'text-[11.5px] leading-snug ' + (phase === 'stale' ? 'text-warn' : 'text-bad')} data-review-note={phase}>
                 {phase === 'stale'
                   ? 'The text changed while you were deciding, so nothing was applied. Look again to see it as it is now.'
-                  : 'This could not be applied. The notice says why.'}
+                  : 'That did not go through. The notice says why.'}
               </p>
               <Button size="sm" onClick={() => send({ type: 'REVIEW' })}>
                 <Undo2 size={12} /> Look again
@@ -236,6 +251,7 @@ function ProposalCard({
             </>
           )}
           {phase === 'done' && <p className="text-[11.5px] text-ok">Applied.</p>}
+          {phase === 'declined' && <p className="text-[11.5px] text-ink-3">Declined.</p>}
         </div>
       )}
     </article>

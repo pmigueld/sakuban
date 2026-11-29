@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { Run, SpecFileData, hashText } from '../../core';
-import { api } from '../../api/client';
+import { ApiError, api } from '../../api/client';
 import { Proposals } from '../../features/margin/Proposals';
 import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
@@ -13,7 +13,6 @@ vi.mock('../../api/client', async (original) => {
       ...actual.api,
       runProposals: vi.fn(),
       decideProposal: vi.fn(),
-      decideBranchProposal: vi.fn(),
       writeFile: vi.fn(),
       deleteFile: vi.fn(),
     },
@@ -203,5 +202,64 @@ describe('a proposal offered in reading mode', () => {
     expect(view.queryByText('Accept')).toBeNull();
     expect(view.queryByText('Apply the choices')).toBeNull();
     expect(view.queryByText('Decline')).toBeNull();
+  });
+});
+
+describe('a conflict between deleting a line and writing a blank one', () => {
+  it('names each side’s shape, so two empty texts are not two dashes', async () => {
+    setFiles([file(path, BASE.replace('A run is one model.', ''))]);
+    vi.mocked(api.runProposals).mockResolvedValue({ files: [{ path, base: BASE, proposed: BASE.replace('A run is one model.\n', '') }] });
+    const view = render(<Panel />);
+    await waitFor(() => expect(titles(view.container)).toEqual([`${path}#runs`]));
+    const part = card(view.container).querySelector('[data-conflict="0"]')!;
+    const mine = part.querySelector('[data-side="mine"] pre')!;
+    const theirs = part.querySelector('[data-side="theirs"] pre')!;
+    expect(mine.getAttribute('data-shape')).toBe('blank');
+    expect(mine.textContent).toBe('A blank line');
+    expect(theirs.getAttribute('data-shape')).toBe('deleted');
+    expect(theirs.textContent).toBe('Deleted');
+  });
+});
+
+describe('a text change that lands while the choices are being applied', () => {
+  it('takes the new text, so a 409 does not leave the card stuck', async () => {
+    const view = render(<Panel />);
+    await waitFor(() => expect(titles(view.container)).toEqual([`${path}#runs`]));
+    fireEvent.click(card(view.container).querySelector('[data-variant="primary"]')!);
+    await waitFor(() => expect(phase(view.container)).toBe('choosing'));
+    fireEvent.click(card(view.container).querySelector('[data-conflict="0"] [data-choice="mine"]')!);
+    fireEvent.click(card(view.container).querySelector('[data-conflict="1"] [data-choice="theirs"]')!);
+
+    vi.mocked(api.writeFile).mockRejectedValueOnce(new ApiError(409, 'conflict', { error: 'conflict', file: file(path, BASE) }));
+    fireEvent.click(view.getByText('Apply the choices').closest('button')!);
+    await waitFor(() => expect(phase(view.container)).toBe('stale'));
+    fireEvent.click(view.getByText('Look again'));
+    await waitFor(() => expect(phase(view.container)).toBe('reviewing'));
+    expect(card(view.container).querySelectorAll('[data-conflict]')).toHaveLength(0);
+
+    fireEvent.click(card(view.container).querySelector('[data-variant="primary"]')!);
+    await waitFor(() => expect(titles(view.container)).toEqual([]));
+    expect(vi.mocked(api.writeFile).mock.calls.at(-1)![0].content).toContain('Run one.');
+  });
+});
+
+describe('declining a proposal', () => {
+  it('is a phase of its own while the decision is being saved, and takes the card off the list', async () => {
+    let settle: (run: Run) => void = () => {};
+    vi.mocked(api.decideProposal).mockImplementationOnce(
+      () =>
+        new Promise<Run>((resolve) => {
+          settle = resolve;
+        })
+    );
+    const view = render(<Panel />);
+    await waitFor(() => expect(titles(view.container)).toEqual([`${path}#runs`]));
+    fireEvent.click(view.getByText('Decline'));
+    await waitFor(() => expect(phase(view.container)).toBe('declining'));
+    expect((view.getByText('Declining…').closest('button') as HTMLButtonElement).disabled).toBe(true);
+
+    act(() => settle({ ...getState().runs[0], proposalDecisions: { [`${path}#runs`]: 'declined' } }));
+    await waitFor(() => expect(titles(view.container)).toEqual([]));
+    expect(api.decideProposal).toHaveBeenCalledWith(RUN.id, `${path}#runs`, 'declined');
   });
 });

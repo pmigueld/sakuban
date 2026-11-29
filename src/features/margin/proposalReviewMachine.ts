@@ -11,6 +11,7 @@ export interface ProposalReviewInput {
   proposal: Proposal;
   conflicts: number;
   apply: ProposalApply;
+  decline: () => Promise<void>;
 }
 
 export interface ProposalReviewContext {
@@ -19,10 +20,12 @@ export interface ProposalReviewContext {
   choices: Array<MergeChoice | null>;
   consented: boolean;
   apply: ProposalApply;
+  decline: () => Promise<void>;
 }
 
 type ProposalReviewEvent =
   | { type: 'ACCEPT'; consented?: boolean }
+  | { type: 'DECLINE' }
   | { type: 'CHOOSE'; index: number; choice: MergeChoice }
   | { type: 'APPLY' }
   | { type: 'BACK' }
@@ -61,6 +64,7 @@ export const proposalReviewMachine = setup({
     apply: fromPromise<ProposalApplyOutcome, ProposalApplyRequest>(async ({ input }) =>
       input.apply(input.proposal, { choices: input.choices, consented: input.consented })
     ),
+    decline: fromPromise<void, () => Promise<void>>(({ input }) => input()),
   },
   actions: {
     takeConsent: assign({
@@ -93,6 +97,7 @@ export const proposalReviewMachine = setup({
     choices: [],
     consented: false,
     apply: input.apply,
+    decline: input.decline,
   }),
   initial: 'reviewing',
   states: {
@@ -103,6 +108,7 @@ export const proposalReviewMachine = setup({
           { target: 'applying', actions: 'takeConsent' },
         ],
         REFRESH: { actions: 'refresh' },
+        DECLINE: 'declining',
       },
     },
     choosing: {
@@ -117,6 +123,9 @@ export const proposalReviewMachine = setup({
       },
     },
     applying: {
+      on: {
+        REFRESH: { actions: 'refresh' },
+      },
       invoke: {
         src: 'apply',
         input: ({ context }) => ({
@@ -133,7 +142,27 @@ export const proposalReviewMachine = setup({
         onError: 'refused',
       },
     },
-    done: {},
+    declining: {
+      on: {
+        REFRESH: { actions: 'refresh' },
+      },
+      invoke: {
+        src: 'decline',
+        input: ({ context }) => context.decline,
+        onDone: 'declined',
+        onError: 'refused',
+      },
+    },
+    done: {
+      on: {
+        REFRESH: { actions: 'refresh' },
+      },
+    },
+    declined: {
+      on: {
+        REFRESH: { actions: 'refresh' },
+      },
+    },
     refused: {
       on: {
         REVIEW: 'reviewing',

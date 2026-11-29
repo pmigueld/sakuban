@@ -27,14 +27,21 @@ const START = proposal('## Runs\n\nA run is one model, in one worktree.');
 const MOVED = proposal('## Runs\n\nA run is one model, and one worktree only.');
 
 const actor = fromPromise<ProposalApplyOutcome, ProposalApplyRequest>(() => new Promise(() => {}));
+const declineActor = fromPromise<void, () => Promise<void>>(() => new Promise(() => {}));
 const apply = () => Promise.resolve('applied' as const);
-const replies = { apply: { done: ['applied', 'refused', 'stale'], error: [new Error('The server did not answer')] } };
-const rest = (snapshot: WalkSnapshot) => hasState(snapshot, 'reviewing') || hasState(snapshot, 'done');
+const decline = () => Promise.resolve();
+const replies = {
+  apply: { done: ['applied', 'refused', 'stale'], error: [new Error('The server did not answer')] },
+  decline: { done: [null], error: [new Error('The decision could not be saved')] },
+};
+const rest = (snapshot: WalkSnapshot) =>
+  hasState(snapshot, 'reviewing') || hasState(snapshot, 'done') || hasState(snapshot, 'declined');
 const context = (snapshot: WalkSnapshot) => snapshot.context as Record<string, any>;
-const machine = proposalReviewMachine.provide({ actors: { apply: actor } });
+const machine = proposalReviewMachine.provide({ actors: { apply: actor, decline: declineActor } });
 
 const events = [
   { type: 'ACCEPT' },
+  { type: 'DECLINE' },
   { type: 'ACCEPT', consented: true },
   { type: 'CHOOSE', index: 0, choice: 'mine' as const },
   { type: 'CHOOSE', index: 1, choice: 'theirs' as const },
@@ -47,7 +54,7 @@ const events = [
 
 const overlapping = walkMachine({
   machine,
-  input: { proposal: START, conflicts: 2, apply } satisfies ProposalReviewInput,
+  input: { proposal: START, conflicts: 2, apply, decline } satisfies ProposalReviewInput,
   events,
   replies,
   rest,
@@ -55,7 +62,7 @@ const overlapping = walkMachine({
 
 const clean = walkMachine({
   machine,
-  input: { proposal: START, conflicts: 0, apply } satisfies ProposalReviewInput,
+  input: { proposal: START, conflicts: 0, apply, decline } satisfies ProposalReviewInput,
   events: [
     { type: 'ACCEPT' },
     { type: 'ACCEPT', consented: true },
@@ -69,6 +76,7 @@ const clean = walkMachine({
 
 const eventNames = [
   'ACCEPT',
+  'DECLINE',
   'CHOOSE',
   'APPLY',
   'BACK',
@@ -76,10 +84,12 @@ const eventNames = [
   'REFRESH',
   'xstate.done.actor.0.proposalReview.applying',
   'xstate.error.actor.0.proposalReview.applying',
+  'xstate.done.actor.0.proposalReview.declining',
+  'xstate.error.actor.0.proposalReview.declining',
 ];
 
 describe('reviewing a proposal with overlapping edits', () => {
-  it('reaches every phase: reviewing, choosing, applying, done, refused and stale', () => {
+  it('reaches every phase: reviewing, choosing, applying, declining, done, declined, refused and stale', () => {
     expect(overlapping.deadNodeIds).toEqual([]);
     expect(eventTypesWithoutEdges(overlapping, eventNames)).toEqual([]);
   });
@@ -130,14 +140,17 @@ describe('reviewing a proposal with overlapping edits', () => {
         return true;
       })
     ).toEqual([]);
+    expect(overlapping.edges.some((edge) => edge.event.type === 'REVIEW' && !hasState(edge.fromSnapshot, 'reviewing'))).toBe(true);
+  });
+
+  it('leaves the text it was given in every state a refresh can arrive', () => {
     expect(
       edgeBreaches(overlapping, (edge, from, to) => {
-        if (edge.event.type !== 'REFRESH' || hasState(from, 'done') || hasState(from, 'applying')) return true;
+        if (edge.event.type !== 'REFRESH') return true;
         const event = edge.event as any;
         return context(to).proposal === event.proposal && context(to).conflicts === event.conflicts;
       })
     ).toEqual([]);
-    expect(overlapping.edges.some((edge) => edge.event.type === 'REVIEW' && !hasState(edge.fromSnapshot, 'reviewing'))).toBe(true);
   });
 
   it('goes stale only when the text changed under the choices or the applying found it changed', () => {
@@ -165,7 +178,9 @@ describe('reviewing a proposal with overlapping edits', () => {
   });
 
   it('refuses only after an applying that failed, and can be reviewed again', () => {
-    const into = overlapping.edges.filter((edge) => hasState(edge.toSnapshot, 'refused') && !hasState(edge.fromSnapshot, 'refused'));
+    const into = overlapping.edges.filter(
+      (edge) => hasState(edge.toSnapshot, 'refused') && !hasState(edge.fromSnapshot, 'refused') && hasState(edge.fromSnapshot, 'applying')
+    );
     expect(into.length).toBeGreaterThan(0);
     expect(
       into.every((edge) => {
@@ -176,14 +191,32 @@ describe('reviewing a proposal with overlapping edits', () => {
     expect(overlapping.edges.some((edge) => edge.event.type === 'REVIEW' && hasState(edge.fromSnapshot, 'refused'))).toBe(true);
   });
 
-  it('holds no state of its own beyond the text, the choices and the consent', () => {
+  it('declines only from reading, and only finishes once the decision was recorded', () => {
+    expect(
+      edgeBreaches(overlapping, (edge, from, to) => {
+        if (edge.event.type !== 'DECLINE') return true;
+        return hasState(from, 'reviewing') ? hasState(to, 'declining') : edge.from === edge.to;
+      })
+    ).toEqual([]);
+    const finished = overlapping.edges.filter((edge) => hasState(edge.toSnapshot, 'declined') && !hasState(edge.fromSnapshot, 'declined'));
+    expect(finished.length).toBeGreaterThan(0);
+    expect(finished.every((edge) => edge.event.type === 'xstate.done.actor.0.proposalReview.declining')).toBe(true);
+    const failed = overlapping.edges.filter(
+      (edge) => hasState(edge.toSnapshot, 'refused') && !hasState(edge.fromSnapshot, 'refused') && hasState(edge.fromSnapshot, 'declining')
+    );
+    expect(failed.length).toBeGreaterThan(0);
+    expect(failed.every((edge) => edge.event.type === 'xstate.error.actor.0.proposalReview.declining')).toBe(true);
+  });
+
+  it('holds no state of its own beyond the text, the choices, the consent and the two decisions', () => {
     expect(
       breaches(overlapping, (snapshot) => {
         const keys = Object.keys(context(snapshot)).sort();
-        return keys.join(',') === ['apply', 'choices', 'conflicts', 'consented', 'proposal'].join(',');
+        return keys.join(',') === ['apply', 'choices', 'conflicts', 'consented', 'decline', 'proposal'].join(',');
       })
     ).toEqual([]);
     expect(edgeBreaches(overlapping, (edge, from, to) => context(from).apply === context(to).apply)).toEqual([]);
+    expect(edgeBreaches(overlapping, (edge, from, to) => context(from).decline === context(to).decline)).toEqual([]);
   });
 
   it('can always be brought back to rest', () => {

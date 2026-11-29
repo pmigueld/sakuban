@@ -31,9 +31,9 @@ Measured on a ten-core Mac with `SAKUBAN_TEST_WORKERS=3`, back to back on one ma
 | | git processes | CPU (user+sys) | wall |
 | --- | --- | --- | --- |
 | before | 8,710 | 164–183 s | 73–83 s |
-| after | 6,234 | 143–168 s | 67–79 s |
+| after | 6,743 | 143–168 s | 67–79 s |
 
-The after run includes the ten property tests added with this change, which build repositories and start about a thousand git processes of their own; without them the run starts about 5,220 and costs about 140 s of CPU. Most of what is left is the real work of finalising each run (a diff, `log`, `merge-base`, `status`, `ls-tree` and one batched `cat-file`), one `status`, `add` and `commit` when leftovers are committed, one probe or state read per operation, and the tests' own fixtures.
+The after count was taken once the review's fixes were in, the copied workspace's index refresh among them; the CPU and wall figures were taken just before those fixes, which added about four hundred processes. The after run includes the property tests added with this change, which build repositories and start 1,125 git processes of their own; without them the run starts about 5,620, about a third fewer than before. Most of what is left is the real work of finalising each run (a diff, `log`, `merge-base`, `status`, `ls-tree` and one batched `cat-file`), one `status`, `add` and `commit` when leftovers are committed, one probe or state read per operation, and the tests' own fixtures.
 
 **Two kinds of commit.**
 

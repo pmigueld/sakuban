@@ -19,4 +19,4 @@ Sakuban is built by several agents at once, each in its own worktree, each runni
 | Processes at most | 92 | 27-30 |
 | Failed tests | 34-35 per run | 1 in one run, then 0 after the load fixes |
 
-The higher of each pair of figures was measured while four stray busy loops held four cores. One run alone went from 43-50 s and 250-264 s of CPU to 38 s and 217 s. Even forced to nine workers each, three runs at once now pass. Fewer git processes help too: a server test run starts 6,234 of them instead of 8,710 (ADR 0010).
+The higher of each pair of figures was measured while four stray busy loops held four cores. One run alone went from 43-50 s and 250-264 s of CPU to 38 s and 217 s. Even forced to nine workers each, three runs at once now pass. Fewer git processes help too: a server test run starts about 5,620 of them instead of 8,710, besides the ones its new equivalence tests start (ADR 0010).

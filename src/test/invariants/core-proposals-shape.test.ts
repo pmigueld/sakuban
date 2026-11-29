@@ -48,11 +48,12 @@ function referenceChapterProposals(file: ProposalFile, now: string, out: Proposa
         path,
         sectionId: section.id,
         title: section.title,
+        base: before ? sectionSource(base!, before) : '',
         current: text,
         proposed,
         insert: null,
         beforeId: null,
-        edited: !before || text !== sectionSource(base!, before),
+        edited: !before || text !== (before ? sectionSource(base!, before) : ''),
       });
     } else if (before) {
       beyond = true;
@@ -64,6 +65,7 @@ function referenceChapterProposals(file: ProposalFile, now: string, out: Proposa
         path,
         sectionId: null,
         title: section.title,
+        base: '',
         current: '',
         proposed,
         insert: ownText(theirs, section),
@@ -91,6 +93,7 @@ function referenceChapterProposals(file: ProposalFile, now: string, out: Proposa
       path,
       sectionId: section.id,
       title: section.title,
+      base: subtreeSource(base!, section),
       current: text,
       proposed: '',
       insert: null,
@@ -114,12 +117,12 @@ function referenceProposals(files: ProposalFile[], current: (path: string) => st
     const now = current(path);
     if (file.proposed === null) {
       if (now !== null) {
-        proposals.push({ ...whole, key: path, kind: 'remove-chapter', path, title: path, current: now, proposed: '', edited: now !== file.base });
+        proposals.push({ ...whole, key: path, kind: 'remove-chapter', path, title: path, base: file.base ?? '', current: now, proposed: '', edited: now !== file.base });
       }
     } else if (now === null) {
       if (file.base === null) {
         const title = parseChapter({ path, content: file.proposed }).title;
-        proposals.push({ ...whole, key: path, kind: 'new-chapter', path, title, current: '', proposed: file.proposed, insert: file.proposed, edited: false });
+        proposals.push({ ...whole, key: path, kind: 'new-chapter', path, title, base: '', current: '', proposed: file.proposed, insert: file.proposed, edited: false });
       } else {
         beyond.push(path);
       }

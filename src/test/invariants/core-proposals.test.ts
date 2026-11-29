@@ -97,7 +97,8 @@ describe('proposal invariants', () => {
               expect(proposal.current).toBe(sectionSource(mineChapter, mineSection));
               expect(proposal.current).not.toBe(proposal.proposed);
               const baseSection = sectionInChapter(baseChapter, proposal.sectionId!);
-              expect(proposal.edited).toBe(!baseSection || proposal.current !== sectionSource(baseChapter, baseSection));
+              expect(proposal.base).toBe(baseSection ? sectionSource(baseChapter, baseSection) : '');
+              expect(proposal.edited).toBe(!baseSection || proposal.current !== proposal.base);
             } else if (proposal.kind === 'add') {
               const theirSection = sectionInChapter(theirsChapter, proposal.key.split('#')[1])!;
               expect(proposal.sectionId).toBeNull();
@@ -111,7 +112,8 @@ describe('proposal invariants', () => {
               const mineSection = sectionInChapter(mineChapter, proposal.sectionId!)!;
               expect(proposal.current).toBe(subtreeSource(mineChapter, mineSection));
               const baseSection = sectionInChapter(baseChapter, proposal.sectionId!);
-              if (baseSection) expect(proposal.edited).toBe(proposal.current !== subtreeSource(baseChapter, baseSection));
+              expect(proposal.base).toBe(subtreeSource(baseChapter, baseSection!));
+              expect(proposal.edited).toBe(proposal.current !== proposal.base);
             } else {
               expect(['new-chapter', 'remove-chapter']).toContain(proposal.kind);
             }

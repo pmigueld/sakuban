@@ -113,7 +113,7 @@ export const canvasGestureMachine = setup({
               entry: ['clearSelection', 'capturePointer', 'markPanning'],
               exit: 'unmark',
               on: {
-                MOVE: [{ guard: 'released', target: '#idle' }, { actions: 'panBy' }],
+                MOVE: [{ guard: 'released', target: '#settling' }, { actions: 'panBy' }],
                 RELEASE: '#settling',
                 CANCEL: '#settling',
                 BLUR: '#settling',

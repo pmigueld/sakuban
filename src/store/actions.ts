@@ -581,10 +581,8 @@ export async function saveSectionSource(ref: string, baseSource: string, source:
   if (firstLine === undefined) return { saved: false, reason: 'A section needs its heading. To remove the section, use Delete.' };
   if (!parseHeadingLine(firstLine)) return { saved: false, reason: 'A section needs a heading on its first line.' };
 
-  let savedRef = ref;
   let swallowed: string[] = [];
   const target = onSection(ref, (chapter, section) => {
-    savedRef = ref;
     if (sectionSource(chapter, section) !== baseSource) return null;
     const content = replaceSectionSource(chapter, section, source);
     const next = parseChapter({ path: chapter.path, content });
@@ -593,8 +591,7 @@ export async function saveSectionSource(ref: string, baseSource: string, source:
 
     const index = chapter.sections.indexOf(section);
     const renamed = next.sections[index];
-    savedRef = renamed?.ref ?? ref;
-    if (savedRef === ref) return content;
+    if (!renamed || renamed.ref === ref) return content;
     const refs = new Map([[ref, renamed.ref]]);
     const added = next.sections.length - chapter.sections.length;
     for (let i = index + 1; i < chapter.sections.length; i++) {

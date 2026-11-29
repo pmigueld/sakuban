@@ -18,6 +18,7 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json && node scripts/comments.mjs",
     "lint:comments": "node scripts/comments.mjs",
+    "verify:tla": "node scripts/tla.mjs",
     "test": "vitest run",
     "test:desktop": "cargo test --manifest-path src-tauri/Cargo.toml",
     "test:watch": "vitest"

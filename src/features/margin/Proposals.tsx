@@ -93,7 +93,7 @@ function ProposalCard({ proposal, readOnly, editedSince, onAccept, onDecide }: P
   );
 }
 
-export interface ProposalListProps extends ProposalActions {
+interface ProposalListProps extends ProposalActions {
   files: ProposalFile[] | null;
   decisions: Record<string, ProposalDecision>;
   readOnly: boolean;

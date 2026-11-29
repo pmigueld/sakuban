@@ -110,7 +110,7 @@ export function costLabel(run: Run): string {
   return `${formatCost(run.usage.costUsd)}${run.usage.costIsEstimate ? ' est.' : ''}`;
 }
 
-export interface Drift {
+interface Drift {
   kind: 'current' | 'stale' | 'orphaned';
   text: string;
 }

@@ -4,7 +4,7 @@ import { select, setSwitcherOpen } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { CommandPalette } from '../../ui/CommandPalette';
 
-export interface SwitcherHit {
+interface SwitcherHit {
   ref: string;
   title: string;
   context: string;

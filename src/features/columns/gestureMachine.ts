@@ -30,7 +30,7 @@ export type GestureEvent =
   | { type: 'ESCAPE' }
   | { type: 'BLUR' };
 
-export interface GestureContext {
+interface GestureContext {
   press: Press | null;
   ref: string | null;
   x: number;

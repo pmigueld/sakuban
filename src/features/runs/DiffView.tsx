@@ -1,9 +1,9 @@
 import { memo } from 'react';
 import { diffWordsWithSpace } from 'diff';
 
-export type DiffLineKind = 'file' | 'hunk' | 'add' | 'del' | 'context' | 'meta';
+type DiffLineKind = 'file' | 'hunk' | 'add' | 'del' | 'context' | 'meta';
 
-export interface DiffLine {
+interface DiffLine {
   kind: DiffLineKind;
   text: string;
 }
@@ -64,7 +64,7 @@ export const DiffView = memo(function DiffView({ diff, hideFileNames = false }: 
   );
 });
 
-export interface WordChange {
+interface WordChange {
   kind: 'same' | 'add' | 'del';
   text: string;
 }

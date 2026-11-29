@@ -2,7 +2,7 @@ import type { ComponentProps } from 'react';
 import { Button as SdkButton } from '@ui-sdk/react/button';
 import { Tooltip } from './Tooltip';
 
-export type ButtonVariant = 'default' | 'primary' | 'quiet' | 'danger' | 'chip';
+type ButtonVariant = 'default' | 'primary' | 'quiet' | 'danger' | 'chip';
 export type ButtonSize = 'md' | 'sm';
 
 export interface ButtonProps extends ComponentProps<typeof SdkButton> {

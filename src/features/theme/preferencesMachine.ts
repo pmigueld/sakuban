@@ -95,7 +95,7 @@ export function isDark(theme: Theme, mode: Mode, systemIsDark: boolean): boolean
   return mode === 'dark' || (mode === 'system' && systemIsDark);
 }
 
-export function applyAppearanceToDOM(appearance: { theme: Theme; palette: Palette; dark: boolean; accent: Accent }): void {
+function applyAppearanceToDOM(appearance: { theme: Theme; palette: Palette; dark: boolean; accent: Accent }): void {
   if (typeof document === 'undefined') return;
 
   const { theme, palette, dark, accent } = appearance;

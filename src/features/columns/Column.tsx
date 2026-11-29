@@ -321,6 +321,7 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
       if (nextWidth === width || nextWidth === 0) return;
       width = nextWidth;
       virtualizer.measure();
+      virtualizer.getVirtualItems();
       for (const item of virtualizer.elementsCache.values()) virtualizer.measureElement(item as HTMLElement);
     });
     observer.observe(element);
@@ -360,7 +361,7 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
     if (mode !== 'windowed') return true;
     return neededIndexes(request).every((index) => {
       const item = virtualizer.measurementsCache[index];
-      return item !== undefined && virtualizer.elementsCache.has(item.key);
+      return item !== undefined && virtualizer.elementsCache.has(item.key) && virtualizer.itemSizeCache.has(item.key);
     });
   };
 
@@ -409,6 +410,8 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
     lastWrite.current = instant ? { wanted: top, after: col.scrollTop } : null;
   };
 
+  const viewMeasured = (): boolean => virtualizer.getVirtualItems().every((item) => virtualizer.itemSizeCache.has(item.key));
+
   const finished = (request: AlignRequest & { passes: number }): boolean => {
     const col = colRef.current;
     if (!col) return false;
@@ -418,10 +421,11 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
       const stayed = Math.abs(col.scrollTop - write.after) <= 0.5;
       const short = Math.abs(write.wanted - write.after) > 0.5;
       const atEnd = col.scrollTop >= col.scrollHeight - col.clientHeight - 0.5;
-      if (stayed && short && atEnd) return true;
+      if (stayed && short && atEnd && viewMeasured()) return true;
     }
     const top = desiredTop(request);
-    return top === null || Math.abs(top - col.scrollTop) <= 0.5;
+    if (top === null) return true;
+    return (mode !== 'windowed' || viewMeasured()) && Math.abs(top - col.scrollTop) <= 0.5;
   };
 
   const latest = useRef({ scroll, mounted, finished });

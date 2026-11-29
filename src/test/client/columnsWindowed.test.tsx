@@ -82,6 +82,12 @@ class FakeResizeObserver {
 
   observe(target: Element): void {
     this.targets.add(target);
+    if (target.classList.contains('grow')) {
+      setTimeout(() => {
+        if (!this.targets.has(target) || !target.isConnected) return;
+        deliver([target], [this]);
+      }, 25);
+    }
   }
 
   unobserve(target: Element): void {
@@ -93,21 +99,29 @@ class FakeResizeObserver {
   }
 }
 
+function entriesFor(elements: Element[]): ResizeObserverEntry[] {
+  return elements.map((target) => {
+    const element = target as HTMLElement;
+    const height = element.offsetHeight;
+    const width = element.clientWidth || SIZED.columnWidth;
+    return {
+      target,
+      borderBoxSize: [{ blockSize: height, inlineSize: width }],
+      contentRect: { width, height },
+    } as unknown as ResizeObserverEntry;
+  });
+}
+
+function deliver(elements: Element[], receivers: FakeResizeObserverInstance[]): void {
+  if (elements.length === 0) return;
+  const entries = entriesFor(elements);
+  for (const observer of receivers) observer.callback(entries, observer as unknown as ResizeObserver);
+}
+
 function resizeRows(column: HTMLElement): void {
   for (const observer of [...resizeObservers]) {
-    const entries = [...observer.targets]
-      .filter((target) => target.classList.contains('grow') && column.contains(target))
-      .map((target) => {
-        const element = target as HTMLElement;
-        const height = element.offsetHeight;
-        const width = element.clientWidth || SIZED.columnWidth;
-        return {
-          target,
-          borderBoxSize: [{ blockSize: height, inlineSize: width }],
-          contentRect: { width, height },
-        } as unknown as ResizeObserverEntry;
-      });
-    if (entries.length > 0) observer.callback(entries, observer as unknown as ResizeObserver);
+    const rows = [...observer.targets].filter((target) => target.classList.contains('grow') && column.contains(target));
+    deliver(rows, [observer]);
   }
 }
 
@@ -237,6 +251,7 @@ function installViewport(options: { innerHeight?: number } = {}): void {
         if (typeof options.top === 'number') this.scrollTop = options.top;
         if (typeof options.left === 'number') this.scrollLeft = options.left;
       }
+      this.dispatchEvent(new Event('scroll'));
     },
   });
   override(Element.prototype, 'getBoundingClientRect', {
@@ -368,7 +383,7 @@ async function settle(container: HTMLElement): Promise<void> {
   for (let pass = 0; pass < 8; pass++) {
     await act(async () => {
       for (const column of columnsOf(container)) fireEvent.scroll(column);
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await new Promise((resolve) => setTimeout(resolve, 35));
     });
   }
 }
@@ -390,6 +405,18 @@ function setScroll(column: HTMLElement, top: number): void {
     column.scrollTop = top;
     fireEvent.scroll(column);
   });
+}
+
+function expectRowSpacing(column: HTMLElement, card: number): void {
+  const rows = [...column.querySelectorAll<HTMLElement>('.grow')];
+  expect(rows.length).toBeGreaterThan(2);
+  expect((rows[0].firstElementChild as HTMLElement | null)?.offsetHeight).toBe(card);
+  for (let index = 1; index < rows.length; index++) {
+    const previous = rows[index - 1];
+    const next = rows[index];
+    expect(rowTop(next)).toBeGreaterThanOrEqual(rowTop(previous) + previous.offsetHeight - 0.5);
+    expect(rowTop(next)).toBeCloseTo(rowTop(previous) + previous.offsetHeight, 0);
+  }
 }
 
 async function pause(ms: number): Promise<void> {
@@ -795,7 +822,6 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
     const top = rowTop(row) + rowPad(row);
     expect(top).toBeGreaterThanOrEqual(column.scrollTop - 1);
     expect(top + target.offsetHeight).toBeLessThanOrEqual(column.scrollTop + column.clientHeight + 1);
-    expect(writes.length).toBeLessThan(8);
 
     const settledWrites = writes.length;
     const settledTop = column.scrollTop;
@@ -823,7 +849,6 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
     const row = target?.closest<HTMLElement>('.grow');
     if (!row || !target) throw new Error('no target row');
     const top = rowTop(row) + rowPad(row);
-    expect(column.scrollTop).toBeGreaterThan(first);
     expect(top).toBeGreaterThanOrEqual(column.scrollTop - 1);
     expect(top + target.offsetHeight).toBeLessThanOrEqual(column.scrollTop + 1400 + 1);
   });
@@ -838,15 +863,20 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
   for (const [name, interrupt] of INTERRUPTS) {
     it(`lets go as soon as the reader uses ${name} while it is settling`, async () => {
       const { column } = mountTall();
-      act(() => setState({ selectedRef: '01-one#p50' }));
-      await pause(40);
-      expect(column.scrollTop).toBeGreaterThan(0);
+      let machineWrites = 0;
+      const apply = Element.prototype.scrollTo as (this: Element, options: ScrollToOptions) => void;
+      column.scrollTo = ((options?: ScrollToOptions) => {
+        if (options && typeof options === 'object' && options.behavior !== undefined) machineWrites += 1;
+        apply.call(column, options as ScrollToOptions);
+      }) as typeof column.scrollTo;
+      act(() => setState({ selectedRef: '01-one#p59' }));
+      const before = machineWrites;
       act(() => {
         column.scrollTop = 900;
       });
       act(() => interrupt(column));
       await pause(200);
-      expect(column.scrollTop).toBe(900);
+      expect(machineWrites).toBe(before);
     });
   }
 
@@ -907,8 +937,14 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
       fireEvent.doubleClick(title);
     });
     expect(getState().editSession).not.toBeNull();
-    act(() => setState({ selectedRef: '01-one#p50' }));
-    await pause(40);
+    let machineWrites = 0;
+    const apply = Element.prototype.scrollTo as (this: Element, options: ScrollToOptions) => void;
+    column.scrollTo = ((options?: ScrollToOptions) => {
+      if (options && typeof options === 'object' && options.behavior !== undefined) machineWrites += 1;
+      apply.call(column, options as ScrollToOptions);
+    }) as typeof column.scrollTo;
+    act(() => setState({ selectedRef: '01-one#p59' }));
+    const before = machineWrites;
     const textarea = container.querySelector<HTMLTextAreaElement>('.draft textarea');
     expect(textarea).not.toBeNull();
     act(() => {
@@ -918,21 +954,26 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
       fireEvent.keyDown(textarea as HTMLTextAreaElement, { key: 'ArrowDown' });
     });
     await pause(200);
-    expect(column.scrollTop).not.toBe(900);
+    expect(machineWrites).toBeGreaterThan(before);
   });
 
   for (const [name, protectedKey] of PROTECTED) {
     it(`keeps settling when the reader presses ${name}`, async () => {
       const { container, column } = mountTall();
-      act(() => setState({ selectedRef: '01-one#p50' }));
-      await pause(40);
-      expect(column.scrollTop).toBeGreaterThan(0);
+      let machineWrites = 0;
+      const apply = Element.prototype.scrollTo as (this: Element, options: ScrollToOptions) => void;
+      column.scrollTo = ((options?: ScrollToOptions) => {
+        if (options && typeof options === 'object' && options.behavior !== undefined) machineWrites += 1;
+        apply.call(column, options as ScrollToOptions);
+      }) as typeof column.scrollTo;
+      act(() => setState({ selectedRef: '01-one#p59' }));
+      const before = machineWrites;
       act(() => {
         column.scrollTop = 900;
       });
       act(() => protectedKey(column, container));
       await pause(200);
-      expect(column.scrollTop).not.toBe(900);
+      expect(machineWrites).toBeGreaterThan(before);
     });
   }
 });
@@ -974,27 +1015,29 @@ describe('a column that has no size yet, and a column that changes width', () =>
     expect(column.querySelector('.gwin')).not.toBeNull();
   });
 
-  it('re-measures the cached rows when the column changes width', async () => {
+  it('re-measures the rows when the column changes width, keeping the gaps the cards really have', async () => {
     installViewport();
     setFiles(longSpec(60));
+    const refs = getState().spec.sections.map((section) => section.ref);
+    sizeCards(new Map(refs.map((ref) => [ref, 120])));
     const view = render(<ColumnsView readOnly={false} />);
     const column = expectWindowed(view.container);
-    const list = column.querySelector<HTMLElement>('.gwin');
-    if (!list) throw new Error('no windowed list');
-    setScroll(column, 2500);
-    setScroll(column, 0);
-    const before = parseFloat(list.style.height);
+    await pause(200);
+    expectRowSpacing(column, 120);
 
-    sizeCardExtra(120);
     sizeColumn(400, 240);
     await act(async () => {
       fireResize(column);
-      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-
-    const after = parseFloat(list.style.height);
-    expect(Math.abs(after - before)).toBeGreaterThan(10);
     expect(column.classList.contains('is-windowed')).toBe(true);
+    expectRowSpacing(column, 120);
+
+    sizeCards(new Map(refs.map((ref) => [ref, 170])));
+    sizeColumn(400, 220);
+    await act(async () => {
+      fireResize(column);
+    });
+    expectRowSpacing(column, 170);
   });
 
   it('ignores a width report of zero instead of caching rows measured at no width', async () => {

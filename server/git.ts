@@ -110,19 +110,28 @@ export interface RepoInfo {
   operation: RepoOperation | null;
 }
 
-interface RepoPaths {
+export interface RepoPaths {
   toplevel: string;
   commonDir: string;
   gitDir: string;
   prefix: string;
 }
 
+type RepoState = Pick<RepoInfo, 'head' | 'branch' | 'operation'>;
+
+interface ConfigText {
+  path: string;
+  text: string | null;
+}
+
 interface KnownRepoPaths {
   paths: RepoPaths;
+  from: string;
   absent: string[];
   marker: string;
   markerKind: 'dir' | 'file';
   markerText: string | null;
+  configs: ConfigText[];
 }
 
 const REPO_PATHS_LIMIT = 256;
@@ -136,6 +145,19 @@ function markerState(path: string): { kind: 'dir' | 'file'; text: string | null 
   } catch {
     return null;
   }
+}
+
+function fileText(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+function configTexts(paths: RepoPaths): ConfigText[] {
+  const files = new Set([join(paths.gitDir, 'config'), join(paths.commonDir, 'config'), join(paths.gitDir, 'config.worktree')]);
+  return [...files].map((path) => ({ path, text: fileText(path) }));
 }
 
 function remember(root: string, paths: RepoPaths): void {
@@ -157,7 +179,15 @@ function remember(root: string, paths: RepoPaths): void {
   const state = markerState(marker);
   if (!state) return;
   if (repoPaths.size >= REPO_PATHS_LIMIT) repoPaths.clear();
-  repoPaths.set(root, { paths, absent, marker, markerKind: state.kind, markerText: state.text });
+  repoPaths.set(root, { paths, from, absent, marker, markerKind: state.kind, markerText: state.text, configs: configTexts(paths) });
+}
+
+function sameRoot(root: string, from: string): boolean {
+  try {
+    return realpathSync(root) === from;
+  } catch {
+    return false;
+  }
 }
 
 function knownPaths(root: string): RepoPaths | null {
@@ -165,15 +195,93 @@ function knownPaths(root: string): RepoPaths | null {
   if (!known) return null;
   const state = markerState(known.marker);
   const stands =
+    sameRoot(root, known.from) &&
     existsSync(known.paths.gitDir) &&
     existsSync(known.paths.toplevel) &&
     state !== null &&
     state.kind === known.markerKind &&
     state.text === known.markerText &&
-    known.absent.every((path) => !existsSync(path));
+    known.absent.every((path) => !existsSync(path)) &&
+    known.configs.every((config) => fileText(config.path) === config.text);
   if (stands) return known.paths;
   repoPaths.delete(root);
   return null;
+}
+
+function branchNameOf(ref: string): string | null {
+  const name = ref.trim();
+  return name === '' || name === 'HEAD' ? null : name;
+}
+
+async function readBranch(root: string): Promise<string | null> {
+  const symbolic = await git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  return symbolic.code === 0 ? symbolic.stdout.trim() : null;
+}
+
+async function readHead(root: string): Promise<Pick<RepoInfo, 'head' | 'branch'> | null> {
+  try {
+    const result = await git(root, ['rev-parse', 'HEAD^{commit}', '--abbrev-ref=loose', 'HEAD']);
+    if (result.code === 0) {
+      const [head = '', ref = ''] = result.stdout.split('\n');
+      return { head: head.trim() || null, branch: ref.trim() === '' ? await readBranch(root) : branchNameOf(ref) };
+    }
+    return { head: null, branch: await readBranch(root) };
+  } catch {
+    return null;
+  }
+}
+
+async function headBranchAndOperation(root: string, gitDir: string): Promise<RepoState | null> {
+  const head = await readHead(root);
+  return head ? { ...head, operation: operationIn(gitDir) } : null;
+}
+
+interface ProbedRepo {
+  paths: RepoPaths;
+  state: RepoState;
+}
+
+async function probeRepoState(root: string): Promise<ProbedRepo | null> {
+  let result: GitResult;
+  try {
+    result = await git(root, [
+      'rev-parse',
+      '--is-inside-work-tree',
+      '--show-toplevel',
+      '--git-common-dir',
+      '--absolute-git-dir',
+      '--show-prefix',
+      'HEAD^{commit}',
+      '--abbrev-ref=loose',
+      'HEAD',
+    ]);
+  } catch {
+    return null;
+  }
+  const [inside, toplevel, common, gitDir, prefix = '', headLine = '', refLine = ''] = result.stdout.split('\n');
+  if (inside !== 'true' || !toplevel) return null;
+  const paths = { toplevel, commonDir: isAbsolute(common) ? common : resolve(root, common), gitDir, prefix };
+  try {
+    if (result.code === 0) {
+      const branch = refLine.trim() === '' ? await readBranch(root) : branchNameOf(refLine);
+      return { paths, state: { head: headLine.trim() || null, branch, operation: operationIn(gitDir) } };
+    }
+    return { paths, state: { head: null, branch: await readBranch(root), operation: operationIn(gitDir) } };
+  } catch {
+    return null;
+  }
+}
+
+export async function repoInfo(root: string): Promise<RepoInfo | null> {
+  const known = knownPaths(root);
+  if (known) {
+    const state = await headBranchAndOperation(root, known.gitDir);
+    return state ? { ...known, ...state } : null;
+  }
+  const probed = await probeRepoState(root);
+  if (!probed) return null;
+  remember(root, probed.paths);
+  return { ...probed.paths, ...probed.state };
 }
 
 async function probeRepoPaths(root: string): Promise<RepoPaths | null> {
@@ -189,42 +297,31 @@ async function probeRepoPaths(root: string): Promise<RepoPaths | null> {
   return { toplevel, commonDir: isAbsolute(common) ? common : resolve(root, common), gitDir, prefix };
 }
 
-async function headBranchAndOperation(
-  root: string,
-  gitDir: string
-): Promise<Pick<RepoInfo, 'head' | 'branch' | 'operation'> | null> {
-  try {
-    const [head, branch] = await Promise.all([
-      git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']),
-      git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
-    ]);
-    let operation: RepoOperation | null = null;
-    if (existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'))) operation = 'rebase';
-    else if (existsSync(join(gitDir, 'MERGE_HEAD'))) operation = 'merge';
-    else if (existsSync(join(gitDir, 'CHERRY_PICK_HEAD'))) operation = 'cherry-pick';
-    else if (existsSync(join(gitDir, 'REVERT_HEAD'))) operation = 'revert';
-    return { head: head.code === 0 ? head.stdout.trim() : null, branch: branch.code === 0 ? branch.stdout.trim() : null, operation };
-  } catch {
-    return null;
-  }
-}
-
-export async function repoInfo(root: string): Promise<RepoInfo | null> {
-  let paths = knownPaths(root);
-  if (!paths) {
-    paths = await probeRepoPaths(root);
-    if (!paths) return null;
-    remember(root, paths);
-  }
-  const state = await headBranchAndOperation(root, paths.gitDir);
-  return state ? { ...paths, ...state } : null;
+export async function repositoryPaths(root: string): Promise<RepoPaths | null> {
+  const known = knownPaths(root);
+  if (known) return known;
+  const paths = await probeRepoPaths(root);
+  if (!paths) return null;
+  remember(root, paths);
+  return paths;
 }
 
 export async function repoInfoUncached(root: string): Promise<RepoInfo | null> {
-  const paths = await probeRepoPaths(root);
-  if (!paths) return null;
-  const state = await headBranchAndOperation(root, paths.gitDir);
-  return state ? { ...paths, ...state } : null;
+  const probed = await probeRepoState(root);
+  return probed ? { ...probed.paths, ...probed.state } : null;
+}
+
+export async function existingRefs(cwd: string, refs: string[]): Promise<Set<string>> {
+  if (refs.length === 0) return new Set();
+  const listed = await git(cwd, ['for-each-ref', '--format=%(refname)', '--', ...refs]);
+  const present = new Set(listed.code === 0 ? listed.stdout.split('\n') : []);
+  return new Set(refs.filter((ref) => present.has(ref)));
+}
+
+export async function headTreeAndBranch(cwd: string): Promise<{ head: string; tree: string; branch: string | null }> {
+  const out = await gitOk(cwd, ['rev-parse', 'HEAD^{commit}', 'HEAD^{tree}', '--abbrev-ref=loose', 'HEAD']);
+  const [head = '', tree = '', ref = ''] = out.split('\n');
+  return { head, tree, branch: ref.trim() === '' ? await readBranch(cwd) : branchNameOf(ref) };
 }
 
 export function specRepoPath(ctx: ServerContext, repo: Pick<RepoInfo, 'prefix'>): string {
@@ -313,12 +410,8 @@ function dirtySpecFilesFrom(status: string, prefix: string): string[] {
 
 export async function worktreeStatus(ctx: ServerContext): Promise<{ repo: RepoInfo | null; git: GitState | null }> {
   const root = ctx.root;
-  let paths = knownPaths(root);
-  if (!paths) {
-    paths = await probeRepoPaths(root);
-    if (!paths) return { repo: null, git: null };
-    remember(root, paths);
-  }
+  const paths = await repositoryPaths(root);
+  if (!paths) return { repo: null, git: null };
   const status = await git(root, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--', ctx.specDir]).catch(() => null);
   if (!status || status.code !== 0) return { repo: null, git: null };
   const repo = repoFromStatus(paths, status.stdout);
@@ -348,17 +441,30 @@ export async function readGitState(ctx: ServerContext, repo: RepoInfo | null): P
   };
 }
 
+export async function userIdentity(cwd: string): Promise<{ name: string | null; email: string | null }> {
+  const result = await git(cwd, ['config', '-z', '--get-regexp', '^user\\.(name|email)$']);
+  if (result.code !== 0 && result.code !== 1) return { name: null, email: null };
+  let name: string | null = null;
+  let email: string | null = null;
+  for (const entry of result.stdout.split('\0')) {
+    if (entry === '') continue;
+    const newline = entry.indexOf('\n');
+    const key = newline === -1 ? entry : entry.slice(0, newline);
+    const value = newline === -1 ? '' : entry.slice(newline + 1);
+    if (key === 'user.name') name = value;
+    else if (key === 'user.email') email = value;
+  }
+  return { name, email };
+}
+
 export async function commitIdentityEnv(cwd: string): Promise<Record<string, string>> {
-  const [name, email] = await Promise.all([
-    git(cwd, ['config', '--get', 'user.name']),
-    git(cwd, ['config', '--get', 'user.email']),
-  ]);
+  const identity = await userIdentity(cwd);
   const env: Record<string, string> = {};
-  if (name.code !== 0 || !name.stdout.trim()) {
+  if (!identity.name?.trim()) {
     env.GIT_AUTHOR_NAME = 'Sakuban';
     env.GIT_COMMITTER_NAME = 'Sakuban';
   }
-  if (email.code !== 0 || !email.stdout.trim()) {
+  if (!identity.email?.trim()) {
     env.GIT_AUTHOR_EMAIL = 'sakuban@localhost';
     env.GIT_COMMITTER_EMAIL = 'sakuban@localhost';
   }

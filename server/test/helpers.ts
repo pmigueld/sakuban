@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Run } from '../../src/core/types.ts';
@@ -53,24 +54,30 @@ export interface WorkspaceOptions {
 }
 
 const templateDirs = new Map<string, string>();
-let templateRoot = '';
 
 function templateFor(signature: string, fill: (root: string, git: (...args: string[]) => string, write: (path: string, content: string) => void) => void): string {
   const cached = templateDirs.get(signature);
   if (cached) return cached;
-  if (templateRoot === '') {
-    templateRoot = mkdtempSync(join(tmpdir(), 'sakuban-workspace-templates-'));
-    process.on('exit', () => rmSync(templateRoot, { recursive: true, force: true }));
+  const shelf = join(tmpdir(), 'sakuban-templates');
+  const dir = join(shelf, createHash('sha256').update(signature).digest('hex').slice(0, 24));
+  if (!existsSync(dir)) {
+    mkdirSync(shelf, { recursive: true });
+    const building = mkdtempSync(join(shelf, 'building-'));
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: building, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).replace(/\n$/, '');
+    const write = (path: string, content: string) => {
+      mkdirSync(dirname(join(building, path)), { recursive: true });
+      writeFileSync(join(building, path), content);
+    };
+    fill(building, git, write);
+    try {
+      renameSync(building, dir);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST' && code !== 'ENOTEMPTY') throw error;
+      rmSync(building, { recursive: true, force: true });
+    }
   }
-  const dir = join(templateRoot, `workspace-${templateDirs.size}`);
-  mkdirSync(dir);
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).replace(/\n$/, '');
-  const write = (path: string, content: string) => {
-    mkdirSync(dirname(join(dir, path)), { recursive: true });
-    writeFileSync(join(dir, path), content);
-  };
-  fill(dir, git, write);
   templateDirs.set(signature, dir);
   return dir;
 }

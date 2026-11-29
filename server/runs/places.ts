@@ -5,7 +5,7 @@ import { join, posix } from 'node:path';
 import type { IsolationMode, Run, RunIsolation } from '../../src/core/types.ts';
 import type { LaunchIsolation } from '../agents.ts';
 import type { ServerContext } from '../context.ts';
-import { git, gitOk, withRepoLock, type RepoInfo } from '../git.ts';
+import { git, gitOk, userIdentity, withRepoLock, type RepoPaths } from '../git.ts';
 import { dockerProgram, forgetIsolationReadiness, sbxProgram } from '../isolation.ts';
 
 const CONTAINER_WORKSPACE = '/work/repo';
@@ -80,9 +80,9 @@ function requireSbx(ctx: ServerContext): string {
 }
 
 async function identityEnv(repoTop: string): Promise<Record<string, string>> {
-  const [name, email] = await Promise.all([git(repoTop, ['config', '--get', 'user.name']), git(repoTop, ['config', '--get', 'user.email'])]);
-  const who = name.code === 0 && name.stdout.trim() ? name.stdout.trim() : 'Sakuban';
-  const where = email.code === 0 && email.stdout.trim() ? email.stdout.trim() : 'sakuban@localhost';
+  const identity = await userIdentity(repoTop);
+  const who = identity.name?.trim() || 'Sakuban';
+  const where = identity.email?.trim() || 'sakuban@localhost';
   return { GIT_AUTHOR_NAME: who, GIT_AUTHOR_EMAIL: where, GIT_COMMITTER_NAME: who, GIT_COMMITTER_EMAIL: where };
 }
 
@@ -130,7 +130,7 @@ export async function checkoutGuards(cwd: string): Promise<string[]> {
   return args;
 }
 
-export async function landResult(repo: RepoInfo, run: Run, from: { bundle: string } | { repo: string; ref: string }): Promise<string> {
+export async function landResult(repo: RepoPaths, run: Run, from: { bundle: string } | { repo: string; ref: string }): Promise<string> {
   const incoming = `refs/sakuban/incoming/${run.id}`;
   return withRepoLock(repo.commonDir, async () => {
     if ('bundle' in from) await gitOk(repo.toplevel, ['bundle', 'verify', '--quiet', from.bundle]);
@@ -177,7 +177,7 @@ async function ensureImage(docker: string, image: string, say: (text: string) =>
   await runOk(docker, ['pull', '--quiet', image], `Pulling ${image}`, { timeoutMs: 30 * 60_000 });
 }
 
-async function makeContainerPlace(ctx: ServerContext, repo: RepoInfo, run: Run, say: (text: string) => void): Promise<RunIsolation> {
+async function makeContainerPlace(ctx: ServerContext, repo: RepoPaths, run: Run, say: (text: string) => void): Promise<RunIsolation> {
   const docker = requireDocker(ctx);
   const image = ctx.user.container.image;
   const volume = placeName(run.id);
@@ -219,7 +219,7 @@ const WORKSPACE_HOLDS = [
   'if git -C /work/repo -c core.hooksPath=/dev/null -c core.fsmonitor=false merge-base --is-ancestor "$1" HEAD 2>/dev/null; then echo holds; else echo other; fi',
 ].join('\n');
 
-async function startContainer(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: Extract<RunIsolation, { mode: 'container' }>): Promise<string> {
+async function startContainer(ctx: ServerContext, repo: RepoPaths, run: Run, isolation: Extract<RunIsolation, { mode: 'container' }>): Promise<string> {
   const docker = requireDocker(ctx);
   const name = storedName(isolation);
   if (!(await volumeExists(docker, name))) throw new Error(VOLUME_GONE);
@@ -294,7 +294,7 @@ export interface PlaceCollected {
   warning?: string | null;
 }
 
-async function collectContainer(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: Extract<RunIsolation, { mode: 'container' }>): Promise<PlaceCollected> {
+async function collectContainer(ctx: ServerContext, repo: RepoPaths, run: Run, isolation: Extract<RunIsolation, { mode: 'container' }>): Promise<PlaceCollected> {
   const docker = requireDocker(ctx);
   const name = storedName(isolation);
   await stopPlace(ctx, isolation);
@@ -418,7 +418,7 @@ function stagingFolder(ctx: ServerContext, name: string): string {
   return join(ctx.stateDir, `${name}.stage`);
 }
 
-async function makeSandboxPlace(ctx: ServerContext, repo: RepoInfo, run: Run, agentProgram: string, say: (text: string) => void): Promise<RunIsolation> {
+async function makeSandboxPlace(ctx: ServerContext, repo: RepoPaths, run: Run, agentProgram: string, say: (text: string) => void): Promise<RunIsolation> {
   const sbx = requireSbx(ctx);
   const name = placeName(run.id);
   const stage = stagingFolder(ctx, name);
@@ -447,7 +447,7 @@ async function startSandbox(ctx: ServerContext, isolation: Extract<RunIsolation,
   await runOk(requireSbx(ctx), ['run', '--detach', '--no-progress', '--name', storedName(isolation)], 'Starting the sandbox', { timeoutMs: 5 * 60_000 });
 }
 
-async function collectSandbox(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: Extract<RunIsolation, { mode: 'sandbox' }>): Promise<PlaceCollected> {
+async function collectSandbox(ctx: ServerContext, repo: RepoPaths, run: Run, isolation: Extract<RunIsolation, { mode: 'sandbox' }>): Promise<PlaceCollected> {
   const sbx = requireSbx(ctx);
   const name = storedName(isolation);
   await stopPlace(ctx, isolation);
@@ -478,7 +478,7 @@ async function collectSandbox(ctx: ServerContext, repo: RepoInfo, run: Run, isol
 
 export function makePlace(
   ctx: ServerContext,
-  repo: RepoInfo,
+  repo: RepoPaths,
   run: Run,
   mode: Exclude<IsolationMode, 'off'>,
   agentProgram: string,
@@ -498,7 +498,7 @@ export interface PlaceLaunch {
 
 export async function preparePlace(
   ctx: ServerContext,
-  repo: RepoInfo,
+  repo: RepoPaths,
   run: Run,
   isolation: RunIsolation,
   executable: string,
@@ -532,7 +532,7 @@ export async function preparePlace(
   };
 }
 
-export function collectPlace(ctx: ServerContext, repo: RepoInfo, run: Run, isolation: RunIsolation): Promise<PlaceCollected> {
+export function collectPlace(ctx: ServerContext, repo: RepoPaths, run: Run, isolation: RunIsolation): Promise<PlaceCollected> {
   return isolation.mode === 'container' ? collectContainer(ctx, repo, run, isolation) : collectSandbox(ctx, repo, run, isolation);
 }
 

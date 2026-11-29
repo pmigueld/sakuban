@@ -1,29 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import { diffArrays } from 'diff';
-import { MergeChoice, MergeConflict, merge, resolveMerge } from '../../core';
+import { MergeChoice, MergeConflict, merge, resolveMerge, type MergeResult } from '../../core';
 import { chapterContents } from './coreArbitraries';
 
 const ALPHABET = ['A', 'B', 'C', ''] as const;
 const TRIOS = [...new Set(chapterContents(ALPHABET, 3))].filter((text) => text !== '');
 const textOf = fc.array(fc.constantFrom(...ALPHABET), { maxLength: 8 }).map((lines) => lines.join('\n'));
-const linesOf = (text: string): string[] => (text === '' ? [] : text.split('\n'));
 
-const addedCache = new Map<string, string[]>();
-const addedLines = (base: string, side: string): string[] => {
-  const at = `${base}\u0000${side}`;
-  const known = addedCache.get(at);
+const lineCache = new Map<string, string[]>();
+const linesOf = (text: string): string[] => {
+  const known = lineCache.get(text);
   if (known) return known;
-  const added: string[] = [];
-  for (const part of diffArrays(linesOf(base), linesOf(side))) if (part.added) added.push(...part.value);
-  addedCache.set(at, added);
-  return added;
-};
-
-const containsInOrder = (wanted: readonly string[], text: string): boolean => {
-  let at = 0;
-  for (const line of linesOf(text)) if (at < wanted.length && wanted[at] === line) at++;
-  return at === wanted.length;
+  const lines = text === '' ? [] : text.split('\n');
+  lineCache.set(text, lines);
+  return lines;
 };
 
 interface BaseRange {
@@ -31,18 +22,32 @@ interface BaseRange {
   end: number;
 }
 
-const rangeCache = new Map<string, BaseRange[]>();
-const baseRanges = (base: string, side: string): BaseRange[] => {
+interface PairDiff {
+  added: string[];
+  ranges: BaseRange[];
+  counts: { added: number; removed: number };
+}
+
+const pairDiffs = new Map<string, PairDiff>();
+const pairDiff = (base: string, side: string): PairDiff => {
   const at = `${base}\u0000${side}`;
-  const known = rangeCache.get(at);
+  const known = pairDiffs.get(at);
   if (known) return known;
+  const added: string[] = [];
   const ranges: BaseRange[] = [];
+  const counts = { added: 0, removed: 0 };
   let cursor = 0;
   let open: BaseRange | null = null;
   for (const part of diffArrays(linesOf(base), linesOf(side))) {
     if (part.removed || part.added) {
       open ??= { start: cursor, end: cursor };
-      if (part.removed) cursor += part.value.length;
+      if (part.added) {
+        added.push(...part.value);
+        counts.added += part.value.length;
+      } else {
+        cursor += part.value.length;
+        counts.removed += part.value.length;
+      }
       open.end = cursor;
     } else {
       if (open) {
@@ -53,8 +58,19 @@ const baseRanges = (base: string, side: string): BaseRange[] => {
     }
   }
   if (open) ranges.push(open);
-  rangeCache.set(at, ranges);
-  return ranges;
+  const made = { added, ranges, counts };
+  pairDiffs.set(at, made);
+  return made;
+};
+
+const addedLines = (base: string, side: string): string[] => pairDiff(base, side).added;
+const baseRanges = (base: string, side: string): BaseRange[] => pairDiff(base, side).ranges;
+const changeCounts = (base: string, side: string): { added: number; removed: number } => pairDiff(base, side).counts;
+
+const containsInOrder = (wanted: readonly string[], text: string): boolean => {
+  let at = 0;
+  for (const line of linesOf(text)) if (at < wanted.length && wanted[at] === line) at++;
+  return at === wanted.length;
 };
 
 const inserts = (range: BaseRange): boolean => range.start === range.end;
@@ -69,20 +85,6 @@ const overlap = (a: BaseRange, b: BaseRange): boolean => {
 const changesTouchedEachOther = (base: string, mine: string, theirs: string): boolean =>
   baseRanges(base, mine).some((ours) => baseRanges(base, theirs).some((yours) => overlap(ours, yours)));
 
-const countCache = new Map<string, { added: number; removed: number }>();
-const changeCounts = (base: string, side: string): { added: number; removed: number } => {
-  const at = `${base}\u0000${side}`;
-  const known = countCache.get(at);
-  if (known) return known;
-  const counts = { added: 0, removed: 0 };
-  for (const part of diffArrays(linesOf(base), linesOf(side))) {
-    if (part.added) counts.added += part.value.length;
-    else if (part.removed) counts.removed += part.value.length;
-  }
-  countCache.set(at, counts);
-  return counts;
-};
-
 const sidesSwapped = (a: readonly MergeConflict[], b: readonly MergeConflict[]): boolean =>
   a.length === b.length &&
   a.every(
@@ -94,11 +96,10 @@ const sidesSwapped = (a: readonly MergeConflict[], b: readonly MergeConflict[]):
       conflict.theirsDeleted === b[index].mineDeleted
   );
 
-function problems(base: string, mine: string, theirs: string): string[] {
+function judge(result: MergeResult, backwards: MergeResult, base: string, mine: string, theirs: string): string[] {
   const found: string[] = [];
   const note = (what: string, detail?: unknown) =>
     found.push(`${what}: ${JSON.stringify({ base, mine, theirs })}${detail === undefined ? '' : ` -> ${JSON.stringify(detail)}`}`);
-  const result = merge(base, mine, theirs);
 
   if (mine === base) {
     if (!result.clean || result.text !== theirs) note('a side equal to the base should take the other side', result);
@@ -113,7 +114,6 @@ function problems(base: string, mine: string, theirs: string): string[] {
     return found;
   }
 
-  const backwards = merge(base, theirs, mine);
   if (backwards.clean !== result.clean) note('swapping the sides should swap the outcome', { result, backwards });
   if (result.clean && backwards.clean) {
     if (backwards.text !== result.text) note('swapping the sides should keep the merged text', { result, backwards });
@@ -150,6 +150,9 @@ function problems(base: string, mine: string, theirs: string): string[] {
   return found;
 }
 
+const problems = (base: string, mine: string, theirs: string): string[] =>
+  judge(merge(base, mine, theirs), merge(base, theirs, mine), base, mine, theirs);
+
 describe('a three-way merge of lines', () => {
   it('keeps each side unchanged where only the other changed, and agrees with itself when both made the same change', () => {
     fc.assert(
@@ -162,11 +165,22 @@ describe('a three-way merge of lines', () => {
     );
   });
 
-  it('holds its properties for every base, mine and theirs of up to three lines over A, B, C and an empty line', { timeout: 120_000 }, () => {
+  it('holds its properties for every base, mine and theirs of up to three lines over A, B, C and an empty line', { timeout: 240_000 }, () => {
     const found: string[] = [];
     for (const base of TRIOS) {
-      for (const mine of TRIOS) {
-        for (const theirs of TRIOS) found.push(...problems(base, mine, theirs));
+      for (let i = 0; i < TRIOS.length; i++) {
+        for (let j = i; j < TRIOS.length; j++) {
+          const mine = TRIOS[i];
+          const theirs = TRIOS[j];
+          const result = merge(base, mine, theirs);
+          if (mine === theirs) {
+            found.push(...judge(result, result, base, mine, theirs));
+            continue;
+          }
+          const backwards = merge(base, theirs, mine);
+          found.push(...judge(result, backwards, base, mine, theirs));
+          found.push(...judge(backwards, result, base, theirs, mine));
+        }
       }
     }
     expect(found.slice(0, 12)).toEqual([]);

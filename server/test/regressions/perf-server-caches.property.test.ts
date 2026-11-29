@@ -150,6 +150,25 @@ describe('a workspace kept between requests', () => {
     expect(readFileSync(path, 'utf8')).toBe('# A\n\nBBBB\n');
   });
 
+  it('names a chapter replaced by another of the same size and mtime as modified', async () => {
+    const ws = setup({ 'spec/01-a.md': '# A\n\nAAAA\n' });
+    const path = join(ws.root, 'spec', '01-a.md');
+    const old = new Date(Date.now() - 10_000);
+    utimesSync(path, old, old);
+    ws.git('update-index', '-q', '--refresh');
+    const before = statSync(path);
+    const replacement = join(ws.root, 'spec', '.replacement');
+    writeFileSync(replacement, '# A\n\nBBBB\n');
+    utimesSync(replacement, before.atime, before.mtime);
+    renameSync(replacement, path);
+    expect(statSync(path).size).toBe(before.size);
+    expect(Math.floor(statSync(path).mtimeMs / 1000)).toBe(Math.floor(before.mtimeMs / 1000));
+    const now = await worktreeStatus(ws.ctx);
+    expect(now.git?.dirtySpecFiles).toEqual(['01-a.md']);
+    const whole = await readGitState(ws.ctx, now.repo);
+    expect(whole?.dirtySpecFiles).toEqual(['01-a.md']);
+  });
+
   it('names the same dirty chapters from one status call as from the whole repository read', async () => {
     const ws = setup(initialFiles());
     let counter = 0;

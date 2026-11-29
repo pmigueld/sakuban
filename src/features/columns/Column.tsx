@@ -449,6 +449,17 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
   useEffect(() => {
     const element = colRef.current;
     if (!element) return;
+    const show = (snapshot: { value: unknown }) => {
+      element.dataset.align = snapshot.value === 'settling' ? 'settling' : 'idle';
+    };
+    show(actor.getSnapshot());
+    const subscription = actor.subscribe(show);
+    return () => subscription.unsubscribe();
+  }, [actor]);
+
+  useEffect(() => {
+    const element = colRef.current;
+    if (!element) return;
     const interrupt = () => actor.send({ type: 'INTERRUPT' });
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;

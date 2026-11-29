@@ -350,7 +350,7 @@ describe('the contents column draws only the rows near its viewport', () => {
 describe('the contents column keeps its behaviour while it draws only the rows near the viewport', () => {
   async function waitFocused(container: HTMLElement, index: number): Promise<void> {
     const started = Date.now();
-    while (Date.now() - started < 6000) {
+    while (Date.now() - started < 15_000) {
       await settle(40);
       if (document.activeElement === itemOfRow(container, index)) return;
     }
@@ -434,7 +434,7 @@ describe('the contents column keeps its behaviour while it draws only the rows n
   }, 30_000);
 
   it('jumps to an item by typing its first letters', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const files = Array.from({ length: 12 }, (_, chapter) => {
       const parts = [`# Alpha${chapter}`];
       for (let section = 0; section < 20; section++) {

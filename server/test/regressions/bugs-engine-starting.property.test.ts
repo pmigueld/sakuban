@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Run, RunIsolation } from '../../../src/core/types.ts';
 import type { ServerContext } from '../../context.ts';
-import type { RepoInfo } from '../../git.ts';
+import type { RepoPaths } from '../../git.ts';
 import { git, gitOk } from '../../git.ts';
 import { createRunEngine, type PlaceOps, type RunEngine } from '../../runs/engine.ts';
 import { placeName, type PlaceLaunch } from '../../runs/places.ts';
@@ -32,7 +32,7 @@ const done = (engine: RunEngine, id: string) => waitFor(() => finished(engine.st
 
 function standInPlaces(delayMs: number): Partial<PlaceOps> {
   return {
-    async makePlace(_ctx: ServerContext, _repo: RepoInfo, run: Run): Promise<RunIsolation> {
+    async makePlace(_ctx: ServerContext, _repo: RepoPaths, run: Run): Promise<RunIsolation> {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
       return { mode: 'sandbox', sandbox: placeName(run.id) };
     },

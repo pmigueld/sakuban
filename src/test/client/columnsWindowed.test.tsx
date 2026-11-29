@@ -371,7 +371,22 @@ function columnAt(container: HTMLElement, depth: number): HTMLElement {
   return column;
 }
 
-function expectWindowed(container: HTMLElement, depth = 1): HTMLElement {
+async function untilColumns(container: HTMLElement, what: string, ready: () => boolean, deadlineMs = 20_000): Promise<void> {
+  const deadline = Date.now() + deadlineMs;
+  for (;;) {
+    if (ready()) return;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+}
+
+async function expectWindowed(container: HTMLElement, depth = 1): Promise<HTMLElement> {
+  await untilColumns(container, `a windowed column at depth ${depth}`, () => {
+    const column = container.querySelector<HTMLElement>(`.gcol[data-depth="${depth}"]`);
+    return column !== null && column.classList.contains('is-windowed') && column.querySelector('.gwin') !== null;
+  });
   const column = columnAt(container, depth);
   expect(column.classList.contains('is-windowed')).toBe(true);
   expect(column.querySelector('.gwin')).not.toBeNull();
@@ -401,26 +416,39 @@ function expectedScroll(spans: Array<{ top: number; bottom: number }>): number {
   return Math.max(0, fits ? (top + bottom) / 2 - COLUMN_HEIGHT / 2 : top - 12);
 }
 
-async function settle(container: HTMLElement): Promise<void> {
-  for (let pass = 0; pass < 8; pass++) {
-    await act(async () => {
-      for (const column of columnsOf(container)) fireEvent.scroll(column);
-      await new Promise((resolve) => setTimeout(resolve, 35));
-    });
-  }
+function columnState(container: HTMLElement): string {
+  return columnsOf(container)
+    .map((column) => {
+      const rows = [...column.querySelectorAll<HTMLElement>('.grow')]
+        .map((row) => `${row.dataset.rowKey}:${row.style.top}:${row.offsetHeight}`)
+        .join(',');
+      return `${column.dataset.align}:${column.scrollTop}:${column.querySelector<HTMLElement>('.gwin')?.style.height ?? ''}:${rows}`;
+    })
+    .join('|');
 }
 
-async function settleMeasured(container: HTMLElement): Promise<void> {
-  for (let pass = 0; pass < 8; pass++) {
+async function settleUntilIdle(container: HTMLElement, measure: boolean, deadlineMs = 20_000): Promise<void> {
+  const deadline = Date.now() + deadlineMs;
+  let previous = '';
+  for (;;) {
     await act(async () => {
       for (const column of columnsOf(container)) {
         fireEvent.scroll(column);
-        resizeRows(column);
+        if (measure) resizeRows(column);
       }
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
+    const columns = columnsOf(container);
+    const idle = columns.length > 0 && columns.every((column) => column.dataset.align === 'idle');
+    const now = columnState(container);
+    if (idle && now === previous) return;
+    if (Date.now() > deadline) throw new Error('timed out waiting for the alignment to come to rest');
+    previous = now;
   }
 }
+
+const settle = (container: HTMLElement): Promise<void> => settleUntilIdle(container, false);
+const settleMeasured = (container: HTMLElement): Promise<void> => settleUntilIdle(container, true);
 
 function setScroll(column: HTMLElement, top: number): void {
   act(() => {
@@ -465,7 +493,7 @@ afterEach(() => {
 });
 
 describe('a sized column draws only the rows near its viewport', () => {
-  it('windows every column once the viewport has a size, and keeps the unmeasured tree otherwise', () => {
+  it('windows every column once the viewport has a size, and keeps the unmeasured tree otherwise', async () => {
     setFiles(longSpec(60));
     const unmeasured = render(<ColumnsView readOnly={false} />);
     expect(unmeasured.container.querySelector('.is-windowed')).toBeNull();
@@ -475,7 +503,7 @@ describe('a sized column draws only the rows near its viewport', () => {
 
     installViewport();
     const windowed = render(<ColumnsView readOnly={false} />);
-    expectWindowed(windowed.container);
+    await expectWindowed(windowed.container);
     for (const column of columnsOf(windowed.container)) expect(column.classList.contains('is-windowed')).toBe(true);
     expect(columnAt(windowed.container, 1).querySelectorAll('.gcard[data-ref]').length).toBeLessThan(30);
     expect(windowed.container.querySelector('[data-ref="01-one#s59"]')).toBeNull();
@@ -485,7 +513,7 @@ describe('a sized column draws only the rows near its viewport', () => {
     installViewport();
     setFiles(longSpec(60));
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container);
+    const column = await expectWindowed(view.container);
     const gwin = column.querySelector<HTMLElement>('.gwin');
     if (!gwin) throw new Error('no windowed list');
     const total = parseFloat(gwin.style.height);
@@ -522,7 +550,7 @@ describe('rows that must never unmount while out of view', () => {
     setState({ selectedRef: '01-one#s40' });
     const view = render(<ColumnsView readOnly={false} />);
     await settle(view.container);
-    const column = expectWindowed(view.container);
+    const column = await expectWindowed(view.container);
     setScroll(column, 0);
     const row = rowOf(view.container, '01-one#s40');
     expect(row).not.toBeNull();
@@ -530,11 +558,11 @@ describe('rows that must never unmount while out of view', () => {
     expect(column.querySelector('[data-ref="01-one#s40"]')).toHaveAttribute('data-light', 'selected');
   });
 
-  it('keeps the card being edited, with its editor, mounted when the column scrolls away', () => {
+  it('keeps the card being edited, with its editor, mounted when the column scrolls away', async () => {
     installViewport();
     setFiles(longSpec(60));
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container);
+    const column = await expectWindowed(view.container);
     const title = column.querySelector<HTMLElement>('[data-ref="01-one#s0"] .gcard-title');
     if (!title) throw new Error('no title');
     act(() => {
@@ -551,11 +579,11 @@ describe('rows that must never unmount while out of view', () => {
     expect(within(card as HTMLElement).getByLabelText('Title')).toBeInTheDocument();
   });
 
-  it('keeps the dragged card mounted when the column scrolls away from it', () => {
+  it('keeps the dragged card mounted when the column scrolls away from it', async () => {
     installViewport();
     setFiles(longSpec(60));
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container);
+    const column = await expectWindowed(view.container);
     const head = column.querySelector<HTMLElement>('[data-ref="01-one#s0"] .gcard-head');
     if (!head) throw new Error('no head');
     act(() => {
@@ -570,12 +598,12 @@ describe('rows that must never unmount while out of view', () => {
     });
   });
 
-  it('keeps the row holding the focused element mounted, and lets it go once focus leaves', () => {
+  it('keeps the row holding the focused element mounted, and lets it go once focus leaves', async () => {
     installViewport();
     setFiles(longSpec(60));
     setState({ runs: [runOn('01-one#s2')] });
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container);
+    const column = await expectWindowed(view.container);
     setScroll(column, 500);
     const runs = column.querySelector<HTMLElement>('[data-ref="01-one#s2"] .gcard-runs');
     if (!runs) throw new Error('no run button');
@@ -605,7 +633,7 @@ describe('alignment with unmounted cards', () => {
     installViewport();
     setFiles(ALIGNED);
     const view = render(<ColumnsView readOnly={false} />);
-    expectWindowed(view.container);
+    await expectWindowed(view.container);
     const refs = getState().spec.sections.map((section) => section.ref);
     expect(refs.length).toBe(15);
 
@@ -643,7 +671,7 @@ describe('alignment with unmounted cards', () => {
     setFiles(ALIGNED);
     setState({ selectedRef: '01-one#a3' });
     const view = render(<ColumnsView readOnly={false} />);
-    expectWindowed(view.container);
+    await expectWindowed(view.container);
     await settle(view.container);
     const column = columnAt(view.container, 1);
     const span = spanOf(view.container, '01-one#alpha');
@@ -655,12 +683,12 @@ describe('alignment with unmounted cards', () => {
 });
 
 describe('the other ways into a card keep working in a windowed column', () => {
-  it('aims at a card that scrolls into view under the pointer during a drag', () => {
+  it('aims at a card that scrolls into view under the pointer during a drag', async () => {
     installViewport();
     setFiles(longSpec(60));
     document.elementFromPoint = () => document.querySelector('[data-ref="01-one#s59"] .gcard-head');
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container);
+    const column = await expectWindowed(view.container);
     const head = column.querySelector<HTMLElement>('[data-ref="01-one#s0"] .gcard-head');
     if (!head) throw new Error('no head');
     act(() => {
@@ -686,7 +714,7 @@ describe('the other ways into a card keep working in a windowed column', () => {
     setState({ selectedRef: '01-one#s0' });
     const view = render(<ColumnsView readOnly={false} />);
     await settle(view.container);
-    const column = expectWindowed(view.container, 2);
+    const column = await expectWindowed(view.container, 2);
     const slot = column.querySelector<HTMLElement>('.gslot');
     expect(slot).not.toBeNull();
     const row = slot?.closest<HTMLElement>('.grow');
@@ -699,12 +727,12 @@ describe('the other ways into a card keep working in a windowed column', () => {
     await waitFor(() => expect(getState().spec.sectionByRef.get('01-one#s0')?.childIds).toHaveLength(1));
   });
 
-  it('drops a card onto a card in another column, with the ghost naming the place', () => {
+  it('drops a card onto a card in another column, with the ghost naming the place', async () => {
     installViewport();
     setFiles(longSpec(60));
     document.elementFromPoint = () => document.querySelector('[data-ref="01-one#one"] .gcard-head');
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container);
+    const column = await expectWindowed(view.container);
     const head = column.querySelector<HTMLElement>('[data-ref="01-one#s0"] .gcard-head');
     if (!head) throw new Error('no head');
     act(() => {
@@ -725,7 +753,7 @@ describe('the other ways into a card keep working in a windowed column', () => {
     setFiles(longSpec(60));
     setState({ selectedRef: '01-one#s0' });
     const view = render(<ColumnsView readOnly={false} />);
-    expectWindowed(view.container);
+    await expectWindowed(view.container);
     await settle(view.container);
     act(() => moveInColumn('down'));
     await settle(view.container);
@@ -748,17 +776,17 @@ describe('the other ways into a card keep working in a windowed column', () => {
     setFiles(longSpec(60));
     setState({ selectedRef: '01-one#s2', contextHighlight: true });
     const view = render(<ColumnsView readOnly={false} />);
-    expectWindowed(view.container);
+    await expectWindowed(view.container);
     await settle(view.container);
     expect(view.container.querySelector('[data-ref="01-one#s2"]')).toHaveAttribute('data-light', 'selected');
     expect(view.container.querySelector('[data-ref="01-one#one"]')).toHaveAttribute('data-light', 'within');
   });
 
-  it('opens the chapter raw text from its opening card', () => {
+  it('opens the chapter raw text from its opening card', async () => {
     installViewport();
     setFiles([file('01-one.md', ['Opening words.', '', '# One', '', '## Alpha', '', 'A body.'].join('\n'))]);
     const view = render(<ColumnsView readOnly={false} />);
-    expectWindowed(view.container, 0);
+    await expectWindowed(view.container, 0);
     const preamble = view.container.querySelector<HTMLElement>('.gpreamble');
     expect(preamble).not.toBeNull();
     act(() => {
@@ -772,7 +800,7 @@ describe('the other ways into a card keep working in a windowed column', () => {
     setFiles([file('01-one.md', ['# One', '', '## Alpha', '', 'A body.', '', '## Beta', '', 'B body.'].join('\n'))]);
     setState({ selectedRef: '01-one#alpha' });
     const view = render(<ColumnsView readOnly={false} />);
-    expectWindowed(view.container);
+    await expectWindowed(view.container);
     await settle(view.container);
     expect(view.container.querySelector('[data-ref="01-one#alpha"]')).toHaveAttribute('data-light', 'selected');
     expect(view.container.querySelector('[data-ref="01-one#beta"]')).toHaveAttribute('data-light', 'near');
@@ -781,7 +809,7 @@ describe('the other ways into a card keep working in a windowed column', () => {
     view.unmount();
 
     const reading = render(<ColumnsView readOnly />);
-    expectWindowed(reading.container);
+    await expectWindowed(reading.container);
     await settle(reading.container);
     expect(reading.container.querySelector('.gcard-grip')).toBeNull();
     expect(reading.container.querySelector('.gslot')).toBeNull();
@@ -790,7 +818,7 @@ describe('the other ways into a card keep working in a windowed column', () => {
 });
 
 describe('the card itself is the same in both column modes', () => {
-  it('keeps the selected card’s markup byte for byte', () => {
+  it('keeps the selected card’s markup byte for byte', async () => {
     setFiles([file('01-one.md', ['# One', '', '## Alpha', '', 'A body.', '', '## Beta', '', 'B body.'].join('\n'))]);
     setState({ selectedRef: '01-one#alpha' });
     const normalized = (html: string | undefined) => html?.replace(/ui-sdk-[A-Za-z0-9_-]+/g, 'ui-sdk-generated');
@@ -799,7 +827,7 @@ describe('the card itself is the same in both column modes', () => {
     full.unmount();
     installViewport();
     const windowed = render(<ColumnsView readOnly={false} />);
-    expectWindowed(windowed.container);
+    await expectWindowed(windowed.container);
     const after = normalized(windowed.container.querySelector<HTMLElement>('[data-ref="01-one#alpha"]')?.outerHTML);
     expect(after).toBe(before);
     expect(after).not.toBeUndefined();
@@ -818,12 +846,12 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
     ),
   ];
 
-  function mountTall(): { container: HTMLElement; column: HTMLElement } {
+  async function mountTall(): Promise<{ container: HTMLElement; column: HTMLElement }> {
     installViewport({ innerHeight: TALL.innerHeight });
     sizeColumn(TALL.column);
     setFiles(PAIRED);
     const view = render(<ColumnsView readOnly={false} />);
-    return { container: view.container, column: expectWindowed(view.container, 2) };
+    return { container: view.container, column: await expectWindowed(view.container, 2) };
   }
 
   it('stops at its live end in fewer passes than the limit, even when the last row measures exactly its estimate', async () => {
@@ -832,7 +860,7 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
     sizeCards(new Map([['01-one#c59', 51]]));
     setFiles(PAIRED);
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container, 2);
+    const column = await expectWindowed(view.container, 2);
     const writes: number[] = [];
     const apply = Element.prototype.scrollTo as (this: Element, options: ScrollToOptions) => void;
     column.scrollTo = ((options?: ScrollToOptions) => {
@@ -865,7 +893,7 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
     const view = render(<ColumnsView readOnly={false} />);
     act(() => setState({ selectedRef: '01-one#a' }));
     await pause(200);
-    const column = expectWindowed(view.container, 2);
+    const column = await expectWindowed(view.container, 2);
     expect(column.querySelector('.gslot')).not.toBeNull();
 
     const writes: Array<{ top: number; behavior: ScrollBehavior }> = [];
@@ -896,7 +924,7 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
     const view = render(<ColumnsView readOnly={false} />);
     act(() => setState({ selectedRef: '01-one#a' }));
     await pause(60);
-    const column = expectWindowed(view.container, 2);
+    const column = await expectWindowed(view.container, 2);
     act(() => setState({ selectedRef: '01-one#b' }));
     await pause(70);
     sizeLayout(true);
@@ -916,7 +944,7 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
     sizeLayout(false);
     setFiles(PAIRED);
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container, 2);
+    const column = await expectWindowed(view.container, 2);
     await pause(60);
     act(() => setState({ selectedRef: '01-one#p59' }));
     await pause(40);
@@ -941,7 +969,7 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
     sizeCards(heights);
     setFiles(PAIRED);
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container, 2);
+    const column = await expectWindowed(view.container, 2);
     const stopReports = startRowReports(column);
     try {
       act(() => setState({ selectedRef: '01-one#p59' }));
@@ -966,7 +994,7 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
     sizeCards(new Map(Array.from({ length: 14 }, (_, index) => [`01-one#c${46 + index}`, 300])));
     setFiles(PAIRED);
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container, 2);
+    const column = await expectWindowed(view.container, 2);
     act(() => setState({ selectedRef: '01-one#p59' }));
     await pause(60);
     const first = column.scrollTop;
@@ -991,7 +1019,7 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
 
   for (const [name, interrupt] of INTERRUPTS) {
     it(`lets go as soon as the reader uses ${name} while it is settling`, async () => {
-      const { column } = mountTall();
+      const { column } = await mountTall();
       let machineWrites = 0;
       const apply = Element.prototype.scrollTo as (this: Element, options: ScrollToOptions) => void;
       column.scrollTo = ((options?: ScrollToOptions) => {
@@ -1059,7 +1087,7 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
   ];
 
   it('keeps settling when the reader presses a key typed in the card editor', async () => {
-    const { container, column } = mountTall();
+    const { container, column } = await mountTall();
     const title = columnAt(container, 1).querySelector<HTMLElement>('[data-ref="01-one#p1"] .gcard-title');
     if (!title) throw new Error('no title to edit');
     act(() => {
@@ -1088,7 +1116,7 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
 
   for (const [name, protectedKey] of PROTECTED) {
     it(`keeps settling when the reader presses ${name}`, async () => {
-      const { container, column } = mountTall();
+      const { container, column } = await mountTall();
       let machineWrites = 0;
       const apply = Element.prototype.scrollTo as (this: Element, options: ScrollToOptions) => void;
       column.scrollTo = ((options?: ScrollToOptions) => {
@@ -1133,7 +1161,7 @@ describe('a column that has no size yet, and a column that changes width', () =>
     installViewport();
     setFiles(longSpec(60));
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container);
+    const column = await expectWindowed(view.container);
     sizeColumn(0);
     await act(async () => {
       fireEvent(window, new Event('resize'));
@@ -1150,7 +1178,8 @@ describe('a column that has no size yet, and a column that changes width', () =>
     const refs = getState().spec.sections.map((section) => section.ref);
     sizeCards(new Map(refs.map((ref) => [ref, 120])));
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container);
+    const column = await expectWindowed(view.container);
+    await settleMeasured(view.container);
     await pause(200);
     expectRowSpacing(column, 120);
 
@@ -1173,11 +1202,13 @@ describe('a column that has no size yet, and a column that changes width', () =>
     installViewport();
     setFiles(longSpec(60));
     const view = render(<ColumnsView readOnly={false} />);
-    const column = expectWindowed(view.container);
+    const column = await expectWindowed(view.container);
     const list = column.querySelector<HTMLElement>('.gwin');
     if (!list) throw new Error('no windowed list');
     setScroll(column, 2500);
+    await settle(view.container);
     setScroll(column, 0);
+    await settle(view.container);
     const before = parseFloat(list.style.height);
     sizeColumn(400, 0);
     await act(async () => {

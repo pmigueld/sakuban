@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
-import { repoInfo, repoInfoUncached } from '../../git.ts';
+import { repositoryPaths, repoInfo, repoInfoUncached } from '../../git.ts';
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -28,7 +28,7 @@ function git(root: string, args: string[]): void {
   });
 }
 
-const OPS = ['init', 'commit', 'branch', 'remove-git', 'reinit'] as const;
+const OPS = ['init', 'commit', 'branch', 'remove-git', 'reinit', 'bare', 'unbare'] as const;
 
 function apply(root: string, op: (typeof OPS)[number], step: number): void {
   try {
@@ -40,7 +40,13 @@ function apply(root: string, op: (typeof OPS)[number], step: number): void {
     }
     if (op === 'branch') git(root, ['checkout', '-q', '-b', `branch-${step}`]);
     if (op === 'remove-git') rmSync(join(root, '.git'), { recursive: true, force: true });
+    if (op === 'bare') git(root, ['config', 'core.bare', 'true']);
+    if (op === 'unbare') git(root, ['config', 'core.bare', 'false']);
   } catch {}
+}
+
+function pathsOf(repo: Awaited<ReturnType<typeof repoInfoUncached>>) {
+  return repo ? { toplevel: repo.toplevel, commonDir: repo.commonDir, gitDir: repo.gitDir, prefix: repo.prefix } : null;
 }
 
 describe('the repository paths a server keeps', () => {
@@ -52,7 +58,9 @@ describe('the repository paths a server keeps', () => {
         for (const op of sequence) {
           step += 1;
           apply(root, op, step);
-          expect(await repoInfo(root)).toEqual(await repoInfoUncached(root));
+          const fresh = await repoInfoUncached(root);
+          expect(await repoInfo(root)).toEqual(fresh);
+          expect(await repositoryPaths(root)).toEqual(pathsOf(fresh));
         }
       }),
       { numRuns: 4 }
@@ -130,5 +138,51 @@ describe('the repository paths a server keeps', () => {
     const now = await repoInfoUncached(second);
     expect(now?.gitDir).not.toBe(before?.gitDir);
     await expect(repoInfo(second)).resolves.toEqual(now);
+  }, 30_000);
+
+  it('lets go of paths when the folder itself disappears', async () => {
+    const root = workspace();
+    git(root, ['init', '-q', '-b', 'main']);
+    const sub = join(root, 'sub');
+    mkdirSync(sub);
+    writeFileSync(join(sub, 'spec.md'), '# B\n');
+    expect((await repositoryPaths(sub))?.prefix).toBe('sub/');
+    rmSync(sub, { recursive: true, force: true });
+    expect(await repositoryPaths(sub)).toBeNull();
+    expect(await repoInfoUncached(sub)).toBeNull();
+    expect(await repoInfo(sub)).toBeNull();
+  }, 30_000);
+
+  it('lets go of paths when a symlinked folder is pointed at another repository', async () => {
+    const first = workspace();
+    const second = workspace();
+    for (const root of [first, second]) {
+      git(root, ['init', '-q', '-b', 'main']);
+      git(root, ['add', '-A']);
+      git(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'first']);
+    }
+    const link = join(first, '..', `link-${process.pid}`);
+    cleanups.push(() => rmSync(link, { force: true }));
+    symlinkSync(first, link);
+    expect((await repositoryPaths(link))?.toplevel).toBe(realpathSync(first));
+    rmSync(link);
+    symlinkSync(second, link);
+    const fresh = await repoInfoUncached(link);
+    expect(await repositoryPaths(link)).toEqual(pathsOf(fresh));
+    expect((await repositoryPaths(link))?.toplevel).toBe(realpathSync(second));
+  }, 30_000);
+
+  it('lets go of paths when the repository becomes bare and takes them again when it is not', async () => {
+    const root = workspace();
+    git(root, ['init', '-q', '-b', 'main']);
+    git(root, ['add', '-A']);
+    git(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'first']);
+    expect(await repositoryPaths(root)).not.toBeNull();
+    git(root, ['config', 'core.bare', 'true']);
+    expect(await repositoryPaths(root)).toBeNull();
+    expect(await repoInfoUncached(root)).toBeNull();
+    expect(await repoInfo(root)).toBeNull();
+    git(root, ['config', 'core.bare', 'false']);
+    expect(await repositoryPaths(root)).toEqual(pathsOf(await repoInfoUncached(root)));
   }, 30_000);
 });

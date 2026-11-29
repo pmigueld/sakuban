@@ -5,7 +5,7 @@ import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
 import { emptyUsage, type Run, type RunIsolation } from '../../../src/core/types.ts';
 import type { ServerContext } from '../../context.ts';
-import { git, gitOk, type RepoInfo } from '../../git.ts';
+import { git, gitOk, type RepoPaths } from '../../git.ts';
 import { createRunEngine, type PlaceOps, type RunEngine } from '../../runs/engine.ts';
 import { placeName, type PlaceLaunch } from '../../runs/places.ts';
 import { RunStore, newRunId } from '../../runs/store.ts';
@@ -24,7 +24,7 @@ interface Calls {
 
 function standInPlaces(calls: Calls, change: (places: Partial<PlaceOps>) => void = () => {}): Partial<PlaceOps> {
   const places: Partial<PlaceOps> = {
-    async makePlace(_ctx: ServerContext, _repo: RepoInfo, run: Run): Promise<RunIsolation> {
+    async makePlace(_ctx: ServerContext, _repo: RepoPaths, run: Run): Promise<RunIsolation> {
       calls.made.push(run.id);
       return { mode: 'sandbox', sandbox: placeName(run.id) };
     },

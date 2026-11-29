@@ -334,6 +334,25 @@ describe('stopping runs', () => {
   });
 });
 
+describe('deleting runs', () => {
+  it('removes the worktree folder when git cannot be run at all', async () => {
+    const ws = setup();
+    const engine = await engineOf(ws);
+    const run = await startOne(engine, 'ok');
+    await done(engine, run.id);
+
+    const path = process.env.PATH;
+    process.env.PATH = join(process.cwd(), '.no-programs-here');
+    try {
+      await expect(engine.deleteRun(run.id)).resolves.toEqual({ ok: true });
+    } finally {
+      process.env.PATH = path;
+    }
+    expect(engine.store.get(run.id)).toBeUndefined();
+    expect(existsSync(run.worktreePath!)).toBe(false);
+  }, 30_000);
+});
+
 describe('restarts', () => {
   it('finalises a run whose process died while the server was down', async () => {
     const ws = setup();

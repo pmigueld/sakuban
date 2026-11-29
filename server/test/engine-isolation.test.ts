@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Run, RunIsolation } from '../../src/core/types.ts';
 import { createApp } from '../app.ts';
 import { createContext, type ServerContext } from '../context.ts';
-import { git, gitOk, type RepoInfo } from '../git.ts';
+import { git, gitOk, type RepoPaths } from '../git.ts';
 import { createRunEngine, READ_ONLY_REASON, type PlaceOps, type RunEngine } from '../runs/engine.ts';
 import { placeName, removePlace, type PlaceLaunch } from '../runs/places.ts';
 import { engineFor, register as registerRuns } from '../runs/routes.ts';
@@ -18,6 +18,16 @@ vi.mock('../isolation.ts', async (original) => ({
   ...(await original<typeof import('../isolation.ts')>()),
   isolationProblem: async () => null,
 }));
+
+const spawnFailure = vi.hoisted(() => ({ error: null as NodeJS.ErrnoException | null }));
+vi.mock('node:child_process', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:child_process')>();
+  const execFile = ((...args: unknown[]) => {
+    if (spawnFailure.error) throw spawnFailure.error;
+    return (real.execFile as (...rest: unknown[]) => unknown)(...args);
+  }) as typeof real.execFile;
+  return { ...real, execFile };
+});
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -37,7 +47,7 @@ interface Calls {
 function standInPlaces(calls: Calls): Partial<PlaceOps> {
   let ready: Promise<void> = new Promise((resolve) => (calls.release = resolve));
   return {
-    async makePlace(_ctx: ServerContext, _repo: RepoInfo, run: Run): Promise<RunIsolation> {
+    async makePlace(_ctx: ServerContext, _repo: RepoPaths, run: Run): Promise<RunIsolation> {
       calls.made.push(run.id);
       await ready;
       ready = Promise.resolve();
@@ -455,6 +465,23 @@ describe('removing a place', () => {
     expect(engine.get(run.id)!.worktreeRemoved).toBe(false);
     expect(existsSync(engine.get(run.id)!.worktreePath!)).toBe(true);
   });
+
+  it('stops before removing anything when spawning git fails for another reason', async () => {
+    const { engine, calls } = await setUpWith(() => {});
+    calls.release();
+    const [run] = await start(engine);
+    await waitFor(() => finished(engine.get(run.id)), 'the run to end');
+
+    spawnFailure.error = Object.assign(new Error('spawn git EMFILE'), { code: 'EMFILE' });
+    try {
+      await expect(engine.deleteRun(run.id)).rejects.toMatchObject({ code: 'EMFILE' });
+    } finally {
+      spawnFailure.error = null;
+    }
+    expect(calls.removed).toEqual([]);
+    expect(engine.get(run.id)).toBeDefined();
+    expect(existsSync(engine.get(run.id)!.worktreePath!)).toBe(true);
+  }, 30_000);
 
   it('keeps the run and its worktree when the program that would remove its place is missing', async () => {
     const { engine, calls } = await setUpWith((places) => {

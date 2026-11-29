@@ -1,0 +1,183 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, delimiter, join } from 'node:path';
+import fc from 'fast-check';
+import { afterEach, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { liveRuns, pathWithoutAgents, recordStart, recordedStart, sameRun, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
+
+const made: string[] = [];
+
+function scratch(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'sakuban-test-run-'));
+  made.push(dir);
+  return dir;
+}
+
+function identities(known: Record<number, string | null>): Identity {
+  return (pid) => known[pid] ?? null;
+}
+
+function living(pids: number[]): Alive {
+  return (pid) => pids.includes(pid);
+}
+
+afterEach(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe('the cores a test run may use', () => {
+  it('splits the budget between the runs that are alive, and never gives a run less than one worker', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 64 }), fc.integer({ min: 0, max: 64 }), (budget, runs) => {
+        const share = shareOf(budget, runs);
+        expect(share).toBeGreaterThanOrEqual(1);
+        expect(share).toBeLessThanOrEqual(budget);
+        if (runs >= 1 && runs <= budget) expect(share * runs).toBeLessThanOrEqual(budget);
+      })
+    );
+  });
+
+  it('counts only runs whose process is still the one that registered, and forgets the others', () => {
+    const registry = scratch();
+    for (const name of ['101-aaaaaaaaaa', '102-bbbbbbbbbb', '103-cccccccccc', '104-dddddddddd', '105-unknown', '106-ffffffffff', 'not-a-run']) writeFileSync(join(registry, name), '');
+    const live = liveRuns(registry, living([101, 103, 104, 105, 106]), identities({ 101: 'aaaaaaaaaa', 103: 'cccccccccc', 104: 'eeeeeeeeee', 105: 'gggggggggg', 106: null }));
+    expect(live.sort()).toEqual(['101-aaaaaaaaaa', '103-cccccccccc', '105-unknown', '106-ffffffffff']);
+    expect(readdirSync(registry).sort()).toEqual(['101-aaaaaaaaaa', '103-cccccccccc', '105-unknown', '106-ffffffffff']);
+  });
+
+  it('takes a living process whose start cannot be read for the run that registered, and a reused id for another', () => {
+    expect(sameRun(7, 'aaaaaaaaaa', living([7]), identities({ 7: 'aaaaaaaaaa' }))).toBe(true);
+    expect(sameRun(7, 'aaaaaaaaaa', living([7]), identities({ 7: 'bbbbbbbbbb' }))).toBe(false);
+    expect(sameRun(7, 'aaaaaaaaaa', living([7]), identities({ 7: null }))).toBe(true);
+    expect(sameRun(7, null, living([7]), identities({ 7: 'bbbbbbbbbb' }))).toBe(true);
+    expect(sameRun(7, 'unknown', living([7]), identities({ 7: 'bbbbbbbbbb' }))).toBe(true);
+    expect(sameRun(7, 'aaaaaaaaaa', living([]), identities({ 7: 'aaaaaaaaaa' }))).toBe(false);
+  });
+
+  it('registers itself and shares the cores with the other live runs on the machine', () => {
+    const base = scratch();
+    const registry = join(base, 'sakuban-test-share');
+    mkdirSync(registry);
+    writeFileSync(join(registry, '7-1111111111'), '');
+    writeFileSync(join(registry, '8-2222222222'), '');
+    const identity = identities({ 6: '0000000000', 7: '1111111111', 8: '3333333333' });
+    expect(workerShare(base, 10, 6, living([6, 7, 8]), identity)).toBe(4);
+    expect(readdirSync(registry).sort()).toEqual(['6-0000000000', '7-1111111111']);
+  });
+
+  it('gives a run alone every core but one, and registers even when its start cannot be read', () => {
+    expect(workerShare(scratch(), 10, 6, living([6]), identities({ 6: '0000000000' }))).toBe(9);
+    expect(workerShare(scratch(), 1, 6, living([6]), identities({ 6: '0000000000' }))).toBe(1);
+    const base = scratch();
+    expect(workerShare(base, 10, 6, living([6]), identities({}))).toBe(9);
+    expect(readdirSync(join(base, 'sakuban-test-share'))).toEqual(['6-unknown']);
+  });
+
+  it('knows a real process by its start, the same whatever the timezone or language it is asked in', () => {
+    let psAnswers = true;
+    try {
+      execFileSync('ps', ['-o', 'pid=', '-p', String(process.pid)], { stdio: 'ignore' });
+    } catch {
+      psAnswers = false;
+    }
+    const own = startOf(process.pid);
+    if (!psAnswers) {
+      expect(own).toBeNull();
+      return;
+    }
+    expect(own).toMatch(/^[0-9a-f]{10}$/);
+    const saved = { TZ: process.env.TZ, LC_ALL: process.env.LC_ALL, LANG: process.env.LANG };
+    try {
+      for (const [tz, lang] of [['America/New_York', 'de_DE.UTF-8'], ['Asia/Tokyo', 'ja_JP.UTF-8'], ['Pacific/Kiritimati', 'fr_FR.UTF-8'], ['UTC', 'C']]) {
+        process.env.TZ = tz;
+        process.env.LC_ALL = lang;
+        process.env.LANG = lang;
+        expect(startOf(process.pid)).toBe(own);
+      }
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    expect(startOf(2147483646)).toBeNull();
+    expect(startOf(0)).toBeNull();
+  });
+
+  it('takes a number of workers or a share of the cores only when one is really given', () => {
+    expect(workerCount(undefined, 4)).toBe(4);
+    expect(workerCount('', 4)).toBe(4);
+    expect(workerCount('  ', 4)).toBe(4);
+    expect(workerCount('0', 4)).toBe(4);
+    expect(workerCount('-2', 4)).toBe(4);
+    expect(workerCount('two', 4)).toBe(4);
+    expect(workerCount('3', 4)).toBe(3);
+    expect(workerCount(' 12 ', 4)).toBe(12);
+    expect(workerCount('50%', 4)).toBe('50%');
+    expect(workerCount('0%', 4)).toBe(4);
+  });
+});
+
+describe('the temporary folder of a test run', () => {
+  it('is the run’s own short folder, which records its start, so whatever a test leaves there goes when the run ends', () => {
+    const root = realpathSync(tmpdir());
+    expect(basename(root)).toMatch(/^skt-\d+-[A-Za-z0-9]{6}$/);
+    expect(readFileSync(join(root, '.start'), 'utf8')).toMatch(/^([0-9a-f]{10}|unknown)$/);
+  });
+
+  it('sweeps the folders of runs whose process has gone or been replaced, and nothing else', () => {
+    const base = scratch();
+    const names = ['skt-101-Ab12Cd', 'skt-102-Ef34Gh', 'skt-103-Ij56Kl', 'skt-104-Mn78Op', 'skt-105-Qr90St', 'skr-106-1111111111-Uv12Wx', 'skr-107-Yz34Ab', 'sakuban-run-108-Cd56Ef', 'sakuban-run-109-Gh78Ij', 'sakuban-test-xyzxyz', 'other'];
+    for (const name of names) mkdirSync(join(base, name));
+    writeFileSync(join(base, 'skt-101-Ab12Cd', '.start'), 'aaaaaaaaaa');
+    writeFileSync(join(base, 'skt-102-Ef34Gh', '.start'), 'bbbbbbbbbb');
+    writeFileSync(join(base, 'skt-103-Ij56Kl', '.start'), 'cccccccccc');
+    writeFileSync(join(base, 'skt-105-Qr90St', '.start'), 'unknown');
+    const swept = sweepStaleRuns(base, living([102, 103, 104, 105, 107, 109]), identities({ 102: 'bbbbbbbbbb', 103: 'dddddddddd', 104: 'eeeeeeeeee', 105: null, 107: 'gggggggggg', 109: 'ffffffffff' }));
+    expect(swept.sort()).toEqual(['sakuban-run-108-Cd56Ef', 'skr-106-1111111111-Uv12Wx', 'skt-101-Ab12Cd', 'skt-103-Ij56Kl']);
+    expect(readdirSync(base).sort()).toEqual(['other', 'sakuban-run-109-Gh78Ij', 'sakuban-test-xyzxyz', 'skr-107-Yz34Ab', 'skt-102-Ef34Gh', 'skt-104-Mn78Op', 'skt-105-Qr90St']);
+  });
+});
+
+describe('the start a run records in its folder', () => {
+  it('is read only when it is whole, so a start being written never makes a living run look replaced', () => {
+    const base = scratch();
+    for (const [name, text] of [['skt-103-Ij56Kl', 'aaaa'], ['skt-104-Mn78Op', 'unk'], ['skt-105-Qr90St', ''], ['skt-106-Uv12Wx', 'bbbbbbbbbb'], ['skt-107-Yz34Ab', 'ccccccccccX']]) {
+      mkdirSync(join(base, name));
+      writeFileSync(join(base, name, '.start'), text);
+    }
+    expect(recordedStart(join(base, 'skt-103-Ij56Kl'))).toBeNull();
+    expect(recordedStart(join(base, 'skt-104-Mn78Op'))).toBeNull();
+    expect(recordedStart(join(base, 'skt-106-Uv12Wx'))).toBe('bbbbbbbbbb');
+    const swept = sweepStaleRuns(base, living([103, 104, 105, 106, 107]), identities({ 103: 'aaaaaaaaaa', 104: 'aaaaaaaaaa', 105: 'aaaaaaaaaa', 106: 'dddddddddd', 107: 'cccccccccc' }));
+    expect(swept).toEqual(['skt-106-Uv12Wx']);
+  });
+
+  it('is written whole, leaving no partial file behind', () => {
+    const folder = scratch();
+    recordStart(folder, 'eeeeeeeeee');
+    recordStart(folder, 'unknown');
+    expect(readdirSync(folder)).toEqual(['.start']);
+    expect(recordedStart(folder)).toBe('unknown');
+  });
+});
+
+describe('the programs a test can find', () => {
+  it('mirrors only the folders that hold an agent program, leaving every other program in place', () => {
+    const base = scratch();
+    const plain = join(base, 'plain');
+    const agents = join(base, 'agents');
+    mkdirSync(plain);
+    mkdirSync(agents);
+    for (const name of ['git', 'node']) writeFileSync(join(plain, name), '');
+    for (const name of ['claude', 'pi', 'git-lfs', 'codex', 'opencode']) writeFileSync(join(agents, name), '');
+    const missing = join(base, 'missing');
+    const path = pathWithoutAgents([plain, agents, missing].join(delimiter), join(base, 'mirrors')).split(delimiter);
+    expect(path[0]).toBe(plain);
+    expect(path[2]).toBe(missing);
+    expect(path[1]).not.toBe(agents);
+    expect(readdirSync(path[1])).toEqual(['git-lfs']);
+    expect(existsSync(join(path[1], 'claude'))).toBe(false);
+  });
+});

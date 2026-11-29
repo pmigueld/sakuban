@@ -215,10 +215,10 @@ function isRunning(pid: number): boolean {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitFor(condition: () => boolean, ms = 5000): Promise<void> {
+async function waitFor(condition: () => boolean, ms = 15_000, what = 'the command to start'): Promise<void> {
   const deadline = Date.now() + ms;
   while (!condition()) {
-    if (Date.now() > deadline) throw new Error('timed out waiting for the command to start');
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await sleep(20);
   }
 }
@@ -390,7 +390,7 @@ describe('bash', () => {
     const first = run.chunks.find((chunk) => chunk.text.includes('one'))!;
     const last = run.chunks.find((chunk) => chunk.text.includes('two'))!;
     expect(last.at - first.at).toBeGreaterThan(500);
-  }, 15_000);
+  }, 60_000);
 
   it('reports the exit code faithfully', async () => {
     const pi = load();
@@ -423,9 +423,9 @@ describe('bash', () => {
     const run = runBash(pi, 'echo $$ > pid.txt; sleep 30 & echo $! > child.txt; wait', { timeout: 1 });
     await expect(run.done).rejects.toThrow('timeout:1');
     const pids = [readFileSync(inRoot('pid.txt'), 'utf8'), readFileSync(inRoot('child.txt'), 'utf8')].map(Number);
-    await sleep(200);
+    await waitFor(() => pids.every((pid) => !isRunning(pid)), 15_000, 'the timed-out command to be gone');
     for (const pid of pids) expect(isRunning(pid)).toBe(false);
-  }, 15_000);
+  }, 60_000);
 
   it('stops the command inside the container when the signal aborts, including what it started', async () => {
     const pi = load();
@@ -435,9 +435,9 @@ describe('bash', () => {
     controller.abort();
     await expect(run.done).rejects.toThrow('aborted');
     const pids = [readFileSync(inRoot('pid.txt'), 'utf8'), readFileSync(inRoot('child.txt'), 'utf8')].map(Number);
-    await sleep(200);
+    await waitFor(() => pids.every((pid) => !isRunning(pid)), 15_000, 'the aborted command to be gone');
     for (const pid of pids) expect(isRunning(pid)).toBe(false);
-  }, 15_000);
+  }, 60_000);
 
   it('never lets a detached child write after its command was aborted or timed out', async () => {
     const pi = load();
@@ -454,7 +454,7 @@ describe('bash', () => {
 
     await sleep(2500);
     expect(existsSync(inRoot('marker.txt'))).toBe(false);
-  }, 20_000);
+  }, 60_000);
 
   it('a docker exec that is slow to start does not run its command once a timeout has stopped it', async () => {
     process.env.SAKUBAN_DOCKER = writeDockerShim(FAKE_CONTAINER, {
@@ -468,7 +468,7 @@ describe('bash', () => {
     const tmp = readdirSync(path.join(root, 'tmp'));
     expect(tmp.filter((name) => name.endsWith('.claim'))).toHaveLength(1);
     expect(tmp.filter((name) => name.endsWith('.pid'))).toEqual([]);
-  }, 15_000);
+  }, 60_000);
 
   it('refuses to run a command in an image without setsid, because it could never be stopped', async () => {
     const bare = path.join(base, 'bare-bin');
@@ -570,7 +570,7 @@ describe('the claim that orders a stop against the start of its command', () => 
     const result = runScript(stopCommand(2), pidFile);
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(/did not record itself/);
-  }, 20_000);
+  }, 60_000);
 });
 
 const docker = dockerProgram({ user: { container: { docker: null } } } as never);

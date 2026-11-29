@@ -9,7 +9,8 @@ const OWNS_ITS_KEYS =
 function typing(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return true;
+  return target.closest('[contenteditable]:not([contenteditable="false"])') !== null;
 }
 
 export interface RevealTarget {
@@ -39,7 +40,7 @@ export const documentRevealMachine = setup({
       input.box.addEventListener('wheel', stop, { passive: true });
       input.box.addEventListener('pointerdown', stop, true);
       input.box.addEventListener('touchstart', stop, { passive: true });
-      window.addEventListener('keydown', onKey, true);
+      window.addEventListener('keydown', onKey);
       const tick = () => {
         const row = input.box.querySelector<HTMLElement>(`[data-doc-row="${input.index}"]`);
         const top = input.box.scrollTop;
@@ -72,7 +73,7 @@ export const documentRevealMachine = setup({
         input.box.removeEventListener('wheel', stop);
         input.box.removeEventListener('pointerdown', stop, true);
         input.box.removeEventListener('touchstart', stop);
-        window.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('keydown', onKey);
       };
     }),
   },

@@ -35,6 +35,7 @@ interface SizedViewport {
   documentHeight: number;
   cardExtra: number;
   cardHeights: Map<string, number>;
+  laidOut: boolean;
 }
 
 const SIZED: SizedViewport = {
@@ -45,6 +46,7 @@ const SIZED: SizedViewport = {
   documentHeight: 0,
   cardExtra: 0,
   cardHeights: new Map<string, number>(),
+  laidOut: true,
 };
 
 function sizeColumn(height: number, width = SIZED.columnWidth): void {
@@ -62,6 +64,10 @@ function sizeCardExtra(extra: number): void {
 
 function sizeCards(heights: Map<string, number>): void {
   SIZED.cardHeights = heights;
+}
+
+function sizeLayout(laidOut: boolean): void {
+  SIZED.laidOut = laidOut;
 }
 
 interface FakeResizeObserverInstance {
@@ -125,6 +131,21 @@ function resizeRows(column: HTMLElement): void {
   }
 }
 
+function startRowReports(column: HTMLElement): () => void {
+  let frame = 0;
+  let running = true;
+  const report = () => {
+    if (!running) return;
+    resizeRows(column);
+    frame = requestAnimationFrame(report);
+  };
+  frame = requestAnimationFrame(report);
+  return () => {
+    running = false;
+    cancelAnimationFrame(frame);
+  };
+}
+
 function fireResize(target: Element): void {
   for (const observer of [...resizeObservers]) {
     if (!observer.targets.has(target)) continue;
@@ -165,7 +186,7 @@ function cardHeight(ref: string | undefined): number {
 }
 
 function contentHeight(element: Element | null): number {
-  if (!element) return 0;
+  if (!element || !SIZED.laidOut) return 0;
   if (element.classList.contains('ggroup-label')) return 20;
   if (element.classList.contains('gpreamble')) return 60;
   if (element.classList.contains('gslot')) return 44;
@@ -192,12 +213,13 @@ function installViewport(options: { innerHeight?: number } = {}): void {
   SIZED.documentHeight = 0;
   SIZED.cardExtra = 0;
   SIZED.cardHeights = new Map<string, number>();
+  SIZED.laidOut = true;
   override(window, 'innerHeight', { value: SIZED.innerHeight, writable: true });
   override(globalThis, 'ResizeObserver', { value: FakeResizeObserver as unknown as typeof ResizeObserver });
   override(HTMLElement.prototype, 'offsetHeight', {
     get(this: HTMLElement) {
       if (this.classList.contains('gcol')) return SIZED.columnHeight;
-      if (this.classList.contains('grow')) return rowPad(this) + contentHeight(this.firstElementChild);
+      if (this.classList.contains('grow')) return SIZED.laidOut ? rowPad(this) + contentHeight(this.firstElementChild) : 0;
       return contentHeight(this);
     },
   });
@@ -846,10 +868,10 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
     const column = expectWindowed(view.container, 2);
     expect(column.querySelector('.gslot')).not.toBeNull();
 
-    const writes: number[] = [];
+    const writes: Array<{ top: number; behavior: ScrollBehavior }> = [];
     const apply = Element.prototype.scrollTo as (this: Element, options: ScrollToOptions) => void;
     column.scrollTo = ((options?: ScrollToOptions) => {
-      if (options && typeof options === 'object' && typeof options.top === 'number' && options.behavior !== undefined) writes.push(options.top);
+      if (options && typeof options === 'object' && typeof options.top === 'number' && options.behavior !== undefined) writes.push({ top: options.top, behavior: options.behavior });
       apply.call(column, options as ScrollToOptions);
     }) as typeof column.scrollTo;
 
@@ -863,7 +885,79 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
     expect(top).toBeGreaterThanOrEqual(column.scrollTop - 1);
     expect(top + slot.offsetHeight).toBeLessThanOrEqual(column.scrollTop + column.clientHeight + 1);
     expect(Math.abs(column.scrollTop - (rowTop(row) + row.offsetHeight / 2 - column.clientHeight / 2))).toBeLessThanOrEqual(1);
-    expect(writes.length).toBeLessThan(8);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].behavior).toBe('smooth');
+  });
+
+  it('does not settle a slot whose row has no layout yet', async () => {
+    installViewport();
+    sizeLayout(false);
+    setFiles([file('01-one.md', ['# One', '', '## A', '', 'Text A.', '', '## B', '', 'Text B.'].join('\n'))]);
+    const view = render(<ColumnsView readOnly={false} />);
+    act(() => setState({ selectedRef: '01-one#a' }));
+    await pause(60);
+    const column = expectWindowed(view.container, 2);
+    act(() => setState({ selectedRef: '01-one#b' }));
+    await pause(70);
+    sizeLayout(true);
+    await settleMeasured(view.container);
+
+    const slot = column.querySelector<HTMLElement>('.gslot');
+    expect(slot).not.toBeNull();
+    const row = slot?.closest<HTMLElement>('.grow');
+    if (!row || !slot) throw new Error('no slot row');
+    const centre = rowTop(row) + row.offsetHeight / 2 - column.clientHeight / 2;
+    expect(Math.abs(column.scrollTop - centre)).toBeLessThanOrEqual(1);
+  });
+
+  it('keeps correcting the tall column when its rows had no layout at the selection', async () => {
+    installViewport({ innerHeight: TALL.innerHeight });
+    sizeColumn(TALL.column);
+    sizeLayout(false);
+    setFiles(PAIRED);
+    const view = render(<ColumnsView readOnly={false} />);
+    const column = expectWindowed(view.container, 2);
+    await pause(60);
+    act(() => setState({ selectedRef: '01-one#p59' }));
+    await pause(40);
+    sizeLayout(true);
+    await settleMeasured(view.container);
+
+    const target = view.container.querySelector<HTMLElement>('[data-ref="01-one#c59"]');
+    expect(target).not.toBeNull();
+    const row = target?.closest<HTMLElement>('.grow');
+    if (!row || !target) throw new Error('no target row');
+    const top = rowTop(row) + rowPad(row);
+    expect(top).toBeGreaterThanOrEqual(column.scrollTop - 1);
+    expect(top + target.offsetHeight).toBeLessThanOrEqual(column.scrollTop + column.clientHeight + 1);
+  });
+
+  it('does not accept the end while the virtualizer has outgrown the committed scroll height', async () => {
+    installViewport({ innerHeight: 1000 });
+    sizeColumn(1400);
+    const heights = new Map<string, number>();
+    for (let index = 0; index <= 54; index++) heights.set(`01-one#c${index}`, 51);
+    for (let index = 55; index <= 59; index++) heights.set(`01-one#c${index}`, 300);
+    sizeCards(heights);
+    setFiles(PAIRED);
+    const view = render(<ColumnsView readOnly={false} />);
+    const column = expectWindowed(view.container, 2);
+    const stopReports = startRowReports(column);
+    try {
+      act(() => setState({ selectedRef: '01-one#p59' }));
+      await pause(120);
+    } finally {
+      stopReports();
+    }
+    await settleMeasured(view.container);
+
+    const target = view.container.querySelector<HTMLElement>('[data-ref="01-one#c59"]');
+    expect(target).not.toBeNull();
+    const row = target?.closest<HTMLElement>('.grow');
+    if (!row || !target) throw new Error('no target row');
+    const top = rowTop(row) + rowPad(row);
+    expect(top).toBeGreaterThanOrEqual(column.scrollTop - 1);
+    expect(top + target.offsetHeight).toBeLessThanOrEqual(column.scrollTop + column.clientHeight + 1);
   });
 
   it('keeps correcting while the first position is clamped, until the target has mounted and grown the column', async () => {

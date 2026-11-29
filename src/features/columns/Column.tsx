@@ -354,7 +354,7 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
 
   const measuredItem = (item: VirtualItem): boolean => {
     const element = virtualizer.elementsCache.get(item.key) as HTMLElement | undefined;
-    return element !== undefined && Math.abs(element.offsetHeight - item.size) <= 0.5;
+    return element !== undefined && element.isConnected && element.offsetHeight > 0 && Math.abs(element.offsetHeight - item.size) <= 0.5;
   };
 
   const mounted = (request: AlignRequest): boolean => {
@@ -421,7 +421,8 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
     if (write !== null) {
       const stayed = Math.abs(col.scrollTop - write.after) <= 0.5;
       const short = Math.abs(write.wanted - write.after) > 0.5;
-      const atEnd = col.scrollTop >= col.scrollHeight - col.clientHeight - 0.5;
+      const end = mode === 'windowed' ? Math.max(col.scrollHeight, virtualizer.getTotalSize()) : col.scrollHeight;
+      const atEnd = col.scrollTop >= end - col.clientHeight - 0.5;
       if (stayed && short && atEnd && viewMeasured()) return true;
     }
     const top = desiredTop(request);

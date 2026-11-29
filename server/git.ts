@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import type { Writable } from 'node:stream';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Commit, GitState, RepositoryState } from '../src/core/types.ts';
 import type { ServerContext } from './context.ts';
 import { serial } from './serial.ts';
@@ -117,7 +117,64 @@ interface RepoPaths {
   prefix: string;
 }
 
-const repoPaths = new Map<string, RepoPaths>();
+interface KnownRepoPaths {
+  paths: RepoPaths;
+  absent: string[];
+  marker: string;
+  markerKind: 'dir' | 'file';
+  markerText: string | null;
+}
+
+const REPO_PATHS_LIMIT = 256;
+const repoPaths = new Map<string, KnownRepoPaths>();
+
+function markerState(path: string): { kind: 'dir' | 'file'; text: string | null } | null {
+  try {
+    const info = lstatSync(path);
+    if (info.isDirectory()) return { kind: 'dir', text: null };
+    return { kind: 'file', text: readFileSync(path, 'utf8') };
+  } catch {
+    return null;
+  }
+}
+
+function remember(root: string, paths: RepoPaths): void {
+  let from: string;
+  try {
+    from = realpathSync(root);
+  } catch {
+    return;
+  }
+  const top = paths.toplevel;
+  const below = relative(top, from);
+  if (below.startsWith('..') || isAbsolute(below)) return;
+  const absent: string[] = [];
+  for (let dir = from; dir !== top; dir = dirname(dir)) {
+    if (dirname(dir) === dir) return;
+    absent.push(join(dir, '.git'));
+  }
+  const marker = join(top, '.git');
+  const state = markerState(marker);
+  if (!state) return;
+  if (repoPaths.size >= REPO_PATHS_LIMIT) repoPaths.clear();
+  repoPaths.set(root, { paths, absent, marker, markerKind: state.kind, markerText: state.text });
+}
+
+function knownPaths(root: string): RepoPaths | null {
+  const known = repoPaths.get(root);
+  if (!known) return null;
+  const state = markerState(known.marker);
+  const stands =
+    existsSync(known.paths.gitDir) &&
+    existsSync(known.paths.toplevel) &&
+    state !== null &&
+    state.kind === known.markerKind &&
+    state.text === known.markerText &&
+    known.absent.every((path) => !existsSync(path));
+  if (stands) return known.paths;
+  repoPaths.delete(root);
+  return null;
+}
 
 async function probeRepoPaths(root: string): Promise<RepoPaths | null> {
   let result: GitResult;
@@ -130,10 +187,6 @@ async function probeRepoPaths(root: string): Promise<RepoPaths | null> {
   const [inside, toplevel, common, gitDir, prefix = ''] = result.stdout.split('\n');
   if (inside !== 'true' || !toplevel) return null;
   return { toplevel, commonDir: isAbsolute(common) ? common : resolve(root, common), gitDir, prefix };
-}
-
-function pathsStillStand(paths: RepoPaths): boolean {
-  return existsSync(paths.gitDir) && existsSync(paths.toplevel);
 }
 
 async function headBranchAndOperation(
@@ -157,16 +210,11 @@ async function headBranchAndOperation(
 }
 
 export async function repoInfo(root: string): Promise<RepoInfo | null> {
-  let paths = repoPaths.get(root);
-  if (paths && !pathsStillStand(paths)) {
-    repoPaths.delete(root);
-    paths = undefined;
-  }
+  let paths = knownPaths(root);
   if (!paths) {
-    const probed = await probeRepoPaths(root);
-    if (!probed) return null;
-    paths = probed;
-    repoPaths.set(root, paths);
+    paths = await probeRepoPaths(root);
+    if (!paths) return null;
+    remember(root, paths);
   }
   const state = await headBranchAndOperation(root, paths.gitDir);
   return state ? { ...paths, ...state } : null;
@@ -265,16 +313,11 @@ function dirtySpecFilesFrom(status: string, prefix: string): string[] {
 
 export async function worktreeStatus(ctx: ServerContext): Promise<{ repo: RepoInfo | null; git: GitState | null }> {
   const root = ctx.root;
-  let paths = repoPaths.get(root);
-  if (paths && !pathsStillStand(paths)) {
-    repoPaths.delete(root);
-    paths = undefined;
-  }
+  let paths = knownPaths(root);
   if (!paths) {
-    const probed = await probeRepoPaths(root);
-    if (!probed) return { repo: null, git: null };
-    paths = probed;
-    repoPaths.set(root, paths);
+    paths = await probeRepoPaths(root);
+    if (!paths) return { repo: null, git: null };
+    remember(root, paths);
   }
   const status = await git(root, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--', ctx.specDir]).catch(() => null);
   if (!status || status.code !== 0) return { repo: null, git: null };

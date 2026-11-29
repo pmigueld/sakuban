@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import fc from 'fast-check';
@@ -90,5 +90,33 @@ describe('the repository paths a server keeps', () => {
     git(root, ['worktree', 'remove', '--force', '--', dir]);
     await expect(repoInfo(root)).resolves.toEqual(await repoInfoUncached(root));
     await expect(repoInfo(root)).resolves.toEqual(before);
+  }, 30_000);
+
+  it('notices a repository started inside the folder it found a parent repository for', async () => {
+    const root = workspace();
+    git(root, ['init', '-q', '-b', 'main']);
+    const inner = join(root, 'sub');
+    mkdirSync(inner);
+    writeFileSync(join(inner, 'spec.md'), '# B\n');
+    git(root, ['add', '-A']);
+    git(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'first']);
+    expect((await repoInfo(inner))?.prefix).toBe('sub/');
+    git(inner, ['init', '-q', '-b', 'nested']);
+    await expect(repoInfo(inner)).resolves.toEqual(await repoInfoUncached(inner));
+    expect((await repoInfo(inner))?.prefix).toBe('');
+  }, 30_000);
+
+  it('notices a worktree whose .git file was deleted, and one whose .git file points elsewhere', async () => {
+    const root = workspace();
+    git(root, ['init', '-q', '-b', 'main']);
+    git(root, ['add', '-A']);
+    git(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'first']);
+    const dir = `${root}-worktree`;
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    git(root, ['worktree', 'add', '-q', '--detach', '--', dir, 'HEAD']);
+    expect(await repoInfo(dir)).not.toBeNull();
+    rmSync(join(dir, '.git'));
+    await expect(repoInfo(dir)).resolves.toEqual(await repoInfoUncached(dir));
+    expect(await repoInfo(dir)).toBeNull();
   }, 30_000);
 });

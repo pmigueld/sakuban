@@ -9,7 +9,7 @@ import { createRunEngine, type PlaceOps, type RunEngine } from '../../runs/engin
 import { placeName, type PlaceLaunch } from '../../runs/places.ts';
 import { FAKE_AGENT, INTRO, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
 
-const OPTIONS = { pollMs: 40, killGraceMs: 500 };
+const OPTIONS = { pollMs: 10, killGraceMs: 500 };
 
 let cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {

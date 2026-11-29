@@ -8,7 +8,7 @@ import type { Run } from '../../../src/core/types.ts';
 import { createRunEngine, type RunEngine } from '../../runs/engine.ts';
 import { INTRO, OTHER, finished, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
 
-const OPTIONS = { pollMs: 30, killGraceMs: 400 };
+const OPTIONS = { pollMs: 10, killGraceMs: 400 };
 const FILES = { 'spec/01-intro.md': INTRO, 'spec/02-other.md': OTHER, 'src/app.txt': 'app\n', '.gitignore': 'deps/\n' };
 const node = (code: string) => [process.execPath, '-e', code];
 

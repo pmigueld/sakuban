@@ -7,7 +7,7 @@ import { createRunEngine, type RunEngine } from '../../runs/engine.ts';
 import { RunStore } from '../../runs/store.ts';
 import { finished, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
 
-const OPTIONS = { pollMs: 40, killGraceMs: 500 };
+const OPTIONS = { pollMs: 10, killGraceMs: 500 };
 
 let cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -39,7 +39,7 @@ describe('a server waits for its places, and stranded work can come out again (7
       fc.asyncProperty(fc.date({ min: new Date('2020-01-01T00:00:00Z'), max: new Date('2026-11-01T00:00:00Z') }), async (spawned) => {
         const spawnedAt = spawned.toISOString();
         first.store.writeProc(run.id, { pid: sleeper.pid!, startTime: null, spawnedAt, stdoutOffset: 0, stderrOffset: 0 });
-        const second = await createRunEngine(ws.newContext(), { ...OPTIONS, pollMs: 20 });
+        const second = await createRunEngine(ws.newContext(), { ...OPTIONS, pollMs: 10 });
         cleanups.push(() => second.close());
         const followed = await waitFor(
           () => {

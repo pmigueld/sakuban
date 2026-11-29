@@ -39,7 +39,7 @@ describe('harden the run engine after review (834f4f6)', () => {
             },
           });
           cleanups.push(ws.cleanup);
-          const engine = await createRunEngine(ws.ctx, { pollMs: 30, killGraceMs: graceMs });
+          const engine = await createRunEngine(ws.ctx, { pollMs: 10, killGraceMs: graceMs });
           cleanups.push(() => engine.close());
           const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'lingering', model: 'only' }] });
           const pidFile = join(run.worktreePath!, 'leftover.pid');

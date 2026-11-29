@@ -5,7 +5,7 @@ import type { Run, RunEndReason } from '../../../src/core/types.ts';
 import { createRunEngine, type RunEngine } from '../../runs/engine.ts';
 import { INTRO, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
 
-const OPTIONS = { pollMs: 30, killGraceMs: 400 };
+const OPTIONS = { pollMs: 10, killGraceMs: 400 };
 
 const CLAUSES: Partial<Record<RunEndReason, string>> = {
   'usage-limit': 'reached its usage limit',

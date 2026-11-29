@@ -10,7 +10,7 @@ import { placeName, type PlaceLaunch } from '../../runs/places.ts';
 import { RunStore, newRunId } from '../../runs/store.ts';
 import { INTRO, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
 
-const OPTIONS = { pollMs: 30, killGraceMs: 400 };
+const OPTIONS = { pollMs: 10, killGraceMs: 400 };
 
 interface Calls {
   prepared: string[];

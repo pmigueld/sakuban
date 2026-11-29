@@ -9,7 +9,7 @@ import { quietClock, runLifecycle, type LifecycleEvent } from '../../runs/lifecy
 import { createRunEngine, type RunEngine } from '../../runs/engine.ts';
 import { finished, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
 
-const OPTIONS = { pollMs: 40, killGraceMs: 400 };
+const OPTIONS = { pollMs: 10, killGraceMs: 400 };
 
 let cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {

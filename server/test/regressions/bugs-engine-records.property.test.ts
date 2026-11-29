@@ -8,7 +8,7 @@ import { createRunEngine, processAlive, processStartTime, type RunEngine } from 
 import { RunStore, newRunId } from '../../runs/store.ts';
 import { finished, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
 
-const OPTIONS = { pollMs: 40, killGraceMs: 500 };
+const OPTIONS = { pollMs: 10, killGraceMs: 500 };
 
 let cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {

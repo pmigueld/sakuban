@@ -11,7 +11,7 @@ import { createRunEngine } from '../../runs/engine.ts';
 import { checkoutGuards, landResult } from '../../runs/places.ts';
 import { finished, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
 
-const OPTIONS = { pollMs: 30, killGraceMs: 400 };
+const OPTIONS = { pollMs: 10, killGraceMs: 400 };
 
 let cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {

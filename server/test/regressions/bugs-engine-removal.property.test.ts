@@ -69,7 +69,7 @@ describe('a server waits for its places, and stranded work can come out again (7
       async stopPlace() {},
       removePlace,
     };
-    const engine = await createRunEngine(ws.ctx, { pollMs: 30, killGraceMs: 400, places });
+    const engine = await createRunEngine(ws.ctx, { pollMs: 10, killGraceMs: 400, places });
     cleanups.push(() => engine.close());
     const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: 'ok' }] });
     await waitFor(() => finished(engine.get(run.id)), 'the run to end');

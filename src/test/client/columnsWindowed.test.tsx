@@ -415,32 +415,41 @@ describe('alignment with unmounted cards', () => {
     ),
   ];
 
-  it('puts the selected card and its related cards where the old column would have put them', async () => {
+  it('puts the selected card and its related cards where the old column would have put them, for every selection', async () => {
     installViewport();
     setFiles(ALIGNED);
-    setState({ selectedRef: '01-one#alpha' });
     const view = render(<ColumnsView readOnly={false} />);
     expectWindowed(view.container);
-    await settle(view.container);
-    const targets = alignmentTargets(getState().spec, '01-one#alpha');
+    const refs = getState().spec.sections.map((section) => section.ref);
+    expect(refs.length).toBe(15);
 
-    for (const column of columnsOf(view.container)) {
-      const depth = Number(column.dataset.depth);
-      const refs = targets.get(depth);
-      if (!refs) continue;
-      const spans = refs.map((ref) => spanOf(view.container, ref)).filter((span): span is { top: number; bottom: number } => span !== null);
-      expect(spans.length).toBeGreaterThan(0);
-      const expected = spans.length === refs.length ? expectedScroll(spans) : spans[0].top - 12;
-      expect(Math.abs(column.scrollTop - expected)).toBeLessThanOrEqual(1);
+    for (const selectedRef of refs) {
+      act(() => setState({ selectedRef }));
+      await settle(view.container);
+      const targets = alignmentTargets(getState().spec, selectedRef);
+      const selected = getState().spec.sectionByRef.get(selectedRef);
+      if (!selected) throw new Error(`no section ${selectedRef}`);
+
+      for (const column of columnsOf(view.container)) {
+        const depth = Number(column.dataset.depth);
+        const columnTargets = targets.get(depth);
+        if (!columnTargets) continue;
+        const spans = columnTargets.map((ref) => spanOf(view.container, ref));
+        expect(spans[0]).not.toBeNull();
+        const everyRef = spans.every((span): span is { top: number; bottom: number } => span !== null);
+        const expected = everyRef ? expectedScroll(spans as Array<{ top: number; bottom: number }>) : spans[0]!.top - 12;
+        expect(Math.abs(column.scrollTop - expected)).toBeLessThanOrEqual(1);
+        if (!everyRef) {
+          const first = spans[0] as { top: number; bottom: number };
+          expect(first.top).toBeGreaterThanOrEqual(column.scrollTop);
+          expect(first.top).toBeLessThanOrEqual(column.scrollTop + COLUMN_HEIGHT);
+        }
+      }
+
+      const selectedColumn = columnAt(view.container, selected.depth);
+      const canvas = view.container.querySelector<HTMLElement>('.gcanvas');
+      expect(canvas?.scrollLeft).toBe(Math.max(0, selectedColumn.offsetLeft - (CANVAS_WIDTH - COLUMN_WIDTH) / 2));
     }
-
-    const selectedColumn = columnAt(view.container, 1);
-    const canvas = view.container.querySelector<HTMLElement>('.gcanvas');
-    expect(canvas?.scrollLeft).toBe(Math.max(0, selectedColumn.offsetLeft - (CANVAS_WIDTH - COLUMN_WIDTH) / 2));
-
-    const first = spanOf(view.container, '01-one#a0');
-    expect(first).not.toBeNull();
-    expect((first as { top: number }).top).toBeGreaterThanOrEqual(columnAt(view.container, 2).scrollTop);
   });
 
   it('centres a related set of cards that fits the column', async () => {

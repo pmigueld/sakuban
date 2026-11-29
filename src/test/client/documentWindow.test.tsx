@@ -696,7 +696,7 @@ describe('the document holds its window and its place under review', () => {
 });
 
 describe('the document under review, again', () => {
-  it('keeps revealing while a key is typed, modified or claimed by a control', async () => {
+  it('keeps revealing while a key is typed in, modified or claimed by a control', async () => {
     const { container, box } = open();
     const cases: Array<() => void> = [
       () => {
@@ -718,6 +718,25 @@ describe('the document under review, again', () => {
         const event = new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true, cancelable: true });
         event.preventDefault();
         window.dispatchEvent(event);
+      },
+      () => {
+        const button = document.createElement('button');
+        button.addEventListener('keydown', (event) => event.preventDefault());
+        document.body.appendChild(button);
+        button.focus();
+        fireEvent.keyDown(button, { key: ' ' });
+        button.remove();
+      },
+      () => {
+        const host = document.createElement('div');
+        host.setAttribute('contenteditable', 'true');
+        const child = document.createElement('span');
+        child.textContent = 'editing';
+        host.appendChild(child);
+        document.body.appendChild(host);
+        child.focus();
+        fireEvent.keyDown(child, { key: ' ' });
+        host.remove();
       },
     ];
     for (const [index, fire] of cases.entries()) {

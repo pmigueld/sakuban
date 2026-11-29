@@ -18,11 +18,11 @@ Either side column can be closed, leaving only the document. The centre column n
 
 The centre column shows the specification in one of two ways: as [[#columns-view|columns]], a tree of cards, or as [[#document-view|the document]], the same sections as one flowing page. Columns is what a workspace opens in; the reader's last choice is remembered. The selection carries over when switching, and the margin stays beside either.
 
-The header holds the workspace name, the current git branch with a count of chapters that have uncommitted changes, a count of runs in progress, the switch between the columns and the document, and the quick switcher. The count of runs in progress is a way in as well: it opens the run when one is going, and lists them by section and agent when several are, each opening its run.
+The header holds the workspace name, the current git branch with a count of chapters that have uncommitted changes, a count of runs in progress, the switch between the columns and the document, the quick switcher, and a way to open the [[#keyboard|keyboard shortcuts]]. The count of runs in progress is a way in as well: it opens the run when one is going, and lists them by section and agent when several are, each opening its run.
 
 ## The document <!-- section:id="document-view" status="done" -->
 
-All chapters are rendered one after another in a single scrolling page, set in a serif face at a comfortable measure. A chapter begins with a quiet rule carrying its file name, so the reader always knows which file they are in without the file system intruding on the text.
+All chapters are rendered one after another in a single scrolling page, set in a serif face at a comfortable measure. A chapter begins with a quiet rule carrying its file name, so the reader always knows which file they are in without the file system intruding on the text. When a program has queued a change to a chapter that is not one section's own text — its front matter, opening text, the order of its sections, or the chapter itself — the rule carries an indicator that opens the whole change. A chapter a program queued that the folder does not have yet has an empty chapter header after the last chapter, so its review has a home.
 
 Markdown is rendered in full: headings, emphasis, lists, task lists, tables, block quotes, fenced code, links and images. Wikilinks are rendered as links showing the target's title unless the author gave them their own text; following one scrolls to and selects its target. Markers are never shown.
 
@@ -34,6 +34,8 @@ The specification is written by agents and by other people, and this page can st
 
 Clicking a section selects it. The selected section carries an accent rule in the left margin; its ancestors carry a fainter one, and the sections beneath it a fainter one still, so the path from the top of the chapter to the selection is visible while scrolling. Selecting text with the mouse does not change the selection.
 
+When the keyboard moves the selection, the section takes focus as a named region, so a screen reader announces it and the next Tab reaches its buttons; in reading mode there are none.
+
 The contents column follows the selection and, while the document is what is shown, marks the section at the top of the view. The selected section is part of the page address, so a link to it can be kept or shared.
 
 ### Showing context <!-- section:id="context-highlight" status="done" -->
@@ -42,7 +44,9 @@ With context highlighting on, the document dims everything that would not be sen
 
 ### Marginalia <!-- section:id="marginalia" status="done" -->
 
-Beside each heading the document shows only two small things: the section's status, if it has one, and a count of its runs with a dot and a word for what they did: running or queued while any are, and otherwise how the newest one ended. Nothing else about implementation appears inside the text. The controls for running and editing a section appear beside its heading only when it is selected or under the pointer.
+Beside each heading the document shows only small things: the section's status, if it has one; a count of its runs with a dot and a word for what they did, running or queued while any are, and otherwise how the newest one ended; and a count of changes queued from outside Sakuban, which selects the section and opens its Runs tab. Nothing else about implementation appears inside the text.
+
+Run, Edit and More are mounted only on the selected section. Beside them it shows the keys that reach them: Enter Edit, R Run, M More, each on a small key cap. The selected card in the columns carries the same three buttons and the same key strip. Reading mode has no edit actions, so neither view shows those buttons or their hints.
 
 ### Editing in place <!-- section:id="editing-in-place" status="done" -->
 
@@ -86,13 +90,23 @@ Dragging the empty desk pans the view by hand: sideways through the columns, and
 
 ### Writing in columns <!-- section:id="columns-writing" status="done" -->
 
-Up and Down move within the column, across groups and chapters; Left goes to the parent and Right to the first subsection. Enter or a double click edits the card in place, with the same editor and the same lossless writes as the document. The selected card shows where a new one can go: above it and below it on its own edges, and beneath it as an empty place in the next column, beside the card when it has no subsections and under them when it has. A heading of the sixth level, which can have none, is offered none. A card is moved by [[#moving-cards|dragging it]], or from the keyboard: Alt with Up or Down moves it among its siblings, and its menu also moves, promotes and demotes it. Status and run count sit at the card's top right, and nothing else about implementation appears on a card.
+Up and Down move within the column, across groups and chapters; Left goes to the parent and Right to the first subsection. Enter or a double click edits the card in place, with the same editor and the same lossless writes as the document. The selected card shows where a new one can go: above it and below it on its own edges, and beneath it as an empty place in the next column, beside the card when it has no subsections and under them when it has. A heading of the sixth level, which can have none, is offered none. A card is moved by [[#moving-cards|dragging it]], or from the keyboard: Alt with Up or Down moves it among its siblings, and its menu also moves, promotes and demotes it. Status, run count and a count of changes queued from outside Sakuban sit at the card's top right, and nothing else about implementation appears on a card. The selected card carries Run, Edit and More there and the same key strip under its heading; no other card does. A chapter-wide queued change shows its indicator on the chapter's group label, and a chapter a program queued that the folder does not have yet is shown after the columns, with its review.
 
 ### Moving cards <!-- section:id="moving-cards" status="done" -->
 
 A card is dragged by its heading, where a grip shows on hover and on the selected card. A press that does not travel is still a click. While the card is moving it stays in its place, outlined, and a note follows the pointer with its title, the heading level it will have (`### → ##`) and where it will go. Over another card, the part under the pointer says where: the top half puts it in front of that card, the bottom half after it and its subsections, and the right-hand edge inside it as its last subsection. A bar on that edge of the card shows the place, and the section it will sit beneath is outlined, so the change to the tree is seen before the card is let go. Near the edges of the view the columns scroll by themselves.
 
 The card brings its subsections with it, and every heading among them changes level by the same amount, so the subtree keeps its shape. Letting go writes the move as one change, which undo takes back. Escape, or letting go anywhere else, moves nothing. Some places are refused, with the reason in the note: inside the card's own subsections, below heading level 6, where it already is, and another chapter, since a section belongs to its file. In reading mode nothing can be dragged.
+
+## What is on screen <!-- section:id="viewport" status="done" -->
+
+Columns and the document draw only what is near the viewport. A large specification has thousands of sections, and a view has no use for the ones nobody is reading. The quick switcher and the contents column find the rest, so the owner chose the screen over the browser's own find-in-page.
+
+- **The document** is one list of rows: a chapter's rule, its opening text, each section, the button that adds a first section, and a raw chapter editor. The rows within the viewport and four on each side are mounted, and each is measured as it appears. The selected section, the section being edited, an open raw chapter editor and the row holding the focus are never unmounted. Each section's own markup is unchanged; the chapter's rule holds only the rule, so its raw-text button appears when the rule is pointed at rather than anywhere in the chapter. Going to a section by keyboard, link, the switcher, the contents column, undo or a new section scrolls by its row and is corrected once that row has been measured, and the section named at the top of the view is read from those measurements.
+- **The columns** virtualise each column's own rows: the chapter label, the chapter's opening card, the first-section button, the cards and the child slot. A row stays mounted while it is selected, being edited, being dragged or holding the focus. Alignment scrolls by the measured offsets, waits a frame for the rows it scrolled to to be measured, and corrects; a later selection replaces an earlier one.
+- A view whose height has not been measured, as in a test or a window that is not laid out yet, draws every row, so a view that cannot be measured keeps its old meaning.
+
+What both views leave out: the browser's find-in-page and printing see only the mounted rows, and a scroll bar's length is estimated until its rows have been measured.
 
 ## Contents <!-- section:id="contents" status="done" -->
 
@@ -106,6 +120,8 @@ The margin belongs to the selected section and has four tabs.
 
 ### Runs <!-- section:id="runs-tab" status="done" -->
 
+Changes queued from outside Sakuban for this section come first, in the order they arrived, each labelled by who queued it and when. Every edit in one is shown against the author's text as it is now and accepted or declined on its own, as a run's proposal is; the part that is not a section's own text is reviewed from the chapter's indicator, or here from the entry that carries it. In reading mode they are shown without accept or decline.
+
 The launcher sits at the top: scope (slice or chain), the models of each installed agent as chips to tick, the size of the context that will be sent, and one button that starts a run per ticked model. The choice of models is remembered. When runs cannot be started, the launcher says why, and what it says follows the repository: one made, or a first commit made, outside Sakuban lifts the block without a reload. Where a first checkpoint is what is missing, it offers the History tab. While it is looking for agents it says so; if that fails it gives the reason and a way to try again.
 
 Each agent says how its runs are [[03-execution#isolation|isolated]], in a word with the rest on hover: on the machine, tools in a container, or in a sandbox. An agent whose isolation cannot be used now is shown unavailable, with what to do about it. Where an agent warns about how its sign-in is billed, the warning is shown beside it.
@@ -113,6 +129,8 @@ Each agent says how its runs are [[03-execution#isolation|isolated]], in a word 
 In a copy of Sakuban that [[05-server#run-mode|only reads runs]], the launcher is replaced by one line saying that agents run from the desktop app, and nothing that starts, stops or changes a run is offered anywhere. Everything that can be read still can.
 
 Below it are the section's runs, newest first. Each shows the model, status and, for a failed run, [[03-execution#endings|why it failed]], duration, the four token counts as figures, lines added and removed, whether it proposes changes to the specification, whether its check passed, the verdict, and a mark when the specification has changed since. Runs of a chain higher up that cover this section are listed beneath. Ticking two or more runs enables [[#compare|Compare]]. This tab is where runs are seen, beside the section they belong to; there is no separate list of every run. If the record of runs cannot be read, the tab says so, with the reason, and does not claim that nothing has been run.
+
+While a run on this section is still working, a note says what that means for the author's text: the run works from the version it started with, edits made now are kept, and when its changes come back they are merged with them, with only lines both sides changed asking a choice.
 
 Token counts are shown as figures rather than a proportional bar: cache reads are routinely a hundred times larger than everything else, and a bar would hide the numbers that matter.
 
@@ -162,10 +180,14 @@ The page follows the server's [[05-server#api-events|event stream]], so a change
 | Escape | Leave the editor, asking first if its text has changed; close a run; stop highlighting |
 | Cmd/Ctrl + K | Quick switcher |
 | R | Open the run launcher for the selected section |
+| M | Open the selected section's actions, with the first item focused |
 | X | Toggle context highlighting |
 | `[` and `]` | Toggle the contents and margin columns |
+| `?` | This list of shortcuts |
 
 These belong to the document. While a menu, a tab strip, the contents tree, a segmented control, a select or a dialog has the focus, its keys are its own: arrows move inside it, letters search it and Escape closes it, and none of them reaches the document. Cmd or Ctrl + K works everywhere.
+
+The shortcut sheet and the keyboard are one table: the same rows are what the keys run and what the sheet lists, and they also give the hints beside the menu's items and the key strip on the selected section, so neither can drift from the other. M opens the selected section's actions with the first item focused, and Escape closes that menu and puts focus back on the section. A selection made with the keyboard takes focus on the section, so a screen reader announces it and Tab next reaches its buttons. Alt + Up / Down moves a section in either view.
 
 ## Appearance <!-- section:id="appearance" status="done" -->
 
@@ -183,4 +205,4 @@ The other colours are palettes, not themes. Each is a second set of values for t
 
 ### Controls <!-- section:id="controls" status="done" -->
 
-Buttons, toggles, menus, dialogs, tabs, the contents tree, selects, switches, tooltips, toasts and the quick switcher are built on UI SDK's components, which bring the keyboard behaviour, focus handling and names that assistive technology needs. They arrive unstyled; their whole look is the theme's. Anything that asks the reader to confirm does so in a dialog of the page, never the browser's own.
+Buttons, toggles, menus, dialogs, tabs, the contents tree, selects, switches, tooltips, toasts, the quick switcher and the shortcut list are built on UI SDK's components, which bring the keyboard behaviour, focus handling and names that assistive technology needs. They arrive unstyled; their whole look is the theme's. Anything that asks the reader to confirm does so in a dialog of the page, never the browser's own.

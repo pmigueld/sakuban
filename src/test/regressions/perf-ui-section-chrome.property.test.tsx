@@ -181,7 +181,7 @@ function referenceHtml(ref: string, mark: SectionMark): string {
 
 afterEach(cleanup);
 
-describe('a section keeps its markup now that markdown is cached (perf item 5)', () => {
+describe('a section keeps its markup and its three buttons in every state (perf item 5)', () => {
   it('shows exactly the reference markup whether a section is selected, hovered or neither', () => {
     fc.assert(
       fc.property(arbFiles(), (files) => {

@@ -300,6 +300,7 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
     };
   }, [runs, section.ref]);
   const totals = useMemo(() => sumTokens(direct), [direct]);
+  const working = useMemo(() => [...direct, ...covering].filter(isActive), [direct, covering]);
 
   return (
     <div className="space-y-4 p-3">
@@ -319,6 +320,13 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
       {runRecord.status === 'unread' && (
         <p className="run-note text-[12.5px] leading-snug text-ink-2" role="alert">
           The record of runs could not be read: {runRecord.reason} It is read again when the server answers.
+        </p>
+      )}
+      {working.length > 0 && (
+        <p className="run-note text-[12.5px] leading-snug text-ink-2" data-working-note>
+          {working.length === 1
+            ? `The run on this section works from the version it started with. Edits you make now are kept: when its changes come back, they are merged with yours, and only lines you both changed ask you to choose.`
+            : `${working.length} runs on this section work from the version they started with. Edits you make now are kept: when their changes come back, they are merged with yours, and only lines you both changed ask you to choose.`}
         </p>
       )}
 

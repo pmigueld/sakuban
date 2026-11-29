@@ -4,7 +4,7 @@ import { Chapter, compileContext, getDescendants, getLineage, getSection } from 
 import { addFirstSection, openRawChapter } from '../../store/actions';
 import { getState, setState, useApp, type EditSession } from '../../store/store';
 import { SpecProvider } from '../../store/specContext';
-import { groupRunsByRef, sectionRunStatus } from '../../lib/runs';
+import { sectionRunDots } from '../../lib/runs';
 import { Button, IconButton } from '../../ui/Button';
 import { Markdown } from './Markdown';
 import { SectionBlock, sectionDomId, type SectionMark } from './SectionBlock';
@@ -62,7 +62,7 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
   const scrollNonce = useApp((s) => s.scrollNonce);
   const contextHighlight = useApp((s) => s.contextHighlight);
   const scope = useApp((s) => s.scope);
-  const runs = useApp((s) => s.runs);
+  const dots = useApp((s) => sectionRunDots(s.runs));
   const scroller = useRef<HTMLDivElement>(null);
 
   const selected = getSection(spec, selectedRef);
@@ -84,7 +84,6 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
     return context ? new Set(context.includedRefs) : null;
   }, [contextHighlight, spec, selected, scope]);
 
-  const runsByRef = useMemo(() => groupRunsByRef(runs), [runs]);
 
   useEffect(() => {
     if (scrollNonce === 0 || !selectedRef) return;
@@ -139,7 +138,7 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
           {spec.chapters.map((chapter) => (
             <ChapterBlock key={chapter.key} chapter={chapter} readOnly={readOnly} raw={!readOnly && rawSession && rawChapterKey === chapter.key ? rawSession : null}>
               {chapter.sections.map((section) => {
-                const sectionRuns = runsByRef.get(section.ref) ?? [];
+                const sectionDots = dots.get(section.ref);
                 return (
                   <SectionBlock
                     key={section.ref}
@@ -149,8 +148,8 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
                     dim={lit !== null && !lit.has(section.ref)}
                     editor={!readOnly && editingRef === section.ref ? (editSession?.actor ?? null) : null}
                     readOnly={readOnly}
-                    runCount={sectionRuns.length}
-                    runStatus={sectionRunStatus(sectionRuns)}
+                    runCount={sectionDots?.count ?? 0}
+                    runStatus={sectionDots?.status ?? null}
                   />
                 );
               })}

@@ -1,0 +1,279 @@
+import '@testing-library/jest-dom/vitest';
+import fc from 'fast-check';
+import { vi } from 'vitest';
+import { act } from 'react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { Run, RunEvent, RunStatus, hashText, type SpecFileData } from '../../core';
+import { DocumentView } from '../../features/document/DocumentView';
+import { RunDetail } from '../../features/margin/RunDetail';
+import { RunsTab } from '../../features/margin/RunsTab';
+import { CheckWord, LinesChanged, RunStatusBadge, TokenLine, costLabel } from '../../features/runs/RunBits';
+import { formatAgo, formatDuration, plural } from '../../lib/format';
+import { endingLabel, groupRunsByRef, isActive, runDurationMs, runLabel, sectionRunStatus, staleness } from '../../lib/runs';
+import { getState, resetState, setFiles, setState } from '../../store/store';
+import { Checkbox } from '../../ui/Checkbox';
+
+vi.mock('../../api/client', async (original) => {
+  const actual = await original<typeof import('../../api/client')>();
+  const never = () => new Promise<never>(() => {});
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      runEvents: vi.fn(never),
+      runContext: vi.fn(never),
+      runs: vi.fn(never),
+      worktrees: vi.fn(never),
+      branches: vi.fn(never),
+      workspace: vi.fn(never),
+      agents: vi.fn(never),
+    },
+    subscribeToServer: vi.fn(() => () => {}),
+  };
+});
+
+const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
+
+function runOf(index: number, sectionRef: string, status: RunStatus): Run {
+  const created = Date.parse('2026-11-01T09:00:00Z') - index * 60_000;
+  return {
+    id: `run-${index}`,
+    sectionRef,
+    sectionTitle: `Section ${index}`,
+    scope: index % 2 === 0 ? 'chain' : 'slice',
+    coveredRefs: [],
+    agentId: 'agent',
+    agentLabel: 'Agent',
+    agentVersion: null,
+    model: 'model',
+    resolvedModel: null,
+    effort: null,
+    command: [],
+    sessionId: null,
+    parentRunId: null,
+    revision: `revision-${index}`,
+    contextChars: 10,
+    contextTokensEstimate: 3,
+    contextParts: [],
+    status,
+    endReason: null,
+    createdAt: new Date(created).toISOString(),
+    startedAt: new Date(created + 5_000).toISOString(),
+    finishedAt: status === 'running' || status === 'queued' ? null : new Date(created + 65_000).toISOString(),
+    startCommit: null,
+    startBranch: null,
+    baseCommit: null,
+    branch: `run/${index}`,
+    worktreePath: null,
+    worktreeRemoved: false,
+    usage: {
+      inputTokens: 1000,
+      outputTokens: 500,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      reasoningTokens: null,
+      costUsd: 0.25,
+      turns: 3,
+      byModel: {},
+      complete: true,
+      costIsEstimate: false,
+    },
+    outcome: null,
+    verdict: null,
+    error: null,
+    exitCode: null,
+  };
+}
+
+function eventsOf(count: number, from = 0): RunEvent[] {
+  return Array.from({ length: count }, (_, index) => ({
+    seq: from + index,
+    at: new Date(Date.parse('2026-11-01T09:00:00Z') + (from + index) * 1000).toISOString(),
+    kind: index % 3 === 0 ? ('tool' as const) : index % 5 === 0 ? ('tool-result' as const) : ('text' as const),
+    tool: 'Read',
+    text: `line ${from + index}`,
+    detail: index % 2 === 0 ? 'spec/01.md:3' : undefined,
+  }));
+}
+
+function eventsAt(seqs: number[]): RunEvent[] {
+  return [...seqs]
+    .sort((a, b) => a - b)
+    .map((seq, index) => ({
+      seq,
+      at: new Date(Date.parse('2026-11-01T09:00:00Z') + seq * 1000).toISOString(),
+      kind: index % 3 === 0 ? ('tool' as const) : index % 5 === 0 ? ('tool-result' as const) : ('text' as const),
+      tool: 'Read',
+      text: `line ${seq}`,
+      detail: index % 2 === 0 ? 'spec/01.md:3' : undefined,
+    }));
+}
+
+function ReferenceLogLines({ events }: { events: RunEvent[] }) {
+  return (
+    <div className="log">
+      {events.map((event) => (
+        <div key={event.seq} className="log-line" data-kind={event.kind} data-error={event.isError ?? false}>
+          <span className="log-kind">{event.kind === 'tool' ? (event.tool ?? 'tool') : event.kind === 'tool-result' ? 'result' : event.kind}</span>
+          <span className="log-text" title={event.detail}>
+            {event.text}
+          </span>
+        </div>
+      ))}
+      <div />
+    </div>
+  );
+}
+
+function normalized(html: string): string {
+  return html
+    .replace(/ui-sdk-[A-Za-z0-9_-]+/g, 'ui-sdk-generated')
+    .replace(/\s+/g, ' ')
+    .replace(/>\s+</g, '><')
+    .trim();
+}
+
+function timed(html: string): string {
+  return normalized(html)
+    .replace(/\d+ (min|h|d) ago/g, 'TIME')
+    .replace(/just now/g, 'TIME')
+    .replace(/\d+[smh]( \d+[ms])?/g, 'SPAN')
+    .replace(/\d+ files?/g, 'FILES');
+}
+
+function ReferenceRunRow({ run, spec, ticked, covering }: { run: Run; spec: ReturnType<typeof getState>['spec']; ticked: boolean; covering?: string }) {
+  const stale = staleness(spec, run);
+  const duration = runDurationMs(run);
+  const files = run.outcome?.files.length ?? 0;
+  return (
+    <div className="run-row" data-ticked={ticked}>
+      <div className="flex items-start gap-2">
+        <Checkbox checked={ticked} onCheckedChange={() => {}} className="mt-1 shrink-0">
+          <span className="sr-only">Compare {runLabel(run)}</span>
+        </Checkbox>
+        <button type="button" className="min-w-0 flex-1 text-left">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="truncate text-[13px] font-semibold text-ink">{runLabel(run)}</span>
+            <RunStatusBadge status={run.status} ending={endingLabel(run)} />
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11.5px] text-ink-3">
+            <span>{run.scope === 'chain' ? 'Chain' : 'Slice'}</span>
+            <span>{formatDuration(duration)}</span>
+            <span>{formatAgo(run.createdAt)}</span>
+            {run.parentRunId && <span>{run.continuation === 'resume' ? 'resumed' : 'continuation'}</span>}
+            <CheckWord run={run} />
+            {covering && <span>from {covering}</span>}
+          </div>
+          <div className="mt-1.5">
+            <TokenLine usage={run.usage} />
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-ink-3">
+            {run.outcome && (
+              <span className="num">
+                <LinesChanged added={run.outcome.added} removed={run.outcome.removed} /> in {plural(files, 'file')}
+              </span>
+            )}
+            {run.outcome && run.outcome.specFiles.length > 0 && <span>proposes spec changes</span>}
+            {run.usage.costUsd !== null && <span className="num">{costLabel(run)}</span>}
+            {stale === 'stale' && !isActive(run) && <span className="text-warn">spec changed since</span>}
+            {run.verdict && <span className={run.verdict === 'adopted' ? 'text-ok' : 'text-ink-3'}>{run.verdict}</span>}
+          </div>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function referenceRowHtml(run: Run, ticked: boolean): string {
+  const host = document.createElement('div');
+  const view = render(<ReferenceRunRow run={run} spec={getState().spec} ticked={ticked} />, { container: host });
+  const html = timed(view.container.innerHTML);
+  view.unmount();
+  return html;
+}
+
+const FILES = [file('01-run.md', ['# One', '', '## A', '', 'A words.', '', '## B', '', 'B words.'].join('\n'))];
+
+afterEach(cleanup);
+
+describe('a run line, a run row and the document dots say what they said, however the data arrived (perf item 4)', () => {
+  it('renders the log lines the same as the reference log for generated event sequences', () => {
+    fc.assert(
+      fc.property(fc.array(fc.integer({ min: 0, max: 20 }), { minLength: 1, maxLength: 8 }), (seqs) => {
+        resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
+        setFiles(FILES);
+        const events = eventsAt([...new Set(seqs)]);
+        const run = runOf(1, '01-run#a', 'running');
+        act(() => setState({ runs: [run], openRunId: run.id }));
+        const view = render(<RunDetail run={run} readOnly={false} />);
+        act(() => fireEvent.click(screen.getByRole('tab', { name: 'Log' })));
+        act(() => setState({ liveEvents: { [run.id]: events } }));
+        const lines = view.container.querySelector('.log');
+        const expected = render(<ReferenceLogLines events={events} />, { container: document.createElement('div') });
+        expect(normalized(lines?.outerHTML ?? '')).toBe(normalized(expected.container.innerHTML));
+        expected.unmount();
+        view.unmount();
+      }),
+      { numRuns: 4 }
+    );
+  }, 30_000);
+
+  it('renders the runs tab rows the same as the reference row for generated runs and an arrival', () => {
+    fc.assert(
+      fc.property(fc.array(fc.constantFrom('running', 'queued', 'succeeded', 'failed'), { minLength: 1, maxLength: 6 }), (statuses) => {
+        resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
+        setFiles(FILES);
+        const runs = statuses.map((status, index) => runOf(index, '01-run#a', status as RunStatus));
+        setState({ runs });
+        const section = getState().spec.sectionByRef.get('01-run#a');
+        if (!section) throw new Error('no section');
+        const view = render(<RunsTab section={section} readOnly={false} />);
+        const byNewest = (list: Run[]) => [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        const rowsHtml = () => [...view.container.querySelectorAll<HTMLElement>('.run-row')].map((row) => timed(row.outerHTML));
+        expect(rowsHtml()).toEqual(byNewest(runs).map((run) => referenceRowHtml(run, false)));
+        const arrived = { ...runOf(99, '01-run#a', 'succeeded'), createdAt: '2026-11-02T12:00:00.000Z' };
+        act(() => setState({ runs: [arrived, ...getState().runs] }));
+        expect(rowsHtml()).toEqual(byNewest([arrived, ...runs]).map((run) => referenceRowHtml(run, false)));
+        view.unmount();
+      }),
+      { numRuns: 3 }
+    );
+  }, 30_000);
+
+  it('keeps the document dots equal to the runs it is given, including through an arrival', () => {
+    resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
+    setFiles(FILES);
+    const runs = [
+      runOf(1, '01-run#a', 'running'),
+      runOf(2, '01-run#a', 'succeeded'),
+      runOf(3, '01-run#b', 'failed'),
+      runOf(4, '01-run#a', 'queued'),
+    ];
+    setState({ runs });
+    const view = render(<DocumentView readOnly={false} />);
+    const expected = (ref: string) => {
+      const group = groupRunsByRef(getState().runs).get(ref) ?? [];
+      return { count: group.length, status: sectionRunStatus(group) };
+    };
+    for (const section of getState().spec.sections) {
+      const want = expected(section.ref);
+      const button = view.container.querySelector<HTMLElement>(`[data-ref="${section.ref}"] .sec-runs`);
+      if (want.count === 0 || want.status === null) {
+        expect(button).toBeNull();
+        continue;
+      }
+      expect(button).not.toBeNull();
+      expect(button?.title).toBe(`${plural(want.count, 'run')}, ${want.status.toLowerCase()}. Show this section's runs.`);
+      expect(button?.querySelector('.ui-dot')?.getAttribute('data-run')).toBe(want.status);
+      expect(button?.textContent).toBe(`${plural(want.count, 'run')} · ${want.status.toLowerCase()}`);
+    }
+    act(() => setState({ runs: [runOf(5, '01-run#b', 'succeeded'), ...getState().runs] }));
+    for (const section of getState().spec.sections) {
+      const want = expected(section.ref);
+      const button = view.container.querySelector<HTMLElement>(`[data-ref="${section.ref}"] .sec-runs`);
+      expect(button?.querySelector('.ui-dot')?.getAttribute('data-run') ?? null).toBe(want.status ?? null);
+    }
+    view.unmount();
+  });
+});

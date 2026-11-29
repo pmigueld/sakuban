@@ -1,8 +1,8 @@
 import { useMachine } from '@xstate/react';
 import { fromPromise } from 'xstate';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Columns3, Play } from 'lucide-react';
-import { AgentInfo, Run, RunTarget, Section, compileContext, getDescendants } from '../../core';
+import { AgentInfo, Run, RunTarget, Section, SpecWorkspace, compileContext, getDescendants } from '../../core';
 import { loadRunsAndAgents, openRun, setMarginTab, setScope, setView, startRuns, toggleCompare } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatAgo, formatDuration, formatTokens, plural } from '../../lib/format';
@@ -241,8 +241,7 @@ function Launcher({ section }: { section: Section }) {
   );
 }
 
-function RunRow({ run, ticked, covering }: { run: Run; ticked: boolean; covering?: string }) {
-  const spec = useApp((s) => s.spec);
+const RunRow = memo(function RunRow({ run, spec, ticked, covering }: { run: Run; spec: SpecWorkspace; ticked: boolean; covering?: string }) {
   const stale = staleness(spec, run);
   const duration = runDurationMs(run);
   const files = run.outcome?.files.length ?? 0;
@@ -283,7 +282,7 @@ function RunRow({ run, ticked, covering }: { run: Run; ticked: boolean; covering
       </div>
     </div>
   );
-}
+});
 
 export function RunsTab({ section, readOnly }: { section: Section; readOnly: boolean }) {
   const runs = useApp((s) => s.runs);
@@ -341,7 +340,7 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
           ) : (
             <div className="space-y-2">
               {direct.map((run) => (
-                <RunRow key={run.id} run={run} ticked={compareIds.includes(run.id)} />
+                <RunRow key={run.id} run={run} spec={spec} ticked={compareIds.includes(run.id)} />
               ))}
               {direct.length > 1 && (
                 <div className="px-1 pt-1 text-[11.5px] text-ink-3">
@@ -358,7 +357,7 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
           <div className="ui-label mb-2">Covered by chains above</div>
           <div className="space-y-2">
             {covering.map((run) => (
-              <RunRow key={run.id} run={run} ticked={compareIds.includes(run.id)} covering={spec.sectionByRef.get(run.sectionRef)?.title ?? run.sectionTitle} />
+              <RunRow key={run.id} run={run} spec={spec} ticked={compareIds.includes(run.id)} covering={spec.sectionByRef.get(run.sectionRef)?.title ?? run.sectionTitle} />
             ))}
           </div>
         </div>

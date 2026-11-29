@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useMachine } from '@xstate/react';
 import { ArrowLeft, CornerDownRight, Download, FolderX, RotateCw, Square, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
 import { FileChange, Run, RunEvent, ScriptResult, shortRevision } from '../../core';
@@ -136,6 +136,17 @@ function FileList({ runId, files, scope }: { runId: string; files: FileChange[];
   );
 }
 
+const LogLine = memo(function LogLine({ event }: { event: RunEvent }) {
+  return (
+    <div className="log-line" data-kind={event.kind} data-error={event.isError ?? false}>
+      <span className="log-kind">{event.kind === 'tool' ? (event.tool ?? 'tool') : event.kind === 'tool-result' ? 'result' : event.kind}</span>
+      <span className="log-text" title={event.detail}>
+        {event.text}
+      </span>
+    </div>
+  );
+});
+
 function Log({ run }: { run: Run }) {
   const live = useApp((s) => s.liveEvents[run.id]);
   const reads = useApp((s) => s.runsRead);
@@ -162,12 +173,7 @@ function Log({ run }: { run: Run }) {
   return (
     <div className="log">
       {events.map((event) => (
-        <div key={event.seq} className="log-line" data-kind={event.kind} data-error={event.isError ?? false}>
-          <span className="log-kind">{event.kind === 'tool' ? (event.tool ?? 'tool') : event.kind === 'tool-result' ? 'result' : event.kind}</span>
-          <span className="log-text" title={event.detail}>
-            {event.text}
-          </span>
-        </div>
+        <LogLine key={event.seq} event={event} />
       ))}
       <div ref={end} />
     </div>

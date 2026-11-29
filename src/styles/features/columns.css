@@ -45,6 +45,38 @@
     display: none;
   }
 
+  .gcol.is-windowed {
+    padding-block: 0;
+  }
+
+  .gwin {
+    position: relative;
+  }
+
+  .grow {
+    position: absolute;
+    inset-inline: 0;
+  }
+
+  .grow > .gcard {
+    margin-top: 0;
+  }
+
+  .grow.gcard-first > .gcard {
+    border-top-left-radius: var(--radius-card);
+    border-top-right-radius: var(--radius-card);
+  }
+
+  .grow.gcard-last > .gcard {
+    border-bottom-left-radius: var(--radius-card);
+    border-bottom-right-radius: var(--radius-card);
+  }
+
+  .grow > .gslot,
+  .grow > .gadd-first {
+    margin-top: 0;
+  }
+
   .ggroup {
     margin-bottom: 8px;
   }

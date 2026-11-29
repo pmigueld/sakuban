@@ -1,137 +1,14 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronRight, GripVertical, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';
-import { Chapter, Section, compileContext, getAncestors, getSection } from '../../core';
-import { addFirstSection, addSection, addSectionAbove, openMargin, openRawChapter, select, startEditing } from '../../store/actions';
-import type { EditSessionActor } from '../../store/editSessionMachine';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { compileContext, getAncestors, getSection } from '../../core';
+import { select } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { SpecProvider } from '../../store/specContext';
-import { CardLight, alignmentTargets, buildColumns, cardLights, withChildSlot } from '../../lib/columns';
-import { groupRunsByRef, isActive } from '../../lib/runs';
-import { Button, IconButton } from '../../ui/Button';
-import { Menu } from '../../ui/Menu';
-import { Tooltip } from '../../ui/Tooltip';
-import { InlineMarkdown, Markdown } from '../document/Markdown';
-import { isInteractive, sectionMenu } from '../document/SectionBlock';
-import { DraftEditor } from '../document/DraftEditor';
+import { alignmentTargets, buildColumns, cardLights, withChildSlot } from '../../lib/columns';
+import { groupRunsByRef } from '../../lib/runs';
+import { Column, type ColumnHandle } from './Column';
 import { DragGhost } from './DragGhost';
-import { type DropMark, useCanvasGestures } from './useCanvasGestures';
-
-function cardDomId(ref: string): string {
-  return `card:${ref}`;
-}
-
-interface CardProps {
-  section: Section;
-  chapter: Chapter;
-  light: CardLight;
-  editor: EditSessionActor | null;
-  readOnly: boolean;
-  runCount: number;
-  runActive: boolean;
-  dragging: boolean;
-  drop: DropMark | null;
-  dropParent: boolean;
-  onHeadPointerDown: (ref: string, event: ReactPointerEvent<HTMLElement>) => void;
-}
-
-const Card = memo(function Card({ section, chapter, light, editor, readOnly, runCount, runActive, dragging, drop, dropParent, onHeadPointerDown }: CardProps) {
-  const selected = light === 'selected';
-  const editing = editor !== null;
-  return (
-    <article
-      id={cardDomId(section.ref)}
-      data-ref={section.ref}
-      data-light={light}
-      data-editing={editing || undefined}
-      data-dragging={dragging || undefined}
-      data-drop={drop ?? undefined}
-      data-drop-parent={dropParent || undefined}
-      className="gcard"
-      aria-current={selected ? 'true' : undefined}
-      onClick={(event) => {
-        if (isInteractive(event.target) || window.getSelection()?.toString()) return;
-        if (!selected) select(section.ref);
-      }}
-      onDoubleClick={(event) => {
-        if (readOnly || editing || isInteractive(event.target)) return;
-        window.getSelection()?.removeAllRanges();
-        startEditing(section.ref);
-      }}
-    >
-      {editor ? (
-        <DraftEditor actor={editor} place="card" level={section.level} chapterKey={chapter.key} />
-      ) : (
-        <>
-          <header
-            className="gcard-head"
-            data-drag-handle={readOnly ? undefined : true}
-            onPointerDown={readOnly ? undefined : (event) => onHeadPointerDown(section.ref, event)}
-          >
-            {!readOnly && <GripVertical size={13} className="gcard-grip" aria-hidden="true" />}
-            <h3 className="gcard-title">
-              <InlineMarkdown text={section.title} chapterKey={chapter.key} />
-            </h3>
-            <span className="gcard-meta">
-              {section.status && <span className="ui-dot" data-status={section.status} title={`Status: ${section.status}`} />}
-              {runCount > 0 && (
-                <button
-                  type="button"
-                  className="gcard-runs"
-                  title={`${runCount} run${runCount === 1 ? '' : 's'}. Show them`}
-                  onClick={() => {
-                    select(section.ref);
-                    openMargin('runs');
-                  }}
-                >
-                  {runActive && <span className="ui-dot" data-run="running" />}
-                  {runCount}
-                </button>
-              )}
-              {selected && !readOnly && (
-                <span className="gcard-actions">
-                  <IconButton size="sm" label="Run this section" tooltip="Run this section (R)" onClick={() => openMargin('runs')}>
-                    <Play size={13} />
-                  </IconButton>
-                  <IconButton size="sm" label="Edit this section" tooltip="Edit (Enter)" onClick={() => startEditing(section.ref)}>
-                    <Pencil size={13} />
-                  </IconButton>
-                  <Menu label="More actions" trigger={<MoreHorizontal size={14} />} items={sectionMenu(section)} />
-                </span>
-              )}
-            </span>
-          </header>
-          <Markdown text={section.body} chapterKey={chapter.key} className="prose prose-card" />
-          {selected && !readOnly && (
-            <>
-              <Tooltip content="Add a section above (Cmd/Ctrl + Shift + Enter)" side="top">
-                <Button variant="primary" className="gcard-add is-above" aria-label="Add a section above" onClick={() => void addSectionAbove(section.ref)}>
-                  <Plus size={12} />
-                </Button>
-              </Tooltip>
-              <Tooltip content="Add a section below (Cmd/Ctrl + Enter)" side="bottom">
-                <Button variant="primary" className="gcard-add is-below" aria-label="Add a section below" onClick={() => void addSection(section.ref, false)}>
-                  <Plus size={12} />
-                </Button>
-              </Tooltip>
-            </>
-          )}
-        </>
-      )}
-    </article>
-  );
-});
-
-function ChildSlot({ parentRef }: { parentRef: string }) {
-  return (
-    <button type="button" className="gslot" aria-label="Add a subsection" onClick={() => void addSection(parentRef, true)}>
-      <Plus size={12} aria-hidden="true" />
-      Add a subsection
-      <span className="ui-kbd" aria-hidden="true">
-        ⌘ →
-      </span>
-    </button>
-  );
-}
+import { useCanvasGestures } from './useCanvasGestures';
 
 export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
@@ -146,8 +23,11 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const marginOpen = useApp((s) => s.marginOpen);
   const canvas = useRef<HTMLDivElement>(null);
   const gestures = useCanvasGestures({ canvas, readOnly });
+  const handles = useRef<Array<ColumnHandle | null>>([]);
   const settled = useRef(false);
   const [resized, setResized] = useState(0);
+  const [ready, setReady] = useState(0);
+  const onReady = useCallback(() => setReady((count) => count + 1), []);
 
   const tree = useMemo(() => buildColumns(spec), [spec]);
   const columns = useMemo(() => (readOnly || editingRef ? tree : withChildSlot(tree, spec, selectedRef)), [tree, spec, selectedRef, editingRef, readOnly]);
@@ -167,32 +47,19 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   useLayoutEffect(() => {
     const root = canvas.current;
     if (!root) return;
+    if (ready < columns.length) return;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const behavior: ScrollBehavior = settled.current && !reduce ? 'smooth' : 'auto';
     settled.current = true;
-    const cols = [...root.querySelectorAll<HTMLElement>('.gcol')];
     const targets = alignmentTargets(spec, selectedRef);
 
-    cols.forEach((col, depth) => {
-      const refs = targets.get(depth);
-      const waiting = refs ? null : col.querySelector<HTMLElement>('.gslot');
-      const cards = waiting
-        ? [waiting]
-        : (refs ?? []).map((ref) => document.getElementById(cardDomId(ref))).filter((el): el is HTMLElement => el !== null);
-      if (cards.length === 0) {
-        if (!selectedRef) col.scrollTo({ top: (col.querySelector<HTMLElement>('.gcard')?.offsetTop ?? 0) - 12, behavior });
-        return;
-      }
-      const top = cards[0].offsetTop;
-      const last = cards[cards.length - 1];
-      const bottom = last.offsetTop + last.offsetHeight;
-      const fits = bottom - top <= col.clientHeight - 24;
-      col.scrollTo({ top: Math.max(0, fits ? (top + bottom) / 2 - col.clientHeight / 2 : top - 12), behavior });
-    });
+    for (const column of columns) {
+      handles.current[column.depth]?.align(targets.get(column.depth) ?? null, !selectedRef, behavior);
+    }
 
-    const own = selected ? cols[selected.depth] : undefined;
+    const own = selected ? handles.current[selected.depth]?.element : null;
     if (own) root.scrollTo({ left: Math.max(0, own.offsetLeft - (root.clientWidth - own.offsetWidth) / 2), behavior });
-  }, [spec, selectedRef, selected, editingRef, scrollNonce, contentsOpen, marginOpen, resized]);
+  }, [spec, selectedRef, selected, editingRef, scrollNonce, contentsOpen, marginOpen, resized, columns.length, ready]);
 
   useEffect(() => {
     let frame = 0;
@@ -226,61 +93,25 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
         </div>
         <div ref={canvas} className="gcanvas" tabIndex={-1}>
           {columns.map((column) => (
-            <div key={column.depth} className="gcol" data-depth={column.depth}>
-              {column.groups.map((group) => (
-                <div key={group.key} className="ggroup">
-                  {group.label && <div className="ggroup-label">{group.label}</div>}
-                  {group.preamble && (
-                    <article
-                      className="gcard gpreamble"
-                      data-light={!selected ? 'lineage' : sent ? (sent.has(group.chapterKey) ? 'within' : 'far') : selected.chapterKey === group.chapterKey ? 'lineage' : 'far'}
-                      title={readOnly ? undefined : 'The chapter’s opening text, before its first heading. Double-click to edit it in the chapter’s raw text.'}
-                      onDoubleClick={() => {
-                        if (readOnly) return;
-                        window.getSelection()?.removeAllRanges();
-                        openRawChapter(group.chapterKey);
-                      }}
-                    >
-                      <Markdown text={group.preamble} chapterKey={group.chapterKey} className="prose prose-card" />
-                    </article>
-                  )}
-                  {group.parentRef === null && group.sections.length === 0 && !readOnly && (
-                    <button type="button" className="gadd-first" onClick={() => void addFirstSection(group.chapterKey)}>
-                      <Plus size={12} /> Add a section
-                    </button>
-                  )}
-                  {group.sections.map((section) => {
-                    const chapter = spec.chapterByKey.get(section.chapterKey);
-                    if (!chapter) return null;
-                    const sectionRuns = runsByRef.get(section.ref);
-                    const light: CardLight = !selected
-                      ? 'lineage'
-                      : sent && section.ref !== selected.ref
-                        ? sent.has(section.ref)
-                          ? 'within'
-                          : 'far'
-                        : (lights.get(section.ref) ?? 'far');
-                    return (
-                      <Card
-                        key={section.ref}
-                        section={section}
-                        chapter={chapter}
-                        light={light}
-                        editor={!readOnly && editingRef === section.ref ? (editSession?.actor ?? null) : null}
-                        readOnly={readOnly}
-                        runCount={sectionRuns?.length ?? 0}
-                        runActive={sectionRuns?.some(isActive) ?? false}
-                        dragging={gestures.dragRef === section.ref}
-                        drop={gestures.dropRef === section.ref ? gestures.dropMark : null}
-                        dropParent={gestures.parentRef === section.ref}
-                        onHeadPointerDown={gestures.onHeadPointerDown}
-                      />
-                    );
-                  })}
-                  {group.slot && <ChildSlot parentRef={group.slot} />}
-                </div>
-              ))}
-            </div>
+            <Column
+              key={column.depth}
+              ref={(handle) => {
+                handles.current[column.depth] = handle;
+              }}
+              column={column}
+              spec={spec}
+              readOnly={readOnly}
+              selected={selected}
+              selectedRef={selectedRef}
+              sent={sent}
+              lights={lights}
+              runsByRef={runsByRef}
+              editingRef={editingRef}
+              editor={!readOnly && editSession ? editSession.actor : null}
+              gestures={gestures}
+              resized={resized}
+              onReady={onReady}
+            />
           ))}
         </div>
         {dragged && gestures.aimState && (

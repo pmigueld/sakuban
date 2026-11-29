@@ -277,7 +277,7 @@ function writeHash(): void {
   if (window.location.hash !== hash) window.history.replaceState(null, '', hash);
 }
 
-export function restoreFromHash(): void {
+function restoreFromHash(): void {
   let hash = window.location.hash;
   try {
     hash = decodeURIComponent(hash);
@@ -759,7 +759,7 @@ export function openRawChapter(key: string | null): void {
 
 const CHAPTER_CHANGED_MEANWHILE = 'This chapter changed on disk while you were editing. Copy what you wrote, discard, and edit again.';
 
-export async function saveRawChapter(key: string, baseHash: string, content: string): Promise<SaveOutcome> {
+async function saveRawChapter(key: string, baseHash: string, content: string): Promise<SaveOutcome> {
   let reason: string | null = null;
   const ok = await editChapter(key, (chapter) => (chapter.hash === baseHash || chapter.content === content ? content : null), CHAPTER_CHANGED_MEANWHILE, {
     refuse: (said) => {

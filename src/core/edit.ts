@@ -114,7 +114,7 @@ export interface InsertOptions {
   level?: number;
 }
 
-export interface InsertResult {
+interface InsertResult {
   content: string;
   headingLine: number;
 }
@@ -216,7 +216,7 @@ export interface RelocationPlan {
   parentId: string | null;
 }
 
-export interface Relocation extends RelocationPlan {
+interface Relocation extends RelocationPlan {
   content: string;
   headingLine: number;
 }

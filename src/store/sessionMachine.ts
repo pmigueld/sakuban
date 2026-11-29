@@ -10,25 +10,25 @@ export type SessionEvent =
   | { type: 'STREAM_DOWN' }
   | { type: 'SERVER_EVENT'; event: ServerEvent };
 
-export interface SessionContext {
+interface SessionContext {
   replay: ServerEvent[] | null;
   streamUp: boolean;
   missedEvents: boolean;
   loadAgain: boolean;
 }
 
-export interface SnapshotParams {
+interface SnapshotParams {
   snapshot: WorkspaceSnapshot;
   replay: ServerEvent[];
   first: boolean;
 }
 
-export interface RunsParams {
+interface RunsParams {
   runs: Run[];
   replay: ServerEvent[];
 }
 
-export interface AgentsParams {
+interface AgentsParams {
   agents: AgentInfo[];
 }
 

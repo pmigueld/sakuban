@@ -117,12 +117,10 @@ export interface WorktreeInfo {
   isMain: boolean;
 }
 
-export type RunBlocker = 'read-only' | 'other-server' | 'no-repository' | 'no-commits' | 'operation' | 'unsupported';
-
 export interface RunsAvailability {
   available: boolean;
   reason: string | null;
-  blocker?: RunBlocker;
+  blocker?: 'read-only' | 'other-server' | 'no-repository' | 'no-commits' | 'operation' | 'unsupported';
 }
 
 export interface WorkspaceSnapshot {
@@ -232,26 +230,6 @@ export type RunEndReason =
   | 'spawn-failed'
   | 'bring-out-failed';
 
-export const OUTSIDE_ENDINGS: readonly RunEndReason[] = [
-  'usage-limit',
-  'sign-in',
-  'provider-error',
-  'setup-failed',
-  'interrupted',
-  'spawn-failed',
-  'bring-out-failed',
-];
-
-export interface RunEnding {
-  status: RunStatus;
-  endReason: RunEndReason | null;
-  error: string | null;
-  resetsAt?: string | null;
-  summary?: string | null;
-}
-
-export type ContinuationKind = 'changes' | 'resume';
-
 export interface ScriptResult {
   command: string[];
   startedAt: string;
@@ -281,14 +259,20 @@ export interface Run {
   sessionId: string | null;
   sessionSaved?: boolean;
   parentRunId: string | null;
-  continuation?: ContinuationKind | null;
+  continuation?: 'changes' | 'resume' | null;
   revision: string;
   contextChars: number;
   contextTokensEstimate: number;
   contextParts: ContextPart[];
   status: RunStatus;
   endReason: RunEndReason | null;
-  agentEnding?: RunEnding | null;
+  agentEnding?: {
+    status: RunStatus;
+    endReason: RunEndReason | null;
+    error: string | null;
+    resetsAt?: string | null;
+    summary?: string | null;
+  } | null;
   createdAt: string;
   startedAt: string | null;
   agentExitedAt?: string | null;

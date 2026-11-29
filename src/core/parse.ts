@@ -14,7 +14,7 @@ const MARKER_RE = /<!--\s*(section|card):id="([^"]*)"((?:\s+[A-Za-z_][\w-]*="[^"
 const ATTR_RE = /([A-Za-z_][\w-]*)="([^"]*)"/g;
 const WIKILINK_RE = /\[\[([^[\]|#]*?)(?:#([^[\]|]*?))?(?:\\?\|([^[\]]*?))?\]\]/g;
 
-export function isSectionStatus(value: unknown): value is SectionStatus {
+function isSectionStatus(value: unknown): value is SectionStatus {
   return typeof value === 'string' && (SECTION_STATUSES as readonly string[]).includes(value);
 }
 
@@ -64,7 +64,7 @@ export function formatMarker(marker: SectionMarker): string {
   return `${out} -->`;
 }
 
-export interface ParsedHeading {
+interface ParsedHeading {
   level: number;
   title: string;
   marker: SectionMarker | null;

@@ -1,6 +1,6 @@
 import { Section, SpecWorkspace, getAncestors, getDescendants, getSection, getSiblings } from '../core';
 
-export interface ColumnGroup {
+interface ColumnGroup {
   key: string;
   chapterKey: string;
   parentRef: string | null;
@@ -10,7 +10,7 @@ export interface ColumnGroup {
   slot?: string;
 }
 
-export interface Column {
+interface Column {
   depth: number;
   groups: ColumnGroup[];
 }

@@ -5,7 +5,7 @@ export interface SectionDraft {
   body: string;
 }
 
-export interface OpenedSection {
+interface OpenedSection {
   level: number;
   gap: number;
   draft: SectionDraft;

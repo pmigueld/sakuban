@@ -3,13 +3,13 @@ import { formatHeadingLine } from './parse';
 import { Chapter, CompiledContext, ContextPart, ContextRole, RunScope, Section } from './types';
 import { SpecWorkspace, getChildren, getDescendants, getLineage, getSection, getSiblings, resolveLink } from './workspace';
 
-export interface CompileOptions {
+interface CompileOptions {
   specDir?: string;
 }
 
 const BLOCK_TAGS = ['sakuban_run', 'brief', 'pinned', 'lineage', 'references', 'outline', 'target', 'section', 'chapter', 'preamble'];
 
-export function buildBrief(specDir = 'spec', tag: (name: string) => string = (name) => name): string {
+function buildBrief(specDir = 'spec', tag: (name: string) => string = (name) => name): string {
   return [
     'You are implementing one part of a living specification.',
     '',

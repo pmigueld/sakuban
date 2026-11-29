@@ -4,18 +4,13 @@ export function isDesktop(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
-export interface DesktopWorkspace {
-  name: string;
-  root: string;
-}
-
 export interface RecentFolder {
   name: string;
   path: string;
 }
 
 export interface DesktopState {
-  workspace: DesktopWorkspace | null;
+  workspace: { name: string; root: string } | null;
   recent: RecentFolder[];
   error: string | null;
   note: string | null;

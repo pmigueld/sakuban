@@ -19,24 +19,24 @@ export type View = 'document' | 'ledger' | 'compare';
 export type Layout = 'page' | 'columns';
 export type MarginTab = 'runs' | 'context' | 'history' | 'links';
 
-export interface Notice {
+interface Notice {
   id: number;
   kind: 'error' | 'info';
   text: string;
 }
 
-export type RunRecord = { status: 'pending' } | { status: 'read' } | { status: 'unread'; reason: string };
+type RunRecord = { status: 'pending' } | { status: 'read' } | { status: 'unread'; reason: string };
 
 export type EditSession =
   | { what: 'section' | 'firstCard'; actor: EditSessionActor }
   | { what: 'chapter'; baseHash: string; actor: EditSessionActor };
 
-export type AgentDiscovery =
+type AgentDiscovery =
   | { status: 'loading' | 'empty' }
   | { status: 'failed'; reason: string }
   | { status: 'ready'; agents: AgentInfo[] };
 
-export interface AppState {
+interface AppState {
   phase: 'loading' | 'ready' | 'error';
   error: string | null;
   connected: boolean;

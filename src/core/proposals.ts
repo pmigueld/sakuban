@@ -23,7 +23,7 @@ export interface Proposal {
   edited: boolean;
 }
 
-export interface ProposalSet {
+interface ProposalSet {
   proposals: Proposal[];
   beyond: string[];
 }

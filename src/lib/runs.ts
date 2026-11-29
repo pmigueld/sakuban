@@ -49,7 +49,7 @@ export function scriptDurationMs(script: ScriptResult, now = Date.now()): number
   return Number.isNaN(start) || Number.isNaN(end) ? null : Math.max(0, end - start);
 }
 
-export type CheckState = 'none' | 'running' | 'passed' | 'failed';
+type CheckState = 'none' | 'running' | 'passed' | 'failed';
 
 export function checkState(run: Run): CheckState {
   const check = run.check;

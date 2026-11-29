@@ -29,6 +29,14 @@ describe('section history', () => {
     expect(versions.map((v) => v.commit?.subject ?? 'working copy')).toEqual(['Goals v2', 'Initial']);
   });
 
+  it('finds the versions of a chapter whose file name ends in capitals, whatever the disk makes of case', async () => {
+    const ws = setup({ files: { 'spec/01-intro.MD': INTRO } });
+    ws.write('spec/01-intro.MD', INTRO.replace('Build a feature.', 'Build a feature, v2.'));
+    commitAll(ws, 'Goals v2');
+    const versions = await sectionHistory(ws.ctx, '01-intro#goals');
+    expect(versions.map((v) => v.commit?.subject ?? 'working copy')).toEqual(['Goals v2', 'Initial']);
+  });
+
   it('lists the versions of one section across a chapter rename, working copy first', async () => {
     const ws = setup();
     ws.write('spec/01-intro.md', INTRO.replace('Build a feature.', 'Build a feature, v2.'));

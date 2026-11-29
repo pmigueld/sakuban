@@ -1,11 +1,11 @@
 import { sectionSource } from '../src/core/edit.ts';
 import { parseChapter, slugify } from '../src/core/parse.ts';
 import type { Chapter, Commit, RepositoryState, Section, SectionVersion } from '../src/core/types.ts';
-import { getSection, resolveStoredRef, splitRef } from '../src/core/workspace.ts';
+import { getSection, resolveStoredRef } from '../src/core/workspace.ts';
 import { route, type RouteModule } from './app.ts';
 import { HttpError, type ServerContext } from './context.ts';
 import { COMMIT_FORMAT, git, parseCommitLine, readBlobs, repositoryState, repoInfo, specRepoPath, withRepoLock } from './git.ts';
-import { listSpecFiles, readSpecFile, safeSpecPath, workspaceOf } from './workspace.ts';
+import { listSpecFiles, safeSpecPath, workspaceOf } from './workspace.ts';
 
 const LOG_LIMIT = 200;
 const SECTION_LOG_LIMIT = 150;
@@ -40,24 +40,10 @@ export async function sectionHistory(ctx: ServerContext, refInput: unknown): Pro
   if (typeof refInput !== 'string' || !refInput.includes('#') || refInput.length > 1000) {
     throw new HttpError(400, 'ref must be a section ref such as 03-execution#runs');
   }
-  let section: Section | null = null;
-  let chapter: Chapter | null = null;
-  const { chapterKey, sectionId } = splitRef(refInput);
-  if (sectionId) {
-    const file = await readSpecFile(ctx, `${chapterKey}.md`).catch(() => null);
-    const parsed = file ? parseChapter(file) : null;
-    const found = parsed?.sections.find((candidate) => candidate.id === sectionId);
-    if (parsed && found) {
-      section = found;
-      chapter = parsed;
-    }
-  }
-  if (!section || !chapter) {
-    const ws = workspaceOf(ctx, await listSpecFiles(ctx));
-    section = getSection(ws, refInput) ?? resolveStoredRef(ws, refInput);
-    if (!section) throw new HttpError(404, `There is no section ${refInput} in the specification`);
-    chapter = ws.chapterByKey.get(section.chapterKey)!;
-  }
+  const ws = workspaceOf(ctx, await listSpecFiles(ctx));
+  const section = getSection(ws, refInput) ?? resolveStoredRef(ws, refInput);
+  if (!section) throw new HttpError(404, `There is no section ${refInput} in the specification`);
+  const chapter = ws.chapterByKey.get(section.chapterKey)!;
   const working: SectionVersion = { commit: null, title: section.title, source: sectionSource(chapter, section) };
 
   const repo = await repoInfo(ctx.root);

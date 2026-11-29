@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
@@ -10,7 +10,7 @@ const OLDER_RUN_PREFIXES = ['skr-', 'sakuban-run-'];
 const START_FILE = '.start';
 const UNKNOWN = 'unknown';
 const AGENT_PROGRAMS = new Set(['claude', 'codex', 'opencode', 'pi']);
-const PS_ENV = { ...process.env, LC_ALL: 'C', LANG: 'C', TZ: 'UTC' };
+const START = /^([0-9a-f]{10}|unknown)$/;
 
 export type Alive = (pid: number) => boolean;
 export type Identity = (pid: number) => string | null;
@@ -28,7 +28,7 @@ export function alive(pid: number): boolean {
 export function startOf(pid: number): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   try {
-    const started = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: PS_ENV, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const started = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', LANG: 'C', TZ: 'UTC' }, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     return started === '' ? null : createHash('sha256').update(started).digest('hex').slice(0, 10);
   } catch {
     return null;
@@ -77,12 +77,19 @@ export function workerShare(base = tmpdir(), cores = availableParallelism(), pid
   return shareOf(Math.max(1, cores - 1), liveRuns(registry, isAlive, identity).length);
 }
 
-function recordedStart(folder: string): string | null {
+export function recordedStart(folder: string): string | null {
   try {
-    return readFileSync(join(folder, START_FILE), 'utf8').trim() || null;
+    const text = readFileSync(join(folder, START_FILE), 'utf8').trim();
+    return START.test(text) ? text : null;
   } catch {
     return null;
   }
+}
+
+export function recordStart(folder: string, start: string): void {
+  const partial = join(folder, `${START_FILE}.${process.pid}`);
+  writeFileSync(partial, start);
+  renameSync(partial, join(folder, START_FILE));
 }
 
 export function sweepStaleRuns(base: string, isAlive: Alive = alive, identity: Identity = startOf): string[] {
@@ -125,7 +132,7 @@ export default function setup(): () => void {
   const before = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP, PATH: process.env.PATH };
   sweepStaleRuns(base);
   const root = mkdtempSync(join(base, `${RUN_PREFIX}${process.pid}-`));
-  writeFileSync(join(root, START_FILE), startOf(process.pid) ?? UNKNOWN);
+  recordStart(root, startOf(process.pid) ?? UNKNOWN);
   process.env.PATH = pathWithoutAgents(process.env.PATH ?? '', join(root, 'path'));
   process.env.TMPDIR = root;
   process.env.TMP = root;

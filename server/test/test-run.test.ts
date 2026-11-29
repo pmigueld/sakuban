@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
-import { liveRuns, pathWithoutAgents, sameRun, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
+import { execFileSync } from 'node:child_process';
+import { liveRuns, pathWithoutAgents, recordStart, recordedStart, sameRun, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
 
 const made: string[] = [];
 
@@ -74,11 +75,21 @@ describe('the cores a test run may use', () => {
   });
 
   it('knows a real process by its start, the same whatever the timezone or language it is asked in', () => {
+    let psAnswers = true;
+    try {
+      execFileSync('ps', ['-o', 'pid=', '-p', String(process.pid)], { stdio: 'ignore' });
+    } catch {
+      psAnswers = false;
+    }
     const own = startOf(process.pid);
+    if (!psAnswers) {
+      expect(own).toBeNull();
+      return;
+    }
     expect(own).toMatch(/^[0-9a-f]{10}$/);
     const saved = { TZ: process.env.TZ, LC_ALL: process.env.LC_ALL, LANG: process.env.LANG };
     try {
-      for (const [tz, lang] of [['America/New_York', 'de_DE.UTF-8'], ['Asia/Tokyo', 'ja_JP.UTF-8'], ['UTC', 'C']]) {
+      for (const [tz, lang] of [['America/New_York', 'de_DE.UTF-8'], ['Asia/Tokyo', 'ja_JP.UTF-8'], ['Pacific/Kiritimati', 'fr_FR.UTF-8'], ['UTC', 'C']]) {
         process.env.TZ = tz;
         process.env.LC_ALL = lang;
         process.env.LANG = lang;
@@ -126,6 +137,29 @@ describe('the temporary folder of a test run', () => {
     const swept = sweepStaleRuns(base, living([102, 103, 104, 105, 107, 109]), identities({ 102: 'bbbbbbbbbb', 103: 'dddddddddd', 104: 'eeeeeeeeee', 105: null, 107: 'gggggggggg', 109: 'ffffffffff' }));
     expect(swept.sort()).toEqual(['sakuban-run-108-Cd56Ef', 'skr-106-1111111111-Uv12Wx', 'skt-101-Ab12Cd', 'skt-103-Ij56Kl']);
     expect(readdirSync(base).sort()).toEqual(['other', 'sakuban-run-109-Gh78Ij', 'sakuban-test-xyzxyz', 'skr-107-Yz34Ab', 'skt-102-Ef34Gh', 'skt-104-Mn78Op', 'skt-105-Qr90St']);
+  });
+});
+
+describe('the start a run records in its folder', () => {
+  it('is read only when it is whole, so a start being written never makes a living run look replaced', () => {
+    const base = scratch();
+    for (const [name, text] of [['skt-103-Ij56Kl', 'aaaa'], ['skt-104-Mn78Op', 'unk'], ['skt-105-Qr90St', ''], ['skt-106-Uv12Wx', 'bbbbbbbbbb'], ['skt-107-Yz34Ab', 'ccccccccccX']]) {
+      mkdirSync(join(base, name));
+      writeFileSync(join(base, name, '.start'), text);
+    }
+    expect(recordedStart(join(base, 'skt-103-Ij56Kl'))).toBeNull();
+    expect(recordedStart(join(base, 'skt-104-Mn78Op'))).toBeNull();
+    expect(recordedStart(join(base, 'skt-106-Uv12Wx'))).toBe('bbbbbbbbbb');
+    const swept = sweepStaleRuns(base, living([103, 104, 105, 106, 107]), identities({ 103: 'aaaaaaaaaa', 104: 'aaaaaaaaaa', 105: 'aaaaaaaaaa', 106: 'dddddddddd', 107: 'cccccccccc' }));
+    expect(swept).toEqual(['skt-106-Uv12Wx']);
+  });
+
+  it('is written whole, leaving no partial file behind', () => {
+    const folder = scratch();
+    recordStart(folder, 'eeeeeeeeee');
+    recordStart(folder, 'unknown');
+    expect(readdirSync(folder)).toEqual(['.start']);
+    expect(recordedStart(folder)).toBe('unknown');
   });
 });
 

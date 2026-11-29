@@ -356,7 +356,7 @@ describe('legacy document invariants', () => {
     ).toBeNull();
   });
 
-  it('every card in a legacy document reaches the imported chapter once, with cycles and self-parents at the top level in their original order', () => {
+  it('every card in a legacy document reaches the imported chapter once, a parent cycle broken at its first card in card order with the rest kept below it', () => {
     const cycle = documentOf([
       { id: 'a', title: 'A', body: 'A body.', parentId: 'b' },
       { id: 'b', title: 'B', body: 'B body.', parentId: 'a' },
@@ -368,11 +368,27 @@ describe('legacy document invariants', () => {
     expect(chapter.sections.map((section) => [section.id, section.level])).toEqual([
       ['shelf', 1],
       ['a', 2],
-      ['b', 2],
-      ['c', 2],
+      ['b', 3],
+      ['c', 3],
     ]);
     const self = documentOf([{ id: 'self', title: 'Self', body: 'Self body.', parentId: 'self' }]);
     expect(parseChapter({ path: 'legacy.md', content: legacyToMarkdown(self) }).sections.map((section) => section.id)).toEqual(['shelf', 'self']);
+    const numbered = documentOf([
+      { id: '10', title: 'Ten', body: '', parentId: '2', order: 0 },
+      { id: '2', title: 'Two', body: '', parentId: '10', order: 1 },
+      { id: 'child', title: 'Child', body: '', parentId: '2', order: 2 },
+    ]);
+    expect(parseChapter({ path: 'legacy.md', content: legacyToMarkdown(numbered) }).sections.map((section) => [section.id, section.level])).toEqual([
+      ['shelf', 1],
+      ['10', 2],
+      ['2', 3],
+      ['child', 4],
+    ]);
+    const inherited = documentOf([{ id: 'one', title: 'One', body: '', parentId: 'toString' }]);
+    expect(parseChapter({ path: 'legacy.md', content: legacyToMarkdown(inherited) }).sections.map((section) => [section.id, section.level])).toEqual([
+      ['shelf', 1],
+      ['one', 2],
+    ]);
   });
 
   it('a legacy document is read only when it is a JSON object of cards with a title, a body and an id', { timeout: TIMEOUT }, () => {

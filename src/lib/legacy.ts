@@ -54,10 +54,11 @@ function fingerprint(doc: LegacyDocument): string {
 export function legacyToMarkdown(doc: LegacyDocument): string {
   const children = new Map<string, LegacyCard[]>();
   for (const card of Object.values(doc.cards)) {
-    const key = card.parentId && doc.cards[card.parentId] ? card.parentId : '';
+    const key = card.parentId && Object.hasOwn(doc.cards, card.parentId) ? card.parentId : '';
     children.set(key, [...(children.get(key) ?? []), card]);
   }
-  for (const list of children.values()) list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const byOrder = (a: LegacyCard, b: LegacyCard) => (a.order ?? 0) - (b.order ?? 0);
+  for (const list of children.values()) list.sort(byOrder);
 
   const lines: string[] = [`# ${doc.title}`, ''];
   const seen = new Set<string>();
@@ -77,9 +78,10 @@ export function legacyToMarkdown(doc: LegacyDocument): string {
     }
   };
   walk('', 2);
-  for (const card of Object.values(doc.cards)) {
+  for (const card of Object.values(doc.cards).sort(byOrder)) {
     if (seen.has(card.id)) continue;
     emit(card, 2);
+    walk(card.id, 3);
   }
   return `${lines.join('\n').trimEnd()}\n`;
 }

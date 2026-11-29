@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
-import { delimiter, dirname, join, relative } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 const RUNS = 'sakuban-test-share';
 const RUN_PREFIX = 'skt-';
@@ -114,6 +114,7 @@ export function sweepStaleRuns(base: string, isAlive: Alive = alive, identity: I
 export function pathWithoutAgents(path: string, mirrors: string): string {
   return path
     .split(delimiter)
+    .filter((dir) => isAbsolute(dir))
     .map((dir, index) => {
       let entries: string[];
       try {
@@ -125,12 +126,7 @@ export function pathWithoutAgents(path: string, mirrors: string): string {
       const mirror = join(mirrors, String(index));
       mkdirSync(mirror, { recursive: true });
       for (const name of entries) {
-        if (AGENT_PROGRAMS.has(name)) continue;
-        try {
-          symlinkSync(join(dir, name), join(mirror, name));
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        }
+        if (!AGENT_PROGRAMS.has(name)) symlinkSync(join(dir, name), join(mirror, name));
       }
       return mirror;
     })
@@ -141,40 +137,43 @@ export const ROOT_ENV = 'SAKUBAN_TEST_ROOT';
 
 export type TestRun = { root: string; env: Record<string, string>; remove(): void };
 
-function runEnv(root: string, path: string): Record<string, string> {
-  return { PATH: pathWithoutAgents(path, join(root, 'path')), TMPDIR: root, TMP: root, TEMP: root, [ROOT_ENV]: root };
-}
-
 export function openRun(base = tmpdir(), pid = process.pid, path = process.env.PATH ?? '', identity: Identity = startOf): TestRun {
   sweepStaleRuns(base, alive, identity);
   const root = mkdtempSync(join(base, `${RUN_PREFIX}${pid}-`));
   recordStart(root, identity(pid) ?? UNKNOWN);
-  return { root, env: runEnv(root, path), remove: () => rmSync(root, { recursive: true, force: true }) };
-}
-
-export function ownRun(base = tmpdir(), pid = process.pid, path = process.env.PATH ?? '', identity: Identity = startOf): TestRun {
-  const start = identity(pid) ?? UNKNOWN;
-  const mine = readdirSync(base).find((name) => name.startsWith(`${RUN_PREFIX}${pid}-`) && recordedStart(join(base, name)) === start);
-  if (mine === undefined) return openRun(base, pid, path, identity);
-  const root = join(base, mine);
-  return { root, env: runEnv(root, path), remove: () => rmSync(root, { recursive: true, force: true }) };
+  const env = { PATH: pathWithoutAgents(path, join(root, 'path')), TMPDIR: root, TMP: root, TEMP: root, [ROOT_ENV]: root };
+  return { root, env, remove: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 const TEST_FILE = /(^|\/)[^/]+[._](test|spec)\.(ts|tsx|js|jsx|mts|mjs|cts|cjs)$/;
 const NOT_TESTED = /^(node_modules|dist|src-tauri)\//;
 
-function gitLines(root: string, args: string[]): string[] {
-  return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean);
+function gitFiles(root: string, [command, ...args]: string[]): string[] {
+  return execFileSync('git', [command, '-z', ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\0').filter(Boolean);
 }
 
 export function discoverTests(root: string): string[] {
-  return gitLines(root, ['ls-files', '--cached', '--others', '--exclude-standard'])
+  return gitFiles(root, ['ls-files', '--cached', '--others', '--exclude-standard'])
     .filter((file) => TEST_FILE.test(file) && !NOT_TESTED.test(file) && existsSync(join(root, file)))
     .sort();
 }
 
+export function selectTests(root: string, tests: string[], filters: string[]): string[] {
+  if (filters.length === 0) return tests;
+  const selected = new Set<string>();
+  for (const filter of filters) {
+    const exact = relative(root, resolve(root, filter));
+    if (tests.includes(exact)) selected.add(exact);
+    else for (const test of tests) if (test.includes(filter.replace(/^\.\//, ''))) selected.add(test);
+  }
+  return tests.filter((test) => selected.has(test));
+}
+
+export const EVERY_TEST = ['bunfig.toml', 'package.json', 'bun.lock', 'tsconfig.json', 'tsconfig.test.json', 'tsconfig.server.json', 'scripts/test.ts', 'scripts/test-run.ts', 'scripts/test-preload.ts'];
+export const EVERY_DOM_TEST = ['src/test/setup.ts'];
+
 export function changedFiles(root: string, ref: string): Set<string> {
-  return new Set([...gitLines(root, ['diff', '--name-only', ref, '--']), ...gitLines(root, ['ls-files', '--others', '--exclude-standard'])]);
+  return new Set([...gitFiles(root, ['diff', '--name-only', ref, '--']), ...gitFiles(root, ['ls-files', '--others', '--exclude-standard'])]);
 }
 
 export function importsOf(root: string, file: string, transpiler = new Bun.Transpiler({ loader: 'tsx' })): string[] {
@@ -191,19 +190,88 @@ export function importsOf(root: string, file: string, transpiler = new Bun.Trans
   return found;
 }
 
-export function affectedTests(root: string, tests: string[], ref: string): string[] {
+export function affectedTests(given: string, tests: string[], ref: string, getsDom: (test: string) => boolean = () => false): string[] {
+  const root = realpathSync(given);
   const changed = changedFiles(root, ref);
+  if (EVERY_TEST.some((file) => changed.has(file))) return tests;
+  const domChanged = EVERY_DOM_TEST.some((file) => changed.has(file));
   const transpiler = new Bun.Transpiler({ loader: 'tsx' });
-  const reaches = new Map<string, boolean>();
-  const visit = (file: string, seen: Set<string>): boolean => {
-    const known = reaches.get(file);
-    if (known !== undefined) return known;
-    if (changed.has(file)) return reaches.set(file, true), true;
-    if (seen.has(file)) return false;
-    seen.add(file);
-    const result = importsOf(root, file, transpiler).some((target) => visit(target, seen));
-    reaches.set(file, result);
-    return result;
-  };
-  return tests.filter((test) => visit(test, new Set()));
+  const importers = new Map<string, Set<string>>();
+  const seen = new Set<string>(tests);
+  const forward = [...tests];
+  for (let file = forward.shift(); file !== undefined; file = forward.shift()) {
+    for (const target of importsOf(root, file, transpiler)) {
+      if (!importers.has(target)) importers.set(target, new Set());
+      importers.get(target)!.add(file);
+      if (!seen.has(target)) {
+        seen.add(target);
+        forward.push(target);
+      }
+    }
+  }
+  const reached = new Set<string>();
+  const outward = [...changed];
+  for (let file = outward.shift(); file !== undefined; file = outward.shift()) {
+    if (reached.has(file)) continue;
+    reached.add(file);
+    for (const importer of importers.get(file) ?? []) outward.push(importer);
+  }
+  return tests.filter((test) => reached.has(test) || (domChanged && getsDom(test)));
+}
+
+const DOM_FOLDERS = ['src/test/'];
+const WITHOUT_DOM = new Set([
+  'src/test/core/workspace.test.ts',
+  'src/test/invariants/history-turns.test.ts',
+  'src/test/invariants/machines-bring-out.test.ts',
+  'src/test/invariants/machines-column-align.test.ts',
+  'src/test/invariants/machines-contents-move.test.ts',
+  'src/test/invariants/machines-document-reveal.test.ts',
+  'src/test/invariants/machines-edit-session.test.ts',
+  'src/test/invariants/machines-gesture.test.ts',
+  'src/test/invariants/machines-resource.test.ts',
+  'src/test/invariants/machines-run-launch.test.ts',
+  'src/test/invariants/machines-session.test.ts',
+  'src/test/regressions/bugs-theme-build.property.test.ts',
+]);
+
+export function getsDom(file: string): boolean {
+  return DOM_FOLDERS.some((folder) => file.startsWith(folder)) && !WITHOUT_DOM.has(file);
+}
+
+const VALUE_FLAGS = new Set(['-t', '--test-name-pattern', '--timeout', '--rerun-each', '--retry', '--seed', '--reporter', '--reporter-outfile', '--coverage-reporter', '--coverage-dir', '--max-concurrency', '--preload', '--define', '-d']);
+const BUN_REPORT = /^(bun test v.*|\S.*\.(test|spec)\.\w+:|\((pass|skip|todo)\) .*|\s+\d+ (pass|fail|skip|todo|error|errors|snapshots?|expect\(\) calls)|Ran \d+ tests? across \d+ files?\..*|\s*)$/;
+
+export type TestArgs = { filters: string[]; passed: string[]; changed: string | undefined; bail: boolean; watch: boolean };
+
+export function parseTestArgs(args: string[]): TestArgs {
+  const filters: string[] = [];
+  const passed: string[] = [];
+  let changed: string | undefined;
+  let bail = false;
+  let watch = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '--') continue;
+    if (arg === '--changed' || arg.startsWith('--changed=')) changed = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : 'HEAD';
+    else if (arg === '--watch') watch = true;
+    else if (arg.startsWith('--parallel') || arg === '--isolate' || arg === '--no-isolate') continue;
+    else if (VALUE_FLAGS.has(arg)) passed.push(arg, args[++index] ?? '');
+    else if (arg.startsWith('-')) {
+      if (arg === '--bail' || arg.startsWith('--bail=')) bail = true;
+      passed.push(arg);
+    } else filters.push(arg);
+  }
+  return { filters, passed, changed, bail, watch };
+}
+
+export function lastCount(output: string, word: 'pass' | 'fail'): number {
+  return Number([...output.matchAll(new RegExp(`^\\s*(\\d+) ${word}$`, 'gm'))].at(-1)?.[1] ?? 0);
+}
+
+export function diagnostics(output: string): string {
+  return output
+    .split('\n')
+    .filter((line) => !BUN_REPORT.test(line))
+    .join('\n');
 }

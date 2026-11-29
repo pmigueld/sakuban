@@ -12,5 +12,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["server", "src/core", "bench/server"]
+  "include": ["server", "src/core", "bench/server", "scripts"]
 }

@@ -458,12 +458,12 @@ describe('bash', () => {
 
   it('a docker exec that is slow to start does not run its command once a timeout has stopped it', async () => {
     process.env.SAKUBAN_DOCKER = writeDockerShim(FAKE_CONTAINER, {
-      FAKE_DOCKER_DELAY_EXEC_MS: '300',
+      FAKE_DOCKER_DELAY_EXEC_MS: '1000',
       FAKE_DOCKER_DELAY_EXEC_MATCH: 'setsid',
     });
     const pi = load();
     await expect(runBash(pi, 'echo ran > ran.txt', { timeout: 0.2 }).done).rejects.toThrow('timeout:0.2');
-    await sleep(900);
+    await sleep(1500);
     expect(existsSync(inRoot('ran.txt'))).toBe(false);
     const tmp = readdirSync(path.join(root, 'tmp'));
     expect(tmp.filter((name) => name.endsWith('.claim'))).toHaveLength(1);

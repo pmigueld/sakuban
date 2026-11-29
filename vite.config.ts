@@ -29,7 +29,7 @@ export default defineConfig(() => {
             name: 'server',
             include: ['server/test/**/*.test.ts'],
             environment: 'node',
-            setupFiles: [],
+            setupFiles: ['./server/test/setup.ts'],
           },
         },
         {

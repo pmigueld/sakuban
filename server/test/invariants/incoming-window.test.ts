@@ -21,9 +21,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     const real = actual[name] as unknown as (...args: unknown[]) => Promise<unknown>;
     wrapped[name] = (...args: unknown[]) => {
       control.before?.(name, args);
+      const started = real(...args);
+      started.catch(() => {});
       const scheduler = control.scheduler;
-      if (!scheduler) return real(...args);
-      return scheduler.scheduleFunction(() => real(...args))();
+      if (!scheduler) return started;
+      return scheduler.scheduleFunction(() => started)();
     };
   }
   return wrapped;

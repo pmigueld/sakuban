@@ -21,6 +21,25 @@
     box-shadow: var(--sheet-shadow);
   }
 
+  .doc-list {
+    position: relative;
+  }
+
+  .doc-row {
+    display: flow-root;
+  }
+
+  .doc-list.is-windowed > .doc-row {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+  }
+
+  .doc-row > .draft[data-place='raw'] {
+    margin-top: 0;
+  }
+
   .doc-path {
     padding: 0.1rem 0.25rem;
     border-radius: var(--radius-sm);
@@ -40,7 +59,7 @@
     color: var(--ink-3);
   }
 
-  .chapter:first-child .chapter-rule {
+  .chapter[data-first] .chapter-rule {
     margin-top: 1rem;
   }
 

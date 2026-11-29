@@ -2,7 +2,7 @@ import { reportedVersion, toolNotInstalled, type AgentAdapter } from './types.ts
 
 export const CLAUDE_MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
 export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-export const CLAUDE_DEFAULT_DISALLOWED = ['Bash(git push *)'];
+const CLAUDE_DEFAULT_DISALLOWED = ['Bash(git push *)'];
 
 export const claudeAdapter: AgentAdapter = {
   parser: 'claude-stream-json',

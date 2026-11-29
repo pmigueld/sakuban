@@ -11,9 +11,8 @@ import { HttpError, type AgentConfig, type ServerContext } from './context.ts';
 import { isIsolationMode, isolationProblem } from './isolation.ts';
 import type { IsolationMode } from '../src/core/types.ts';
 
-export { CLAUDE_DEFAULT_DISALLOWED, CLAUDE_EFFORTS, CLAUDE_MODELS } from './agents/claude.ts';
 export { PI_EFFORTS } from './agents/pi.ts';
-export type { AgentAdapter, AgentCapabilities, AgentSpec, LaunchInput, LaunchIsolation, LaunchPlan } from './agents/types.ts';
+export type { AgentAdapter, AgentSpec, LaunchInput, LaunchIsolation } from './agents/types.ts';
 
 function isolationFor(adapter: AgentAdapter, config: AgentConfig): IsolationMode {
   return isIsolationMode(config.isolation) ? config.isolation : adapter.defaultIsolation;

@@ -52,7 +52,7 @@ function writeDecisions(ctx: ServerContext, all: Decisions): void {
   renameSync(temp, file);
 }
 
-export async function validateBranchName(ctx: ServerContext, input: unknown): Promise<string> {
+async function validateBranchName(ctx: ServerContext, input: unknown): Promise<string> {
   if (typeof input !== 'string' || input === '' || input.length > MAX_BRANCH || /[\0\r\n]/.test(input)) {
     throw new HttpError(400, 'branch must name a local branch');
   }
@@ -222,10 +222,8 @@ export async function decideBranchProposal(
   });
 }
 
-export function registerBranches(app: Express, ctx: ServerContext): void {
+export const register: RouteModule = (app, ctx) => {
   app.get('/api/branches', route(() => listBranches(ctx)));
   app.get('/api/branches/proposals', route((req) => branchProposals(ctx, req.query.branch)));
   app.post('/api/branches/proposals', route((req) => decideBranchProposal(ctx, req.body)));
-}
-
-export const register: RouteModule = (app, ctx) => registerBranches(app, ctx);
+};

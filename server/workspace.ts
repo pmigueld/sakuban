@@ -101,10 +101,6 @@ export async function listSpecFiles(ctx: ServerContext): Promise<SpecFileData[]>
   return files.filter((f): f is SpecFileData => f !== null);
 }
 
-export function readSpecFile(ctx: ServerContext, path: string): Promise<SpecFileData | null> {
-  return readSpecFileAt(ctx, safeSpecPath(path));
-}
-
 export async function writeSpecFile(
   ctx: ServerContext,
   pathInput: unknown,
@@ -127,7 +123,7 @@ export async function writeSpecFile(
   return written;
 }
 
-export async function renameSpecFile(ctx: ServerContext, fromInput: unknown, toInput: unknown): Promise<SpecFileData> {
+async function renameSpecFile(ctx: ServerContext, fromInput: unknown, toInput: unknown): Promise<SpecFileData> {
   const from = safeSpecPath(fromInput);
   const to = safeSpecPath(toInput);
   if (from === to) throw new HttpError(400, 'The new name is the same as the old one');
@@ -141,7 +137,7 @@ export async function renameSpecFile(ctx: ServerContext, fromInput: unknown, toI
   return moved;
 }
 
-export interface RenameResult {
+interface RenameResult {
   file: SpecFileData;
   rewritten: SpecFileData[];
   skipped: string[];

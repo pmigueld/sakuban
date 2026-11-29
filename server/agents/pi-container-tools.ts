@@ -13,7 +13,7 @@ import {
   type WriteOperations,
 } from '@earendil-works/pi-coding-agent';
 
-export interface ContainerToolsConfig {
+interface ContainerToolsConfig {
   container: string;
   workspace: string;
   docker: string;
@@ -60,7 +60,7 @@ export function guestPath(input: string, localCwd: string, workspace: string): s
   return path.posix.resolve('/', target.split(rules.sep).join('/'));
 }
 
-export type StopReason = 'aborted' | 'timed-out';
+type StopReason = 'aborted' | 'timed-out';
 
 export type BashLife =
   | { phase: 'starting' }
@@ -68,7 +68,7 @@ export type BashLife =
   | { phase: 'stopping'; reason: StopReason }
   | { phase: 'ended' };
 
-export type BashLifeEvent = { type: 'SPAWNED' } | { type: 'STOP'; reason: StopReason } | { type: 'EXITED' };
+type BashLifeEvent = { type: 'SPAWNED' } | { type: 'STOP'; reason: StopReason } | { type: 'EXITED' };
 
 export function nextBashLife(life: BashLife, event: BashLifeEvent): BashLife {
   switch (event.type) {

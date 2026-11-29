@@ -8,7 +8,7 @@ function option(args: string[], name: string): string | undefined {
   return index !== -1 ? args[index + 1] : undefined;
 }
 
-export async function runContextCommand(args: string[]): Promise<void> {
+async function runContextCommand(args: string[]): Promise<void> {
   const root = option(args, '--root') ?? process.env.SAKUBAN_ROOT ?? process.cwd();
   const scope = args.includes('--chain') ? 'chain' : 'slice';
   const ref = args.find((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--root');

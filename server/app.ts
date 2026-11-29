@@ -19,7 +19,7 @@ function hostName(header: string): string {
   return value.split(':')[0];
 }
 
-export function guard(req: Request, res: Response, next: NextFunction): void {
+function guard(req: Request, res: Response, next: NextFunction): void {
   const host = req.headers.host ?? '';
   if (!LOOPBACK_HOSTS.has(hostName(host))) {
     res.status(403).json({ error: 'Sakuban only answers requests addressed to this machine' });
@@ -51,7 +51,7 @@ export const TOKEN_HEADER = 'x-sakuban-token';
 
 const digest = (value: string) => createHash('sha256').update(value).digest();
 
-export function requireToken(token: string) {
+function requireToken(token: string) {
   const expected = digest(token);
   return (req: Request, res: Response, next: NextFunction): void => {
     const given = req.headers[TOKEN_HEADER];

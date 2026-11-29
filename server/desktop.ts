@@ -10,7 +10,7 @@ import { engineFor, registerRuns } from './runs/routes.ts';
 import { runWrapper } from './runs/wrapper-core.mjs';
 import { contextCommandMain } from './cli.ts';
 
-export const WRAPPER_FLAG = '--agent-wrapper';
+const WRAPPER_FLAG = '--agent-wrapper';
 const SECRET_MIN_LENGTH = 32;
 const SECRET_WAIT_MS = 10_000;
 

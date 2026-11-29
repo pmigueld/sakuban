@@ -7,13 +7,13 @@ import type { Commit, GitState, RepositoryState } from '../src/core/types.ts';
 import type { ServerContext } from './context.ts';
 import { serial } from './serial.ts';
 
-export interface GitResult {
+interface GitResult {
   stdout: string;
   stderr: string;
   code: number;
 }
 
-export interface GitOptions {
+interface GitOptions {
   input?: string;
   env?: Record<string, string | undefined>;
 }
@@ -46,7 +46,7 @@ export function git(cwd: string, args: string[], input?: string | GitOptions): P
   });
 }
 
-export function gitBuffer(cwd: string, args: string[], input?: string): Promise<{ stdout: Buffer; stderr: string; code: number }> {
+function gitBuffer(cwd: string, args: string[], input?: string): Promise<{ stdout: Buffer; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       'git',
@@ -71,7 +71,7 @@ function closeStdin(stdin: Writable | null | undefined, input: string | undefine
   else stdin.end(input);
 }
 
-export class GitError extends Error {
+class GitError extends Error {
   constructor(
     public args: string[],
     public stderr: string,
@@ -90,7 +90,7 @@ export async function gitOk(cwd: string, args: string[], input?: string | GitOpt
 const LOCK_ERROR =
   /\.lock'?: File exists|Unable to create '[^']*\.lock'|cannot lock ref|could not lock config file|Another git process seems to be running/i;
 
-export function isLockError(error: unknown): boolean {
+function isLockError(error: unknown): boolean {
   return error instanceof GitError && LOCK_ERROR.test(error.stderr);
 }
 
@@ -111,7 +111,7 @@ export function withRepoLock<T>(key: string, task: () => Promise<T>): Promise<T>
   return serial(`repo:${key}`, task);
 }
 
-export type RepoOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert';
+type RepoOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert';
 
 export interface RepoInfo {
   toplevel: string;
@@ -156,15 +156,6 @@ export async function repoInfo(root: string): Promise<RepoInfo | null> {
 
 export function specRepoPath(ctx: ServerContext, repo: Pick<RepoInfo, 'prefix'>): string {
   return `${repo.prefix}${ctx.specDir}`.replace(/\/+$/, '');
-}
-
-export async function isGitRepo(ctx: ServerContext): Promise<boolean> {
-  try {
-    const result = await git(ctx.root, ['rev-parse', '--is-inside-work-tree']);
-    return result.code === 0 && result.stdout.trim() === 'true';
-  } catch {
-    return false;
-  }
 }
 
 export async function repositoryState(ctx: ServerContext, repo: RepoInfo | null, options: { passive?: boolean } = {}): Promise<RepositoryState> {

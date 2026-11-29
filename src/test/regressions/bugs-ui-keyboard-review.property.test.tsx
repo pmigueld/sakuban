@@ -1,14 +1,20 @@
 import '@testing-library/jest-dom/vitest';
 import { act, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import App from '../../App';
 import { emptyUsage, hashText, type Run, type SpecFileData } from '../../core';
 import { ShortcutSheet } from '../../features/shell/ShortcutSheet';
 import { TopBar } from '../../features/shell/TopBar';
 import { useKeyboard } from '../../features/shell/useKeyboard';
 import { shortcutKey } from '../../features/shell/shortcuts';
 import { getState, resetState, setFiles, setState } from '../../store/store';
+
+vi.mock('../../store/actions', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../store/actions')>();
+  return { ...actual, loadWorkspace: vi.fn(async () => undefined), connect: vi.fn(() => () => undefined) };
+});
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
@@ -94,6 +100,7 @@ afterEach(() => {
     const session = getState().editSession;
     session?.actor.send({ type: 'CLOSE' });
   });
+  vi.restoreAllMocks();
   localStorage.clear();
 });
 
@@ -107,9 +114,8 @@ describe('aria-keyshortcuts names the key the keyboard listens for', () => {
 
 describe('the shortcut sheet follows the mode', () => {
   it('leaves out the keys that do nothing in reading mode, and keeps the rest', async () => {
-    localStorage.setItem('sakuban_read_only', 'true');
     resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
-    const view = render(<ShortcutSheet />);
+    const view = render(<ShortcutSheet readOnly />);
     act(() => setState({ shortcutSheetOpen: true }));
     await screen.findByRole('dialog');
     const ids = [...document.querySelectorAll<HTMLElement>('[data-shortcut]')].map((row) => row.dataset.shortcut);
@@ -125,7 +131,7 @@ describe('the shortcut sheet follows the mode', () => {
 
   it('still lists every shortcut outside reading mode', async () => {
     resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
-    const view = render(<ShortcutSheet />);
+    const view = render(<ShortcutSheet readOnly={false} />);
     act(() => setState({ shortcutSheetOpen: true }));
     await screen.findByRole('dialog');
     const ids = [...document.querySelectorAll<HTMLElement>('[data-shortcut]')].map((row) => row.dataset.shortcut);
@@ -171,6 +177,38 @@ describe('Enter belongs to whatever can be activated by it', () => {
     expect(notPrevented).toBe(false);
     expect(getState().editingRef).toBe('01-keys#a');
     view.unmount();
+  });
+});
+
+describe('the shortcut sheet borrows the app state instead of starting preferences of its own', () => {
+  it('leaves documentElement as it was and follows the app reading mode when storage writes fail', async () => {
+    const user = userEvent.setup();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage is off');
+    });
+    resetState({ phase: 'ready', connected: true, view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
+    setFiles(FILES);
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: 'Appearance' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Dark' }));
+    await waitFor(() => expect(document.documentElement).toHaveClass('dark'));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await user.click(screen.getByRole('button', { name: 'Reading mode' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reading mode' })).toHaveAttribute('aria-pressed', 'true'));
+
+    const root = document.documentElement;
+    const before = { className: root.className, colorScheme: root.style.colorScheme, accent: root.dataset.accent };
+    await user.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }));
+    await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+
+    expect({ className: root.className, colorScheme: root.style.colorScheme, accent: root.dataset.accent }).toEqual(before);
+    const ids = [...document.querySelectorAll<HTMLElement>('[data-shortcut]')].map((row) => row.dataset.shortcut);
+    expect(ids).not.toContain('edit');
+    expect(ids).not.toContain('undo');
+    expect(ids).toContain('find');
+    setItem.mockRestore();
   });
 });
 

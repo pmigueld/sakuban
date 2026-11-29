@@ -296,7 +296,7 @@ describe('one table holds the keys the keyboard reads and the sheet shows', () =
     resetState({ phase: 'ready', view: 'document', layout: 'page' });
     const view = render(
       <Keyboard>
-        <ShortcutSheet />
+        <ShortcutSheet readOnly={false} />
       </Keyboard>
     );
     act(() => setState({ shortcutSheetOpen: true }));
@@ -315,7 +315,7 @@ describe('one table holds the keys the keyboard reads and the sheet shows', () =
     resetState({ phase: 'ready', view: 'document', layout: 'page' });
     const sheet = render(
       <Keyboard>
-        <ShortcutSheet />
+        <ShortcutSheet readOnly={false} />
       </Keyboard>
     );
     press('?', { shiftKey: true });

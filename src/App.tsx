@@ -133,7 +133,7 @@ export default function App() {
         </div>
       )}
       <QuickSwitcher />
-      <ShortcutSheet />
+      <ShortcutSheet readOnly={readOnly} />
       <Toasts />
       <ConfirmHost />
     </div>

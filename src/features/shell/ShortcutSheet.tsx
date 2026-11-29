@@ -2,11 +2,9 @@ import { Fragment, type JSX } from 'react';
 import { setShortcutSheetOpen } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { Dialog } from '../../ui/Dialog';
-import { usePreferences } from '../theme/usePreferences';
 import { shortcutCombos, shortcutGroups, shortcutKeys } from './shortcuts';
 
-function SheetBody(): JSX.Element {
-  const { readOnly } = usePreferences();
+function SheetBody({ readOnly }: { readOnly: boolean }): JSX.Element {
   return (
     <>
       <p className="shortcut-note">⌘ is Cmd on macOS and Ctrl elsewhere.</p>
@@ -36,11 +34,11 @@ function SheetBody(): JSX.Element {
   );
 }
 
-export function ShortcutSheet(): JSX.Element {
+export function ShortcutSheet({ readOnly }: { readOnly: boolean }): JSX.Element {
   const open = useApp((state) => state.shortcutSheetOpen);
   return (
     <Dialog open={open} onOpenChange={setShortcutSheetOpen} title="Keyboard shortcuts">
-      {open && <SheetBody />}
+      {open && <SheetBody readOnly={readOnly} />}
     </Dialog>
   );
 }

@@ -446,7 +446,7 @@ export class RunEngine {
   private acquireLock(): boolean {
     if (this.owner) return true;
     if (this.closed) return false;
-    const me: LockFile = { pid: process.pid, startTime: processStartTime(process.pid), instance: this.instance, startedAt: now() };
+    const me: LockFile = { pid: process.pid, startTime: null, instance: this.instance, startedAt: now() };
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         writeFileSync(this.lockPath, JSON.stringify(me), { flag: 'wx' });
@@ -1599,8 +1599,9 @@ export class RunEngine {
 
   private async recover(): Promise<void> {
     this.store.load();
-    this.prefix = (await repoInfo(this.ctx.root).catch(() => null))?.prefix ?? this.prefix;
-    for (const run of this.store.all()) {
+    const runs = this.store.all();
+    if (runs.length > 0) this.prefix = (await repoInfo(this.ctx.root).catch(() => null))?.prefix ?? this.prefix;
+    for (const run of runs) {
       if (this.lives.has(run.id)) continue;
       try {
         await this.settleScripts(run);

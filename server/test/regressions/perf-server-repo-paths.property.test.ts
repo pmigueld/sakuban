@@ -1,0 +1,94 @@
+// @vitest-environment node
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import fc from 'fast-check';
+import { afterEach, describe, expect, it } from 'vitest';
+import { repoInfo, repoInfoUncached } from '../../git.ts';
+
+let cleanups: Array<() => void> = [];
+afterEach(() => {
+  while (cleanups.length) cleanups.pop()!();
+});
+
+function workspace(): string {
+  const root = mkdtempSync(join(tmpdir(), 'sakuban-repo-'));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'spec.md'), '# A\n');
+  return root;
+}
+
+function git(root: string, args: string[]): void {
+  execFileSync('git', args, {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+}
+
+const OPS = ['init', 'commit', 'branch', 'remove-git', 'reinit'] as const;
+
+function apply(root: string, op: (typeof OPS)[number], step: number): void {
+  try {
+    if (op === 'init' || op === 'reinit') git(root, ['init', '-q', '-b', 'main']);
+    if (op === 'commit') {
+      writeFileSync(join(root, 'spec.md'), `# A\n\nChange ${step}.\n`);
+      git(root, ['add', '-A']);
+      git(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', `change ${step}`]);
+    }
+    if (op === 'branch') git(root, ['checkout', '-q', '-b', `branch-${step}`]);
+    if (op === 'remove-git') rmSync(join(root, '.git'), { recursive: true, force: true });
+  } catch {}
+}
+
+describe('the repository paths a server keeps', () => {
+  it('matches a fresh probe after any sequence of repository changes', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(fc.constantFrom(...OPS), { minLength: 1, maxLength: 3 }), async (sequence) => {
+        const root = workspace();
+        let step = 0;
+        for (const op of sequence) {
+          step += 1;
+          apply(root, op, step);
+          expect(await repoInfo(root)).toEqual(await repoInfoUncached(root));
+        }
+      }),
+      { numRuns: 4 }
+    );
+  }, 30_000);
+
+  it('notices a repository that appears, gains commits, changes branch and loses its history', async () => {
+    const root = workspace();
+    expect(await repoInfo(root)).toBeNull();
+    git(root, ['init', '-q', '-b', 'main']);
+    expect(await repoInfo(root)).toMatchObject({ head: null, branch: 'main' });
+    writeFileSync(join(root, 'spec.md'), '# A\n\nFirst.\n');
+    git(root, ['add', '-A']);
+    git(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'first']);
+    const committed = await repoInfo(root);
+    expect(committed?.head).toMatch(/^[0-9a-f]{40,64}$/);
+    git(root, ['checkout', '-q', '-b', 'elsewhere']);
+    expect(await repoInfo(root)).toMatchObject({ branch: 'elsewhere' });
+    await expect(repoInfoUncached(root)).resolves.toMatchObject({ branch: 'elsewhere' });
+    rmSync(join(root, '.git'), { recursive: true, force: true });
+    expect(await repoInfo(root)).toBeNull();
+  }, 30_000);
+
+  it('notices a worktree added and removed while the server runs', async () => {
+    const root = workspace();
+    git(root, ['init', '-q', '-b', 'main']);
+    writeFileSync(join(root, 'spec.md'), '# A\n\nFirst.\n');
+    git(root, ['add', '-A']);
+    git(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'first']);
+    const before = await repoInfo(root);
+    const dir = `${root}-worktree`;
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    git(root, ['worktree', 'add', '-q', '--detach', '--', dir, 'HEAD']);
+    await expect(repoInfo(root)).resolves.toEqual(await repoInfoUncached(root));
+    git(root, ['worktree', 'remove', '--force', '--', dir]);
+    await expect(repoInfo(root)).resolves.toEqual(await repoInfoUncached(root));
+    await expect(repoInfo(root)).resolves.toEqual(before);
+  }, 30_000);
+});

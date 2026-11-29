@@ -110,7 +110,16 @@ export interface RepoInfo {
   operation: RepoOperation | null;
 }
 
-export async function repoInfo(root: string): Promise<RepoInfo | null> {
+interface RepoPaths {
+  toplevel: string;
+  commonDir: string;
+  gitDir: string;
+  prefix: string;
+}
+
+const repoPaths = new Map<string, RepoPaths>();
+
+async function probeRepoPaths(root: string): Promise<RepoPaths | null> {
   let result: GitResult;
   try {
     result = await git(root, ['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--git-common-dir', '--absolute-git-dir', '--show-prefix']);
@@ -120,25 +129,54 @@ export async function repoInfo(root: string): Promise<RepoInfo | null> {
   if (result.code !== 0) return null;
   const [inside, toplevel, common, gitDir, prefix = ''] = result.stdout.split('\n');
   if (inside !== 'true' || !toplevel) return null;
-  const commonDir = isAbsolute(common) ? common : resolve(root, common);
-  const [head, branch] = await Promise.all([
-    git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']),
-    git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
-  ]);
-  let operation: RepoOperation | null = null;
-  if (existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'))) operation = 'rebase';
-  else if (existsSync(join(gitDir, 'MERGE_HEAD'))) operation = 'merge';
-  else if (existsSync(join(gitDir, 'CHERRY_PICK_HEAD'))) operation = 'cherry-pick';
-  else if (existsSync(join(gitDir, 'REVERT_HEAD'))) operation = 'revert';
-  return {
-    toplevel,
-    commonDir,
-    gitDir,
-    prefix,
-    head: head.code === 0 ? head.stdout.trim() : null,
-    branch: branch.code === 0 ? branch.stdout.trim() : null,
-    operation,
-  };
+  return { toplevel, commonDir: isAbsolute(common) ? common : resolve(root, common), gitDir, prefix };
+}
+
+function pathsStillStand(paths: RepoPaths): boolean {
+  return existsSync(paths.gitDir) && existsSync(paths.toplevel);
+}
+
+async function headBranchAndOperation(
+  root: string,
+  gitDir: string
+): Promise<Pick<RepoInfo, 'head' | 'branch' | 'operation'> | null> {
+  try {
+    const [head, branch] = await Promise.all([
+      git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']),
+      git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
+    ]);
+    let operation: RepoOperation | null = null;
+    if (existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'))) operation = 'rebase';
+    else if (existsSync(join(gitDir, 'MERGE_HEAD'))) operation = 'merge';
+    else if (existsSync(join(gitDir, 'CHERRY_PICK_HEAD'))) operation = 'cherry-pick';
+    else if (existsSync(join(gitDir, 'REVERT_HEAD'))) operation = 'revert';
+    return { head: head.code === 0 ? head.stdout.trim() : null, branch: branch.code === 0 ? branch.stdout.trim() : null, operation };
+  } catch {
+    return null;
+  }
+}
+
+export async function repoInfo(root: string): Promise<RepoInfo | null> {
+  let paths = repoPaths.get(root);
+  if (paths && !pathsStillStand(paths)) {
+    repoPaths.delete(root);
+    paths = undefined;
+  }
+  if (!paths) {
+    const probed = await probeRepoPaths(root);
+    if (!probed) return null;
+    paths = probed;
+    repoPaths.set(root, paths);
+  }
+  const state = await headBranchAndOperation(root, paths.gitDir);
+  return state ? { ...paths, ...state } : null;
+}
+
+export async function repoInfoUncached(root: string): Promise<RepoInfo | null> {
+  const paths = await probeRepoPaths(root);
+  if (!paths) return null;
+  const state = await headBranchAndOperation(root, paths.gitDir);
+  return state ? { ...paths, ...state } : null;
 }
 
 export function specRepoPath(ctx: ServerContext, repo: Pick<RepoInfo, 'prefix'>): string {

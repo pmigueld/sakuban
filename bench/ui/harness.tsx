@@ -22,6 +22,7 @@ export interface Timing {
   wallMs: number;
   renderMs: number;
   components: number;
+  elements: number;
   commits: number;
   names: string;
 }
@@ -43,7 +44,14 @@ export function measure(run: () => void, options: { count?: boolean } = {}): Tim
   act(run);
   const wallMs = performance.now() - started;
   renderTally.on = false;
-  return { wallMs, renderMs, components: renderTally.components, commits: renderTally.commits, names: count ? topRendered() : '' };
+  return {
+    wallMs,
+    renderMs,
+    components: renderTally.components,
+    elements: document.querySelectorAll('*').length,
+    commits: renderTally.commits,
+    names: count ? topRendered() : '',
+  };
 }
 
 export function recordSample(name: string, timing: Timing): void {

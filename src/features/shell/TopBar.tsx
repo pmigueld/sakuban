@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { BookOpen, Check, GitBranch, Palette, PanelLeft, PanelRight, Search, WifiOff } from 'lucide-react';
 import {
   Menu,
@@ -30,65 +31,47 @@ interface AppearanceProps {
   onAccent: (accent: Accent) => void;
 }
 
-function AppearanceMenu({ theme, mode, palette, accent, onTheme, onMode, onPalette, onAccent }: AppearanceProps) {
+export function AppearanceMenu({ theme, mode, palette, accent, onTheme, onMode, onPalette, onAccent }: AppearanceProps) {
+  const groups: Array<{
+    name: string;
+    label: string;
+    value: string;
+    onChange: (value: any) => void;
+    options: ReadonlyArray<{ id: string; name: string }>;
+  }> = [
+    { name: 'theme', label: 'Theme', value: theme, onChange: (value: string) => onTheme(value as Theme), options: THEME_OPTIONS },
+    ...(theme === 'modern'
+      ? [
+          { name: 'palette', label: 'Colours', value: palette, onChange: (value: string) => onPalette(value as PaletteId), options: PALETTE_OPTIONS },
+          { name: 'mode', label: 'Mode', value: mode, onChange: (value: string) => onMode(value as Mode), options: MODE_OPTIONS },
+        ]
+      : []),
+    { name: 'accent', label: 'Accent', value: accent, onChange: (value: string) => onAccent(value as Accent), options: ACCENT_OPTIONS },
+  ];
+
   return (
     <Menu>
       <MenuTrigger aria-label="Appearance" title="Appearance" data-variant="icon">
         <Palette size={15} />
       </MenuTrigger>
       <MenuContent className="on-page" align="end" sideOffset={4}>
-        <MenuRadioGroup name="theme" value={theme} onValueChange={(value) => onTheme(value)}>
-          <MenuGroupLabel>Theme</MenuGroupLabel>
-          {THEME_OPTIONS.map((option) => (
-            <MenuRadioItem key={option.id} value={option.id}>
-              <MenuItemIndicator keepMounted>
-                <Check size={14} />
-              </MenuItemIndicator>
-              {option.name}
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
-        {theme === 'modern' && (
-          <>
-            <MenuSeparator />
-            <MenuRadioGroup name="palette" value={palette} onValueChange={(value) => onPalette(value)}>
-              <MenuGroupLabel>Colours</MenuGroupLabel>
-              {PALETTE_OPTIONS.map((option) => (
+        {groups.map((group, index) => (
+          <Fragment key={group.name}>
+            {index > 0 && <MenuSeparator />}
+            <MenuRadioGroup name={group.name} value={group.value} onValueChange={group.onChange}>
+              <MenuGroupLabel>{group.label}</MenuGroupLabel>
+              {group.options.map((option) => (
                 <MenuRadioItem key={option.id} value={option.id}>
                   <MenuItemIndicator keepMounted>
                     <Check size={14} />
                   </MenuItemIndicator>
+                  {group.name === 'accent' && <span className="accent-swatch" data-accent={option.id} aria-hidden="true" />}
                   {option.name}
                 </MenuRadioItem>
               ))}
             </MenuRadioGroup>
-            <MenuSeparator />
-            <MenuRadioGroup name="mode" value={mode} onValueChange={(value) => onMode(value)}>
-              <MenuGroupLabel>Mode</MenuGroupLabel>
-              {MODE_OPTIONS.map((option) => (
-                <MenuRadioItem key={option.id} value={option.id}>
-                  <MenuItemIndicator keepMounted>
-                    <Check size={14} />
-                  </MenuItemIndicator>
-                  {option.name}
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </>
-        )}
-        <MenuSeparator />
-        <MenuRadioGroup name="accent" value={accent} onValueChange={(value) => onAccent(value)}>
-          <MenuGroupLabel>Accent</MenuGroupLabel>
-          {ACCENT_OPTIONS.map((option) => (
-            <MenuRadioItem key={option.id} value={option.id}>
-              <MenuItemIndicator keepMounted>
-                <Check size={14} />
-              </MenuItemIndicator>
-              <span className="accent-swatch" data-accent={option.id} aria-hidden="true" />
-              {option.name}
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
+          </Fragment>
+        ))}
       </MenuContent>
     </Menu>
   );

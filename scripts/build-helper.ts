@@ -1,12 +1,11 @@
-#!/usr/bin/env node
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, statSync } from 'node:fs';
+#!/usr/bin/env bun
+import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const BUN_TARGETS = {
+const BUN_TARGETS: Record<string, string> = {
   'aarch64-apple-darwin': 'bun-darwin-arm64',
   'x86_64-apple-darwin': 'bun-darwin-x64',
   'aarch64-unknown-linux-gnu': 'bun-linux-arm64',
@@ -15,13 +14,13 @@ const BUN_TARGETS = {
   'x86_64-pc-windows-msvc': 'bun-windows-x64',
 };
 
-function hostTriple() {
-  const arch = { arm64: 'aarch64', x64: 'x86_64' }[process.arch];
-  const system = { darwin: 'apple-darwin', linux: 'unknown-linux-gnu', win32: 'pc-windows-msvc' }[process.platform];
+function hostTriple(): string {
+  const arch = ({ arm64: 'aarch64', x64: 'x86_64' } as Record<string, string>)[process.arch];
+  const system = ({ darwin: 'apple-darwin', linux: 'unknown-linux-gnu', win32: 'pc-windows-msvc' } as Record<string, string>)[process.platform];
   return `${arch}-${system}`;
 }
 
-function option(name) {
+function option(name: string): string | undefined {
   const index = process.argv.indexOf(name);
   return index !== -1 ? process.argv[index + 1] : undefined;
 }
@@ -45,15 +44,15 @@ const NO_AUTOLOAD = [
   '--no-compile-autoload-package-json',
 ];
 
-const piExtension = readFileSync(join(root, 'server', 'agents', 'pi-container-tools.ts'), 'utf8');
+const piExtension = await Bun.file(join(root, 'server', 'agents', 'pi-container-tools.ts')).text();
 
-execFileSync(
-  'bun',
+const build = Bun.spawnSync(
   [
-    'build', '--compile', '--minify', ...NO_AUTOLOAD, `--target=${bunTarget}`,
+    process.execPath, 'build', '--compile', '--minify', ...NO_AUTOLOAD, `--target=${bunTarget}`,
     '--define', `SAKUBAN_PI_EXTENSION=${JSON.stringify(piExtension)}`,
     join(root, 'server', 'desktop.ts'), '--outfile', outFile,
   ],
-  { cwd: root, stdio: ['ignore', 'inherit', 'inherit'] }
+  { cwd: root, stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' }
 );
-console.log(`helper  ${outFile}  ${(statSync(outFile).size / 1048576).toFixed(1)} MB`);
+if (build.exitCode !== 0) process.exit(build.exitCode ?? 1);
+console.log(`helper  ${outFile}  ${(Bun.file(outFile).size / 1048576).toFixed(1)} MB`);

@@ -68,7 +68,7 @@ describe.skipIf(skip)('the compiled desktop helper', () => {
   beforeAll(() => {
     buildDir = mkdtempSync(join(tmpdir(), 'sakuban-helper-'));
     binary = join(buildDir, 'sakuban-helper');
-    execFileSync(process.execPath, [join(REPO, 'scripts', 'build-helper.mjs'), '--outfile', binary], { stdio: 'ignore' });
+    execFileSync(process.execPath, [join(REPO, 'scripts', 'build-helper.ts'), '--outfile', binary], { stdio: 'ignore' });
   }, 120_000);
   afterAll(() => rmSync(buildDir, { recursive: true, force: true }));
 

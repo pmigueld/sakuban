@@ -6,7 +6,7 @@
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeDevCommand": "bun run desktop:helper && bun x vite --port 1420 --strictPort",
+    "beforeDevCommand": "bun run desktop:helper && bun node_modules/vite/bin/vite.js --port 1420 --strictPort",
     "beforeBuildCommand": "bun run build && bun run desktop:helper"
   },
   "app": {

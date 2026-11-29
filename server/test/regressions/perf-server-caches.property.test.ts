@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { hashText } from '../../../src/core/hash.ts';
 import { chapterKeyOf, parseChapter } from '../../../src/core/parse.ts';
 import type { SpecFileData } from '../../../src/core/types.ts';
 import { buildWorkspace, getSection } from '../../../src/core/workspace.ts';
+import { readGitState, worktreeStatus } from '../../git.ts';
 import { listSpecFiles, readSpecFile, workspaceOf } from '../../workspace.ts';
 import { makeWorkspace, type TestWorkspace } from '../helpers.ts';
 
@@ -52,6 +53,12 @@ function listed(ws: TestWorkspace): SpecFileData[] {
     });
 }
 
+function listingDigest(files: SpecFileData[]): string {
+  return JSON.stringify(
+    [...files].sort((a, b) => a.path.localeCompare(b.path)).map((file) => [file.path, file.hash, file.content])
+  );
+}
+
 function digest(workspace: ReturnType<typeof buildWorkspace>): string {
   return JSON.stringify(
     workspace.chapters.map((chapter) => [
@@ -95,6 +102,53 @@ describe('a workspace kept between requests', () => {
       { numRuns: 12 }
     );
   });
+
+  it('lists the same files from its stat cache as a fresh read after any sequence of changes', async () => {
+    const ws = setup(initialFiles());
+    let counter = 0;
+    await fc.assert(
+      fc.asyncProperty(fc.array(edit, { minLength: 1, maxLength: 5 }), async (edits) => {
+        for (const step of edits) {
+          counter += 1;
+          apply(ws, step, counter);
+          const cached = await listSpecFiles(ws.ctx);
+          expect(listingDigest(cached)).toBe(listingDigest(listed(ws)));
+        }
+      }),
+      { numRuns: 8 }
+    );
+  }, 30_000);
+
+  it('sees a file rewritten with the same size inside the mtime tick its content was read', async () => {
+    const ws = setup({ 'spec/01-a.md': '# A\n\nAAAA\n' });
+    const path = join(ws.root, 'spec', '01-a.md');
+    while (Date.now() % 1000 > 200) await new Promise((resolve) => setTimeout(resolve, 20));
+    const fixed = new Date();
+    utimesSync(path, fixed, fixed);
+    await listSpecFiles(ws.ctx);
+    const before = statSync(path);
+    writeFileSync(path, '# A\n\nBBBB\n');
+    utimesSync(path, before.atime, before.mtime);
+    const after = await listSpecFiles(ws.ctx);
+    expect(after.find((file) => file.path === '01-a.md')?.content).toBe('# A\n\nBBBB\n');
+  }, 30_000);
+
+  it('names the same dirty chapters from one status call as from the whole repository read', async () => {
+    const ws = setup(initialFiles());
+    let counter = 0;
+    await fc.assert(
+      fc.asyncProperty(fc.array(edit, { minLength: 1, maxLength: 4 }), async (edits) => {
+        for (const step of edits) {
+          counter += 1;
+          apply(ws, step, counter);
+          const now = await worktreeStatus(ws.ctx);
+          const whole = await readGitState(ws.ctx, now.repo);
+          expect(now.git).toEqual(whole);
+        }
+      }),
+      { numRuns: 6 }
+    );
+  }, 30_000);
 
   it('names the same section as a whole workspace for the chapter history shortcut', async () => {
     const ws = setup(initialFiles());

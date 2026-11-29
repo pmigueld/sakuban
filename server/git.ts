@@ -215,6 +215,73 @@ export async function repositoryMark(root: string, repo: RepoInfo | null): Promi
   return [head, ...marks].join('|');
 }
 
+function operationIn(gitDir: string): RepoOperation | null {
+  if (existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'))) return 'rebase';
+  if (existsSync(join(gitDir, 'MERGE_HEAD'))) return 'merge';
+  if (existsSync(join(gitDir, 'CHERRY_PICK_HEAD'))) return 'cherry-pick';
+  if (existsSync(join(gitDir, 'REVERT_HEAD'))) return 'revert';
+  return null;
+}
+
+function repoFromStatus(paths: RepoPaths, status: string): RepoInfo {
+  let head: string | null = null;
+  let branch: string | null = null;
+  for (const record of status.split('\0')) {
+    if (!record.startsWith('# ')) break;
+    const [key, value] = record.slice(2).split(' ');
+    if (key === 'branch.oid') head = value && /^[0-9a-f]{40,64}$/.test(value) ? value : null;
+    else if (key === 'branch.head') branch = value && value !== '(detached)' ? value : null;
+  }
+  return { ...paths, head, branch, operation: operationIn(paths.gitDir) };
+}
+
+const DIRTY_RECORD = {
+  '1': /^1 \S{2} \S+ \S+ \S+ \S+ \S+ \S+ (.*)$/s,
+  '2': /^2 \S{2} \S+ \S+ \S+ \S+ \S+ \S+ \S+ (.*)$/s,
+  u: /^u \S{2} \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ (.*)$/s,
+} as const;
+
+function dirtySpecFilesFrom(status: string, prefix: string): string[] {
+  const dirty = new Set<string>();
+  const add = (path: string | undefined) => {
+    if (path && path.startsWith(prefix) && /\.md$/i.test(path)) dirty.add(path.slice(prefix.length));
+  };
+  const records = status.split('\0');
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i];
+    if (!record || record.startsWith('# ')) continue;
+    if (record.startsWith('2 ')) {
+      add(DIRTY_RECORD['2'].exec(record)?.[1]);
+      add(records[++i]);
+      continue;
+    }
+    const kind = record[0] as keyof typeof DIRTY_RECORD;
+    const pattern = DIRTY_RECORD[kind];
+    if (pattern) add(pattern.exec(record)?.[1]);
+    else if (record.startsWith('? ')) add(record.slice(2));
+  }
+  return [...dirty].sort();
+}
+
+export async function worktreeStatus(ctx: ServerContext): Promise<{ repo: RepoInfo | null; git: GitState | null }> {
+  const root = ctx.root;
+  let paths = repoPaths.get(root);
+  if (paths && !pathsStillStand(paths)) {
+    repoPaths.delete(root);
+    paths = undefined;
+  }
+  if (!paths) {
+    const probed = await probeRepoPaths(root);
+    if (!probed) return { repo: null, git: null };
+    paths = probed;
+    repoPaths.set(root, paths);
+  }
+  const status = await git(root, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--', ctx.specDir]).catch(() => null);
+  if (!status || status.code !== 0) return { repo: null, git: null };
+  const repo = repoFromStatus(paths, status.stdout);
+  return { repo, git: { branch: repo.branch, head: repo.head, dirtySpecFiles: dirtySpecFilesFrom(status.stdout, `${specRepoPath(ctx, paths)}/`) } };
+}
+
 export async function readGitState(ctx: ServerContext, repo: RepoInfo | null): Promise<GitState | null> {
   if (!repo) return null;
   const status = await git(ctx.root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ctx.specDir]);

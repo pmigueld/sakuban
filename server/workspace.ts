@@ -8,7 +8,7 @@ import { chapterKeyOf } from '../src/core/parse.ts';
 import { buildWorkspace, renamedChapterName, type SpecWorkspace } from '../src/core/workspace.ts';
 import type { RepositoryState, SpecFileData } from '../src/core/types.ts';
 import { HttpError, type ServerContext } from './context.ts';
-import { readGitState, repoInfo, repositoryMark, repositoryState, type RepoInfo } from './git.ts';
+import { repositoryMark, worktreeStatus, type RepoInfo } from './git.ts';
 import { serial } from './serial.ts';
 
 export function safeSpecPath(input: unknown): string {
@@ -68,13 +68,49 @@ async function writeAtomic(target: string, content: string): Promise<void> {
   }
 }
 
+interface CachedFile {
+  content: string;
+  hash: string;
+  mtimeMs: number;
+  size: number;
+  observedAt: number;
+}
+
+const SAFE_TICK_MS = 1000;
+const fileCache = new WeakMap<ServerContext, Map<string, CachedFile>>();
+
+function filesOf(ctx: ServerContext): Map<string, CachedFile> {
+  let files = fileCache.get(ctx);
+  if (!files) {
+    files = new Map();
+    fileCache.set(ctx, files);
+  }
+  return files;
+}
+
 async function readSpecFileAt(ctx: ServerContext, path: string): Promise<SpecFileData | null> {
   try {
     const abs = join(ctx.specPath, path);
-    const [content, info] = await Promise.all([readFile(abs, 'utf8'), stat(abs)]);
-    return { path, content, hash: hashText(content), mtimeMs: info.mtimeMs };
+    const info = await stat(abs);
+    const cached = filesOf(ctx).get(path);
+    if (
+      cached &&
+      cached.mtimeMs === info.mtimeMs &&
+      cached.size === info.size &&
+      Math.floor(cached.mtimeMs / SAFE_TICK_MS) < Math.floor(cached.observedAt / SAFE_TICK_MS)
+    ) {
+      return { path, content: cached.content, hash: cached.hash, mtimeMs: info.mtimeMs };
+    }
+    const observedAt = Date.now();
+    const content = await readFile(abs, 'utf8');
+    const hash = hashText(content);
+    filesOf(ctx).set(path, { content, hash, mtimeMs: info.mtimeMs, size: info.size, observedAt });
+    return { path, content, hash, mtimeMs: info.mtimeMs };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      filesOf(ctx).delete(path);
+      return null;
+    }
     throw error;
   }
 }
@@ -106,6 +142,8 @@ export async function listSpecFiles(ctx: ServerContext): Promise<SpecFileData[]>
   }
   await walk('');
   const files = await Promise.all(found.map((path) => readSpecFileAt(ctx, path)));
+  const present = new Set(found);
+  for (const path of filesOf(ctx).keys()) if (!present.has(path)) filesOf(ctx).delete(path);
   return files.filter((f): f is SpecFileData => f !== null);
 }
 
@@ -226,19 +264,22 @@ export async function watchSpec(ctx: ServerContext): Promise<SpecWatcher> {
     const filesChanged = changed.length > 0 || removed.length > 0;
 
     if (mode === 'tick' && !seen) {
-      if (filesChanged) ctx.bus.publish({ type: 'files', changed, removed, git: await readGitState(ctx, await repoInfo(ctx.root)) });
+      if (filesChanged) ctx.bus.publish({ type: 'files', changed, removed, git: (await worktreeStatus(ctx)).git });
       return { files, git: null, runs: { available: false, reason: null } };
     }
     if (mode === 'tick' && seen && !filesChanged && (await repositoryMark(ctx.root, seen.repo)) === seen.mark) {
       return { files, ...seen.state };
     }
 
-    const repo = await repoInfo(ctx.root);
-    const state = await repositoryState(ctx, repo, { passive: mode === 'tick' || (mode === 'flush' && seen !== null) });
+    const now = await worktreeStatus(ctx);
+    const state = {
+      git: now.git,
+      runs: await ctx.runsAvailability(now.repo, { passive: mode === 'tick' || (mode === 'flush' && seen !== null) }),
+    };
     const revision = JSON.stringify(state);
     if (filesChanged) ctx.bus.publish({ type: 'files', changed, removed, ...state });
     else if (seen && revision !== seen.revision) ctx.bus.publish({ type: 'git', ...state });
-    seen = { state, repo, revision, mark: await repositoryMark(ctx.root, repo) };
+    seen = { state, repo: now.repo, revision, mark: await repositoryMark(ctx.root, now.repo) };
     return { files, ...state };
   }
 

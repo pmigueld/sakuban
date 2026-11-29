@@ -25,7 +25,7 @@ The header switches between three views of the same workspace.
 - **Document** is the same sections as one flowing page. The margin beside it holds everything about the selected section that is not its text: here, its runs.
 - **Ledger** is a table of every run in the workspace: its section and model, how it ended, what it cost and what it changed.
 
-Each view is shown in every theme in turn: Modern in its three sets of colours (Neutral, Catppuccin and Solarized) and, in light, Retro. The picture follows your light or dark setting. It shows Sakuban's own specification; the runs were made by a stand-in agent that calls no model.
+Each view is shown in each of Modern's three sets of colours (Neutral, Catppuccin and Solarized), light and dark. The picture follows your light or dark setting. It shows Sakuban's own specification; the runs were made by a stand-in agent that calls no model.
 
 ## Run it
 

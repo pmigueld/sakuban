@@ -23,11 +23,9 @@ const FILES = [
 ];
 
 const appearance = () => ({
-  theme: 'modern' as const,
   mode: 'system' as const,
   palette: 'neutral' as const,
   accent: 'blue' as const,
-  onTheme: vi.fn(),
   onMode: vi.fn(),
   onPalette: vi.fn(),
   onAccent: vi.fn(),
@@ -126,33 +124,27 @@ describe('the toggles in the header', () => {
 });
 
 describe('the Appearance menu', () => {
-  it('lists the themes, and offers modes only for the modern theme', async () => {
+  it('offers the colour sets, the modes and the accents, and no theme choice', async () => {
     const user = userEvent.setup();
-    const props = appearance();
-    const { rerender } = render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} />);
+    render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
 
     await user.click(screen.getByRole('button', { name: 'Appearance' }));
-    expect(screen.getByRole('menuitemradio', { name: 'Modern' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitemradio', { name: 'Retro' })).toBeInTheDocument();
+    expect(screen.getByText('Colours')).toBeInTheDocument();
     expect(screen.getByText('Mode')).toBeInTheDocument();
-
-    rerender(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} theme="retro" />);
-    expect(screen.queryByText('Mode')).not.toBeInTheDocument();
     expect(screen.getByText('Accent')).toBeInTheDocument();
+    expect(screen.queryByText('Theme')).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitemradio', { name: 'Retro' })).not.toBeInTheDocument();
   });
 
-  it('chooses a theme, a mode and an accent, and stays open for each', async () => {
+  it('chooses a mode and an accent, and stays open for each', async () => {
     const user = userEvent.setup();
     const props = appearance();
     render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} />);
 
     await user.click(screen.getByRole('button', { name: 'Appearance' }));
-    await user.click(screen.getByRole('menuitemradio', { name: 'Retro' }));
-    expect(props.onTheme).toHaveBeenCalledWith('retro');
-    expect(screen.getByRole('menuitemradio', { name: 'Retro' })).toBeInTheDocument();
-
     await user.click(screen.getByRole('menuitemradio', { name: 'Dark' }));
     expect(props.onMode).toHaveBeenCalledWith('dark');
+    expect(screen.getByRole('menuitemradio', { name: 'Dark' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('menuitemradio', { name: 'Violet' }));
     expect(props.onAccent).toHaveBeenCalledWith('violet');
@@ -161,20 +153,15 @@ describe('the Appearance menu', () => {
 });
 
 describe('the Appearance menu colours', () => {
-  it('offers the three colour sets under Colours in modern only', async () => {
+  it('offers the three colour sets under Colours', async () => {
     const user = userEvent.setup();
-    const props = appearance();
-    const { rerender } = render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} />);
+    render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
 
     await user.click(screen.getByRole('button', { name: 'Appearance' }));
     expect(screen.getByText('Colours')).toBeInTheDocument();
     expect(screen.getByRole('menuitemradio', { name: 'Neutral' })).toBeInTheDocument();
     expect(screen.getByRole('menuitemradio', { name: 'Catppuccin' })).toBeInTheDocument();
     expect(screen.getByRole('menuitemradio', { name: 'Solarized' })).toBeInTheDocument();
-
-    rerender(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} theme="retro" />);
-    expect(screen.queryByText('Colours')).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitemradio', { name: 'Catppuccin' })).not.toBeInTheDocument();
   });
 
   it('chooses a colour set and stays open', async () => {

@@ -3,13 +3,12 @@ import { createActor } from 'xstate';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { isDark, preferencesMachine, type PreferencesContext, type PreferencesEvent } from '../../features/theme/preferencesMachine';
-import { themeColor } from '../../features/theme/themeConstants';
+import { paletteColor } from '../../features/theme/appearance';
 import {
   ACCENTS,
   MODES,
   PALETTES,
   STORAGE_KEYS,
-  THEMES,
   arbitraryAppearanceEvents,
   arbitraryEvents,
   arbitraryStored,
@@ -64,14 +63,12 @@ function paletteFromLegacy(legacy: string | null): 'neutral' | 'solarized' {
 }
 
 function expectedStart(stored: Stored) {
-  const theme = known(THEMES, stored.theme);
   const mode = known(MODES, stored.mode);
   const palette = known(PALETTES, stored.palette);
   const accent = known(ACCENTS, stored.accent);
   return {
-    theme: theme ?? 'modern',
-    mode: mode ?? (theme ? 'system' : modeFromLegacy(stored.legacy)),
-    palette: palette ?? (theme || stored.palette !== null ? 'neutral' : paletteFromLegacy(stored.legacy)),
+    mode: mode ?? modeFromLegacy(stored.legacy),
+    palette: palette ?? (stored.palette !== null ? 'neutral' : paletteFromLegacy(stored.legacy)),
     accent: accent ?? 'blue',
     readOnly: stored.readOnly === 'true',
   };
@@ -87,9 +84,9 @@ const KEY_FIELDS: Record<string, keyof Stored> = {
 };
 
 function expectedClasses(context: PreferencesContext): string[] {
-  const dark = isDark(context.theme, context.mode, context.systemIsDark);
-  const classes = [`theme-${context.theme}`];
-  if (context.theme === 'modern' && context.palette !== 'neutral') classes.push(`palette-${context.palette}`);
+  const dark = isDark(context.mode, context.systemIsDark);
+  const classes: string[] = [];
+  if (context.palette !== 'neutral') classes.push(`palette-${context.palette}`);
   if (dark) classes.push('dark');
   return classes.sort();
 }
@@ -100,8 +97,6 @@ function rootClasses(): string[] {
 
 function changedKeys(event: PreferencesEvent): string[] {
   switch (event.type) {
-    case 'SET_THEME':
-      return ['sakuban_theme', 'sakuban_mode', 'sakuban_palette'];
     case 'SET_MODE':
       return ['sakuban_mode'];
     case 'SET_PALETTE':
@@ -118,8 +113,6 @@ function changedKeys(event: PreferencesEvent): string[] {
 
 function valueOf(context: PreferencesContext, key: string): string {
   switch (key) {
-    case 'sakuban_theme':
-      return context.theme;
     case 'sakuban_mode':
       return context.mode;
     case 'sakuban_palette':
@@ -214,7 +207,7 @@ describe('make the preferences machine survive broken storage and own the system
     );
   });
 
-  test('an event writes only the key it changes, and the mode and palette along with a theme', () => {
+  test('an event writes only the key it changes', () => {
     fc.assert(
       fc.property(arbitraryStored, arbitraryEvents, (stored, events) => {
         localStorage.clear();
@@ -246,16 +239,16 @@ describe('make the preferences machine survive broken storage and own the system
         const media = installMatchMedia(initialDark);
         localStorage.clear();
         const root = document.documentElement;
-        root.classList.add('theme-ocean', 'theme-solarized-dark', 'dark');
+        root.classList.add('palette-solarized', 'dark');
         try {
           const actor = createActor(preferencesMachine).start();
           const check = () => {
             const context = actor.getSnapshot().context;
-            const dark = isDark(context.theme, context.mode, context.systemIsDark);
+            const dark = isDark(context.mode, context.systemIsDark);
             expect(rootClasses()).toEqual(expectedClasses(context));
             expect(root.style.colorScheme).toBe(dark ? 'dark' : 'light');
             expect(root.dataset.accent).toBe(context.accent);
-            expect(meta!.content).toBe(themeColor(context.theme, context.palette, dark));
+            expect(meta!.content).toBe(paletteColor(context.palette, dark));
           };
 
           check();
@@ -279,8 +272,8 @@ describe('make the preferences machine survive broken storage and own the system
   });
 });
 
-describe('keep a mode carried over from the old themes once a theme is chosen (743e023)', () => {
-  test('choosing a theme keeps the mode the reader had, and a reload finds it again', () => {
+describe('find the appearance that was chosen after a reload (743e023)', () => {
+  test('a reload keeps the mode, palette, accent and read-only state the reader chose', () => {
     fc.assert(
       fc.property(arbitraryStored, arbitraryAppearanceEvents, (stored, events) => {
         localStorage.clear();
@@ -294,13 +287,11 @@ describe('keep a mode carried over from the old themes once a theme is chosen (7
         const second = createActor(preferencesMachine).start();
         const reloaded = second.getSnapshot().context;
         expect({
-          theme: reloaded.theme,
           mode: reloaded.mode,
           palette: reloaded.palette,
           accent: reloaded.accent,
           readOnly: reloaded.readOnly,
         }).toEqual({
-          theme: chosen.theme,
           mode: chosen.mode,
           palette: chosen.palette,
           accent: chosen.accent,
@@ -315,18 +306,17 @@ describe('keep a mode carried over from the old themes once a theme is chosen (7
 });
 
 describe('keep text readable on every fill, not only on a sheet (d4b7328)', () => {
-  test('a stored palette decides the colours, and an old theme only speaks while nothing newer is stored', () => {
+  test('a stored palette decides the colours, and an old canvas theme only speaks while nothing newer is stored', () => {
     fc.assert(
       fc.property(arbitraryStored, (stored) => {
         localStorage.clear();
         putStored(stored);
         const actor = createActor(preferencesMachine).start();
         const context = actor.getSnapshot().context;
-        const theme = known(THEMES, stored.theme);
         const mode = known(MODES, stored.mode);
         const palette = known(PALETTES, stored.palette);
-        const expectedPalette = palette ?? (theme || stored.palette !== null ? 'neutral' : paletteFromLegacy(stored.legacy));
-        const expectedMode = mode ?? (theme ? 'system' : modeFromLegacy(stored.legacy));
+        const expectedPalette = palette ?? (stored.palette !== null ? 'neutral' : paletteFromLegacy(stored.legacy));
+        const expectedMode = mode ?? modeFromLegacy(stored.legacy);
         expect(context.palette, `palette from ${JSON.stringify(stored)}`).toBe(expectedPalette);
         expect(context.mode, `mode from ${JSON.stringify(stored)}`).toBe(expectedMode);
         expect(rootClasses()).toEqual(expectedClasses({ ...context, systemIsDark: actor.getSnapshot().context.systemIsDark }));

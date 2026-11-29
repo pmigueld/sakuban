@@ -1,27 +1,16 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { ACCENT_OPTIONS, THEME_META_COLORS } from '../../features/theme/themeConstants';
+import { ACCENT_OPTIONS, PALETTES } from '../../features/theme/appearance';
 import { fadedClasses, fadedSelectors, variantsWithoutPressedFace } from './guards';
-import { ACCENT_IDS, LOOKS, PAIRINGS, PAIRS, colourOf, contrast, declared, measure, modern, read, retro, withoutComments } from './looks';
+import { ACCENT_IDS, LOOKS, PAIRINGS, PAIRS, colourOf, contrast, declared, measure, modern, read, withoutComments } from './looks';
 
 const styles = join(import.meta.dirname, '../../styles');
 const contract = declared(modern, ':root');
 
-const ACCENT = new Set(['--accent', '--accent-ink', ...ACCENT_IDS.flatMap((id) => [`--accent-${id}`, `--accent-${id}-ink`])]);
-const isTexture = (name: string) => name.startsWith('--grain-') || name.startsWith('--weave-');
-
-describe('themes', () => {
-  test('retro gives a value to every name modern does', () => {
-    const own = declared(retro, ':root.theme-retro');
-    const missing = [...contract].filter((name) => !own.has(name) && !ACCENT.has(name));
-    expect(missing).toEqual([]);
-  });
-
-  test('retro adds no name of its own, beyond its textures', () => {
-    const own = declared(retro, ':root.theme-retro');
-    const extra = [...own].filter((name) => !contract.has(name) && !isTexture(name));
-    expect(extra).toEqual([]);
+describe('the palette contract', () => {
+  test('every palette in the registry is measured in light and dark', () => {
+    expect(LOOKS.map(({ look }) => look)).toEqual(PALETTES.flatMap(({ id }) => [`${id} light`, `${id} dark`]));
   });
 
   test('dark modern only changes names the theme already has', () => {
@@ -53,7 +42,7 @@ describe.each(PAIRS)('the $id colours', ({ css, light, dark }) => {
 
 describe.each(LOOKS)('$look', (look) => {
   const short = (value: string) => value.replace(/var\((--[\w-]+)\)/g, '$1').replace(/color-mix\(in oklab, /g, 'mix(');
-  const cases = PAIRINGS.filter((pairing) => look.modern || !pairing.modernOnly).map((pairing) => ({
+  const cases = PAIRINGS.map((pairing) => ({
     pairing,
     title: `${pairing.where}: ${short(pairing.ink)} on ${pairing.on.map(short).join(' under ')}`,
   }));
@@ -65,7 +54,7 @@ describe.each(LOOKS)('$look', (look) => {
   });
 });
 
-describe.each(LOOKS.filter((look) => look.modern))('the steps of light in $look', (look) => {
+describe.each(LOOKS)('the steps of light in $look', (look) => {
   const STEPS = ['--desk', '--surface-card-far', '--surface-card-near', '--surface-card'];
   const between = (from: string, to: string) => {
     const [a, b] = [colourOf(`var(${from})`, look), colourOf(`var(${to})`, look)];
@@ -203,12 +192,8 @@ describe('the guards', () => {
 describe("the browser's theme colour", () => {
   const header = (look: string) => LOOKS.find((entry) => entry.look === look)!.value('--chrome');
 
-  test.each(['neutral', 'catppuccin', 'solarized'] as const)('%s matches its header, light and dark', (id) => {
-    expect(THEME_META_COLORS[id].light).toBe(header(`${id} light`));
-    expect(THEME_META_COLORS[id].dark).toBe(header(`${id} dark`));
-  });
-
-  test('retro matches its header', () => {
-    expect(THEME_META_COLORS.retro).toBe(header('retro'));
+  test.each(PALETTES)('$name matches its header, light and dark', ({ id, meta }) => {
+    expect(meta.light).toBe(header(`${id} light`));
+    expect(meta.dark).toBe(header(`${id} dark`));
   });
 });

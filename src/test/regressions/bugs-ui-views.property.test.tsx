@@ -10,11 +10,9 @@ import { getState, resetState } from '../../store/store';
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
 const appearance = () => ({
-  theme: 'modern' as const,
   mode: 'system' as const,
   palette: 'neutral' as const,
   accent: 'blue' as const,
-  onTheme: vi.fn(),
   onMode: vi.fn(),
   onPalette: vi.fn(),
   onAccent: vi.fn(),

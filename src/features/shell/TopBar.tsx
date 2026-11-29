@@ -14,24 +14,22 @@ import { openMargin, setLayout, setSwitcherOpen, setView, toggleContents, toggle
 import { useApp } from '../../store/store';
 import { isActive } from '../../lib/runs';
 import { plural } from '../../lib/format';
-import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS, THEME_OPTIONS } from '../theme/themeConstants';
+import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS, type Palette as PaletteId } from '../theme/appearance';
+import type { Accent, Mode } from '../theme/types';
 import { Button, IconButton } from '../../ui/Button';
 import { Segmented, type SegmentedOption } from '../../ui/Segmented';
 import { Seal } from './Seal';
-import type { Accent, Mode, Palette as PaletteId, Theme } from '../theme/types';
 
 interface AppearanceProps {
-  theme: Theme;
   mode: Mode;
   palette: PaletteId;
   accent: Accent;
-  onTheme: (theme: Theme) => void;
   onMode: (mode: Mode) => void;
   onPalette: (palette: PaletteId) => void;
   onAccent: (accent: Accent) => void;
 }
 
-export function AppearanceMenu({ theme, mode, palette, accent, onTheme, onMode, onPalette, onAccent }: AppearanceProps) {
+export function AppearanceMenu({ mode, palette, accent, onMode, onPalette, onAccent }: AppearanceProps) {
   const groups: Array<{
     name: string;
     label: string;
@@ -39,13 +37,8 @@ export function AppearanceMenu({ theme, mode, palette, accent, onTheme, onMode, 
     onChange: (value: any) => void;
     options: ReadonlyArray<{ id: string; name: string }>;
   }> = [
-    { name: 'theme', label: 'Theme', value: theme, onChange: (value: string) => onTheme(value as Theme), options: THEME_OPTIONS },
-    ...(theme === 'modern'
-      ? [
-          { name: 'palette', label: 'Colours', value: palette, onChange: (value: string) => onPalette(value as PaletteId), options: PALETTE_OPTIONS },
-          { name: 'mode', label: 'Mode', value: mode, onChange: (value: string) => onMode(value as Mode), options: MODE_OPTIONS },
-        ]
-      : []),
+    { name: 'palette', label: 'Colours', value: palette, onChange: (value: string) => onPalette(value as PaletteId), options: PALETTE_OPTIONS },
+    { name: 'mode', label: 'Mode', value: mode, onChange: (value: string) => onMode(value as Mode), options: MODE_OPTIONS },
     { name: 'accent', label: 'Accent', value: accent, onChange: (value: string) => onAccent(value as Accent), options: ACCENT_OPTIONS },
   ];
 

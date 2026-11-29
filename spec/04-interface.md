@@ -76,7 +76,7 @@ Gaps are kept small on purpose. Columns touch, with no gutter between them. Sibl
 
 ### Light and alignment <!-- section:id="columns-light" status="done" -->
 
-The selected card is solid and carries the accent on its left edge and as a line all round, drawn inside the card so that its column never cuts it off. Everything beneath it is solid as well. Its ancestors and its siblings are half lit. Every other card recedes into the desk, still legible but quiet. A theme names the desk and each of the three lights; on the retro theme they are a walnut desk and cream index cards, the selected one lifted off it.
+The selected card is solid and carries the accent on its left edge and as a line all round, drawn inside the card so that its column never cuts it off. Everything beneath it is solid as well. Its ancestors and its siblings are half lit. Every other card recedes into the desk, still legible but quiet. The theme names the desk and each of the three lights; each set of colours gives them its own values, and the selected card is lifted off the desk in all of them.
 
 Selecting a card lines the tree up around it: each column scrolls so that the card's parent, the card itself and its subsections sit together across the middle of the view, and the card's column is brought to the centre. A block of subsections taller than the view starts at the top instead. Columns unrelated to the selection are left where they are. A trail in a strip of its own above the columns names the path from the top of the chapter to the selection, so it never lies over a card.
 
@@ -177,20 +177,17 @@ These belong to the document. While a menu, a tab strip, the contents tree, a se
 
 ## Appearance <!-- section:id="appearance" status="done" -->
 
-There are two themes.
+There is one look, **Modern**: quiet, with hairlines instead of weight and one accent. It comes in three sets of colours, each with a light and a dark side: **Neutral**, its own greys; **Catppuccin**, Latte in light and Mocha in dark; and **Solarized**, Solarized Light and Solarized Dark. It follows the system's light or dark unless the reader pins one. The theme named Retro, a walnut desk and cream index cards, was removed on 2026-11-29; a reader who had chosen it now sees Modern.
 
-- **Modern** is quiet: hairlines instead of weight, one accent. It comes in three sets of colours, each with a light and a dark side: **Neutral**, its own greys; **Catppuccin**, Latte in light and Mocha in dark; and **Solarized**, Solarized Light and Solarized Dark. It follows the system's light or dark unless the reader pins one.
-- **Retro** is made of things: a walnut desk, cream index cards, a brushed-metal header, a manila margin, and buttons that stand proud of their surface and sink when pressed. It has one look and is never dark.
+The accent colour is a separate choice and applies to every set of colours. It keeps its name in every set and takes that set's nearest hue: Emerald is Catppuccin's green and Solarized's cyan. The document face is a serif, code and figures a monospace with tabular numerals, and the interface face is the theme's.
 
-The accent colour is a separate choice and applies to both themes. It keeps its name in every set of colours and takes that set's nearest hue: Emerald is Catppuccin's green and Solarized's cyan. The document face is a serif, code and figures a monospace with tabular numerals, and the interface face is the theme's.
+### How a palette is made <!-- section:id="theme-contract" status="done" -->
 
-### How a theme is made <!-- section:id="theme-contract" status="done" -->
+A theme is a set of values for one list of names: colours, the surfaces things are made of (a colour, or layers of gradient and texture), the shape of a control, and how deep things sit. Every component reads those names and states no colour, face or shadow of its own, so no component has markup or rules for a particular look. What a list of values cannot say, such as a folder tab, a look would add as a reshaping of an existing component.
 
-A theme is a set of values for one list of names: colours, the surfaces things are made of (a colour, or layers of gradient and texture), the shape of a control, and how deep things sit. Every component reads those names and states no colour, face or shadow of its own, so no component has markup or rules for a particular theme. What a list of values cannot say, such as a folder tab, a theme adds as a reshaping of an existing component.
+The theme gives a value to every name, and a test fails when one does not, or when a component states a colour itself. A look fetches no image: any texture it needs is drawn in the stylesheet.
 
-Every theme gives a value to every name, and a test fails when one does not, or when a component states a colour itself. Textures are drawn in the stylesheet, so no theme fetches an image.
-
-Modern's other colours are not themes. Each is a second set of values for the colour names alone, so the shapes, the faces and the depths stay Modern's. A palette's own colour fills a role wherever it is readable there; where it is not, the same hue is made darker or lighter by the least that reaches 4.5:1 for text and 3:1 for the edge of a control. A test measures every place the stylesheets put text or an edge on a colour, at rest and in every state that changes what is under it: a row under the pointer, a pressed button, a card out of the light, a line of a diff. Retro is held to its flat colours, because its controls are gradients and its surfaces textures.
+The other colours are palettes, not themes. Each is a second set of values for the colour names alone, so the shapes, the faces and the depths stay Modern's. A palette is one entry in the palette registry together with one stylesheet of colour roles; adding one makes the Appearance menu offer it, and a test measures it in light and dark without further change. A palette's own colour fills a role wherever it is readable there; where it is not, the same hue is made darker or lighter by the least that reaches 4.5:1 for text and 3:1 for the edge of a control. A test measures every place the stylesheets put text or an edge on a colour, at rest and in every state that changes what is under it: a row under the pointer, a pressed button, a card out of the light, a line of a diff.
 
 ### Controls <!-- section:id="controls" status="done" -->
 

@@ -11,14 +11,12 @@ import {
   type WalkSnapshot,
 } from './machineWalk';
 
-const THEMES = ['modern', 'retro'];
 const MODES = ['system', 'light', 'dark'];
 const PALETTES = ['neutral', 'catppuccin', 'solarized'];
 const ACCENTS = ['blue', 'emerald', 'violet', 'amber'];
-const APPEARANCE = ['theme', 'mode', 'palette', 'accent', 'systemIsDark'];
+const APPEARANCE = ['mode', 'palette', 'accent', 'systemIsDark'];
 
 const events = [
-  ...THEMES.map((theme) => ({ type: 'SET_THEME', theme })),
   ...MODES.map((mode) => ({ type: 'SET_MODE', mode })),
   ...PALETTES.map((palette) => ({ type: 'SET_PALETTE', palette })),
   { type: 'SYSTEM_DARK_CHANGED', isDark: true },
@@ -41,7 +39,6 @@ const walk = walkMachine({
 const context = (snapshot: WalkSnapshot) => snapshot.context as Record<string, any>;
 
 const named: Record<string, [field: string, payload: string | null]> = {
-  SET_THEME: ['theme', 'theme'],
   SET_MODE: ['mode', 'mode'],
   SET_PALETTE: ['palette', 'palette'],
   SYSTEM_DARK_CHANGED: ['systemIsDark', 'isDark'],
@@ -51,7 +48,6 @@ const named: Record<string, [field: string, payload: string | null]> = {
 };
 
 const written: Record<string, string[]> = {
-  SET_THEME: ['persistMode', 'persistPalette', 'persistTheme'],
   SET_MODE: ['persistMode'],
   SET_PALETTE: ['persistPalette'],
   SYSTEM_DARK_CHANGED: [],
@@ -62,13 +58,12 @@ const written: Record<string, string[]> = {
 
 describe('the preferences the interface can hold', () => {
   it('reaches every combination of the choices it offers', () => {
-    expect(walk.snapshots.size).toBe(288);
+    expect(walk.snapshots.size).toBe(144);
   });
 
   it('every event these checks name was seen on an edge', () => {
     expect(
       eventTypesWithoutEdges(walk, [
-        'SET_THEME',
         'SET_MODE',
         'SET_PALETTE',
         'SET_ACCENT',
@@ -85,7 +80,6 @@ describe('the preferences the interface can hold', () => {
       (snapshot) => {
         const value = context(snapshot);
         return (
-          THEMES.includes(value.theme) &&
           MODES.includes(value.mode) &&
           PALETTES.includes(value.palette) &&
           ACCENTS.includes(value.accent) &&
@@ -186,7 +180,6 @@ describe('the appearance the machine starts from', () => {
                 const value = context(initial);
                 combinations += 1;
                 const drawable =
-                  THEMES.includes(value.theme) &&
                   MODES.includes(value.mode) &&
                   PALETTES.includes(value.palette) &&
                   ACCENTS.includes(value.accent) &&

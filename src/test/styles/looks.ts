@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PALETTES } from '../../features/theme/appearance';
 
 const styles = join(import.meta.dirname, '../../styles');
 export const read = (path: string) => readFileSync(join(styles, path), 'utf8');
@@ -21,11 +22,12 @@ export function valueIn(css: string, selector: string, name: string): string | u
 }
 
 export const modern = withoutComments(read('themes/modern.css'));
-export const retro = withoutComments(read('themes/retro.css'));
 
-export const PAIRS = ['catppuccin', 'solarized'].map((id) => ({
+const sheetOf = (id: string) => withoutComments(read(id === 'neutral' ? 'themes/modern.css' : `themes/modern-${id}.css`));
+
+export const PAIRS = PALETTES.filter(({ id }) => id !== 'neutral').map(({ id }) => ({
   id,
-  css: withoutComments(read(`themes/modern-${id}.css`)),
+  css: sheetOf(id),
   light: `:root.palette-${id}`,
   dark: `:root.palette-${id}.dark`,
 }));
@@ -33,7 +35,6 @@ export const PAIRS = ['catppuccin', 'solarized'].map((id) => ({
 export interface Look {
   look: string;
   value: (name: string) => string | undefined;
-  modern: boolean;
 }
 
 export const from =
@@ -46,15 +47,19 @@ export const from =
     return undefined;
   };
 
-export const LOOKS: Look[] = [
-  { look: 'neutral light', modern: true, value: from([modern, ':root']) },
-  { look: 'neutral dark', modern: true, value: from([modern, ':root.dark'], [modern, ':root']) },
-  ...PAIRS.flatMap(({ id, css, light, dark }) => [
-    { look: `${id} light`, modern: true, value: from([css, light], [modern, ':root']) },
-    { look: `${id} dark`, modern: true, value: from([css, dark], [css, light], [modern, ':root.dark'], [modern, ':root']) },
-  ]),
-  { look: 'retro', modern: false, value: from([retro, ':root.theme-retro'], [modern, ':root']) },
-];
+export const LOOKS: Look[] = PALETTES.flatMap(({ id }) => {
+  if (id === 'neutral') {
+    return [
+      { look: 'neutral light', value: from([modern, ':root']) },
+      { look: 'neutral dark', value: from([modern, ':root.dark'], [modern, ':root']) },
+    ];
+  }
+  const css = sheetOf(id);
+  return [
+    { look: `${id} light`, value: from([css, `:root.palette-${id}`], [modern, ':root']) },
+    { look: `${id} dark`, value: from([css, `:root.palette-${id}.dark`], [css, `:root.palette-${id}`], [modern, ':root.dark'], [modern, ':root']) },
+  ];
+});
 
 export type Colour = [number, number, number, number];
 
@@ -161,7 +166,6 @@ export interface Pairing {
   ink: string;
   on: string[];
   min: number;
-  modernOnly?: boolean;
 }
 
 export function measure(pairing: Pairing, look: Look): number | null {
@@ -184,8 +188,8 @@ const STATUS = ['--ok', '--warn', '--bad', '--info'];
 const HEADER_TEXT = ['--chrome-ink', '--chrome-ink-2', '--chrome-ink-3'];
 export const ACCENT_IDS = ['blue', 'emerald', 'violet', 'amber'];
 
-const text = (where: string, inks: string[], grounds: string[][], modernOnly = false): Pairing[] =>
-  inks.flatMap((ink) => grounds.map((on) => ({ where, ink: v(ink), on, min: 4.5, modernOnly })));
+const text = (where: string, inks: string[], grounds: string[][]): Pairing[] =>
+  inks.flatMap((ink) => grounds.map((on) => ({ where, ink: v(ink), on, min: 4.5 })));
 const each = (names: string[], ...above: string[]) => names.map((name) => [v(name), ...above]);
 
 export const PAIRINGS: Pairing[] = [
@@ -201,38 +205,38 @@ export const PAIRINGS: Pairing[] = [
     [...SHEETS, '--chrome'].map((surface) => ({ where: 'the edge of a control', ink: v(edge), on: [v(surface)], min: 3 }))
   ),
 
-  ...text('text in a row under the pointer', [...TEXT, '--ok', '--warn', '--bad'], each(SHEETS, v('--quiet-hover')), true),
-  ...text('header text under the pointer', [...HEADER_TEXT, '--warn'], [[v('--chrome'), v('--chrome-hover')]], true),
-  ...text('text in a chosen row', ['--ink', '--ink-2', '--ok', '--warn', '--bad'], each(SHEETS, v('--quiet-active')), true),
-  ...text('header text in a chosen row or a pressed chip', ['--chrome-ink', '--chrome-ink-2', '--warn'], [[v('--chrome'), v('--chrome-active')]], true),
+  ...text('text in a row under the pointer', [...TEXT, '--ok', '--warn', '--bad'], each(SHEETS, v('--quiet-hover'))),
+  ...text('header text under the pointer', [...HEADER_TEXT, '--warn'], [[v('--chrome'), v('--chrome-hover')]]),
+  ...text('text in a chosen row', ['--ink', '--ink-2', '--ok', '--warn', '--bad'], each(SHEETS, v('--quiet-active'))),
+  ...text('header text in a chosen row or a pressed chip', ['--chrome-ink', '--chrome-ink-2', '--warn'], [[v('--chrome'), v('--chrome-active')]]),
 
-  ...text('the label of a hovered or pressed button', ['--ink', '--bad'], [[v('--control-bg-hover')], [v('--control-bg-active')]], true),
-  ...text('the label on a danger button, at rest, hovered or pressed', ['--on-accent'], [[v('--bad')], [`color-mix(in oklab, ${v('--bad')} 88%, ${v('--ink')})`]], true),
+  ...text('the label of a hovered or pressed button', ['--ink', '--bad'], [[v('--control-bg-hover')], [v('--control-bg-active')]]),
+  ...text('the label on a danger button, at rest, hovered or pressed', ['--on-accent'], [[v('--bad')], [`color-mix(in oklab, ${v('--bad')} 88%, ${v('--ink')})`]]),
   ...ACCENT_IDS.flatMap((id) =>
-    text(`the label on a hovered or pressed ${id} button`, ['--on-accent'], [[`color-mix(in oklab, ${v(`--accent-${id}`)} 88%, ${v('--ink')})`]], true)
+    text(`the label on a hovered or pressed ${id} button`, ['--on-accent'], [[`color-mix(in oklab, ${v(`--accent-${id}`)} 88%, ${v('--ink')})`]])
   ),
 
-  ...text('a segment that is not chosen', ['--ink-2'], each(SHEETS, v('--surface-track')), true),
-  ...text('a segment in the header that is not chosen', ['--chrome-ink-2'], [[v('--chrome'), v('--surface-track')]], true),
-  ...text('the chosen segment', ['--ink', '--chrome-ink'], [[v('--thumb-bg')]], true),
+  ...text('a segment that is not chosen', ['--ink-2'], each(SHEETS, v('--surface-track'))),
+  ...text('a segment in the header that is not chosen', ['--chrome-ink-2'], [[v('--chrome'), v('--surface-track')]]),
+  ...text('the chosen segment', ['--ink', '--chrome-ink'], [[v('--thumb-bg')]]),
 
-  ...text('text on a half-lit card', [...TEXT, '--bad', ...ACCENT_IDS.map((id) => `--accent-${id}-ink`)], [[v('--surface-card-near')]], true),
-  ...text('text on a card out of the light', ['--ink-2', '--ink-3', '--bad', ...ACCENT_IDS.map((id) => `--accent-${id}-ink`)], [[v('--surface-card-far')]], true),
-  ...text('inline code on a card', ['--ink'], [[v('--raised'), tint('--ink', 9)], [v('--surface-card-near'), tint('--ink', 9)]], true),
-  ...text('inline code on a card out of the light', ['--ink-2'], [[v('--surface-card-far'), tint('--ink-2', 9)]], true),
-  ...text('a half-lit card under the pointer', ['--ink'], [[v('--surface-card-near'), v('--quiet-hover')]], true),
-  ...text('a card out of the light under the pointer', ['--ink-2'], [[v('--surface-card-far'), v('--quiet-hover')]], true),
+  ...text('text on a half-lit card', [...TEXT, '--bad', ...ACCENT_IDS.map((id) => `--accent-${id}-ink`)], [[v('--surface-card-near')]]),
+  ...text('text on a card out of the light', ['--ink-2', '--ink-3', '--bad', ...ACCENT_IDS.map((id) => `--accent-${id}-ink`)], [[v('--surface-card-far')]]),
+  ...text('inline code on a card', ['--ink'], [[v('--raised'), tint('--ink', 9)], [v('--surface-card-near'), tint('--ink', 9)]]),
+  ...text('inline code on a card out of the light', ['--ink-2'], [[v('--surface-card-far'), tint('--ink-2', 9)]]),
+  ...text('a half-lit card under the pointer', ['--ink'], [[v('--surface-card-near'), v('--quiet-hover')]]),
+  ...text('a card out of the light under the pointer', ['--ink-2'], [[v('--surface-card-far'), v('--quiet-hover')]]),
 
-  ...text('text on code', [...TEXT, '--bad'], [[v('--code-bg')]], true),
-  ...text('a line of a diff', ['--ink'], [[v('--raised'), tint('--ok', 13)], [v('--raised'), tint('--bad', 12)]], true),
-  ...text('the header of a hunk', ['--info'], [[v('--raised'), tint('--info', 8)]], true),
-  ...text('an added or deleted word', ['--ink'], [[v('--code-bg'), tint('--ok', 20)], [v('--code-bg'), tint('--bad', 18)]], true),
+  ...text('text on code', [...TEXT, '--bad'], [[v('--code-bg')]]),
+  ...text('a line of a diff', ['--ink'], [[v('--raised'), tint('--ok', 13)], [v('--raised'), tint('--bad', 12)]]),
+  ...text('the header of a hunk', ['--info'], [[v('--raised'), tint('--info', 8)]]),
+  ...text('an added or deleted word', ['--ink'], [[v('--code-bg'), tint('--ok', 20)], [v('--code-bg'), tint('--bad', 18)]]),
 
-  ...SHEETS.map((surface) => ({ where: 'the bar of a meter', ink: v('--viz'), on: [v(surface), v('--surface-track')], min: 3, modernOnly: true })),
+  ...SHEETS.map((surface) => ({ where: 'the bar of a meter', ink: v('--viz'), on: [v(surface), v('--surface-track')], min: 3 })),
 
-  ...text('the first card of an empty column, under the pointer', ['--desk-ink'], [[v('--desk'), tint('--desk-ink', 12)]], true),
+  ...text('the first card of an empty column, under the pointer', ['--desk-ink'], [[v('--desk'), tint('--desk-ink', 12)]]),
   { where: 'the dashed edge of a place for a new card', ink: `color-mix(in oklab, ${v('--desk-ink')} 75%, ${v('--desk')})`, on: [v('--desk')], min: 3 },
   ...ACCENT_IDS.flatMap((id) =>
-    ['--page', '--raised', '--desk'].map((surface) => ({ where: `the ${id} line round a selected card`, ink: v(`--accent-${id}`), on: [v(surface)], min: 3, modernOnly: true }))
+    ['--page', '--raised', '--desk'].map((surface) => ({ where: `the ${id} line round a selected card`, ink: v(`--accent-${id}`), on: [v(surface)], min: 3 }))
   ),
 ];

@@ -16,32 +16,30 @@ import {
 } from '@ui-sdk/react/menu';
 import { Check, Palette } from 'lucide-react';
 import { AppearanceMenu } from '../../features/shell/TopBar';
-import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS, THEME_OPTIONS } from '../../features/theme/themeConstants';
-import type { Accent, Mode, Palette as PaletteId, Theme } from '../../features/theme/types';
+import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS, type Palette as PaletteId } from '../../features/theme/appearance';
+import type { Accent, Mode } from '../../features/theme/types';
 
 type Spy = Mock<(value: string) => void>;
 
 interface Appearance {
-  theme: Theme;
   mode: Mode;
   palette: PaletteId;
   accent: Accent;
-  onTheme: Spy;
   onMode: Spy;
   onPalette: Spy;
   onAccent: Spy;
 }
 
-function ReferenceAppearanceMenu({ theme, mode, palette, accent, onTheme, onMode, onPalette, onAccent }: Appearance) {
+function ReferenceAppearanceMenu({ mode, palette, accent, onMode, onPalette, onAccent }: Appearance) {
   return (
     <Menu>
       <MenuTrigger aria-label="Appearance" title="Appearance" data-variant="icon">
         <Palette size={15} />
       </MenuTrigger>
       <MenuContent className="on-page" align="end" sideOffset={4}>
-        <MenuRadioGroup name="theme" value={theme} onValueChange={(value) => onTheme(value)}>
-          <MenuGroupLabel>Theme</MenuGroupLabel>
-          {THEME_OPTIONS.map((option) => (
+        <MenuRadioGroup name="palette" value={palette} onValueChange={(value) => onPalette(value)}>
+          <MenuGroupLabel>Colours</MenuGroupLabel>
+          {PALETTE_OPTIONS.map((option) => (
             <MenuRadioItem key={option.id} value={option.id}>
               <MenuItemIndicator keepMounted>
                 <Check size={14} />
@@ -50,34 +48,18 @@ function ReferenceAppearanceMenu({ theme, mode, palette, accent, onTheme, onMode
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
-        {theme === 'modern' && (
-          <>
-            <MenuSeparator />
-            <MenuRadioGroup name="palette" value={palette} onValueChange={(value) => onPalette(value)}>
-              <MenuGroupLabel>Colours</MenuGroupLabel>
-              {PALETTE_OPTIONS.map((option) => (
-                <MenuRadioItem key={option.id} value={option.id}>
-                  <MenuItemIndicator keepMounted>
-                    <Check size={14} />
-                  </MenuItemIndicator>
-                  {option.name}
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-            <MenuSeparator />
-            <MenuRadioGroup name="mode" value={mode} onValueChange={(value) => onMode(value)}>
-              <MenuGroupLabel>Mode</MenuGroupLabel>
-              {MODE_OPTIONS.map((option) => (
-                <MenuRadioItem key={option.id} value={option.id}>
-                  <MenuItemIndicator keepMounted>
-                    <Check size={14} />
-                  </MenuItemIndicator>
-                  {option.name}
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </>
-        )}
+        <MenuSeparator />
+        <MenuRadioGroup name="mode" value={mode} onValueChange={(value) => onMode(value)}>
+          <MenuGroupLabel>Mode</MenuGroupLabel>
+          {MODE_OPTIONS.map((option) => (
+            <MenuRadioItem key={option.id} value={option.id}>
+              <MenuItemIndicator keepMounted>
+                <Check size={14} />
+              </MenuItemIndicator>
+              {option.name}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
         <MenuSeparator />
         <MenuRadioGroup name="accent" value={accent} onValueChange={(value) => onAccent(value)}>
           <MenuGroupLabel>Accent</MenuGroupLabel>
@@ -96,18 +78,15 @@ function ReferenceAppearanceMenu({ theme, mode, palette, accent, onTheme, onMode
   );
 }
 
-const themes: Theme[] = ['modern', 'retro'];
 const modes: Mode[] = ['system', 'light', 'dark'];
 const palettes: PaletteId[] = ['neutral', 'catppuccin', 'solarized'];
 const accents: Accent[] = ['blue', 'emerald', 'violet', 'amber'];
 
-function appearance(theme: Theme, mode: Mode, palette: PaletteId, accent: Accent): Appearance {
+function appearance(mode: Mode, palette: PaletteId, accent: Accent): Appearance {
   return {
-    theme,
     mode,
     palette,
     accent,
-    onTheme: vi.fn<(value: string) => void>(),
     onMode: vi.fn<(value: string) => void>(),
     onPalette: vi.fn<(value: string) => void>(),
     onAccent: vi.fn<(value: string) => void>(),
@@ -129,7 +108,7 @@ async function opened(menu: ReactNode, props: Appearance) {
     await user.click(screen.getByRole('button', { name: 'Appearance' }));
     const html = stable((await screen.findByRole('menu')).innerHTML);
     for (const group of screen.getAllByRole('group')) await user.click(within(group).getAllByRole('menuitemradio')[0]);
-    const calls = [props.onTheme, props.onMode, props.onPalette, props.onAccent].map((spy) => spy.mock.calls.map((args) => args[0]));
+    const calls = [props.onPalette, props.onMode, props.onAccent].map((spy) => spy.mock.calls.map((args) => args[0]));
     return { html, calls };
   } finally {
     cleanup();
@@ -139,17 +118,16 @@ async function opened(menu: ReactNode, props: Appearance) {
 afterEach(cleanup);
 
 describe('the appearance menu, after the groups became one map', () => {
-  it('shows the same menu whichever theme, mode, palette and accent are held', async () => {
+  it('shows the same menu whichever mode, palette and accent are held', async () => {
     await fc.assert(
       fc.asyncProperty(
-        fc.constantFrom(...themes),
         fc.constantFrom(...modes),
         fc.constantFrom(...palettes),
         fc.constantFrom(...accents),
-        async (theme, mode, palette, accent) => {
-          const oldProps = appearance(theme, mode, palette, accent);
+        async (mode, palette, accent) => {
+          const oldProps = appearance(mode, palette, accent);
           const before = await opened(<ReferenceAppearanceMenu {...oldProps} />, oldProps);
-          const newProps = appearance(theme, mode, palette, accent);
+          const newProps = appearance(mode, palette, accent);
           const after = await opened(<AppearanceMenu {...newProps} />, newProps);
           expect(after).toEqual(before);
         }

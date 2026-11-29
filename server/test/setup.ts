@@ -1,12 +1,26 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
-const shadow = mkdtempSync(join(tmpdir(), 'sakuban-agent-clis-'));
-for (const name of ['claude', 'codex', 'opencode', 'pi']) {
-  const path = join(shadow, name);
-  writeFileSync(path, '#!/bin/sh\nexit 1\n');
-  chmodSync(path, 0o755);
+const AGENT_PROGRAMS = new Set(['claude', 'codex', 'opencode', 'pi']);
+
+const mirrors = mkdtempSync(join(tmpdir(), 'sakuban-path-without-agents-'));
+process.on('exit', () => rmSync(mirrors, { recursive: true, force: true }));
+
+function withoutAgents(dir: string, index: number): string {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return dir;
+  }
+  if (!entries.some((name) => AGENT_PROGRAMS.has(name))) return dir;
+  const mirror = join(mirrors, String(index));
+  mkdirSync(mirror);
+  for (const name of entries) {
+    if (!AGENT_PROGRAMS.has(name)) symlinkSync(join(dir, name), join(mirror, name));
+  }
+  return mirror;
 }
-process.env.PATH = `${shadow}:${process.env.PATH ?? ''}`;
-process.on('exit', () => rmSync(shadow, { recursive: true, force: true }));
+
+process.env.PATH = (process.env.PATH ?? '').split(delimiter).map(withoutAgents).join(delimiter);

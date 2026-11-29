@@ -32,6 +32,8 @@ export interface WalkOptions {
 export interface WalkEdge {
   from: string;
   to: string;
+  fromSnapshot: WalkSnapshot;
+  toSnapshot: WalkSnapshot;
   event: WalkEvent;
   label: string;
   actions: string[];
@@ -147,14 +149,15 @@ export function edgeBreaches(
 ): string[] {
   const found: string[] = [];
   for (const edge of walk.edges) {
-    const from = walk.snapshots.get(edge.from);
-    const to = walk.snapshots.get(edge.to);
-    if (!from || !to) continue;
-    if (!rule(edge, from, to)) {
-      found.push(`${edge.label}: ${describeSnapshot(from)} -> ${describeSnapshot(to)}`);
+    if (!rule(edge, edge.fromSnapshot, edge.toSnapshot)) {
+      found.push(`${edge.label}: ${describeSnapshot(edge.fromSnapshot)} -> ${describeSnapshot(edge.toSnapshot)}`);
     }
   }
   return found;
+}
+
+export function eventTypesWithoutEdges(walk: MachineWalk, types: readonly string[]): string[] {
+  return types.filter((type) => !walk.edges.some((edge) => edge.event.type === type));
 }
 
 export function walkMachine(options: WalkOptions): MachineWalk {
@@ -187,7 +190,7 @@ export function walkMachine(options: WalkOptions): MachineWalk {
       const final = steps[steps.length - 1];
       const next = final[0];
       const toKey = key(next);
-      if (toKey === fromKey) continue;
+      const selfLoop = toKey === fromKey;
       const label = `${event.type} ${serialize(event)}`;
       const edgeId = `${fromKey}|${label}|${toKey}`;
       if (!seenEdges.has(edgeId)) {
@@ -195,11 +198,14 @@ export function walkMachine(options: WalkOptions): MachineWalk {
         edges.push({
           from: fromKey,
           to: toKey,
+          fromSnapshot: snapshot,
+          toSnapshot: next,
           event,
           label,
           actions: options.recordActions ? final[1].map((action) => action.type) : [],
         });
       }
+      if (selfLoop) continue;
       if (!snapshots.has(toKey)) {
         if (snapshots.size >= maxStates) {
           throw new Error(`The walk passed ${maxStates} states at ${statePath(next.value)}`);
@@ -208,6 +214,8 @@ export function walkMachine(options: WalkOptions): MachineWalk {
         discoveredBy.set(toKey, {
           from: fromKey,
           to: toKey,
+          fromSnapshot: snapshot,
+          toSnapshot: next,
           event,
           label,
           actions: options.recordActions ? final[1].map((action) => action.type) : [],

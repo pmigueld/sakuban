@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { fromPromise } from 'xstate';
 import { bringOutMachine } from '../../features/margin/bringOutMachine';
-import { breaches, edgeBreaches, hasState, walkMachine, type WalkSnapshot } from './machineWalk';
+import { breaches, edgeBreaches, eventTypesWithoutEdges, hasState, walkMachine, type WalkSnapshot } from './machineWalk';
 
 const bring = () => Promise.resolve(true);
 
@@ -25,6 +25,17 @@ describe('bringing work out of its container', () => {
   it('reaches every phase it can be in', () => {
     expect(walk.snapshots.size).toBe(5);
     expect(walk.deadNodeIds).toEqual([]);
+  });
+
+  it('every event these checks name was seen on an edge', () => {
+    expect(
+      eventTypesWithoutEdges(walk, [
+        'BRING_OUT',
+        'RESET',
+        'xstate.done.actor.0.bringOut.bringingOut',
+        'xstate.error.actor.0.bringOut.bringingOut',
+      ])
+    ).toEqual([]);
   });
 
   it('holds a failure message only while the bringing out has failed', () => {
@@ -59,9 +70,16 @@ describe('bringing work out of its container', () => {
   });
 
   it('ignores a second bring-out request while one is running', () => {
+    let ignored = 0;
     expect(
-      edgeBreaches(walk, (edge, from) => (edge.event.type === 'BRING_OUT' ? !hasState(from, 'bringingOut') : true))
+      edgeBreaches(walk, (edge, from) => {
+        if (edge.event.type !== 'BRING_OUT') return true;
+        if (!hasState(from, 'bringingOut')) return true;
+        ignored += 1;
+        return edge.from === edge.to;
+      })
     ).toEqual([]);
+    expect(ignored).toBeGreaterThan(0);
   });
 
   it('forgets the failure and returns to idle wherever a reset is sent', () => {

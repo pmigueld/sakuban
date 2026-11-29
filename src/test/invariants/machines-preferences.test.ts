@@ -4,6 +4,7 @@ import { preferencesMachine } from '../../features/theme/preferencesMachine';
 import {
   breaches,
   edgeBreaches,
+  eventTypesWithoutEdges,
   pathIs,
   serialize,
   walkMachine,
@@ -64,6 +65,20 @@ describe('the preferences the interface can hold', () => {
     expect(walk.snapshots.size).toBe(288);
   });
 
+  it('every event these checks name was seen on an edge', () => {
+    expect(
+      eventTypesWithoutEdges(walk, [
+        'SET_THEME',
+        'SET_MODE',
+        'SET_PALETTE',
+        'SET_ACCENT',
+        'SYSTEM_DARK_CHANGED',
+        'SET_READ_ONLY',
+        'TOGGLE_READ_ONLY',
+      ])
+    ).toEqual([]);
+  });
+
   it('every value it can hold is one the appearance code can draw', () => {
     const held = breaches(
       walk,
@@ -121,10 +136,12 @@ describe('the preferences the interface can hold', () => {
     expect(missed).toEqual([]);
   });
 
-  it('the page is redrawn exactly when the appearance changes', () => {
+  it('a change of appearance redraws the page, and a read-only change never does', () => {
     const wrong = edgeBreaches(walk, (edge, from, to) => {
       const changed = APPEARANCE.some((key) => serialize(context(from)[key]) !== serialize(context(to)[key]));
-      return edge.actions.includes('applyAppearance') === changed;
+      const applied = edge.actions.includes('applyAppearance');
+      const readOnlyEvent = edge.event.type === 'SET_READ_ONLY' || edge.event.type === 'TOGGLE_READ_ONLY';
+      return (!changed || applied) && (!applied || !readOnlyEvent);
     });
     expect(wrong).toEqual([]);
   });

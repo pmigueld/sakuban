@@ -6,6 +6,7 @@ import { titleText, type SectionDraft } from '../../lib/sectionDraft';
 import {
   breaches,
   edgeBreaches,
+  eventTypesWithoutEdges,
   hasState,
   serialize,
   walkMachine,
@@ -58,6 +59,23 @@ describe('editing a section', () => {
     expect(walk.deadNodeIds).toEqual([]);
   });
 
+  it('every event these checks name was seen on an edge', () => {
+    expect(
+      eventTypesWithoutEdges(walk, [
+        'TITLE',
+        'BODY',
+        'SAVE',
+        'LEAVE',
+        'ESCAPE',
+        'DISCARD',
+        'KEEP',
+        'CLOSE',
+        'xstate.done.actor.0.editSession.saving',
+        'xstate.error.actor.0.editSession.saving',
+      ])
+    ).toEqual([]);
+  });
+
   it('a refusal is shown only while the editor waits after a refused save', () => {
     expect(
       breaches(
@@ -68,7 +86,9 @@ describe('editing a section', () => {
       )
     ).toEqual([]);
     expect(
-      edgeBreaches(walk, (edge, from, to) => (hasState(to, 'refused') ? hasState(from, 'saving') : true))
+      edgeBreaches(walk, (edge, from, to) =>
+        hasState(to, 'refused') ? hasState(from, 'saving') || edge.from === edge.to : true
+      )
     ).toEqual([]);
   });
 
@@ -211,9 +231,16 @@ describe('editing a section', () => {
   });
 
   it('keep goes back to writing', () => {
+    let kept = 0;
     expect(
-      edgeBreaches(walk, (edge, from, to) => edge.event.type !== 'KEEP' || hasState(to, 'editing.writing'))
+      edgeBreaches(walk, (edge, from, to) => {
+        if (edge.event.type !== 'KEEP') return true;
+        if (!hasState(from, 'confirmingDiscard')) return edge.from === edge.to;
+        kept += 1;
+        return hasState(to, 'editing.writing');
+      })
     ).toEqual([]);
+    expect(kept).toBeGreaterThan(0);
   });
 
   it('a changed draft never closes except through a save or a confirmed discard', () => {

@@ -2,7 +2,16 @@
 import { describe, expect, it } from 'vitest';
 import { fromCallback } from 'xstate';
 import { canvasGestureMachine, type Aim, type GestureEvent, type Press } from '../../features/columns/gestureMachine';
-import { breaches, edgeBreaches, hasState, serialize, walkMachine, type WalkEvent, type WalkSnapshot } from './machineWalk';
+import {
+  breaches,
+  edgeBreaches,
+  eventTypesWithoutEdges,
+  hasState,
+  serialize,
+  walkMachine,
+  type WalkEvent,
+  type WalkSnapshot,
+} from './machineWalk';
 
 const press: Press = { pointerId: 1, button: 0, x: 100, y: 100, left: 0, top: 0, column: null };
 const aim: Aim = {
@@ -75,6 +84,12 @@ describe('the gesture on the columns canvas', () => {
     expect(walk.deadNodeIds).toEqual([]);
   });
 
+  it('every event these checks name was seen on an edge', () => {
+    const types = ['PAN_PRESS', 'HEAD_PRESS', 'MOVE', 'RELEASE', 'CANCEL', 'ESCAPE', 'BLUR'];
+    expect(eventTypesWithoutEdges(walk, types)).toEqual([]);
+    expect(eventTypesWithoutEdges(withoutSection, types)).toEqual([]);
+  });
+
   it('a pan carries no card and a drag carries the one it moves', () => {
     expect(
       breaches(
@@ -105,8 +120,8 @@ describe('the gesture on the columns canvas', () => {
       edgeBreaches(walk, (edge, from, to) => {
         if (edge.event.type !== 'PAN_PRESS' && edge.event.type !== 'HEAD_PRESS') return true;
         const carried = edge.event as Record<string, any>;
+        if (!hasState(from, 'idle') && !hasState(from, 'settling')) return edge.from === edge.to;
         return (
-          (hasState(from, 'idle') || hasState(from, 'settling')) &&
           serialize(context(to).press) === serialize(carried.press) &&
           context(to).aim === null &&
           context(to).ref === (edge.event.type === 'HEAD_PRESS' ? carried.ref : null)
@@ -187,11 +202,16 @@ describe('the gesture on the columns canvas', () => {
   });
 
   it('ignores a second press during a gesture', () => {
+    let ignored = 0;
     expect(
-      edgeBreaches(walk, (edge, from) =>
-        edge.event.type === 'PAN_PRESS' || edge.event.type === 'HEAD_PRESS' ? !hasState(from, 'pressed') : true
-      )
+      edgeBreaches(walk, (edge, from) => {
+        if (edge.event.type !== 'PAN_PRESS' && edge.event.type !== 'HEAD_PRESS') return true;
+        if (!hasState(from, 'pressed')) return true;
+        ignored += 1;
+        return edge.from === edge.to;
+      })
     ).toEqual([]);
+    expect(ignored).toBeGreaterThan(0);
   });
 
   it('a pan starts after three pixels of travel and a drag after four', () => {
@@ -208,8 +228,9 @@ describe('the gesture on the columns canvas', () => {
     expect(
       edgeBreaches(walk, (edge, from, to) => {
         if (edge.event.type === 'ESCAPE' && hasState(from, 'drag.active')) return hasState(to, 'cancelled');
-        if (hasState(from, 'cancelled')) return hasState(to, 'settling');
-        return true;
+        if (!hasState(from, 'cancelled')) return true;
+        if (edge.from === edge.to && edge.actions.length === 0) return true;
+        return hasState(to, 'settling');
       })
     ).toEqual([]);
     expect(

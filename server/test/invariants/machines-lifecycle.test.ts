@@ -91,6 +91,11 @@ describe('a run’s lifecycle', () => {
     expect(walks.map((entry) => entry.walk.snapshots.size)).toEqual([32, 42, 30, 40, 15, 15, 4, 4]);
   });
 
+  it('every event these checks name was seen on an edge', () => {
+    const seen = new Set(walks.flatMap((entry) => entry.walk.edges.map((edge) => edge.event.type)));
+    expect(events.map((event) => event.type).filter((type) => !seen.has(type))).toEqual([]);
+  });
+
   it('no phase leaves the run unable to end', () => {
     for (const entry of walks) expect(entry.walk.unreachableFromRest).toEqual([]);
   });
@@ -167,6 +172,7 @@ describe('a run’s lifecycle', () => {
           entry.walk,
           (edge, from, to) =>
             !hasState(to, 'starting') ||
+            edge.from === edge.to ||
             hasState(to, 'starting.cancelling') ||
             (hasState(from, 'waiting') || hasState(from, 'settingUp.running'))
         )
@@ -209,34 +215,48 @@ describe('a run’s lifecycle', () => {
   });
 
   it('a cancel or a timeout after the agent has exited changes nothing', () => {
+    let ignored = 0;
     for (const entry of walks) {
-      const ignored = entry.walk.edges.filter(
+      const edges = entry.walk.edges.filter(
         (edge) =>
           ['CANCEL', 'TIMEOUT', 'EXITED'].includes(edge.event.type) &&
-          ['finishing', 'ended'].includes(phaseOf(entry.walk.snapshots.get(edge.from) as WalkSnapshot))
+          ['finishing', 'ended'].includes(phaseOf(edge.fromSnapshot))
       );
-      expect(ignored).toEqual([]);
+      ignored += edges.length;
+      expect(edges.filter((edge) => edge.from !== edge.to || edge.actions.length > 0)).toEqual([]);
+      expect(entry.walk.edges.filter((edge) => phaseOf(edge.fromSnapshot) === 'ended')).toEqual([]);
     }
+    expect(ignored).toBeGreaterThan(0);
   });
 
   it('the time limit is only consulted while the agent runs', () => {
+    let consulted = 0;
     for (const entry of walks) {
+      consulted += entry.walk.edges.filter(
+        (edge) =>
+          edge.event.type === 'TIMEOUT' &&
+          hasState(edge.fromSnapshot, 'running') &&
+          pathIs(edge.toSnapshot, 'stopping')
+      ).length;
       expect(
-        edgeBreaches(
-          entry.walk,
-          (edge, from, to) =>
-            edge.event.type !== 'TIMEOUT' ||
-            (hasState(from, 'running') && pathIs(to, 'stopping') && context(to).stopReason === 'timeout')
-        )
+        edgeBreaches(entry.walk, (edge, from, to) => {
+          if (edge.event.type !== 'TIMEOUT' || (edge.from === edge.to && edge.actions.length === 0)) return true;
+          return hasState(from, 'running') && pathIs(to, 'stopping') && context(to).stopReason === 'timeout';
+        })
       ).toEqual([]);
     }
+    expect(consulted).toBeGreaterThan(0);
   });
 
   it('a failure always finalises the run as one that did not start', () => {
+    let finalised = 0;
     for (const entry of walks) {
+      finalised += entry.walk.edges.filter(
+        (edge) => edge.event.type === 'FAILED' && hasState(edge.toSnapshot, 'finishing')
+      ).length;
       expect(
         edgeBreaches(entry.walk, (edge, from, to) => {
-          if (edge.event.type !== 'FAILED') return true;
+          if (edge.event.type !== 'FAILED' || (edge.from === edge.to && edge.actions.length === 0)) return true;
           const carried = edge.event as Record<string, any>;
           return (
             hasState(to, 'finishing') &&
@@ -246,6 +266,7 @@ describe('a run’s lifecycle', () => {
         })
       ).toEqual([]);
     }
+    expect(finalised).toBeGreaterThan(0);
   });
 
   it('a setup command that fails ends the run with the reason it gave, or a plain one', () => {

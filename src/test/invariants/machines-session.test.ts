@@ -6,6 +6,7 @@ import type { AgentInfo, Run, WorkspaceSnapshot } from '../../core';
 import {
   breaches,
   edgeBreaches,
+  eventTypesWithoutEdges,
   hasState,
   serialize,
   walkMachine,
@@ -143,6 +144,15 @@ describe('the session between the interface and the server', () => {
     expect(walk.deadNodeIds).toEqual([]);
   });
 
+  it('every event these checks name was seen on an edge', () => {
+    expect(
+      eventTypesWithoutEdges(walk, ['CONNECT', 'DISCONNECT', 'LOAD', 'SYNC_RUNS', 'STREAM_UP', 'STREAM_DOWN', 'SERVER_EVENT'])
+    ).toEqual([]);
+    expect(
+      eventTypesWithoutEdges(buffered, ['LOAD', 'SYNC_RUNS', 'SERVER_EVENT'])
+    ).toEqual([]);
+  });
+
   it('the stream flag is true exactly while the stream is up', () => {
     expect(breaches(walk, (state) => context(state).streamUp === streamUp(state))).toEqual([]);
   });
@@ -168,8 +178,11 @@ describe('the session between the interface and the server', () => {
       edgeBreaches(
         walk,
         (edge, from, to) =>
-          !(hasState(to, 'workspace.opening') || hasState(to, 'refreshing') || (!hasState(from, 'syncing') && hasState(to, 'syncing'))) ||
-          serialize(context(to).replay) === '[]'
+          !(
+            (!hasState(from, 'workspace.opening') && hasState(to, 'workspace.opening')) ||
+            (!hasState(from, 'refreshing') && hasState(to, 'refreshing')) ||
+            (!hasState(from, 'syncing') && hasState(to, 'syncing'))
+          ) || serialize(context(to).replay) === '[]'
       )
     ).toEqual([]);
   });
@@ -211,8 +224,12 @@ describe('the session between the interface and the server', () => {
       edgeBreaches(
         walk,
         (edge, from, to) =>
-          !(edge.event.type === 'STREAM_UP' && hasState(from, 'ready.settled') && context(from).missedEvents === true) ||
-          (hasState(to, 'ready.refreshing') && context(to).missedEvents === false)
+          !(
+            edge.event.type === 'STREAM_UP' &&
+            streamUp(from) &&
+            hasState(from, 'ready.settled') &&
+            context(from).missedEvents === true
+          ) || (hasState(to, 'ready.refreshing') && context(to).missedEvents === false)
       )
     ).toEqual([]);
     expect(

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { fromPromise } from 'xstate';
 import { resourceMachine } from '../../lib/resourceMachine';
-import { breaches, edgeBreaches, hasState, walkMachine, type WalkSnapshot } from './machineWalk';
+import { breaches, edgeBreaches, eventTypesWithoutEdges, hasState, walkMachine, type WalkSnapshot } from './machineWalk';
 
 const load = () => Promise.resolve('value');
 
@@ -26,6 +26,19 @@ describe('a resource that is read from the server', () => {
   it('reaches every phase of a read', () => {
     expect(walk.snapshots.size).toBe(33);
     expect(walk.deadNodeIds).toEqual([]);
+  });
+
+  it('every event these checks name was seen on an edge', () => {
+    expect(
+      eventTypesWithoutEdges(walk, [
+        'RESET',
+        'REFRESH',
+        'xstate.done.actor.0.resource.loading',
+        'xstate.done.actor.0.resource.refreshing',
+        'xstate.error.actor.0.resource.loading',
+        'xstate.error.actor.0.resource.refreshing',
+      ])
+    ).toEqual([]);
   });
 
   it('a ready resource is loaded and holds no error', () => {

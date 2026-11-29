@@ -5,6 +5,7 @@ import { scriptLifecycle, type ScriptOptions } from '../../runs/scripts.ts';
 import {
   breaches,
   edgeBreaches,
+  eventTypesWithoutEdges,
   hasState,
   pathIs,
   walkMachine,
@@ -45,6 +46,19 @@ describe('a setup or check command', () => {
     expect(walk.deadNodeIds).toEqual([]);
   });
 
+  it('every event these checks name was seen on an edge', () => {
+    expect(
+      eventTypesWithoutEdges(walk, [
+        'STARTED',
+        'FAILED',
+        'EXITED',
+        'STOP',
+        'xstate.after.killGrace.script.stopping',
+        'xstate.after.timeLimit.script.running',
+      ])
+    ).toEqual([]);
+  });
+
   it('a command’s process id is written once, when it starts, and never changes', () => {
     expect(
       edgeBreaches(
@@ -59,7 +73,7 @@ describe('a setup or check command', () => {
   it('a command that could not start says why and leaves no process behind', () => {
     expect(
       edgeBreaches(walk, (edge, from, to) => {
-        if (edge.event.type !== 'FAILED') return true;
+        if (edge.event.type !== 'FAILED' || !pathIs(from, 'starting')) return true;
         const carried = edge.event as Record<string, unknown>;
         return (
           context(to).failure === carried.error &&
@@ -97,6 +111,7 @@ describe('a setup or check command', () => {
         walk,
         (edge, from, to) =>
           !(edge.event.type === 'STOP' && pathIs(from, 'starting')) ||
+          edge.from === edge.to ||
           (pathIs(to, 'starting') && context(to).stopBecause === (edge.event as Record<string, unknown>).reason)
       )
     ).toEqual([]);
@@ -104,7 +119,7 @@ describe('a setup or check command', () => {
       edgeBreaches(
         walk,
         (edge, from, to) =>
-          !(edge.event.type === 'STARTED' && context(from).stopBecause !== null) ||
+          !(edge.event.type === 'STARTED' && pathIs(from, 'starting') && context(from).stopBecause !== null) ||
           (pathIs(to, 'stopping') && context(to).pid === (edge.event as Record<string, unknown>).pid)
       )
     ).toEqual([]);
@@ -114,25 +129,21 @@ describe('a setup or check command', () => {
     const covered = walk.edges.filter(
       (edge) =>
         edge.event.type === 'STOP' &&
-        ['stopping', 'reaping'].some((phase) =>
-          hasState(walk.snapshots.get(edge.from) as WalkSnapshot, phase)
-        )
+        ['stopping', 'reaping'].some((phase) => hasState(edge.fromSnapshot, phase))
     );
-    expect(covered).toEqual([]);
-    expect(
-      walk.edges.filter(
-        (edge) => edge.event.type === 'STOP' && pathIs(walk.snapshots.get(edge.from) as WalkSnapshot, 'ended')
-      )
-    ).toEqual([]);
+    expect(covered.length).toBeGreaterThan(0);
+    expect(covered.filter((edge) => edge.from !== edge.to || edge.actions.length > 0)).toEqual([]);
+    expect(walk.edges.filter((edge) => pathIs(edge.fromSnapshot, 'ended'))).toEqual([]);
   });
 
   it('signals the group on the way into stopping or reaping, and kills it only after the grace', () => {
+    expect(walk.edges.filter((edge) => edge.actions.includes('signal')).length).toBeGreaterThan(0);
+    expect(walk.edges.filter((edge) => edge.actions.includes('kill')).length).toBeGreaterThan(0);
     expect(
-      edgeBreaches(
-        walk,
-        (edge, from, to) =>
-          edge.actions.includes('signal') === (pathIs(to, 'stopping') || pathIs(to, 'reaping.terming'))
-      )
+      edgeBreaches(walk, (edge, from, to) => {
+        if (edge.event.type === 'EXITED') return pathIs(to, 'reaping.terming') && edge.actions.includes('signal');
+        return edge.actions.includes('signal') === (pathIs(to, 'stopping') && edge.from !== edge.to);
+      })
     ).toEqual([]);
     expect(
       edgeBreaches(walk, (edge, from, to) => {

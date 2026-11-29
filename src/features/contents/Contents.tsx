@@ -12,11 +12,6 @@ import { Menu } from '../../ui/Menu';
 import { confirm } from '../../ui/confirm';
 import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel } from '../../ui/Tree';
 
-function titleSection(chapter: Chapter): Section | null {
-  const first = chapter.sections[0];
-  return first && first.level === 1 && first.title === chapter.title ? first : null;
-}
-
 interface Outline {
   section: Section;
   children: Outline[];
@@ -31,7 +26,8 @@ interface ChapterOutline {
 }
 
 function outlineOf(chapter: Chapter): ChapterOutline {
-  const title = titleSection(chapter);
+  const first = chapter.sections[0];
+  const title = first && first.level === 1 && first.title === chapter.title ? first : null;
   const nodes = new Map<string, Outline>();
   for (const section of chapter.sections) {
     if (section !== title) nodes.set(section.id, { section, children: [] });

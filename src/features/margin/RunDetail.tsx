@@ -102,8 +102,6 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function FileList({ runId, files, scope }: { runId: string; files: FileChange[]; scope: 'code' | 'spec' }) {
   const [open, setOpen] = useState<string | null>(null);
 
-  const toggle = (path: string) => setOpen(open === path ? null : path);
-
   if (files.length === 0) {
     return <p className="text-[12.5px] text-ink-3">{scope === 'spec' ? 'This run did not touch the specification.' : 'No files were changed.'}</p>;
   }
@@ -111,7 +109,7 @@ function FileList({ runId, files, scope }: { runId: string; files: FileChange[];
     <div className="space-y-1">
       {files.map((file) => (
         <div key={file.path}>
-          <button type="button" className="margin-row" data-active={open === file.path} onClick={() => toggle(file.path)}>
+          <button type="button" className="margin-row" data-active={open === file.path} onClick={() => setOpen(open === file.path ? null : file.path)}>
             <span className="num min-w-0 flex-1 truncate text-[11.5px]" title={file.path}>
               {file.path}
             </span>

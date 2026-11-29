@@ -1,10 +1,6 @@
 import type { Ref } from 'react';
 import type { AimState } from './useCanvasGestures';
 
-function levelBadge(from: number, to: number): string {
-  return from === to ? '#'.repeat(to) : `${'#'.repeat(from)} → ${'#'.repeat(to)}`;
-}
-
 export function DragGhost({
   ref,
   title,
@@ -24,7 +20,7 @@ export function DragGhost({
   return (
     <div ref={ref} className="gdrag-ghost" data-state={state} aria-hidden="true">
       <span className="gdrag-title">{title}</span>
-      {level !== null && <span className="gdrag-level">{levelBadge(fromLevel, level)}</span>}
+      {level !== null && <span className="gdrag-level">{fromLevel === level ? '#'.repeat(level) : `${'#'.repeat(fromLevel)} → ${'#'.repeat(level)}`}</span>}
       <span className="gdrag-where">{text ?? 'Move over a card to choose where it goes'}</span>
     </div>
   );

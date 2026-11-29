@@ -56,10 +56,8 @@ export function DraftEditor({
   useAutoGrow(titleField, title);
   useAutoGrow(bodyField, body);
 
-  const fieldOf = (field: Field) => (field === 'title' ? titleField.current : bodyField.current);
-
   const focusField = (field: Field, position?: number) => {
-    const el = fieldOf(field);
+    const el = field === 'title' ? titleField.current : bodyField.current;
     if (!el) return;
     const at = position ?? el.value.length;
     el.focus({ preventScroll: true });

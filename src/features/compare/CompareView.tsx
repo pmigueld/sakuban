@@ -9,7 +9,7 @@ import { Button } from '../../ui/Button';
 import { Meter } from '../../ui/Meter';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { RunFileDiff } from '../runs/RunFileDiff';
-import { CheckWord, costLabel, LinesChanged, runDrift, RunStatusBadge } from '../runs/RunBits';
+import { CheckWord, costLabel, FIGURES, LinesChanged, runDrift, RunStatusBadge } from '../runs/RunBits';
 
 export function peakTokens(runs: Run[]): TokenCounts {
   const peak = emptyTokenCounts();
@@ -34,17 +34,10 @@ export function unionFiles(runs: Run[]): Array<{ path: string; byRun: Record<str
   return [...files.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([path, byRun]) => ({ path, byRun }));
 }
 
-const COUNTS: Array<{ key: keyof TokenCounts; label: string; hint: string }> = [
-  { key: 'inputTokens', label: 'Input', hint: 'Uncached tokens sent to the model' },
-  { key: 'outputTokens', label: 'Output', hint: 'Tokens the model produced' },
-  { key: 'cacheReadTokens', label: 'Cache read', hint: 'Input tokens served from the prompt cache' },
-  { key: 'cacheWriteTokens', label: 'Cache write', hint: 'Input tokens written to the prompt cache' },
-];
-
 function TokenMeters({ usage, peak }: { usage: TokenCounts; peak: TokenCounts }) {
   return (
     <dl className="compare-counts">
-      {COUNTS.map(({ key, label, hint }) => {
+      {FIGURES.map(({ key, label, hint }) => {
         const value = usage[key];
         const max = peak[key] ?? 0;
         return (

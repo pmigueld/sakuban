@@ -34,30 +34,6 @@ interface CardProps {
   onHeadPointerDown: (ref: string, event: ReactPointerEvent<HTMLElement>) => void;
 }
 
-function sameCard(prev: CardProps, next: CardProps): boolean {
-  const sameSection =
-    prev.section === next.section ||
-    (prev.section.ref === next.section.ref &&
-      prev.section.title === next.section.title &&
-      prev.section.body === next.section.body &&
-      prev.section.level === next.section.level &&
-      prev.section.status === next.section.status &&
-      prev.section.childIds.length === next.section.childIds.length);
-  return (
-    prev.light === next.light &&
-    sameSection &&
-    prev.chapter.key === next.chapter.key &&
-    prev.editor === next.editor &&
-    prev.readOnly === next.readOnly &&
-    prev.runCount === next.runCount &&
-    prev.runActive === next.runActive &&
-    prev.dragging === next.dragging &&
-    prev.drop === next.drop &&
-    prev.dropParent === next.dropParent &&
-    prev.onHeadPointerDown === next.onHeadPointerDown
-  );
-}
-
 const Card = memo(function Card({ section, chapter, light, editor, readOnly, runCount, runActive, dragging, drop, dropParent, onHeadPointerDown }: CardProps) {
   const selected = light === 'selected';
   const editing = editor !== null;
@@ -143,7 +119,7 @@ const Card = memo(function Card({ section, chapter, light, editor, readOnly, run
       )}
     </article>
   );
-}, sameCard);
+});
 
 function ChildSlot({ parentRef }: { parentRef: string }) {
   return (

@@ -300,6 +300,22 @@ export interface Run {
 
 export type ProposalDecision = 'accepted' | 'declined';
 
+export const INCOMING_BEYOND = 'beyond';
+
+export interface IncomingEntry {
+  id: string;
+  path: string;
+  base: string | null;
+  proposed: string | null;
+  who: string;
+  when: string;
+}
+
+export interface IncomingListing {
+  entries: IncomingEntry[];
+  decisions: Record<string, Record<string, ProposalDecision>>;
+}
+
 export type RunEventKind = 'status' | 'text' | 'thinking' | 'tool' | 'tool-result' | 'stderr' | 'error';
 
 export interface RunEvent {
@@ -336,7 +352,8 @@ export type ServerEvent =
   | { type: 'git'; git: GitState | null; runs?: WorkspaceSnapshot['runs'] }
   | { type: 'run'; run: Run }
   | { type: 'run-removed'; id: string }
-  | { type: 'run-event'; runId: string; event: RunEvent };
+  | { type: 'run-event'; runId: string; event: RunEvent }
+  | { type: 'incoming' };
 
 export function emptyTokenCounts(): TokenCounts {
   return {

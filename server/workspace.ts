@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { watch, type FSWatcher } from 'node:fs';
-import { chmod, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative, sep } from 'node:path';
 import { rewriteLinkChapters } from '../src/core/edit.ts';
 import { hashText } from '../src/core/hash.ts';
@@ -9,6 +9,7 @@ import { buildWorkspace, renamedChapterName, type SpecWorkspace } from '../src/c
 import type { RepositoryState, SpecFileData } from '../src/core/types.ts';
 import { HttpError, type ServerContext } from './context.ts';
 import { repositoryMark, worktreeStatus, type RepoInfo } from './git.ts';
+import { enqueueIncoming, incomingMark, WHILE_SAVING } from './incoming/queue.ts';
 import { serial } from './serial.ts';
 
 export function safeSpecPath(input: unknown): string {
@@ -42,7 +43,7 @@ async function realTarget(abs: string): Promise<string> {
   }
 }
 
-async function resolveInsideSpec(ctx: ServerContext, path: string): Promise<string> {
+export async function resolveInsideSpec(ctx: ServerContext, path: string): Promise<string> {
   const [specReal, target] = await Promise.all([realTarget(ctx.specPath), realTarget(join(ctx.specPath, path))]);
   const rel = relative(specReal, target);
   if (rel === '' || rel.startsWith('..') || rel.split(sep).includes('..') || posix.isAbsolute(rel)) {
@@ -51,7 +52,7 @@ async function resolveInsideSpec(ctx: ServerContext, path: string): Promise<stri
   return target;
 }
 
-async function writeAtomic(target: string, content: string): Promise<void> {
+async function writeTemp(target: string, content: string): Promise<string> {
   await mkdir(dirname(target), { recursive: true });
   const mode = await stat(target).then(
     (info) => info.mode & 0o777,
@@ -61,11 +62,80 @@ async function writeAtomic(target: string, content: string): Promise<void> {
   try {
     await writeFile(temp, content, 'utf8');
     if (mode !== null) await chmod(temp, mode);
-    await rename(temp, target);
+    return temp;
   } catch (error) {
     await rm(temp, { force: true });
     throw error;
   }
+}
+
+type Hold = { kind: 'held'; path: string; ino: number } | { kind: 'absent' } | { kind: 'unheld' };
+
+async function holdChapter(target: string): Promise<Hold> {
+  const path = join(dirname(target), `.${process.pid}-${randomBytes(6).toString('hex')}.sakuban-held`);
+  try {
+    await link(target, path);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { kind: 'absent' } : { kind: 'unheld' };
+  }
+  try {
+    return { kind: 'held', path, ino: (await stat(path)).ino };
+  } catch {
+    await rm(path, { force: true });
+    return { kind: 'unheld' };
+  }
+}
+
+interface OutsideWrite {
+  text: string | null;
+}
+
+async function outsideSince(hold: Hold, target: string, current: SpecFileData | null): Promise<OutsideWrite | null> {
+  if (hold.kind === 'unheld') {
+    const text = await readFile(target, 'utf8').catch(() => null);
+    return text !== null && (current === null || hashText(text) !== current.hash) ? { text } : null;
+  }
+  const before = await stat(target).then(
+    (info) => info,
+    () => null
+  );
+  if (hold.kind === 'absent') return before === null ? null : { text: await readFile(target, 'utf8') };
+  if (before === null) return { text: null };
+  if (before.ino !== hold.ino) return { text: await readFile(target, 'utf8') };
+  return null;
+}
+
+async function heldOutside(hold: Hold, current: SpecFileData | null): Promise<OutsideWrite | null> {
+  if (hold.kind !== 'held') return null;
+  const text = await readFile(hold.path, 'utf8').catch(() => null);
+  if (text === null) return null;
+  if (current === null) return { text };
+  return hashText(text) === current.hash ? null : { text };
+}
+
+function queueOutside(ctx: ServerContext, path: string, current: SpecFileData | null, outside: OutsideWrite): void {
+  const base = current?.content ?? null;
+  if (outside.text === base) return;
+  enqueueIncoming(ctx, { path, base, proposed: outside.text, who: WHILE_SAVING, rescue: true });
+}
+
+async function replaceChapter(
+  ctx: ServerContext,
+  path: string,
+  target: string,
+  temp: string,
+  current: SpecFileData | null
+): Promise<void> {
+  const hold = await holdChapter(target);
+  let outside: OutsideWrite | null = null;
+  try {
+    outside = await outsideSince(hold, target, current);
+    await rename(temp, target);
+    outside ??= await heldOutside(hold, current);
+  } finally {
+    if (hold.kind === 'held') await rm(hold.path, { force: true });
+  }
+  if (outside !== null) queueOutside(ctx, path, current, outside);
 }
 
 interface CachedFile {
@@ -172,7 +242,12 @@ export async function writeSpecFile(
   if (currentHash !== baseHash) {
     throw new HttpError(409, 'The chapter changed on disk', { error: 'conflict', file: current });
   }
-  await writeAtomic(target, content);
+  const temp = await writeTemp(target, content);
+  try {
+    await replaceChapter(ctx, path, target, temp, current);
+  } finally {
+    await rm(temp, { force: true });
+  }
   const written = await readSpecFileAt(ctx, path);
   if (!written) throw new HttpError(500, 'The chapter could not be read back after writing');
   return written;
@@ -227,13 +302,22 @@ export async function renameChapter(ctx: ServerContext, fromInput: unknown, toIn
 
 export async function deleteSpecFile(ctx: ServerContext, pathInput: unknown, baseHash: unknown): Promise<void> {
   const path = safeSpecPath(pathInput);
-  await resolveInsideSpec(ctx, path);
+  const target = await resolveInsideSpec(ctx, path);
   const current = await readSpecFileAt(ctx, path, true);
   if (!current) throw new HttpError(404, `No chapter at ${path}`);
   if (current.hash !== baseHash) {
     throw new HttpError(409, 'The chapter changed on disk', { error: 'conflict', file: current });
   }
-  await rm(join(ctx.specPath, path));
+  const hold = await holdChapter(target);
+  let outside: OutsideWrite | null = null;
+  try {
+    outside = await outsideSince(hold, target, current);
+    await rm(target, { force: true });
+    outside ??= await heldOutside(hold, current);
+  } finally {
+    if (hold.kind === 'held') await rm(hold.path, { force: true });
+  }
+  if (outside !== null && outside.text !== null) queueOutside(ctx, path, current, outside);
 }
 
 type WorkspaceContents = RepositoryState & { files: SpecFileData[] };
@@ -252,11 +336,17 @@ export interface SpecWatcher {
 export async function watchSpec(ctx: ServerContext): Promise<SpecWatcher> {
   let known = new Map<string, string>();
   for (const file of await listSpecFiles(ctx)) known.set(file.path, file.hash);
+  let incomingSeen = incomingMark(ctx);
   let seen: { state: RepositoryState; repo: RepoInfo | null; revision: string; mark: string } | null = null;
   let running: Promise<WorkspaceContents> | null = null;
   let queued: { mode: ScanMode; result: Promise<WorkspaceContents> } | null = null;
 
   async function scan(mode: ScanMode): Promise<WorkspaceContents> {
+    const incoming = incomingMark(ctx);
+    if (incoming !== incomingSeen) {
+      incomingSeen = incoming;
+      ctx.bus.publish({ type: 'incoming' });
+    }
     const files = await listSpecFiles(ctx);
     const next = new Map<string, string>();
     const changed: SpecFileData[] = [];

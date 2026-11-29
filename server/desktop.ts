@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { createApp, errorHandler, type RouteModule } from './app.ts';
 import { createContext, workspaceFor } from './context.ts';
 import { register as history } from './history.ts';
+import { register as incoming } from './incoming/routes.ts';
 import { engineFor, registerRuns } from './runs/routes.ts';
 import { runWrapper } from './runs/wrapper-core.mjs';
 import { contextCommandMain } from './cli.ts';
@@ -99,7 +100,7 @@ async function serve(args: string[]): Promise<void> {
   const runs: RouteModule = async (app, context) => {
     await registerRuns(app, context, { wrapper: wrapperCommand() });
   };
-  const { app, close } = await createApp(ctx, [runs, history], { token: secret });
+  const { app, close } = await createApp(ctx, [runs, history, incoming], { token: secret });
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found' });
   });

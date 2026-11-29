@@ -17,6 +17,7 @@ export interface ContentsChapterRow extends ContentsRowCommon {
   chapter: Chapter;
   title: Section | null;
   open: boolean;
+  branch: boolean;
   here: boolean;
   inside: boolean;
   runs: Run[] | undefined;
@@ -38,6 +39,7 @@ export type ContentsRow = ContentsChapterRow | ContentsSectionRow;
 export interface ContentsRowModel {
   rows: ContentsRow[];
   indexOfValue: Map<string, number>;
+  rowIndex: Map<string, number>;
   chapterIndexOfKey: Map<string, number>;
   parentIndex: Map<string, number>;
 }
@@ -63,8 +65,13 @@ export function buildContentsRows(
 ): ContentsRowModel {
   const rows: ContentsRow[] = [];
   const indexOfValue = new Map<string, number>();
+  const rowIndex = new Map<string, number>();
   const chapterIndexOfKey = new Map<string, number>();
   const parentIndex = new Map<string, number>();
+  const push = (row: ContentsRow): void => {
+    rowIndex.set(row.key, rows.length);
+    rows.push(row);
+  };
   const selected = getSection(spec, selectedRef);
   const lineage = new Set<string>();
   if (selected) {
@@ -81,7 +88,7 @@ export function buildContentsRows(
     const value = title?.ref ?? `chapter:${chapter.key}`;
     const chapterIndex = rows.length;
     const titleSelected = title !== null && selectedRef === title.ref;
-    rows.push({
+    push({
       kind: 'chapter',
       key: `chapter:${chapter.key}`,
       value,
@@ -94,6 +101,7 @@ export function buildContentsRows(
       chapter,
       title,
       open,
+      branch: chapter.sections.length > 0,
       here: !titleSelected && ((title !== null && viewRef === title.ref) || (!open && hereChapter === chapter.key)),
       inside: selected?.chapterKey === chapter.key && !titleSelected,
       runs: title ? runs.get(title.ref) : undefined,
@@ -118,7 +126,7 @@ export function buildContentsRows(
       siblings.forEach((section, at) => {
         const index = rows.length;
         const branch = (nodes.get(section.id)?.children.length ?? 0) > 0;
-        rows.push({
+        push({
           kind: 'section',
           key: `section:${section.ref}`,
           value: section.ref,
@@ -143,5 +151,5 @@ export function buildContentsRows(
     walk(roots, 2, chapterIndex);
   });
 
-  return { rows, indexOfValue, chapterIndexOfKey, parentIndex };
+  return { rows, indexOfValue, rowIndex, chapterIndexOfKey, parentIndex };
 }

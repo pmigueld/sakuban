@@ -19,12 +19,11 @@ const OVERSCAN = 8;
 const ROW_ESTIMATE = 30;
 const INDENT = 0.85;
 
-function focusedRowIndex(): number | null {
+function focusedRowKey(): string | null {
   if (typeof document === 'undefined') return null;
   const active = document.activeElement;
-  const row = active instanceof Element ? active.closest<HTMLElement>('[data-contents-row]') : null;
-  const value = row?.dataset.contentsRow;
-  return value === undefined ? null : Number(value);
+  const row = active instanceof Element ? active.closest<HTMLElement>('[data-contents-key]') : null;
+  return row?.dataset.contentsKey ?? null;
 }
 
 function RunBadge({ runs }: { runs: readonly Run[] }) {
@@ -65,7 +64,7 @@ function ChapterItem({ row, index, tabIndex, readOnly, renaming, setRenaming, on
       aria-level={1}
       aria-posinset={row.posinset}
       aria-setsize={row.setsize}
-      aria-expanded={open}
+      aria-expanded={row.branch ? open : undefined}
       aria-selected={selected}
       data-level="1"
       data-branch=""
@@ -168,7 +167,6 @@ function SectionItem({ row, index, tabIndex, onClick, onKeyDown, onFocus }: Pick
       aria-level={row.level}
       aria-posinset={row.posinset}
       aria-setsize={row.setsize}
-      aria-expanded={branch || undefined}
       aria-selected={selected}
       data-level={String(row.level)}
       data-branch={branch ? '' : undefined}
@@ -233,19 +231,21 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
     add(selectedRef);
     add(focused);
     add(anchor);
+    add(stop);
     if (renaming) {
       const index = model.chapterIndexOfKey.get(renaming.key);
       if (index !== undefined) indexes.add(index);
     }
     return indexes;
-  }, [model, selectedRef, focused, anchor, renaming]);
+  }, [model, selectedRef, focused, anchor, stop, renaming]);
 
   const rangeExtractor = useMemo(
     () => (range: Range) => {
       const indexes = new Set(defaultRangeExtractor(range));
       for (const index of pinned) indexes.add(index);
-      const active = focusedRowIndex();
-      if (active !== null) indexes.add(active);
+      const key = focusedRowKey();
+      const active = key === null ? undefined : modelRef.current.rowIndex.get(key);
+      if (active !== undefined) indexes.add(active);
       return [...indexes].sort((a, b) => a - b);
     },
     [pinned]
@@ -268,11 +268,29 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
   virtualizerRef.current = virtualizer;
   const totalSize = windowed === true ? virtualizer.getTotalSize() : 0;
 
+  const windowedRef = useRef<boolean | null>(null);
+  const widthRef = useRef(0);
   useLayoutEffect(() => {
     const box = scroll.current;
     if (!box) return;
-    const update = () => setWindowed(box.clientHeight > 0);
-    update();
+    const decide = () => {
+      if (windowedRef.current === true) return;
+      const laidOut = typeof document !== 'undefined' && document.documentElement.clientHeight > 0;
+      const next = box.clientHeight > 0 || laidOut;
+      windowedRef.current = next;
+      setWindowed(next);
+    };
+    const update = () => {
+      decide();
+      if (windowedRef.current !== true) return;
+      const width = box.clientWidth;
+      if (width !== 0 && width !== widthRef.current) {
+        widthRef.current = width;
+        virtualizerRef.current.measure();
+      }
+    };
+    decide();
+    widthRef.current = box.clientWidth;
     const observer = new ResizeObserver(update);
     observer.observe(box);
     return () => observer.disconnect();
@@ -512,6 +530,8 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
                     key={row.key}
                     data-index={at}
                     data-contents-row={at}
+                    data-contents-key={row.key}
+                    role="none"
                     ref={virtual ? virtualizer.measureElement : undefined}
                     className="contents-row"
                     style={{ paddingInlineStart: `${(row.level - 1) * INDENT}rem`, ...(virtual ? { transform: `translateY(${item.start}px)` } : {}) }}

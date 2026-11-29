@@ -2,6 +2,7 @@ import { assign, fromCallback, setup } from 'xstate';
 
 export const READING_LINE = 72;
 const MAX_FRAMES = 30;
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
 export interface RevealTarget {
   box: HTMLElement;
@@ -9,15 +10,23 @@ export interface RevealTarget {
   behavior: ScrollBehavior;
 }
 
-export type RevealEvent = { type: 'REVEAL'; target: RevealTarget } | { type: 'SETTLED' };
+export type RevealEvent = { type: 'REVEAL'; target: RevealTarget } | { type: 'SETTLED' } | { type: 'INTERRUPT' };
 
 export const documentRevealMachine = setup({
   types: { context: {} as { target: RevealTarget | null }, events: {} as RevealEvent },
   actors: {
-    settling: fromCallback<{ type: 'SETTLED' }, RevealTarget>(({ input, sendBack }) => {
+    settling: fromCallback<{ type: 'SETTLED' } | { type: 'INTERRUPT' }, RevealTarget>(({ input, sendBack }) => {
       let frames = 0;
       let previousTop = input.box.scrollTop;
       let frame = 0;
+      const stop = () => sendBack({ type: 'INTERRUPT' });
+      const onKey = (event: KeyboardEvent) => {
+        if (SCROLL_KEYS.has(event.key)) stop();
+      };
+      input.box.addEventListener('wheel', stop, { passive: true });
+      input.box.addEventListener('pointerdown', stop, true);
+      input.box.addEventListener('touchstart', stop, { passive: true });
+      window.addEventListener('keydown', onKey, true);
       const tick = () => {
         const row = input.box.querySelector<HTMLElement>(`[data-doc-row="${input.index}"]`);
         const top = input.box.scrollTop;
@@ -29,7 +38,13 @@ export const documentRevealMachine = setup({
             sendBack({ type: 'SETTLED' });
             return;
           }
-          if (!moving) input.box.scrollTop = top + offset - READING_LINE;
+          if (!moving) {
+            input.box.scrollTop = top + offset - READING_LINE;
+            if (input.box.scrollTop === top) {
+              sendBack({ type: 'SETTLED' });
+              return;
+            }
+          }
         }
         frames++;
         if (frames > MAX_FRAMES) {
@@ -39,7 +54,13 @@ export const documentRevealMachine = setup({
         frame = requestAnimationFrame(tick);
       };
       frame = requestAnimationFrame(tick);
-      return () => cancelAnimationFrame(frame);
+      return () => {
+        cancelAnimationFrame(frame);
+        input.box.removeEventListener('wheel', stop);
+        input.box.removeEventListener('pointerdown', stop, true);
+        input.box.removeEventListener('touchstart', stop);
+        window.removeEventListener('keydown', onKey, true);
+      };
     }),
   },
   actions: {
@@ -72,6 +93,7 @@ export const documentRevealMachine = setup({
           actions: assign({ target: ({ event }) => event.target }),
         },
         SETTLED: { target: 'idle', actions: assign({ target: null }) },
+        INTERRUPT: { target: 'idle', actions: assign({ target: null }) },
       },
     },
   },

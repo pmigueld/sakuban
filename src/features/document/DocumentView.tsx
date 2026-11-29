@@ -64,12 +64,11 @@ const EmptyChapterRow = memo(function EmptyChapterRow({ chapterKey }: { chapterK
   );
 });
 
-function focusedRowIndex(): number | null {
+function focusedRowKey(): string | null {
   if (typeof document === 'undefined') return null;
   const active = document.activeElement;
-  const row = active instanceof Element ? active.closest<HTMLElement>('[data-doc-row]') : null;
-  const value = row?.dataset.docRow;
-  return value === undefined ? null : Number(value);
+  const row = active instanceof Element ? active.closest<HTMLElement>('[data-doc-key]') : null;
+  return row?.dataset.docKey ?? null;
 }
 
 export function DocumentView({ readOnly }: { readOnly: boolean }) {
@@ -127,8 +126,9 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
     () => (range: Range) => {
       const indexes = new Set(defaultRangeExtractor(range));
       for (const index of pinned) indexes.add(index);
-      const focused = focusedRowIndex();
-      if (focused !== null) indexes.add(focused);
+      const key = focusedRowKey();
+      const focused = key === null ? undefined : modelRef.current.rowIndex.get(key);
+      if (focused !== undefined) indexes.add(focused);
       return [...indexes].sort((a, b) => a - b);
     },
     [pinned]
@@ -151,11 +151,29 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
   virtualizerRef.current = virtualizer;
   const totalSize = windowed === true ? virtualizer.getTotalSize() : 0;
 
+  const windowedRef = useRef<boolean | null>(null);
+  const widthRef = useRef(0);
   useLayoutEffect(() => {
     const box = scroller.current;
     if (!box) return;
-    const update = () => setWindowed(box.clientHeight > 0);
-    update();
+    const decide = () => {
+      if (windowedRef.current === true) return;
+      const laidOut = typeof document !== 'undefined' && document.documentElement.clientHeight > 0;
+      const next = box.clientHeight > 0 || laidOut;
+      windowedRef.current = next;
+      setWindowed(next);
+    };
+    const update = () => {
+      decide();
+      if (windowedRef.current !== true) return;
+      const width = box.clientWidth;
+      if (width !== 0 && width !== widthRef.current) {
+        widthRef.current = width;
+        virtualizerRef.current.measure();
+      }
+    };
+    decide();
+    widthRef.current = box.clientWidth;
     const observer = new ResizeObserver(update);
     observer.observe(box);
     return () => observer.disconnect();
@@ -166,7 +184,11 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
       actions: {
         scrollByIndex: ({ context }) => {
           const target = context.target;
-          if (target) virtualizerRef.current.scrollToIndex(target.index, { align: 'start', behavior: target.behavior });
+          if (!target) return;
+          const offset = virtualizerRef.current.getOffsetForIndex(target.index, 'start')?.[0];
+          if (offset === undefined) return;
+          if (target.behavior === 'smooth') target.box.scrollTo({ top: offset, behavior: 'smooth' });
+          else target.box.scrollTop = offset;
         },
       },
     })
@@ -300,6 +322,7 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
                     key={item.key}
                     data-index={item.index}
                     data-doc-row={item.index}
+                    data-doc-key={item.key}
                     ref={virtual ? virtualizer.measureElement : undefined}
                     className="doc-row"
                     style={virtual ? { transform: `translateY(${item.start}px)` } : undefined}

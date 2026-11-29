@@ -17,6 +17,7 @@ export interface DocumentRowModel {
   rows: DocumentRow[];
   chapters: ChapterRows[];
   sectionIndex: Map<string, number>;
+  rowIndex: Map<string, number>;
   rawIndex: number | null;
 }
 
@@ -24,31 +25,36 @@ export function buildDocumentRows(spec: SpecWorkspace, readOnly: boolean, rawCha
   const rows: DocumentRow[] = [];
   const chapters: ChapterRows[] = [];
   const sectionIndex = new Map<string, number>();
+  const rowIndex = new Map<string, number>();
   let rawIndex: number | null = null;
+  const push = (row: DocumentRow): void => {
+    rowIndex.set(row.key, rows.length);
+    rows.push(row);
+  };
   const raw = readOnly ? null : rawChapterKey;
 
   for (const chapter of spec.chapters) {
     const first = rows.length;
-    rows.push({ kind: 'rule', key: `rule:${chapter.key}`, chapterKey: chapter.key, first: chapters.length === 0 });
+    push({ kind: 'rule', key: `rule:${chapter.key}`, chapterKey: chapter.key, first: chapters.length === 0 });
     if (raw !== null && chapter.key === raw) {
       rawIndex = rows.length;
-      rows.push({ kind: 'raw', key: `raw:${chapter.key}`, chapterKey: chapter.key });
+      push({ kind: 'raw', key: `raw:${chapter.key}`, chapterKey: chapter.key });
     } else {
       if (chapter.preamble) {
-        rows.push({ kind: 'preamble', key: `preamble:${chapter.key}`, chapterKey: chapter.key, text: chapter.preamble });
+        push({ kind: 'preamble', key: `preamble:${chapter.key}`, chapterKey: chapter.key, text: chapter.preamble });
       }
       for (const section of chapter.sections) {
         sectionIndex.set(section.ref, rows.length);
-        rows.push({ kind: 'section', key: `section:${section.ref}`, chapterKey: chapter.key, ref: section.ref });
+        push({ kind: 'section', key: `section:${section.ref}`, chapterKey: chapter.key, ref: section.ref });
       }
       if (chapter.sections.length === 0 && !readOnly) {
-        rows.push({ kind: 'empty', key: `empty:${chapter.key}`, chapterKey: chapter.key });
+        push({ kind: 'empty', key: `empty:${chapter.key}`, chapterKey: chapter.key });
       }
     }
     chapters.push({ key: chapter.key, first, last: rows.length - 1 });
   }
 
-  return { rows, chapters, sectionIndex, rawIndex };
+  return { rows, chapters, sectionIndex, rowIndex, rawIndex };
 }
 
 export interface RowSpan {

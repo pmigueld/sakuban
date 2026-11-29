@@ -158,6 +158,14 @@ function describeToolInput(tool: string, input: unknown): string {
   return tool;
 }
 
+function toolEvent(tool: string, input: unknown, detail: string = stringify(input)): ParsedEvent {
+  return { kind: 'tool', tool, text: describeToolInput(tool, input), detail: truncate(detail) };
+}
+
+function toolResultEvent(text: string, isError: boolean): ParsedEvent {
+  return { kind: 'tool-result', text: firstLine(text) || '(no output)', detail: truncate(text), ...(isError ? { isError: true } : {}) };
+}
+
 function toolResultText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -293,7 +301,7 @@ export function createClaudeParser(): AgentParser {
         out.push({ kind: 'thinking', text: block.thinking });
       } else if (block.type === 'tool_use') {
         const tool = typeof block.name === 'string' ? block.name : 'tool';
-        out.push({ kind: 'tool', tool, text: describeToolInput(tool, block.input), detail: truncate(stringify(block.input)) });
+        out.push(toolEvent(tool, block.input));
       }
     }
     return out;
@@ -305,13 +313,7 @@ export function createClaudeParser(): AgentParser {
     const out: ParsedEvent[] = [];
     for (const block of content as Array<Record<string, unknown>>) {
       if (block.type !== 'tool_result') continue;
-      const text = toolResultText(block.content);
-      out.push({
-        kind: 'tool-result',
-        text: firstLine(text) || '(no output)',
-        detail: truncate(text),
-        ...(block.is_error === true ? { isError: true } : {}),
-      });
+      out.push(toolResultEvent(toolResultText(block.content), block.is_error === true));
     }
     return out;
   }
@@ -516,17 +518,10 @@ export function createOpencodeParser(): OpencodeParser {
         case 'tool_use': {
           const tool = typeof part.tool === 'string' ? part.tool : 'tool';
           const state = (part.state ?? {}) as Record<string, unknown>;
-          const out: ParsedEvent[] = [
-            { kind: 'tool', tool, text: describeToolInput(tool, state.input), detail: truncate(stringify(state.input ?? '')) },
-          ];
+          const out: ParsedEvent[] = [toolEvent(tool, state.input, stringify(state.input ?? ''))];
           if (state.status === 'completed' || state.status === 'error') {
             const result = stringify(state.status === 'error' ? (state.error ?? state.output ?? '') : (state.output ?? ''));
-            out.push({
-              kind: 'tool-result',
-              text: firstLine(result) || '(no output)',
-              detail: truncate(result),
-              ...(state.status === 'error' ? { isError: true } : {}),
-            });
+            out.push(toolResultEvent(result, state.status === 'error'));
           }
           return out;
         }
@@ -825,28 +820,14 @@ export function createPiParser(): AgentParser {
         }
         case 'tool_execution_start': {
           const tool = typeof event.toolName === 'string' ? event.toolName : 'tool';
-          return [
-            {
-              kind: 'tool',
-              tool,
-              text: describeToolInput(tool, event.args),
-              detail: truncate(stringify(event.args ?? '')),
-            },
-          ];
+          return [toolEvent(tool, event.args, stringify(event.args ?? ''))];
         }
         case 'tool_execution_end': {
           const result = event.result;
           const text = toolResultText(
             result && typeof result === 'object' ? ((result as Record<string, unknown>).content ?? '') : (result ?? '')
           );
-          return [
-            {
-              kind: 'tool-result',
-              text: firstLine(text) || '(no output)',
-              detail: truncate(text),
-              ...(event.isError === true ? { isError: true } : {}),
-            },
-          ];
+          return [toolResultEvent(text, event.isError === true)];
         }
         case 'agent_settled':
           return onSettled(event);

@@ -13,6 +13,8 @@ import { Tooltip } from '../../ui/Tooltip';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { isInteractive, sectionMenu } from '../document/SectionBlock';
 import { DraftEditor } from '../document/DraftEditor';
+import { sectionActionsMenu } from '../document/sectionActions';
+import { shortcutKey, shortcutKeys } from '../shell/shortcuts';
 import { ALIGN_PASS_LIMIT, columnAlignMachine, type AlignRequest } from './alignMachine';
 import { cardRowKey, columnRows, rowEstimate, type ColumnRow, type ColumnRowsInput } from './columnRows';
 import { type DropMark } from './useCanvasGestures';
@@ -48,6 +50,8 @@ const Card = memo(function Card({ section, chapter, light, editor, readOnly, run
       data-drop={drop ?? undefined}
       data-drop-parent={dropParent || undefined}
       className="gcard"
+      tabIndex={-1}
+      aria-label={selected ? section.title : undefined}
       aria-current={selected ? 'true' : undefined}
       onClick={(event) => {
         if (isInteractive(event.target) || window.getSelection()?.toString()) return;
@@ -90,17 +94,48 @@ const Card = memo(function Card({ section, chapter, light, editor, readOnly, run
               )}
               {selected && !readOnly && (
                 <span className="gcard-actions">
-                  <IconButton size="sm" label="Run this section" tooltip="Run this section (R)" onClick={() => openMargin('runs')}>
+                  <IconButton
+                    size="sm"
+                    label="Run this section"
+                    tooltip="Run this section (R)"
+                    aria-keyshortcuts={shortcutKey('run')}
+                    onClick={() => openMargin('runs')}
+                  >
                     <Play size={13} />
                   </IconButton>
-                  <IconButton size="sm" label="Edit this section" tooltip="Edit (Enter)" onClick={() => startEditing(section.ref)}>
+                  <IconButton
+                    size="sm"
+                    label="Edit this section"
+                    tooltip="Edit (Enter)"
+                    aria-keyshortcuts={shortcutKey('edit')}
+                    onClick={() => startEditing(section.ref)}
+                  >
                     <Pencil size={13} />
                   </IconButton>
-                  <Menu label="More actions" trigger={<MoreHorizontal size={14} />} items={sectionMenu(section)} />
+                  <Menu
+                    label="More actions"
+                    trigger={<MoreHorizontal size={14} />}
+                    items={sectionMenu(section)}
+                    controller={sectionActionsMenu}
+                    triggerKeyShortcuts={shortcutKey('more')}
+                  />
                 </span>
               )}
             </span>
           </header>
+          {selected && !readOnly && (
+            <div className="gcard-keys" aria-hidden="true">
+              <span className="key-hint">
+                <span className="ui-kbd">{shortcutKey('edit')}</span>Edit
+              </span>
+              <span className="key-hint">
+                <span className="ui-kbd">{shortcutKey('run')}</span>Run
+              </span>
+              <span className="key-hint">
+                <span className="ui-kbd">{shortcutKey('more')}</span>More
+              </span>
+            </div>
+          )}
           <Markdown text={section.body} chapterKey={chapter.key} className="prose prose-card" />
           {selected && !readOnly && (
             <>
@@ -128,7 +163,7 @@ function ChildSlot({ parentRef }: { parentRef: string }) {
       <Plus size={12} aria-hidden="true" />
       Add a subsection
       <span className="ui-kbd" aria-hidden="true">
-        ⌘ →
+        {shortcutKeys('add-subsection')}
       </span>
     </button>
   );

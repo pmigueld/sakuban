@@ -7,6 +7,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from '@ui-sdk/react/menu';
+import type { MenuController } from '@ui-sdk/core/menu';
 
 export interface MenuItem {
   label: string;
@@ -27,6 +28,8 @@ export function Menu({
   align = 'right',
   triggerVariant = 'icon',
   triggerClassName,
+  controller,
+  triggerKeyShortcuts,
 }: {
   label: string;
   trigger: ReactNode;
@@ -34,12 +37,15 @@ export function Menu({
   align?: 'left' | 'right';
   triggerVariant?: 'icon' | 'button' | 'chip';
   triggerClassName?: string;
+  controller?: MenuController;
+  triggerKeyShortcuts?: string;
 }): JSX.Element {
   return (
-    <MenuRoot>
+    <MenuRoot controller={controller}>
       <MenuTrigger
         aria-label={label}
         title={label}
+        aria-keyshortcuts={triggerKeyShortcuts}
         data-variant={triggerVariant}
         className={triggerClassName}
         onClick={keepClickHere}

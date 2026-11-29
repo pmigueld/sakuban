@@ -189,6 +189,17 @@
     height: 24px;
   }
 
+  .gcard-keys {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.65rem;
+    color: var(--ink-3);
+  }
+
+  .gcard:focus-visible {
+    outline-offset: -2px;
+  }
+
   .gcard .prose.prose-card {
     margin-top: 0.3rem;
     font-family: var(--font-ui);

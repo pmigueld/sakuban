@@ -8,6 +8,7 @@ import { Chapter, Section, hashText, type SpecFileData } from '../../core';
 import { ColumnsView } from '../../features/columns/ColumnsView';
 import { isInteractive, sectionMenu } from '../../features/document/SectionBlock';
 import { InlineMarkdown, Markdown } from '../../features/document/Markdown';
+import { shortcutKey } from '../../features/shell/shortcuts';
 import { CardLight, cardLights } from '../../lib/columns';
 import type { DropMark } from '../../features/columns/useCanvasGestures';
 import { groupRunsByRef, isActive } from '../../lib/runs';
@@ -50,6 +51,8 @@ const ReferenceCard = memo(function ReferenceCard({ section, chapter, light, edi
       data-drop={drop ?? undefined}
       data-drop-parent={dropParent || undefined}
       className="gcard"
+      tabIndex={-1}
+      aria-label={selected ? section.title : undefined}
       aria-current={selected ? 'true' : undefined}
       onClick={(event) => {
         if (isInteractive(event.target) || window.getSelection()?.toString()) return;
@@ -79,17 +82,30 @@ const ReferenceCard = memo(function ReferenceCard({ section, chapter, light, edi
               )}
               {selected && !readOnly && (
                 <span className="gcard-actions">
-                  <IconButton size="sm" label="Run this section" tooltip="Run this section (R)">
+                  <IconButton size="sm" label="Run this section" tooltip="Run this section (R)" aria-keyshortcuts={shortcutKey('run')}>
                     <Play size={13} />
                   </IconButton>
-                  <IconButton size="sm" label="Edit this section" tooltip="Edit (Enter)">
+                  <IconButton size="sm" label="Edit this section" tooltip="Edit (Enter)" aria-keyshortcuts={shortcutKey('edit')}>
                     <Pencil size={13} />
                   </IconButton>
-                  <Menu label="More actions" trigger={<MoreHorizontal size={14} />} items={sectionMenu(section)} />
+                  <Menu label="More actions" trigger={<MoreHorizontal size={14} />} items={sectionMenu(section)} triggerKeyShortcuts={shortcutKey('more')} />
                 </span>
               )}
             </span>
           </header>
+          {selected && !readOnly && (
+            <div className="gcard-keys" aria-hidden="true">
+              <span className="key-hint">
+                <span className="ui-kbd">{shortcutKey('edit')}</span>Edit
+              </span>
+              <span className="key-hint">
+                <span className="ui-kbd">{shortcutKey('run')}</span>Run
+              </span>
+              <span className="key-hint">
+                <span className="ui-kbd">{shortcutKey('more')}</span>More
+              </span>
+            </div>
+          )}
           <Markdown text={section.body} chapterKey={chapter.key} className="prose prose-card" />
           {selected && !readOnly && (
             <>

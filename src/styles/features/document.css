@@ -98,10 +98,6 @@
     .chapter-rule .chapter-actions {
       transition: opacity 0.12s;
     }
-
-    .sec-actions {
-      transition: opacity 0.12s;
-    }
   }
 
   .sec-head {
@@ -169,7 +165,6 @@
   .sec-actions {
     display: flex;
     gap: 1px;
-    opacity: 0;
   }
 
   .sec-actions [data-slot='menu-trigger'] {
@@ -177,10 +172,11 @@
     height: 24px;
   }
 
-  .sec:hover .sec-actions,
-  .sec.is-selected .sec-actions,
-  .sec-actions:focus-within {
-    opacity: 1;
+  .sec-keys {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+    color: var(--ink-3);
   }
 
   .prose {

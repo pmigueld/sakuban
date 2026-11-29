@@ -73,6 +73,7 @@ export const canvasGestureMachine = setup({
   states: {
     idle: {
       id: 'idle',
+      entry: assign({ press: null, ref: null, aim: null }),
       on: {
         PAN_PRESS: {
           target: 'pressed.pan.pending',

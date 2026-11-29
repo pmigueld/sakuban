@@ -78,7 +78,7 @@ const travel = (event: WalkEvent, from: WalkSnapshot) => {
 
 describe('the gesture on the columns canvas', () => {
   it('reaches every phase of a press, a pan and a drag', () => {
-    expect(walk.snapshots.size).toBe(68);
+    expect(walk.snapshots.size).toBe(55);
     expect(walk.deadNodeIds).toEqual([]);
   });
 
@@ -255,8 +255,15 @@ describe('a drag with no section to drop on', () => {
   });
 });
 
-describe('the aim a gesture leaves behind', () => {
-  it.fails('the held aim is empty whenever no drag is active', () => {
-    expect(breaches(walk, (snapshot) => !hasState(snapshot, 'idle') || context(snapshot).aim === null)).toEqual([]);
+describe('what a gesture leaves behind', () => {
+  it('an idle canvas holds no press, card or aim from the gesture before', () => {
+    expect(
+      breaches(
+        walk,
+        (snapshot) =>
+          !hasState(snapshot, 'idle') ||
+          (context(snapshot).press === null && context(snapshot).ref === null && context(snapshot).aim === null)
+      )
+    ).toEqual([]);
   });
 });

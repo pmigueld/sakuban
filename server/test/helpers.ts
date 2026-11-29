@@ -90,6 +90,8 @@ export function makeWorkspace(options: WorkspaceOptions = {}): TestWorkspace {
     git('config', 'user.name', 'Test Author');
     git('config', 'user.email', 'author@example.com');
     git('config', 'commit.gpgsign', 'false');
+    git('config', 'maintenance.auto', 'false');
+    git('config', 'gc.auto', '0');
     for (const [path, content] of Object.entries(files)) write(path, content);
     if (options.maxParallelRuns) write('sakuban.config.json', JSON.stringify({ maxParallelRuns: options.maxParallelRuns }));
     if (!options.noCommit) {

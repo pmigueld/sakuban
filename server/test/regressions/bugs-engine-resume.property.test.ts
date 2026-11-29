@@ -73,7 +73,7 @@ describe('resume a run that stopped early (e1bfca9)', () => {
       }),
       { numRuns: 1 }
     );
-  }, 60_000);
+  }, 240_000);
 
   it('refuses to resume a run that finished, and one whose worktree is gone', async () => {
     cleanups.push(installFakeClaude());

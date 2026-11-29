@@ -1179,6 +1179,7 @@ describe('a column that has no size yet, and a column that changes width', () =>
     sizeCards(new Map(refs.map((ref) => [ref, 120])));
     const view = render(<ColumnsView readOnly={false} />);
     const column = await expectWindowed(view.container);
+    await settleMeasured(view.container);
     await pause(200);
     expectRowSpacing(column, 120);
 

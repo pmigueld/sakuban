@@ -753,10 +753,7 @@ export class RunEngine {
       if (this.ctx.scripts.setup || this.ctx.scripts.check) {
         this.status(id, 'The workspace’s setup and check commands are not run for an isolated run: they would run its code on your machine');
       }
-      run.isolation =
-        isolation === 'container'
-          ? { mode: 'container', volume: placeName(id), image: this.ctx.user.container.image }
-          : { mode: 'sandbox', sandbox: placeName(id) };
+      run.isolation = this.placeFor(id, isolation);
       this.keep(run);
       this.trackInFlight(
         this.making,
@@ -773,6 +770,12 @@ export class RunEngine {
     return this.store.get(id) ?? run;
   }
 
+  private placeFor(id: string, mode: RunIsolation['mode']): RunIsolation {
+    return mode === 'container'
+      ? { mode: 'container', volume: placeName(id), image: this.ctx.user.container.image }
+      : { mode: 'sandbox', sandbox: placeName(id) };
+  }
+
   private async makeIsolated(repo: RepoInfo, id: string, mode: RunIsolation['mode'], agentProgram: string): Promise<string | null> {
     const run = this.store.get(id);
     if (!run) return 'The run’s record is gone.';
@@ -781,11 +784,7 @@ export class RunEngine {
       this.keep(run);
       return null;
     } catch (error) {
-      const place: RunIsolation =
-        run.isolation ??
-        (mode === 'container'
-          ? { mode: 'container', volume: placeName(id), image: this.ctx.user.container.image }
-          : { mode: 'sandbox', sandbox: placeName(id) });
+      const place = run.isolation ?? this.placeFor(id, mode);
       try {
         await this.places.removePlace(this.ctx, place);
         run.isolation = null;
@@ -1658,9 +1657,7 @@ export class RunEngine {
     if (this.inUse(parent)) throw new HttpError(409, 'This run’s check is still running in its worktree. Let it finish, or stop it, first.');
     const child = this.store.all().find((r) => r.parentRunId === parent.id);
     if (child) throw new HttpError(409, `This run was already continued by run ${child.id}. Continue that one instead.`);
-    if (parent.worktreeRemoved || !parent.worktreePath || !existsSync(parent.worktreePath)) {
-      throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to continue.');
-    }
+    if (!this.worktreeAt(parent)) throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to continue.');
     if (!parent.startedAt || parent.endReason === 'setup-failed' || parent.endReason === 'spawn-failed') {
       throw new HttpError(409, 'This run’s agent never started, so there is no session to continue. Start a new run instead.');
     }
@@ -1740,9 +1737,7 @@ export class RunEngine {
     }
     const child = this.store.all().find((r) => r.parentRunId === parent.id);
     if (child) throw new HttpError(409, `This run was already continued by run ${child.id}. Resume or continue that one instead.`);
-    if (parent.worktreeRemoved || !parent.worktreePath || !existsSync(parent.worktreePath)) {
-      throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to resume.');
-    }
+    if (!this.worktreeAt(parent)) throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to resume.');
     const agent = await this.resumable(parent, 'resume');
     const { compiled } = await this.recompiled(repo, parent);
     if (compiled.revision !== parent.revision && contextDrift(parent.contextParts, compiled.parts)) {

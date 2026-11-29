@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo } from 'react';
 import { ArrowDown, ArrowUp, CornerDownRight, IndentDecrease, IndentIncrease, MoreHorizontal, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import { Chapter, type RunStatus, SECTION_STATUSES, Section } from '../../core';
 import {
@@ -110,8 +110,6 @@ export const SectionBlock = memo(function SectionBlock({
   runStatus,
 }: SectionBlockProps) {
   const editing = editor !== null;
-  const [touched, setTouched] = useState(false);
-  const showActions = !readOnly && (mark === 'selected' || touched);
   const countLabel = plural(runCount, 'run');
   const statusLabel = runStatus && RUN_STATUS_LABEL[runStatus].toLowerCase();
   const Heading = `h${Math.min(section.level, 6)}` as 'h1';
@@ -132,12 +130,6 @@ export const SectionBlock = memo(function SectionBlock({
         if (readOnly || editing || isInteractive(event.target)) return;
         window.getSelection()?.removeAllRanges();
         startEditing(section.ref);
-      }}
-      onPointerEnter={() => setTouched(true)}
-      onPointerLeave={() => setTouched(false)}
-      onFocus={() => setTouched(true)}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTouched(false);
       }}
     >
       {editor ? (
@@ -169,7 +161,7 @@ export const SectionBlock = memo(function SectionBlock({
                   {countLabel} · {statusLabel}
                 </button>
               )}
-              {showActions && (
+              {!readOnly && (
                 <div className="sec-actions">
                   <IconButton
                     label="Run this section"

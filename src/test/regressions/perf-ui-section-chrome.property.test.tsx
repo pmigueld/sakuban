@@ -181,14 +181,15 @@ function referenceHtml(ref: string, mark: SectionMark): string {
 
 afterEach(cleanup);
 
-describe('a section keeps the same markup once its controls are revealed (perf item 5)', () => {
-  it('shows exactly the reference markup when a section is selected or hovered', () => {
+describe('a section keeps its markup now that markdown is cached (perf item 5)', () => {
+  it('shows exactly the reference markup whether a section is selected, hovered or neither', () => {
     fc.assert(
       fc.property(arbFiles(), (files) => {
         resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
         setFiles(files);
         const refs = getState().spec.sections.map((section) => section.ref);
         const view = render(<DocumentView readOnly={false} />);
+        for (const ref of refs) expect(normalized(sectionElement(view.container, ref).outerHTML)).toBe(referenceHtml(ref, expectedMark(ref)));
         for (const ref of refs) {
           act(() => select(ref));
           expect(normalized(sectionElement(view.container, ref).outerHTML)).toBe(referenceHtml(ref, expectedMark(ref)));
@@ -209,7 +210,7 @@ describe('a section keeps the same markup once its controls are revealed (perf i
     );
   }, 30_000);
 
-  it('keeps every section byte for byte through an edit, revealed or not', () => {
+  it('keeps every section byte for byte through an edit, selected or not', () => {
     resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
     const initial = [file('01-chrome.md', ['# One', '', '## A', '', 'A words.', '', '## B', '', 'B words.'].join('\n'))];
     setFiles(initial);
@@ -218,16 +219,11 @@ describe('a section keeps the same markup once its controls are revealed (perf i
     const edited = [{ ...initial[0], content: `${initial[0].content}\n\nA new line with [[#a|a link]].`, hash: hashText(`${initial[0].content}\n\nA new line with [[#a|a link]].`), mtimeMs: 1 }];
     act(() => setFiles(edited));
     expect(normalized(sectionElement(view.container, '01-chrome#a').outerHTML)).toBe(referenceHtml('01-chrome#a', 'selected'));
-    const other = sectionElement(view.container, '01-chrome#b');
-    expect(other.querySelector('.sec-actions')).toBeNull();
-    act(() => {
-      fireEvent.pointerEnter(other);
-    });
-    expect(normalized(other.outerHTML)).toBe(referenceHtml('01-chrome#b', null));
+    expect(normalized(sectionElement(view.container, '01-chrome#b').outerHTML)).toBe(referenceHtml('01-chrome#b', null));
     view.unmount();
   });
 
-  it('lets the keyboard reach the revealed controls with their names', () => {
+  it('lets the keyboard reach every section’s controls by name, selected or not', () => {
     resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
     setFiles([file('01-keys.md', ['# One', '', '## A', '', 'A words.', '', '## B', '', 'B words.'].join('\n'))]);
     act(() => select('01-keys#b'));
@@ -246,13 +242,16 @@ describe('a section keeps the same markup once its controls are revealed (perf i
       (document.activeElement as HTMLElement | null)?.blur();
     });
     act(() => select(null));
-    const quiet = view.container.querySelector<HTMLElement>('[data-ref="01-keys#b"]');
-    expect(quiet?.querySelector('.sec-actions')).toBeNull();
-    act(() => {
-      fireEvent.pointerEnter(quiet!);
-    });
-    expect(quiet?.querySelectorAll('.sec-actions button')).toHaveLength(3);
-    expect(screen.getByRole('button', { name: 'Edit this section' })).toBeInTheDocument();
+    for (const ref of ['01-keys#one', '01-keys#a', '01-keys#b']) {
+      const quiet = view.container.querySelector<HTMLElement>(`[data-ref="${ref}"]`);
+      const buttons = [...(quiet?.querySelectorAll<HTMLButtonElement>('.sec-actions button') ?? [])];
+      expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['Run this section', 'Edit this section', 'More actions']);
+      for (const button of buttons) {
+        button.focus();
+        expect(document.activeElement).toBe(button);
+      }
+    }
+    expect(screen.getAllByRole('button', { name: 'Edit this section' })).toHaveLength(3);
     view.unmount();
   }, 30_000);
 });

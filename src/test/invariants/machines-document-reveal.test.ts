@@ -17,11 +17,12 @@ const events: WalkEvent[] = [
   { type: 'REVEAL', target: byIndex },
   { type: 'REVEAL', target: smooth },
   { type: 'SETTLED' },
+  { type: 'INTERRUPT' },
 ];
 
 const walk = walkMachine({
   machine: documentRevealMachine.provide({
-    actors: { settling: fromCallback<{ type: 'SETTLED' }, RevealTarget>(() => {}) },
+    actors: { settling: fromCallback<{ type: 'SETTLED' } | { type: 'INTERRUPT' }, RevealTarget>(() => {}) },
     actions: { scrollByIndex: () => {} },
   }),
   events,
@@ -38,7 +39,7 @@ describe('revealing a section by its row', () => {
   });
 
   it('every event these checks name was seen on an edge', () => {
-    expect(eventTypesWithoutEdges(walk, ['REVEAL', 'SETTLED'])).toEqual([]);
+    expect(eventTypesWithoutEdges(walk, ['REVEAL', 'SETTLED', 'INTERRUPT'])).toEqual([]);
   });
 
   it('scrolls by index whenever a reveal begins or is replaced, and never while idle', () => {
@@ -66,6 +67,15 @@ describe('revealing a section by its row', () => {
         const target = (edge.event as Record<string, any>).target as RevealTarget;
         if (hasState(to, 'idle') && hasState(from, 'idle')) return false;
         return serialize(context(to).target) === serialize(target);
+      })
+    ).toEqual([]);
+  });
+
+  it('a user’s scroll ends the reveal and forgets the target', () => {
+    expect(
+      edgeBreaches(walk, (edge, from, to) => {
+        if (edge.event.type !== 'INTERRUPT' || edge.from === edge.to) return true;
+        return hasState(from, 'revealing') && pathIs(to, 'idle') && context(to).target === null;
       })
     ).toEqual([]);
   });

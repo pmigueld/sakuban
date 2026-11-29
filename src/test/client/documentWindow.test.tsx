@@ -53,34 +53,69 @@ function generated(): SpecFileData[] {
 
 interface Geometry {
   restore(): void;
+  size(height: number, width?: number): void;
+  resize(target: Element): void;
+}
+
+interface Viewport {
+  height: number;
+  width: number;
+  page: number;
+}
+
+interface FakeObserver {
+  callback: ResizeObserverCallback;
+  targets: Set<Element>;
+}
+
+let viewport: Viewport = { height: VIEW, width: WIDTH, page: 0 };
+let observers: FakeObserver[] = [];
+const scrollWrites = new WeakMap<HTMLElement, { count: number }>();
+
+function writesOf(box: HTMLElement): number {
+  return scrollWrites.get(box)?.count ?? 0;
 }
 
 function rect(top: number, height: number, width = WIDTH): DOMRect {
   return { top, left: 0, bottom: top + height, right: width, width, height, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
 }
 
-function installGeometry(): Geometry {
+function deliver(observer: FakeObserver, target: Element): void {
+  const index = target instanceof HTMLElement ? target.dataset.docRow : undefined;
+  const blockSize = index === undefined ? viewport.height : heightAt(Number(index));
+  queueMicrotask(() => {
+    observer.callback(
+      [{ target, borderBoxSize: [{ blockSize, inlineSize: viewport.width }] } as unknown as ResizeObserverEntry],
+      observer as unknown as ResizeObserver
+    );
+  });
+}
+
+function installGeometry(options: { height?: number; width?: number; page?: number } = {}): Geometry {
+  viewport = { height: options.height ?? VIEW, width: options.width ?? WIDTH, page: options.page ?? 0 };
+  observers = [];
   const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
   const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!;
+  const clientWidth = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth')!;
   const bounds = Element.prototype.getBoundingClientRect;
   const observer = globalThis.ResizeObserver;
   globalThis.ResizeObserver = class {
-    private readonly callback: ResizeObserverCallback;
+    readonly callback: ResizeObserverCallback;
+    readonly targets = new Set<Element>();
     constructor(callback: ResizeObserverCallback) {
       this.callback = callback;
+      observers.push(this as unknown as FakeObserver);
     }
     observe(target: Element): void {
-      if (!(target instanceof HTMLElement) || !target.classList.contains('doc-row')) return;
-      const size = heightAt(Number(target.dataset.docRow));
-      queueMicrotask(() => {
-        this.callback(
-          [{ target, borderBoxSize: [{ blockSize: size, inlineSize: WIDTH }] } as unknown as ResizeObserverEntry],
-          this as unknown as ResizeObserver
-        );
-      });
+      this.targets.add(target);
+      if (target instanceof HTMLElement && target.classList.contains('doc-row')) deliver(this as unknown as FakeObserver, target);
     }
-    unobserve(): void {}
-    disconnect(): void {}
+    unobserve(target: Element): void {
+      this.targets.delete(target);
+    }
+    disconnect(): void {
+      this.targets.clear();
+    }
   } as unknown as typeof ResizeObserver;
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
     configurable: true,
@@ -92,13 +127,21 @@ function installGeometry(): Geometry {
   Object.defineProperty(Element.prototype, 'clientHeight', {
     configurable: true,
     get(this: Element) {
-      return this.classList.contains('doc-scroll') ? VIEW : clientHeight.get!.call(this);
+      if (this.classList.contains('doc-scroll')) return viewport.height;
+      if (this === document.documentElement) return viewport.page;
+      return clientHeight.get!.call(this);
+    },
+  });
+  Object.defineProperty(Element.prototype, 'clientWidth', {
+    configurable: true,
+    get(this: Element) {
+      return this.classList.contains('doc-scroll') ? viewport.width : clientWidth.get!.call(this);
     },
   });
   Element.prototype.getBoundingClientRect = function (this: Element) {
     const box = this.closest<HTMLElement>('.doc-scroll');
     const scrollTop = box?.scrollTop ?? 0;
-    if (this.classList.contains('doc-scroll')) return rect(0, VIEW);
+    if (this.classList.contains('doc-scroll')) return rect(0, viewport.height);
     if (this.classList.contains('doc-list')) {
       const height = Number.parseFloat((this as HTMLElement).style.height || '0');
       return rect(PAD - scrollTop, height);
@@ -120,20 +163,30 @@ function installGeometry(): Geometry {
     restore() {
       Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight);
       Object.defineProperty(Element.prototype, 'clientHeight', clientHeight);
+      Object.defineProperty(Element.prototype, 'clientWidth', clientWidth);
       Element.prototype.getBoundingClientRect = bounds;
       globalThis.ResizeObserver = observer;
+    },
+    size(height: number, width?: number) {
+      viewport = { ...viewport, height, width: width ?? viewport.width };
+    },
+    resize(target: Element) {
+      for (const candidate of observers) if (candidate.targets.has(target)) deliver(candidate, target);
     },
   };
 }
 
 function scrollable(box: HTMLElement): HTMLElement {
   let top = 0;
+  const counter = { count: 0 };
+  scrollWrites.set(box, counter);
   const total = () => Number.parseFloat(box.querySelector<HTMLElement>('.doc-list')?.style.height || '0');
-  const max = () => Math.max(0, PAD + total() + BOTTOM - VIEW);
+  const max = () => Math.max(0, PAD + total() + BOTTOM - viewport.height);
   Object.defineProperty(box, 'scrollTop', {
     configurable: true,
     get: () => top,
     set(value: number) {
+      counter.count++;
       top = Math.max(0, Math.min(value, max()));
       box.dispatchEvent(new Event('scroll'));
     },
@@ -545,4 +598,91 @@ describe('the page keeps its behaviour while it draws only the rows near the vie
     expect(row!.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
     expect(row!.getBoundingClientRect().top).toBeLessThan(VIEW);
   }, 30_000);
+});
+
+describe('the document holds its window and its place under review', () => {
+  it('never pins a row index past the rows when the document shrinks under the focus', () => {
+    const { container } = open();
+    act(() => select(sectionRef(0, 4)));
+    const button = container.querySelector<HTMLButtonElement>('[data-doc-row="6"] button[aria-label="Edit this section"]');
+    expect(button).not.toBeNull();
+    act(() => button!.focus());
+    expect(document.activeElement).toBe(button);
+    act(() => setFiles([file('01-tiny.md', '# Tiny')]));
+    expect(container.querySelectorAll('[data-doc-row]')).toHaveLength(2);
+  });
+
+  it('stops correcting once the page is clamped, without writing the scroll again', async () => {
+    const { box } = open();
+    act(() => select(sectionRef(11, 19), { scroll: true }));
+    await settle(120);
+    const writes = writesOf(box);
+    await settle(1200);
+    expect(writesOf(box) - writes).toBeLessThan(5);
+  }, 30_000);
+
+  it('yields to a wheel, a pointer press or a touch during a reveal', async () => {
+    const { box } = open();
+    for (const stop of [() => fireEvent.wheel(box), () => fireEvent.pointerDown(box), () => fireEvent.touchStart(box)]) {
+      act(() => select(sectionRef(11, 19), { scroll: true }));
+      await settle(16);
+      act(() => {
+        stop();
+        box.scrollTop = 600;
+      });
+      await settle(400);
+      expect(box.scrollTop).toBeLessThan(1000);
+      act(() => {
+        box.scrollTop = 0;
+      });
+    }
+  }, 30_000);
+
+  it('yields to a scrolling key during a reveal', async () => {
+    const { box } = open();
+    act(() => select(sectionRef(11, 19), { scroll: true }));
+    await settle(16);
+    act(() => {
+      fireEvent.keyDown(window, { key: 'PageDown' });
+      box.scrollTop = 600;
+    });
+    await settle(400);
+    expect(box.scrollTop).toBeLessThan(1000);
+  }, 30_000);
+
+  it('stays windowed when the page is laid out but the scroller is briefly empty', async () => {
+    geometry?.restore();
+    geometry = installGeometry({ page: 800, height: 0 });
+    resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
+    setFiles(generated());
+    const view = render(<DocumentView readOnly={false} />);
+    const box = scrollable(view.container.querySelector<HTMLElement>('.doc-scroll')!);
+    expect(view.container.querySelector('.doc-list')).toHaveClass('is-windowed');
+    expect(view.container.querySelectorAll('[data-doc-row]').length).toBeLessThan(50);
+    geometry.size(VIEW);
+    geometry.resize(box);
+    await settle(120);
+    expect(view.container.querySelectorAll('[data-doc-row]').length).toBeGreaterThan(0);
+    expect(view.container.querySelectorAll('[data-doc-row]').length).toBeLessThan(50);
+  }, 30_000);
+
+  it('never draws every row again after the scroller empties', async () => {
+    const { container, box } = open();
+    geometry!.size(0);
+    geometry!.resize(box);
+    await settle(80);
+    expect(container.querySelector('.doc-list')).toHaveClass('is-windowed');
+    expect(container.querySelectorAll('[data-doc-row]').length).toBeLessThan(50);
+  });
+
+  it('measures the rows again when the scroller width changes', async () => {
+    const { container, box } = open();
+    const before = Number.parseFloat(container.querySelector<HTMLElement>('.doc-list')!.style.height || '0');
+    geometry!.size(VIEW, 500);
+    geometry!.resize(box);
+    await settle(80);
+    const after = Number.parseFloat(container.querySelector<HTMLElement>('.doc-list')!.style.height || '0');
+    expect(after).not.toBe(before);
+    expect(after).toBeCloseTo(ROWS * 140, 0);
+  });
 });

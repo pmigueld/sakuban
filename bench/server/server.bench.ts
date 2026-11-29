@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { hashText } from '../../src/core/hash.ts';
 import type { ServerEvent } from '../../src/core/types.ts';
-import { createApp, type SakubanApp } from '../../server/app.ts';
+import { createApp } from '../../server/app.ts';
 import { createContext, type ServerContext } from '../../server/context.ts';
 import { register as registerHistory, sectionHistory } from '../../server/history.ts';
 import { createRunEngine, type RunEngine } from '../../server/runs/engine.ts';
@@ -30,7 +30,7 @@ import {
 
 interface Served {
   ctx: ServerContext;
-  app: SakubanApp;
+  app: Awaited<ReturnType<typeof createApp>>;
   engine: RunEngine | undefined;
   server: Server;
   base: string;

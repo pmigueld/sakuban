@@ -28,6 +28,7 @@ export default defineConfig(() => {
           test: {
             name: 'server',
             include: ['server/test/**/*.test.ts'],
+            benchmark: { include: ['bench/server/**/*.bench.ts'] },
             environment: 'node',
             setupFiles: ['./server/test/setup.ts'],
           },
@@ -37,6 +38,7 @@ export default defineConfig(() => {
           test: {
             name: 'client',
             include: ['src/test/**/*.test.ts', 'src/test/**/*.test.tsx'],
+            benchmark: { include: ['bench/ui/**/*.bench.tsx'] },
             exclude: ['src/test/regressions/bugs-theme-build.property.test.ts'],
             environment: 'jsdom',
             setupFiles: './src/test/setup.ts',
@@ -48,6 +50,7 @@ export default defineConfig(() => {
           test: {
             name: 'build',
             include: ['src/test/regressions/bugs-theme-build.property.test.ts'],
+            benchmark: { include: [] },
             environment: 'node',
             setupFiles: [],
             pool: 'threads',

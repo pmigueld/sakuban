@@ -2,15 +2,16 @@ import { Fragment, type JSX } from 'react';
 import { setShortcutSheetOpen } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { Dialog } from '../../ui/Dialog';
+import { usePreferences } from '../theme/usePreferences';
 import { shortcutCombos, shortcutGroups, shortcutKeys } from './shortcuts';
 
-export function ShortcutSheet(): JSX.Element {
-  const open = useApp((state) => state.shortcutSheetOpen);
+function SheetBody(): JSX.Element {
+  const { readOnly } = usePreferences();
   return (
-    <Dialog open={open} onOpenChange={setShortcutSheetOpen} title="Keyboard shortcuts">
+    <>
       <p className="shortcut-note">⌘ is Cmd on macOS and Ctrl elsewhere.</p>
       <div className="shortcut-sheet">
-        {shortcutGroups().map((group) => (
+        {shortcutGroups(readOnly).map((group) => (
           <section key={group.name} className="shortcut-group" aria-label={group.name}>
             <h3 className="ui-label">{group.name}</h3>
             <dl className="shortcut-rows">
@@ -31,6 +32,15 @@ export function ShortcutSheet(): JSX.Element {
           </section>
         ))}
       </div>
+    </>
+  );
+}
+
+export function ShortcutSheet(): JSX.Element {
+  const open = useApp((state) => state.shortcutSheetOpen);
+  return (
+    <Dialog open={open} onOpenChange={setShortcutSheetOpen} title="Keyboard shortcuts">
+      {open && <SheetBody />}
     </Dialog>
   );
 }

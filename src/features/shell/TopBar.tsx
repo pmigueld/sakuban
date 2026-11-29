@@ -85,7 +85,7 @@ const VIEW_OPTIONS: SegmentedOption<ViewChoice>[] = [
 ];
 
 function openActiveRun(run: Run): void {
-  if (getState().spec.sectionByRef.has(run.sectionRef)) select(run.sectionRef);
+  if (getState().spec.sectionByRef.has(run.sectionRef)) select(run.sectionRef, { scroll: true });
   openMargin('runs');
   openRun(run.id);
 }

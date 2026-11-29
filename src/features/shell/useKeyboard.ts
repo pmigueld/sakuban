@@ -26,6 +26,7 @@ function ownsItsKeys(target: EventTarget | null): boolean {
 }
 
 function press(shortcut: Shortcut, event: KeyboardEvent, readOnly: boolean): boolean {
+  if (shortcut.needsEdit === true && readOnly) return false;
   const state = getState();
   const context = { event, state, readOnly };
   if (shortcut.when && !shortcut.when(context)) return false;

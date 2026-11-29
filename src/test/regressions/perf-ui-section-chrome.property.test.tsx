@@ -105,11 +105,9 @@ function observable() {
 }
 
 const appearance = () => ({
-  theme: 'modern' as const,
   mode: 'system' as const,
   palette: 'neutral' as const,
   accent: 'blue' as const,
-  onTheme: vi.fn(),
   onMode: vi.fn(),
   onPalette: vi.fn(),
   onAccent: vi.fn(),
@@ -141,9 +139,9 @@ describe('only the selected section carries its buttons (perf item 5, keyboard f
             'Edit this section',
             'More actions',
           ]);
-          expect(buttons.map((button) => button.getAttribute('aria-keyshortcuts'))).toEqual(['R', 'Enter', 'M']);
+          expect(buttons.map((button) => button.getAttribute('aria-keyshortcuts'))).toEqual(['r', 'Enter', 'm']);
           const hints = [...elementFor(ref).querySelectorAll<HTMLElement>(`${hintSelector(layout)} .key-hint`)];
-          expect(hints.map((hint) => hint.textContent)).toEqual(['EnterEdit', 'RRun', 'MMore']);
+          expect(hints.map((hint) => hint.textContent)).toEqual(['EnterEdit', 'rRun', 'mMore']);
         }
         view.unmount();
       }),

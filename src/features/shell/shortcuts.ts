@@ -50,6 +50,7 @@ export interface Shortcut {
   group: ShortcutGroupName;
   label: string;
   combos: readonly KeyCombo[];
+  needsEdit?: boolean;
   when?: (context: ShortcutContext) => boolean;
   run: (context: ShortcutContext) => void;
   prevent?: boolean;
@@ -120,7 +121,7 @@ export function shortcutKeys(id: string): string {
 export function shortcutKey(id: string): string {
   const shortcut = find(id);
   const first = shortcut?.combos[0];
-  return first ? keyLabel(keyList(first)[0]) : '';
+  return first ? keyList(first)[0] : '';
 }
 
 export interface ShortcutGroup {
@@ -128,10 +129,10 @@ export interface ShortcutGroup {
   rows: readonly Shortcut[];
 }
 
-export function shortcutGroups(): ShortcutGroup[] {
+export function shortcutGroups(readOnly = false): ShortcutGroup[] {
   return SHORTCUT_GROUPS.map((name) => ({
     name,
-    rows: SHORTCUTS.filter((shortcut) => shortcut.group === name),
+    rows: SHORTCUTS.filter((shortcut) => shortcut.group === name && (!readOnly || shortcut.needsEdit !== true)),
   })).filter((group) => group.rows.length > 0);
 }
 
@@ -144,6 +145,31 @@ function sectionActionsAreMounted(state: ReturnType<typeof getState>): boolean {
   if (state.layout === 'columns') return true;
   const section = getSection(state.spec, state.selectedRef);
   return section !== null && state.rawChapterKey !== section.chapterKey;
+}
+
+const ENTER_BELONGS_TO = [
+  'a[href]',
+  'button',
+  'summary',
+  'input',
+  'select',
+  'textarea',
+  '[role="button"]',
+  '[role="link"]',
+  '[role="checkbox"]',
+  '[role="switch"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="option"]',
+  '[role="radio"]',
+  '[role="tab"]',
+  '[role="treeitem"]',
+  '[contenteditable]:not([contenteditable="false"])',
+].join(', ');
+
+function enterBelongsTo(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(ENTER_BELONGS_TO) !== null;
 }
 
 export const SHORTCUTS: readonly Shortcut[] = [
@@ -219,10 +245,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
     group: 'Sections',
     label: 'Edit the selected section',
     combos: [{ key: 'Enter' }],
-    when: (context) =>
-      !context.readOnly &&
-      onSelectedSection(context) &&
-      !(context.event.target instanceof Element && context.event.target.closest('button, a') !== null),
+    needsEdit: true,
+    when: (context) => onSelectedSection(context) && !enterBelongsTo(context.event.target),
     prevent: true,
     run: ({ state }) => {
       if (state.selectedRef) startEditing(state.selectedRef);
@@ -233,17 +257,18 @@ export const SHORTCUTS: readonly Shortcut[] = [
     group: 'Sections',
     label: 'Open the selected section’s actions',
     combos: [{ key: 'm' }],
-    when: (context) =>
-      !context.readOnly && onSelectedSection(context) && context.state.editingRef === null && sectionActionsAreMounted(context.state),
+    needsEdit: true,
+    when: (context) => onSelectedSection(context) && context.state.editingRef === null && sectionActionsAreMounted(context.state),
     prevent: true,
     run: () => openSectionActionsMenu(),
   },
   {
     id: 'add-above',
+    needsEdit: true,
     group: 'Sections',
     label: 'Add a section above',
     combos: [{ key: 'Enter', mod: true, shift: true }],
-    when: (context) => !context.readOnly && onSelectedSection(context),
+    when: onSelectedSection,
     prevent: true,
     run: ({ state }) => {
       if (state.selectedRef) void addSectionAbove(state.selectedRef);
@@ -251,10 +276,11 @@ export const SHORTCUTS: readonly Shortcut[] = [
   },
   {
     id: 'add-below',
+    needsEdit: true,
     group: 'Sections',
     label: 'Add a section below',
     combos: [{ key: 'Enter', mod: true }],
-    when: (context) => !context.readOnly && onSelectedSection(context),
+    when: onSelectedSection,
     prevent: true,
     run: ({ state }) => {
       if (state.selectedRef) void addSection(state.selectedRef, false);
@@ -262,10 +288,11 @@ export const SHORTCUTS: readonly Shortcut[] = [
   },
   {
     id: 'add-subsection',
+    needsEdit: true,
     group: 'Sections',
     label: 'Add a subsection',
     combos: [{ key: 'ArrowRight', mod: true }],
-    when: (context) => !context.readOnly && onSelectedSection(context),
+    when: onSelectedSection,
     prevent: true,
     run: ({ state }) => {
       if (state.selectedRef) void addSection(state.selectedRef, true);
@@ -273,10 +300,11 @@ export const SHORTCUTS: readonly Shortcut[] = [
   },
   {
     id: 'move-up',
+    needsEdit: true,
     group: 'Sections',
     label: 'Move the section above its sibling',
     combos: [{ key: 'ArrowUp', alt: true }],
-    when: (context) => !context.readOnly && onSelectedSection(context),
+    when: onSelectedSection,
     prevent: true,
     run: ({ state }) => {
       if (state.selectedRef) void reorderSection(state.selectedRef, 'up');
@@ -284,10 +312,11 @@ export const SHORTCUTS: readonly Shortcut[] = [
   },
   {
     id: 'move-down',
+    needsEdit: true,
     group: 'Sections',
     label: 'Move the section below its sibling',
     combos: [{ key: 'ArrowDown', alt: true }],
-    when: (context) => !context.readOnly && onSelectedSection(context),
+    when: onSelectedSection,
     prevent: true,
     run: ({ state }) => {
       if (state.selectedRef) void reorderSection(state.selectedRef, 'down');
@@ -298,7 +327,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     group: 'History',
     label: 'Undo the last change',
     combos: [{ key: 'z', mod: true }],
-    when: ({ readOnly }) => !readOnly,
+    needsEdit: true,
     prevent: true,
     run: () => void undo(),
   },
@@ -310,7 +339,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
       { key: 'z', mod: true, shift: true },
       { key: 'y', ctrl: true },
     ],
-    when: ({ readOnly }) => !readOnly,
+    needsEdit: true,
     prevent: true,
     run: () => void redo(),
   },

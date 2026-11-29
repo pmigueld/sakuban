@@ -125,6 +125,10 @@
     white-space: nowrap;
   }
 
+  .key-hint .ui-kbd {
+    text-transform: capitalize;
+  }
+
   .shortcut-note {
     margin: 0 0 0.9rem;
     color: var(--ink-3);

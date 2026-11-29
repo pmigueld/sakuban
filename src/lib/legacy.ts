@@ -61,19 +61,26 @@ export function legacyToMarkdown(doc: LegacyDocument): string {
 
   const lines: string[] = [`# ${doc.title}`, ''];
   const seen = new Set<string>();
+  const emit = (card: LegacyCard, depth: number) => {
+    seen.add(card.id);
+    const attrs = [`card:id="${card.id}"`];
+    if (card.status) attrs.push(`status="${card.status}"`);
+    if (card.role) attrs.push(`role="${card.role}"`);
+    lines.push(`${'#'.repeat(Math.min(depth, 6))} ${card.title.trim() || 'Untitled'} <!-- ${attrs.join(' ')} -->`, '');
+    if (card.body.trim()) lines.push(card.body.trim(), '');
+  };
   const walk = (parent: string, depth: number) => {
     for (const card of children.get(parent) ?? []) {
       if (seen.has(card.id)) continue;
-      seen.add(card.id);
-      const attrs = [`card:id="${card.id}"`];
-      if (card.status) attrs.push(`status="${card.status}"`);
-      if (card.role) attrs.push(`role="${card.role}"`);
-      lines.push(`${'#'.repeat(Math.min(depth, 6))} ${card.title.trim() || 'Untitled'} <!-- ${attrs.join(' ')} -->`, '');
-      if (card.body.trim()) lines.push(card.body.trim(), '');
+      emit(card, depth);
       walk(card.id, depth + 1);
     }
   };
   walk('', 2);
+  for (const card of Object.values(doc.cards)) {
+    if (seen.has(card.id)) continue;
+    emit(card, 2);
+  }
   return `${lines.join('\n').trimEnd()}\n`;
 }
 

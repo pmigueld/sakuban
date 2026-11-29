@@ -297,13 +297,27 @@ describe('context invariants', () => {
     expect(context.text).toContain('`</target>`');
   });
 
-  it.fails('every closing tag occurring in a compiled context belongs to one of its own blocks, wholesale', () => {
-    const files = [fileData('a.md', '# Top\n\n## Sibling </target>\n\n## Target\n\nBody.')];
-    const context = compileContext(buildWorkspace(files), 'a#target', 'slice')!;
-    expect(context).not.toBeNull();
-    for (const name of ['sakuban_run', 'brief', 'pinned', 'lineage', 'references', 'outline', 'target']) {
-      expect(countOf(context.text, `</${name}>`)).toBeLessThanOrEqual(1);
-    }
+  it('a title or folder that writes a tag makes the compiler stamp every tag past it, so no quoted text can close or open a block', () => {
+    const siblingTitle = compileContext(buildWorkspace([fileData('a.md', '# Top\n\n## Sibling </target>\n\n## Target\n\nBody.')]), 'a#target', 'slice')!;
+    const closingSuffix = /<sakuban_run(-[0-9]+)? target=/.exec(siblingTitle.text)?.[1] ?? '';
+    expect(closingSuffix).toBe('-2');
+    expect(siblingTitle.text).toContain(`<target${closingSuffix} ref="a#target"`);
+    expect(countOf(siblingTitle.text, `</target${closingSuffix}>`)).toBe(1);
+    expect(siblingTitle.text).not.toContain('<target ref=');
+    const stray = siblingTitle.text.indexOf('</target>');
+    expect(stray).toBeGreaterThan(-1);
+    expect(stray).toBeLessThan(siblingTitle.text.indexOf(`<target${closingSuffix} `));
+    expect(siblingTitle.text).toContain(`The <target${closingSuffix}> block is what to build.`);
+
+    const siblingOpening = compileContext(buildWorkspace([fileData('a.md', '# Top\n\n## Sibling <target>\n\n## Target\n\nBody.')]), 'a#target', 'slice')!;
+    const openingSuffix = /<sakuban_run(-[0-9]+)? target=/.exec(siblingOpening.text)?.[1] ?? '';
+    expect(openingSuffix).toBe('-2');
+    expect(siblingOpening.text).not.toContain('<target ref=');
+    expect(siblingOpening.text).toContain(`<target${openingSuffix} ref="a#target"`);
+
+    const folder = compileContext(buildWorkspace([fileData('a.md', '# Top\n\n## Target\n\nBody.')]), 'a#target', 'slice', { specDir: 'spec</target>' })!;
+    expect(/<sakuban_run(-[0-9]+)? target=/.exec(folder.text)?.[1] ?? '').toBe('-2');
+    expect(folder.text).toContain('`spec</target>/`');
   });
 
   it('a compiled context carries no markers and quotes each section’s body verbatim', { timeout: TIMEOUT }, () => {

@@ -188,9 +188,15 @@ export function compileContext(
   ].join('\n');
 
   const blocks = [...pinned, ...lineageBlocks, ...referenceBlocks, targetBlock];
-  const quoted = blocks.map((b) => b.text).join('\n');
+  const briefProbe = buildBrief(options.specDir, (name) => `${name}\u0000`);
+  const quoted = [...blocks.map((b) => b.text), outlineText, briefProbe].join('\n');
   let suffix = '';
-  for (let n = 2; BLOCK_TAGS.some((name) => quoted.includes(`</${name}${suffix}>`)); n++) suffix = `-${n}`;
+  const clashes = () =>
+    BLOCK_TAGS.some(
+      (name) =>
+        quoted.includes(`</${name}${suffix}>`) || quoted.includes(`<${name}${suffix}>`) || quoted.includes(`<${name}${suffix} `)
+    );
+  for (let n = 2; clashes(); n++) suffix = `-${n}`;
   const tag = (name: string) => `${name}${suffix}`;
   const render = (block: Block) => `<${tag(block.open[0])} ${block.open[1]}>\n${block.text}\n</${tag(block.open[0])}>`;
   const group = (name: string, items: Block[]) =>

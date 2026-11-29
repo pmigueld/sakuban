@@ -1,257 +1,378 @@
 import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
-import { act } from 'react';
-import { getDescendants, getLineage } from '../../core';
-import { MoreHorizontal, Pencil, Play } from 'lucide-react';
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { Chapter, RunStatus, Section, hashText, type SpecFileData } from '../../core';
+import { act, type ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { hashText, type SpecFileData } from '../../core';
+import { ColumnsView } from '../../features/columns/ColumnsView';
 import { DocumentView } from '../../features/document/DocumentView';
-import { DraftEditor } from '../../features/document/DraftEditor';
-import { InlineMarkdown, Markdown } from '../../features/document/Markdown';
-import { isInteractive, sectionDomId, sectionMenu } from '../../features/document/SectionBlock';
-import type { EditSessionActor } from '../../store/editSessionMachine';
-import { openMargin, select, startEditing } from '../../store/actions';
+import { sectionMenu } from '../../features/document/SectionBlock';
+import { sectionActionsMenu } from '../../features/document/sectionActions';
+import { ShortcutSheet } from '../../features/shell/ShortcutSheet';
+import { TopBar } from '../../features/shell/TopBar';
+import { useKeyboard } from '../../features/shell/useKeyboard';
+import { SHORTCUTS, shortcutKeys, type KeyCombo, type Shortcut } from '../../features/shell/shortcuts';
+import * as actions from '../../store/actions';
 import { getState, resetState, setFiles, setState } from '../../store/store';
-import { RUN_STATUS_LABEL } from '../../lib/runs';
-import { plural } from '../../lib/format';
-import { IconButton } from '../../ui/Button';
-import { Menu } from '../../ui/Menu';
 
-type SectionMark = 'selected' | 'lineage' | 'within' | null;
-
-function ReferenceSectionBlock({
-  section,
-  chapter,
-  mark,
-  dim,
-  editor,
-  readOnly,
-  runCount,
-  runStatus,
-}: {
-  section: Section;
-  chapter: Chapter;
-  mark: SectionMark;
-  dim: boolean;
-  editor: EditSessionActor | null;
-  readOnly: boolean;
-  runCount: number;
-  runStatus: RunStatus | null;
-}) {
-  const editing = editor !== null;
-  const countLabel = plural(runCount, 'run');
-  const statusLabel = runStatus && RUN_STATUS_LABEL[runStatus].toLowerCase();
-  const Heading = `h${Math.min(section.level, 6)}` as 'h1';
-  const classes = ['sec', mark ? `is-${mark}` : '', dim ? 'is-dim' : ''].filter(Boolean).join(' ');
-
-  return (
-    <section
-      id={sectionDomId(section.ref)}
-      data-ref={section.ref}
-      data-editing={editing || undefined}
-      className={classes}
-      aria-current={mark === 'selected' ? 'true' : undefined}
-      onClick={(event) => {
-        if (isInteractive(event.target) || window.getSelection()?.toString()) return;
-        if (mark !== 'selected') select(section.ref);
-      }}
-      onDoubleClick={(event) => {
-        if (readOnly || editing || isInteractive(event.target)) return;
-        window.getSelection()?.removeAllRanges();
-        startEditing(section.ref);
-      }}
-    >
-      {editor ? (
-        <DraftEditor actor={editor} place="page" level={section.level} chapterKey={chapter.key} />
-      ) : (
-        <>
-          <div className="sec-head">
-            <Heading className={`sec-title h${Math.min(section.level, 6)}`}>
-              <InlineMarkdown text={section.title} chapterKey={chapter.key} />
-            </Heading>
-            <div className="sec-meta">
-              {section.status && (
-                <span className="inline-flex items-center gap-1.5" title={`Status: ${section.status}`}>
-                  <span className="ui-dot" data-status={section.status} />
-                  <span className="status-word">{section.status}</span>
-                </span>
-              )}
-              {runStatus && (
-                <button
-                  type="button"
-                  className="sec-runs"
-                  title={`${countLabel}, ${statusLabel}. Show this section's runs.`}
-                  onClick={() => {
-                    select(section.ref);
-                    openMargin('runs');
-                  }}
-                >
-                  <span className="ui-dot" data-run={runStatus} />
-                  {countLabel} · {statusLabel}
-                </button>
-              )}
-              {!readOnly && (
-                <div className="sec-actions">
-                  <IconButton
-                    label="Run this section"
-                    tooltip="Run this section (R)"
-                    size="sm"
-                    onClick={() => {
-                      select(section.ref);
-                      openMargin('runs');
-                    }}
-                  >
-                    <Play size={14} />
-                  </IconButton>
-                  <IconButton label="Edit this section" tooltip="Edit (Enter)" size="sm" onClick={() => startEditing(section.ref)}>
-                    <Pencil size={14} />
-                  </IconButton>
-                  <Menu label="More actions" trigger={<MoreHorizontal size={15} />} items={sectionMenu(section)} />
-                </div>
-              )}
-            </div>
-          </div>
-          <Markdown text={section.body} chapterKey={chapter.key} />
-        </>
-      )}
-    </section>
-  );
-}
+vi.mock('../../store/actions', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../../store/actions')>();
+  return {
+    ...original,
+    addSection: vi.fn(async () => undefined),
+    addSectionAbove: vi.fn(async () => undefined),
+    reorderSection: vi.fn(async () => undefined),
+  };
+});
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
-const arbFiles = (): fc.Arbitrary<SpecFileData[]> =>
-  fc
-    .record({
-      chapters: fc.integer({ min: 1, max: 2 }),
-      sections: fc.integer({ min: 1, max: 3 }),
-      statuses: fc.array(fc.constantFrom('none', 'draft', 'ready', 'done'), { minLength: 1, maxLength: 4 }),
-    })
-    .map((raw) =>
-      Array.from({ length: raw.chapters }, (_, chapter) => {
-        const parts = [`# Chapter ${chapter}`, '', 'Opening words.'];
-        for (let section = 0; section < raw.sections; section++) {
-          const status = raw.statuses[section % raw.statuses.length];
-          const marker = `<!-- section:id="c${chapter}-s${section}"${status === 'none' ? '' : ` status="${status}"`} -->`;
-          parts.push('', `## ${chapter}-${section} ${marker}`, '', `Words in section ${section}, with [[#c${chapter}-s0]].`);
-        }
-        const content = `${parts.join('\n')}\n`;
-        return file(`${String(chapter).padStart(2, '0')}-chrome.md`, content);
-      })
-    );
+const CONTENT = ['# One', '', '## A', '', 'A words.', '', '### A one', '', 'A one words.', '', '## B', '', 'B words.', '', '## C', '', 'C words.'].join('\n');
 
-function normalized(html: string): string {
-  return html
-    .replace(/ui-sdk-[A-Za-z0-9_-]+/g, 'ui-sdk-generated')
-    .replace(/\s+/g, ' ')
-    .replace(/>\s+</g, '><')
-    .trim();
+const SECTIONS = ['01-keys#one', '01-keys#a', '01-keys#a-one', '01-keys#b', '01-keys#c'];
+
+type Layout = 'page' | 'columns';
+
+function load(layout: Layout, readOnly = false): void {
+  resetState({ phase: 'ready', view: 'document', layout, contentsOpen: false, marginOpen: false });
+  setFiles([file('01-keys.md', CONTENT)]);
+  if (readOnly) setState({ openRunId: null });
 }
 
-function sectionElement(container: HTMLElement, ref: string): HTMLElement {
-  const element = container.querySelector<HTMLElement>(`[data-ref="${ref}"]`);
-  if (!element) throw new Error(`no section ${ref}`);
+function View({ layout, readOnly }: { layout: Layout; readOnly: boolean }) {
+  return layout === 'columns' ? <ColumnsView readOnly={readOnly} /> : <DocumentView readOnly={readOnly} />;
+}
+
+function Keyboard({ readOnly = false, children }: { readOnly?: boolean; children: ReactNode }) {
+  useKeyboard(readOnly);
+  return <>{children}</>;
+}
+
+const actionSelector = (layout: Layout) => (layout === 'page' ? '.sec-actions' : '.gcard-actions');
+const hintSelector = (layout: Layout) => (layout === 'page' ? '.sec-keys' : '.gcard-keys');
+
+const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+async function settleFocus(): Promise<void> {
+  await act(async () => {
+    await nextFrame();
+    await nextFrame();
+  });
+}
+
+function elementFor(ref: string): HTMLElement {
+  const element = document.querySelector<HTMLElement>(`[data-ref="${ref}"]`);
+  if (!element) throw new Error(`no element for ${ref}`);
   return element;
 }
 
-function expectedMark(ref: string): SectionMark {
-  const spec = getState().spec;
-  const selectedRef = getState().selectedRef;
-  const selected = selectedRef ? (spec.sectionByRef.get(selectedRef) ?? null) : null;
-  if (!selected) return null;
-  if (selected.ref === ref) return 'selected';
-  if (getDescendants(spec, selected).some((section) => section.ref === ref)) return 'within';
-  if (getLineage(spec, selected).some((step) => step.kind === 'section' && step.section.ref === ref)) return 'lineage';
-  return null;
+function press(key: string, init: KeyboardEventInit = {}): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+  act(() => {
+    window.dispatchEvent(event);
+  });
+  return event;
 }
 
-function referenceHtml(ref: string, mark: SectionMark): string {
-  const spec = getState().spec;
-  const section = spec.sectionByRef.get(ref);
-  if (!section) throw new Error(`no section ${ref}`);
-  const chapter = spec.chapterByKey.get(section.chapterKey);
-  if (!chapter) throw new Error(`no chapter ${section.chapterKey}`);
-  const host = document.createElement('div');
-  const view = render(<ReferenceSectionBlock section={section} chapter={chapter} mark={mark} dim={false} editor={null} readOnly={false} runCount={0} runStatus={null} />, { container: host });
-  const html = normalized(view.container.innerHTML);
-  view.unmount();
-  return html;
+function comboEvents(combo: KeyCombo): Array<{ key: string; init: KeyboardEventInit }> {
+  const keys = Array.isArray(combo.key) ? combo.key : [combo.key];
+  return keys.map((key) => ({
+    key,
+    init: {
+      metaKey: combo.mod === true,
+      ctrlKey: combo.ctrl === true,
+      shiftKey: combo.shift === true,
+      altKey: combo.alt === true,
+    },
+  }));
 }
 
-afterEach(cleanup);
+function observable() {
+  const state = getState();
+  return {
+    selectedRef: state.selectedRef,
+    view: state.view,
+    layout: state.layout,
+    contentsOpen: state.contentsOpen,
+    marginOpen: state.marginOpen,
+    contextHighlight: state.contextHighlight,
+    openRunId: state.openRunId,
+    switcherOpen: state.switcherOpen,
+    shortcutSheetOpen: state.shortcutSheetOpen,
+    editingRef: state.editingRef,
+  };
+}
 
-describe('a section keeps its markup and its three buttons in every state (perf item 5)', () => {
-  it('shows exactly the reference markup whether a section is selected, hovered or neither', () => {
+const appearance = () => ({
+  theme: 'modern' as const,
+  mode: 'system' as const,
+  palette: 'neutral' as const,
+  accent: 'blue' as const,
+  onTheme: vi.fn(),
+  onMode: vi.fn(),
+  onPalette: vi.fn(),
+  onAccent: vi.fn(),
+});
+
+afterEach(() => {
+  cleanup();
+  act(() => sectionActionsMenu.close());
+});
+
+describe('only the selected section carries its buttons (perf item 5, keyboard first)', () => {
+  it('mounts the section controls and their key hints on nothing but the selection, in both layouts', () => {
     fc.assert(
-      fc.property(arbFiles(), (files) => {
-        resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
-        setFiles(files);
-        const refs = getState().spec.sections.map((section) => section.ref);
-        const view = render(<DocumentView readOnly={false} />);
-        for (const ref of refs) expect(normalized(sectionElement(view.container, ref).outerHTML)).toBe(referenceHtml(ref, expectedMark(ref)));
-        for (const ref of refs) {
-          act(() => select(ref));
-          expect(normalized(sectionElement(view.container, ref).outerHTML)).toBe(referenceHtml(ref, expectedMark(ref)));
-        }
-        for (const ref of refs) {
-          const element = sectionElement(view.container, ref);
-          act(() => {
-            fireEvent.pointerEnter(element);
-          });
-          expect(normalized(element.outerHTML)).toBe(referenceHtml(ref, expectedMark(ref)));
-          act(() => {
-            fireEvent.pointerLeave(element);
-          });
+      fc.property(fc.array(fc.integer({ min: 0, max: 4 }), { maxLength: 6 }), fc.constantFrom<Layout>('page', 'columns'), (moves, layout) => {
+        load(layout);
+        const view = render(<View layout={layout} readOnly={false} />);
+        expect(view.container.querySelectorAll(actionSelector(layout))).toHaveLength(0);
+        expect(view.container.querySelectorAll(hintSelector(layout))).toHaveLength(0);
+        for (const move of moves) {
+          const ref = SECTIONS[move % SECTIONS.length];
+          act(() => actions.select(ref));
+          const holders = [...view.container.querySelectorAll<HTMLElement>(actionSelector(layout))];
+          expect(holders).toHaveLength(1);
+          expect(holders[0].closest<HTMLElement>('[data-ref]')?.dataset.ref).toBe(ref);
+          expect(elementFor(ref)).toHaveAttribute('aria-current', 'true');
+          const buttons = within(holders[0]).getAllByRole('button');
+          expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
+            'Run this section',
+            'Edit this section',
+            'More actions',
+          ]);
+          expect(buttons.map((button) => button.getAttribute('aria-keyshortcuts'))).toEqual(['R', 'Enter', 'M']);
+          const hints = [...elementFor(ref).querySelectorAll<HTMLElement>(`${hintSelector(layout)} .key-hint`)];
+          expect(hints.map((hint) => hint.textContent)).toEqual(['EnterEdit', 'RRun', 'MMore']);
         }
         view.unmount();
       }),
-      { numRuns: 4 }
+      { numRuns: 6 }
     );
   }, 30_000);
 
-  it('keeps every section byte for byte through an edit, selected or not', () => {
-    resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
-    const initial = [file('01-chrome.md', ['# One', '', '## A', '', 'A words.', '', '## B', '', 'B words.'].join('\n'))];
-    setFiles(initial);
-    act(() => select('01-chrome#a'));
-    const view = render(<DocumentView readOnly={false} />);
-    const edited = [{ ...initial[0], content: `${initial[0].content}\n\nA new line with [[#a|a link]].`, hash: hashText(`${initial[0].content}\n\nA new line with [[#a|a link]].`), mtimeMs: 1 }];
-    act(() => setFiles(edited));
-    expect(normalized(sectionElement(view.container, '01-chrome#a').outerHTML)).toBe(referenceHtml('01-chrome#a', 'selected'));
-    expect(normalized(sectionElement(view.container, '01-chrome#b').outerHTML)).toBe(referenceHtml('01-chrome#b', null));
+  it('lets a click select the section and bring its buttons', () => {
+    load('page');
+    const view = render(<View layout="page" readOnly={false} />);
+    fireEvent.click(view.container.querySelector('[data-ref="01-keys#b"] .sec-title')!);
+    expect(getState().selectedRef).toBe('01-keys#b');
+    expect(view.container.querySelectorAll('.sec-actions')).toHaveLength(1);
+    expect(view.container.querySelector('[data-ref="01-keys#b"] .sec-actions')).not.toBeNull();
     view.unmount();
   });
 
-  it('lets the keyboard reach every section’s controls by name, selected or not', () => {
-    resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: false, marginOpen: false });
-    setFiles([file('01-keys.md', ['# One', '', '## A', '', 'A words.', '', '## B', '', 'B words.'].join('\n'))]);
-    act(() => select('01-keys#b'));
-    const view = render(<DocumentView readOnly={false} />);
-    const section = view.container.querySelector<HTMLElement>('[data-ref="01-keys#b"]');
-    if (!section) throw new Error('no section');
-    const edit = section.querySelector<HTMLButtonElement>('button[aria-label="Edit this section"]');
-    expect(edit).not.toBeNull();
-    edit?.focus();
-    expect(document.activeElement).toBe(edit);
-    expect(edit?.getAttribute('aria-label')).toBe('Edit this section');
-    expect(section.querySelector('button[aria-label="Run this section"]')).not.toBeNull();
-    expect(section.querySelector('button[aria-label="More actions"]')).not.toBeNull();
+  it('shows no controls and no edit hints in reading mode, whichever section is selected', () => {
+    for (const layout of ['page', 'columns'] as const) {
+      load(layout, true);
+      const view = render(<View layout={layout} readOnly />);
+      for (const ref of SECTIONS) {
+        act(() => actions.select(ref));
+        expect(view.container.querySelectorAll(actionSelector(layout))).toHaveLength(0);
+        expect(view.container.querySelectorAll(hintSelector(layout))).toHaveLength(0);
+        expect(view.container.querySelectorAll('[aria-keyshortcuts]')).toHaveLength(0);
+      }
+      expect(screen.queryByRole('button', { name: 'Edit this section' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Run this section' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull();
+      view.unmount();
+    }
+  });
+});
 
-    act(() => {
-      (document.activeElement as HTMLElement | null)?.blur();
-    });
-    act(() => select(null));
-    for (const ref of ['01-keys#one', '01-keys#a', '01-keys#b']) {
-      const quiet = view.container.querySelector<HTMLElement>(`[data-ref="${ref}"]`);
-      const buttons = [...(quiet?.querySelectorAll<HTMLButtonElement>('.sec-actions button') ?? [])];
-      expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual(['Run this section', 'Edit this section', 'More actions']);
-      for (const button of buttons) {
-        button.focus();
-        expect(document.activeElement).toBe(button);
+describe('a selection made by keyboard can reach everything the buttons and their menu offer', () => {
+  it.each(['page', 'columns'] as const)('focuses the section the keyboard moved to, and Tab then reaches its buttons in %s', async (layout) => {
+    const user = userEvent.setup();
+    load(layout);
+    render(
+      <Keyboard>
+        <View layout={layout} readOnly={false} />
+      </Keyboard>
+    );
+    press('ArrowDown');
+    expect(getState().selectedRef).toBe('01-keys#one');
+    press('ArrowRight');
+    expect(getState().selectedRef).toBe('01-keys#a');
+    await settleFocus();
+    const selected = elementFor('01-keys#a');
+    expect(selected).toHaveAttribute('aria-current', 'true');
+    expect(selected).toHaveAttribute('aria-label', 'A');
+    expect(document.activeElement).toBe(selected);
+
+    await user.tab();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Run this section');
+    await user.tab();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Edit this section');
+    await user.tab();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('More actions');
+  });
+
+  it.each(['page', 'columns'] as const)('opens the selected section’s menu with M, focuses its items, and returns focus to the section on Escape in %s', async (layout) => {
+    const user = userEvent.setup();
+    load(layout);
+    const view = render(
+      <Keyboard>
+        <View layout={layout} readOnly={false} />
+      </Keyboard>
+    );
+    act(() => actions.select('01-keys#a'));
+    await settleFocus();
+    const selected = elementFor('01-keys#a');
+    press('m');
+    const menu = await screen.findByRole('menu');
+    expect(menu.contains(document.activeElement)).toBe(true);
+
+    const section = getState().spec.sectionByRef.get('01-keys#a')!;
+    const enabled = sectionMenu(section)
+      .filter((item) => !item.disabled)
+      .map((item) => item.label);
+    const itemLabels: string[] = [];
+    for (let index = 0; index < enabled.length; index++) {
+      const focused = document.activeElement?.closest('[role="menuitem"]');
+      if (focused) itemLabels.push(focused.querySelector('[data-slot="menu-label"]')?.textContent ?? '');
+      if (index < enabled.length - 1) await user.keyboard('{ArrowDown}');
+    }
+    expect(itemLabels).toEqual(enabled);
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await settleFocus();
+    expect(document.activeElement).toBe(selected);
+    expect(selected).toHaveAttribute('aria-label', 'A');
+    view.unmount();
+  });
+
+  it('lists every menu item and hint the same in both layouts', async () => {
+    const user = userEvent.setup();
+    for (const layout of ['page', 'columns'] as const) {
+      load(layout);
+      const view = render(
+        <Keyboard>
+          <View layout={layout} readOnly={false} />
+        </Keyboard>
+      );
+      act(() => actions.select('01-keys#a'));
+      const selected = elementFor('01-keys#a');
+      await user.click(within(selected).getByRole('button', { name: 'More actions' }));
+      const menu = await screen.findByRole('menu');
+      expect(within(menu).getAllByRole('menuitem').map((item) => item.querySelector('[data-slot="menu-label"]')?.textContent)).toEqual(
+        sectionMenu(getState().spec.sectionByRef.get('01-keys#a')!).map((item) => item.label)
+      );
+      for (const id of ['add-above', 'add-below', 'add-subsection', 'move-up', 'move-down']) {
+        expect(within(menu).getByText(shortcutKeys(id))).toBeInTheDocument();
+      }
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      view.unmount();
+    }
+  });
+
+  it.each(['page', 'columns'] as const)('runs every hinted menu action from its listed key in %s', (layout) => {
+    const cases: Array<{ id: string; spy: ReturnType<typeof vi.fn>; args: unknown[] }> = [
+      { id: 'add-above', spy: vi.mocked(actions.addSectionAbove), args: ['01-keys#a'] },
+      { id: 'add-below', spy: vi.mocked(actions.addSection), args: ['01-keys#a', false] },
+      { id: 'add-subsection', spy: vi.mocked(actions.addSection), args: ['01-keys#a', true] },
+      { id: 'move-up', spy: vi.mocked(actions.reorderSection), args: ['01-keys#a', 'up'] },
+      { id: 'move-down', spy: vi.mocked(actions.reorderSection), args: ['01-keys#a', 'down'] },
+    ];
+    for (const scenario of cases) {
+      load(layout);
+      const view = render(
+        <Keyboard>
+          <View layout={layout} readOnly={false} />
+        </Keyboard>
+      );
+      act(() => actions.select('01-keys#a'));
+      const shortcut = SHORTCUTS.find((candidate) => candidate.id === scenario.id) as Shortcut;
+      for (const event of comboEvents(shortcut.combos[0])) {
+        scenario.spy.mockClear();
+        press(event.key, event.init);
+        expect(scenario.spy).toHaveBeenCalledWith(...scenario.args);
+      }
+      view.unmount();
+    }
+  });
+});
+
+describe('one table holds the keys the keyboard reads and the sheet shows', () => {
+  it('lists exactly the shortcuts the keyboard handles, grouped, with the keys the table gives', async () => {
+    resetState({ phase: 'ready', view: 'document', layout: 'page' });
+    const view = render(
+      <Keyboard>
+        <ShortcutSheet />
+      </Keyboard>
+    );
+    act(() => setState({ shortcutSheetOpen: true }));
+    await screen.findByRole('dialog');
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-shortcut]')];
+    expect(rows.map((row) => row.dataset.shortcut)).toEqual(SHORTCUTS.map((shortcut) => shortcut.id));
+    for (const shortcut of SHORTCUTS) {
+      const row = document.querySelector<HTMLElement>(`[data-shortcut="${shortcut.id}"]`);
+      expect(row?.dataset.keys).toBe(shortcutKeys(shortcut.id));
+      expect(row?.textContent).toContain(shortcut.label);
+    }
+    view.unmount();
+  });
+
+  it('opens the sheet with ? and from the one top bar entry', async () => {
+    resetState({ phase: 'ready', view: 'document', layout: 'page' });
+    const sheet = render(
+      <Keyboard>
+        <ShortcutSheet />
+      </Keyboard>
+    );
+    press('?', { shiftKey: true });
+    expect(getState().shortcutSheetOpen).toBe(true);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    act(() => setState({ shortcutSheetOpen: false }));
+    sheet.unmount();
+
+    render(
+      <Keyboard>
+        <TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />
+      </Keyboard>
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }));
+    expect(getState().shortcutSheetOpen).toBe(true);
+  });
+
+  it('acts on every key in the table, in both layouts, and on no other key', () => {
+    for (const layout of ['page', 'columns'] as const) {
+      for (const shortcut of SHORTCUTS) {
+        for (const combo of shortcut.combos) {
+          for (const event of comboEvents(combo)) {
+            load(layout);
+            const view = render(
+              <Keyboard>
+                <View layout={layout} readOnly={false} />
+              </Keyboard>
+            );
+            act(() => actions.select('01-keys#a'));
+            setState({ contextHighlight: true, openRunId: 'run-1' });
+            const before = observable();
+            const fired = press(event.key, event.init);
+            const after = observable();
+            expect({ id: shortcut.id, key: event.key, handled: fired.defaultPrevented || JSON.stringify(after) !== JSON.stringify(before) }).toEqual({
+              id: shortcut.id,
+              key: event.key,
+              handled: true,
+            });
+            act(() => sectionActionsMenu.close());
+            view.unmount();
+          }
+        }
       }
     }
-    expect(screen.getAllByRole('button', { name: 'Edit this section' })).toHaveLength(3);
-    view.unmount();
+    load('page');
+    render(
+      <Keyboard>
+        <View layout="page" readOnly={false} />
+      </Keyboard>
+    );
+    act(() => actions.select('01-keys#a'));
+    const before = observable();
+    const fired = press('q');
+    expect(fired.defaultPrevented).toBe(false);
+    expect(observable()).toEqual(before);
   }, 30_000);
 });

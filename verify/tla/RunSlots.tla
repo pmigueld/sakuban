@@ -13,6 +13,7 @@ VARIABLES
   unstarted,
   endedCount,
   removalTried,
+  placeMade,
   hasPlace,
   making,
   launching,
@@ -21,7 +22,7 @@ VARIABLES
   closed,
   released
 
-vars == <<phase, ready, started, unstarted, endedCount, removalTried, hasPlace,
+vars == <<phase, ready, started, unstarted, endedCount, removalTried, placeMade, hasPlace,
           making, launching, collecting, commands, closed, released>>
 
 HoldsSlot(r) ==
@@ -44,6 +45,7 @@ Init ==
   /\ unstarted = [r \in Runs |-> FALSE]
   /\ endedCount = [r \in Runs |-> 0]
   /\ removalTried = [r \in Runs |-> FALSE]
+  /\ placeMade = [r \in Runs |-> FALSE]
   /\ hasPlace = [r \in Runs |-> FALSE]
   /\ making = 0
   /\ launching = 0
@@ -57,7 +59,7 @@ Create(r) ==
   /\ ~closed
   /\ phase' = [phase EXCEPT ![r] = "preparing"]
   /\ making' = making + 1
-  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, hasPlace, launching, collecting, commands, closed, released>>
+  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, placeMade, hasPlace, launching, collecting, commands, closed, released>>
 
 MakeOk(r) ==
   /\ phase[r] \in {"preparing", "cancelling"}
@@ -67,6 +69,7 @@ MakeOk(r) ==
      THEN unstarted' = [unstarted EXCEPT ![r] = TRUE]
      ELSE unstarted' = unstarted
   /\ ready' = [ready EXCEPT ![r] = TRUE]
+  /\ placeMade' = [placeMade EXCEPT ![r] = placeMade[r] \/ Isolated]
   /\ hasPlace' = [hasPlace EXCEPT ![r] = Isolated]
   /\ making' = making - 1
   /\ UNCHANGED <<started, endedCount, removalTried, launching, collecting, commands, closed, released>>
@@ -79,12 +82,12 @@ MakeFailed(r) ==
   /\ removalTried' = [removalTried EXCEPT ![r] = TRUE]
   /\ hasPlace' = [hasPlace EXCEPT ![r] = FALSE]
   /\ making' = making - 1
-  /\ UNCHANGED <<ready, started, endedCount, launching, collecting, commands, closed, released>>
+  /\ UNCHANGED <<ready, started, endedCount, placeMade, launching, collecting, commands, closed, released>>
 
 CancelPreparing(r) ==
   /\ phase[r] = "preparing"
   /\ phase' = [phase EXCEPT ![r] = "cancelling"]
-  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, hasPlace, making, launching, collecting, commands, closed, released>>
+  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, placeMade, hasPlace, making, launching, collecting, commands, closed, released>>
 
 CancelWaiting(r) ==
   /\ phase[r] = "waiting"
@@ -92,7 +95,7 @@ CancelWaiting(r) ==
   /\ unstarted' = [unstarted EXCEPT ![r] = TRUE]
   /\ removalTried' = [removalTried EXCEPT ![r] = TRUE]
   /\ hasPlace' = [hasPlace EXCEPT ![r] = FALSE]
-  /\ UNCHANGED <<ready, started, endedCount, making, launching, collecting, commands, closed, released>>
+  /\ UNCHANGED <<ready, started, endedCount, placeMade, making, launching, collecting, commands, closed, released>>
 
 Pump(r) ==
   /\ phase[r] = "waiting"
@@ -105,7 +108,7 @@ Pump(r) ==
      ELSE /\ phase' = [phase EXCEPT ![r] = "starting"]
           /\ launching' = launching + 1
           /\ commands' = commands
-  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, hasPlace, making, collecting, closed, released>>
+  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, placeMade, hasPlace, making, collecting, closed, released>>
 
 SetupDone(r) ==
   /\ phase[r] = "settingUp"
@@ -113,7 +116,7 @@ SetupDone(r) ==
   /\ phase' = [phase EXCEPT ![r] = "starting"]
   /\ commands' = commands - 1
   /\ launching' = launching + 1
-  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, hasPlace, making, collecting, closed, released>>
+  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, placeMade, hasPlace, making, collecting, closed, released>>
 
 SetupFailed(r) ==
   /\ phase[r] = "settingUp"
@@ -121,12 +124,12 @@ SetupFailed(r) ==
   /\ phase' = [phase EXCEPT ![r] = "finishing"]
   /\ unstarted' = [unstarted EXCEPT ![r] = TRUE]
   /\ commands' = commands - 1
-  /\ UNCHANGED <<ready, started, endedCount, removalTried, hasPlace, making, launching, collecting, closed, released>>
+  /\ UNCHANGED <<ready, started, endedCount, removalTried, placeMade, hasPlace, making, launching, collecting, closed, released>>
 
 CancelStarting(r) ==
   /\ phase[r] = "starting"
   /\ phase' = [phase EXCEPT ![r] = "cancellingStart"]
-  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, hasPlace, making, launching, collecting, commands, closed, released>>
+  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, placeMade, hasPlace, making, launching, collecting, commands, closed, released>>
 
 StartAgent(r) ==
   /\ phase[r] = "starting"
@@ -134,7 +137,7 @@ StartAgent(r) ==
   /\ phase' = [phase EXCEPT ![r] = "running"]
   /\ started' = [started EXCEPT ![r] = TRUE]
   /\ launching' = launching - 1
-  /\ UNCHANGED <<ready, unstarted, endedCount, removalTried, hasPlace, making, collecting, commands, closed, released>>
+  /\ UNCHANGED <<ready, unstarted, endedCount, removalTried, placeMade, hasPlace, making, collecting, commands, closed, released>>
 
 StartWhileCancelling(r) ==
   /\ phase[r] = "cancellingStart"
@@ -142,7 +145,7 @@ StartWhileCancelling(r) ==
   /\ phase' = [phase EXCEPT ![r] = "stopping"]
   /\ started' = [started EXCEPT ![r] = TRUE]
   /\ launching' = launching - 1
-  /\ UNCHANGED <<ready, unstarted, endedCount, removalTried, hasPlace, making, collecting, commands, closed, released>>
+  /\ UNCHANGED <<ready, unstarted, endedCount, removalTried, placeMade, hasPlace, making, collecting, commands, closed, released>>
 
 LaunchFailed(r) ==
   /\ phase[r] \in {"starting", "cancellingStart"}
@@ -150,24 +153,24 @@ LaunchFailed(r) ==
   /\ phase' = [phase EXCEPT ![r] = "finishing"]
   /\ unstarted' = [unstarted EXCEPT ![r] = TRUE]
   /\ launching' = launching - 1
-  /\ UNCHANGED <<ready, started, endedCount, removalTried, hasPlace, making, collecting, commands, closed, released>>
+  /\ UNCHANGED <<ready, started, endedCount, removalTried, placeMade, hasPlace, making, collecting, commands, closed, released>>
 
 AgentExits(r) ==
   /\ phase[r] = "running"
   /\ phase' = [phase EXCEPT ![r] = "finishing"]
   /\ collecting' = collecting + 1
-  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, hasPlace, making, launching, commands, closed, released>>
+  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, placeMade, hasPlace, making, launching, commands, closed, released>>
 
 CancelRunning(r) ==
   /\ phase[r] = "running"
   /\ phase' = [phase EXCEPT ![r] = "stopping"]
-  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, hasPlace, making, launching, collecting, commands, closed, released>>
+  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, placeMade, hasPlace, making, launching, collecting, commands, closed, released>>
 
 Stopped(r) ==
   /\ phase[r] = "stopping"
   /\ phase' = [phase EXCEPT ![r] = "finishing"]
   /\ collecting' = collecting + 1
-  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, hasPlace, making, launching, commands, closed, released>>
+  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, placeMade, hasPlace, making, launching, commands, closed, released>>
 
 RemovePlace(r) ==
   /\ phase[r] = "finishing"
@@ -175,7 +178,7 @@ RemovePlace(r) ==
   /\ hasPlace[r]
   /\ removalTried' = [removalTried EXCEPT ![r] = TRUE]
   /\ hasPlace' = [hasPlace EXCEPT ![r] = FALSE]
-  /\ UNCHANGED <<phase, ready, started, unstarted, endedCount, making, launching, collecting, commands, closed, released>>
+  /\ UNCHANGED <<phase, ready, started, unstarted, endedCount, placeMade, making, launching, collecting, commands, closed, released>>
 
 FinalizeStarted(r) ==
   /\ phase[r] = "finishing"
@@ -184,27 +187,41 @@ FinalizeStarted(r) ==
   /\ phase' = [phase EXCEPT ![r] = "ended"]
   /\ endedCount' = [endedCount EXCEPT ![r] = @ + 1]
   /\ collecting' = collecting - 1
-  /\ UNCHANGED <<ready, started, unstarted, removalTried, hasPlace, making, launching, commands, closed, released>>
+  /\ UNCHANGED <<ready, started, unstarted, removalTried, placeMade, hasPlace, making, launching, commands, closed, released>>
 
 FinalizeUnstarted(r) ==
   /\ phase[r] = "finishing"
   /\ unstarted[r]
-  /\ removalTried[r]
+  /\ ~hasPlace[r]
   /\ phase' = [phase EXCEPT ![r] = "ended"]
   /\ endedCount' = [endedCount EXCEPT ![r] = @ + 1]
-  /\ UNCHANGED <<ready, started, unstarted, removalTried, hasPlace, making, launching, collecting, commands, closed, released>>
+  /\ UNCHANGED <<ready, started, unstarted, removalTried, placeMade, hasPlace, making, launching, collecting, commands, closed, released>>
+
+BeginCheck(r) ==
+  /\ phase[r] = "finishing"
+  /\ ~unstarted[r]
+  /\ collecting > 0
+  /\ phase' = [phase EXCEPT ![r] = "checking"]
+  /\ collecting' = collecting - 1
+  /\ UNCHANGED <<ready, started, unstarted, endedCount, removalTried, placeMade, hasPlace, making, launching, commands, closed, released>>
+
+CheckDone(r) ==
+  /\ phase[r] = "checking"
+  /\ phase' = [phase EXCEPT ![r] = "ended"]
+  /\ endedCount' = [endedCount EXCEPT ![r] = @ + 1]
+  /\ UNCHANGED <<ready, started, unstarted, removalTried, placeMade, hasPlace, making, launching, collecting, commands, closed, released>>
 
 Close ==
   /\ ~closed
   /\ closed' = TRUE
-  /\ UNCHANGED <<phase, ready, started, unstarted, endedCount, removalTried, hasPlace, making, launching, collecting, commands, released>>
+  /\ UNCHANGED <<phase, ready, started, unstarted, endedCount, removalTried, placeMade, hasPlace, making, launching, collecting, commands, released>>
 
 Release ==
   /\ closed
   /\ ~released
   /\ InFlight = 0
   /\ released' = TRUE
-  /\ UNCHANGED <<phase, ready, started, unstarted, endedCount, removalTried, hasPlace, making, launching, collecting, commands, closed>>
+  /\ UNCHANGED <<phase, ready, started, unstarted, endedCount, removalTried, placeMade, hasPlace, making, launching, collecting, commands, closed>>
 
 Restart ==
   /\ released
@@ -214,10 +231,7 @@ Restart ==
      /\ released' = FALSE
      /\ phase' = [r \in Runs |-> IF r \in stopped THEN "finishing" ELSE phase[r]]
      /\ unstarted' = [r \in Runs |-> IF r \in stopped THEN TRUE ELSE unstarted[r]]
-  /\ UNCHANGED <<ready, started, endedCount, removalTried, hasPlace, making, launching, collecting, commands>>
-
-Stutter ==
-  /\ UNCHANGED vars
+  /\ UNCHANGED <<ready, started, endedCount, removalTried, placeMade, hasPlace, making, launching, collecting, commands>>
 
 LaunchRefusedOnClose(r) ==
   /\ phase[r] \in {"starting", "cancellingStart"}
@@ -226,7 +240,7 @@ LaunchRefusedOnClose(r) ==
   /\ phase' = [phase EXCEPT ![r] = "finishing"]
   /\ unstarted' = [unstarted EXCEPT ![r] = TRUE]
   /\ launching' = launching - 1
-  /\ UNCHANGED <<ready, started, endedCount, removalTried, hasPlace, making, collecting, commands, closed, released>>
+  /\ UNCHANGED <<ready, started, endedCount, removalTried, placeMade, hasPlace, making, collecting, commands, closed, released>>
 
 Step ==
   \/ \E r \in Runs : Create(r)
@@ -248,6 +262,8 @@ Step ==
   \/ \E r \in Runs : RemovePlace(r)
   \/ \E r \in Runs : FinalizeStarted(r)
   \/ \E r \in Runs : FinalizeUnstarted(r)
+  \/ \E r \in Runs : BeginCheck(r)
+  \/ \E r \in Runs : CheckDone(r)
   \/ Close
 
 Next ==
@@ -255,9 +271,33 @@ Next ==
      /\ Step
   \/ Release
   \/ Restart
-  \/ Stutter
 
-Spec == Init /\ [][Next]_vars
+RunStep(r) ==
+  \/ Create(r)
+  \/ MakeOk(r)
+  \/ MakeFailed(r)
+  \/ CancelPreparing(r)
+  \/ CancelWaiting(r)
+  \/ Pump(r)
+  \/ SetupDone(r)
+  \/ SetupFailed(r)
+  \/ CancelStarting(r)
+  \/ StartAgent(r)
+  \/ StartWhileCancelling(r)
+  \/ LaunchFailed(r)
+  \/ LaunchRefusedOnClose(r)
+  \/ AgentExits(r)
+  \/ CancelRunning(r)
+  \/ Stopped(r)
+  \/ RemovePlace(r)
+  \/ FinalizeStarted(r)
+  \/ FinalizeUnstarted(r)
+  \/ BeginCheck(r)
+  \/ CheckDone(r)
+
+Fairness == \A r \in Runs : WF_vars(RunStep(r))
+
+Spec == Init /\ [][Next]_vars /\ Fairness
 
 SlotLimit == HolderCount <= MaxRuns
 
@@ -271,6 +311,9 @@ ReleaseSound ==
   released => closed /\ InFlight = 0
 
 UnstartedPlaceHandled ==
-  \A r \in Runs : (phase[r] = "ended" /\ unstarted[r]) => removalTried[r]
+  \A r \in Runs : (phase[r] = "ended" /\ unstarted[r]) => (removalTried[r] \/ ~placeMade[r])
+
+EventuallyEnded ==
+  \A r \in Runs : (phase[r] # "none") ~> (phase[r] = "ended")
 
 =============================================================================

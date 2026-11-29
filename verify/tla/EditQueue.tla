@@ -3,6 +3,8 @@ EXTENDS Naturals, Sequences
 
 CONSTANTS MaxAsks, Values
 
+Chapters == {"one", "two"}
+
 VARIABLES
   page,
   q,
@@ -21,11 +23,11 @@ VARIABLES
 vars == <<page, q, waiting, phase, flight, undoS, redoS, turns, hAsked, hDone, moving, asked, stale>>
 
 Init ==
-  /\ page = 1
-  /\ q = <<>>
-  /\ waiting = <<>>
+  /\ page = [c \in Chapters |-> 1]
+  /\ q = [c \in Chapters |-> <<>>]
+  /\ waiting = [c \in Chapters |-> <<>>]
   /\ phase = "idle"
-  /\ flight = [kind |-> "none", at |-> 0, before |-> 0, after |-> 0, applied |-> FALSE]
+  /\ flight = [kind |-> "none", chapter |-> "one", at |-> 0, before |-> 0, after |-> 0, applied |-> FALSE]
   /\ undoS = <<>>
   /\ redoS = <<>>
   /\ turns = <<>>
@@ -53,13 +55,18 @@ ForWaiting(ws) ==
   THEN <<>>
   ELSE <<Head(ws).job>> \o ForWaiting(Tail(ws))
 
-AskEdit(v) ==
+Admitted(stack) == SelectSeq(stack, LAMBDA w : w.waitFor <= hDone + 1)
+
+AllQueuesEmpty == \A c \in Chapters : q[c] = <<>>
+
+AskEdit(c, v) ==
   /\ asked < MaxAsks
-  /\ LET job == [kind |-> "edit", at |-> NextSeq, waitFor |-> IF hAsked > hDone THEN hAsked ELSE 0, after |-> v]
+  /\ LET job == [kind |-> "edit", at |-> NextSeq, chapter |-> c, waitFor |-> IF hAsked > hDone THEN hAsked ELSE 0, after |-> v]
      IN
      /\ IF hAsked > hDone
-        THEN waiting' = Append(waiting, [waitFor |-> hAsked, job |-> job]) /\ UNCHANGED q
-        ELSE /\ waiting' = waiting /\ q' = Append(q, job)
+        THEN waiting' = [waiting EXCEPT ![c] = Append(waiting[c], [waitFor |-> hAsked, job |-> job])]
+        ELSE q' = [q EXCEPT ![c] = Append(q[c], job)]
+  /\ IF hAsked > hDone THEN UNCHANGED q ELSE UNCHANGED waiting
   /\ asked' = asked + 1
   /\ UNCHANGED <<page, phase, flight, undoS, redoS, turns, hAsked, hDone, moving, stale>>
 
@@ -80,57 +87,62 @@ AskRedo ==
 TurnBegin ==
   /\ turns # <<>>
   /\ ~moving
-  /\ q = <<>>
+  /\ AllQueuesEmpty
   /\ phase = "idle"
   /\ LET kind == Head(turns)
-         stack == IF kind = "undo" THEN undoS ELSE redoS IN
-     IF stack = <<>>
+     IN
+     IF (kind = "undo" /\ undoS = <<>>) \/ (kind = "redo" /\ redoS = <<>>)
      THEN
        /\ hDone' = hDone + 1
        /\ turns' = Tail(turns)
-       /\ LET admitted == SelectSeq(waiting, LAMBDA w : w.waitFor <= hDone + 1) IN
-            /\ q' = ForWaiting(admitted)
-            /\ waiting' = SubSeq(waiting, Len(admitted) + 1, Len(waiting))
+       /\ q' = [c \in Chapters |-> ForWaiting(Admitted(waiting[c]))]
+       /\ waiting' = [c \in Chapters |-> SubSeq(waiting[c], Len(Admitted(waiting[c])) + 1, Len(waiting[c]))]
        /\ UNCHANGED <<undoS, redoS, moving, phase, flight, page, hAsked, asked, stale>>
-     ELSE LET e == Last(stack) IN
-          /\ moving' = TRUE
-          /\ IF kind = "undo" THEN undoS' = SubSeq(undoS, 1, Len(undoS) - 1) ELSE undoS' = undoS
-          /\ IF kind = "redo" THEN redoS' = SubSeq(redoS, 1, Len(redoS) - 1) ELSE redoS' = redoS
-          /\ q' = Append(q, [kind |-> "move", at |-> 0, waitFor |-> 0, entry |-> e,
-                             from |-> IF kind = "undo" THEN e.after ELSE e.before,
-                             to |-> IF kind = "undo" THEN e.before ELSE e.after])
-          /\ UNCHANGED <<waiting, hDone, hAsked, turns, phase, flight, page, asked, stale>>
+     ELSE
+       LET e == Last(IF kind = "undo" THEN undoS ELSE redoS)
+           c == e.chapter
+       IN
+       /\ moving' = TRUE
+       /\ IF kind = "undo" THEN undoS' = SubSeq(undoS, 1, Len(undoS) - 1) ELSE undoS' = undoS
+       /\ IF kind = "redo" THEN redoS' = SubSeq(redoS, 1, Len(redoS) - 1) ELSE redoS' = redoS
+       /\ q' = [q EXCEPT ![c] = Append(q[c], [kind |-> "move", at |-> 0, chapter |-> c, waitFor |-> 0, entry |-> e,
+                                              from |-> IF kind = "undo" THEN e.after ELSE e.before,
+                                              to |-> IF kind = "undo" THEN e.before ELSE e.after])]
+       /\ UNCHANGED <<waiting, hDone, hAsked, turns, phase, flight, page, asked, stale>>
 
-Begin ==
-  /\ q # <<>>
+BeginOn(c) ==
   /\ phase = "idle"
-  /\ LET job == Head(q) IN
+  /\ q[c] # <<>>
+  /\ LET job == Head(q[c])
+     IN
      IF job.kind = "edit"
      THEN
-       /\ flight' = [kind |-> "edit", at |-> job.at, before |-> page, after |-> job.after, applied |-> TRUE]
-       /\ page' = job.after
+       /\ flight' = [kind |-> "edit", chapter |-> c, at |-> job.at, before |-> page[c], after |-> job.after, applied |-> TRUE]
+       /\ page' = [page EXCEPT ![c] = job.after]
      ELSE
-       /\ IF page = job.from
-          THEN /\ flight' = [kind |-> "move", at |-> 0, entry |-> job.entry, applied |-> TRUE]
-               /\ page' = job.to
-          ELSE /\ flight' = [kind |-> "move", at |-> 0, entry |-> job.entry, applied |-> FALSE]
-               /\ page' = page
+       /\ IF page[c] = job.from
+          THEN
+            /\ flight' = [kind |-> "move", chapter |-> c, at |-> 0, entry |-> job.entry, applied |-> TRUE]
+            /\ page' = [page EXCEPT ![c] = job.to]
+          ELSE
+            /\ flight' = [kind |-> "move", chapter |-> c, at |-> 0, entry |-> job.entry, applied |-> FALSE]
+            /\ page' = page
   /\ phase' = "writing"
   /\ UNCHANGED <<q, waiting, undoS, redoS, turns, hAsked, hDone, moving, asked, stale>>
 
+Begin == \E c \in Chapters : BeginOn(c)
+
 Finish ==
   /\ phase = "writing"
-  /\ LET job == flight IN
+  /\ LET job == flight
+         c == job.chapter
+     IN
      IF job.kind = "edit"
      THEN
-       /\ undoS' = InsertBySeq(undoS, [seq |-> job.at, before |-> job.before, after |-> job.after])
+       /\ undoS' = InsertBySeq(undoS, [seq |-> job.at, chapter |-> c, before |-> job.before, after |-> job.after])
        /\ redoS' = <<>>
-       /\ q' = Tail(q)
-       /\ hDone' = hDone
-       /\ moving' = moving
-       /\ turns' = turns
-       /\ waiting' = waiting
-       /\ stale' = stale
+       /\ q' = [q EXCEPT ![c] = Tail(q[c])]
+       /\ UNCHANGED <<hDone, moving, turns, waiting, stale>>
      ELSE
        /\ IF job.applied
           THEN
@@ -144,16 +156,15 @@ Finish ==
        /\ hDone' = hDone + 1
        /\ moving' = FALSE
        /\ turns' = Tail(turns)
-       /\ LET admitted == SelectSeq(waiting, LAMBDA w : w.waitFor <= hDone + 1) IN
-            /\ q' = Tail(q) \o ForWaiting(admitted)
-            /\ waiting' = SubSeq(waiting, Len(admitted) + 1, Len(waiting))
+       /\ q' = [d \in Chapters |-> (IF d = c THEN Tail(q[d]) ELSE q[d]) \o ForWaiting(Admitted(waiting[d]))]
+       /\ waiting' = [d \in Chapters |-> SubSeq(waiting[d], Len(Admitted(waiting[d])) + 1, Len(waiting[d]))]
   /\ phase' = "idle"
-  /\ flight' = [kind |-> "none", at |-> 0, before |-> 0, after |-> 0, applied |-> FALSE]
+  /\ flight' = [kind |-> "none", chapter |-> "one", at |-> 0, before |-> 0, after |-> 0, applied |-> FALSE]
   /\ UNCHANGED <<page, hAsked, asked>>
 
 Stable ==
-  /\ q = <<>>
-  /\ waiting = <<>>
+  /\ AllQueuesEmpty
+  /\ \A c \in Chapters : waiting[c] = <<>>
   /\ turns = <<>>
   /\ ~moving
   /\ phase = "idle"
@@ -163,7 +174,7 @@ Stutter ==
   /\ UNCHANGED vars
 
 Next ==
-  \/ \E v \in Values : AskEdit(v)
+  \/ \E c \in Chapters : \E v \in Values : AskEdit(c, v)
   \/ AskUndo
   \/ AskRedo
   \/ TurnBegin
@@ -173,13 +184,14 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
   /\ WF_vars(TurnBegin) /\ WF_vars(Begin) /\ WF_vars(Finish)
-  /\ WF_vars(\E v \in Values : AskEdit(v)) /\ WF_vars(AskUndo) /\ WF_vars(AskRedo)
+  /\ WF_vars(\E c \in Chapters : \E v \in Values : AskEdit(c, v)) /\ WF_vars(AskUndo) /\ WF_vars(AskRedo)
 
 EditsAreOrderedByAsk ==
-  \A i, j \in 1..Len(undoS) : i < j => undoS[i].seq < undoS[j].seq
+  /\ \A i, j \in 1..Len(undoS) : i < j => undoS[i].seq < undoS[j].seq
+  /\ \A i, j \in 1..Len(redoS) : i < j => redoS[i].seq > redoS[j].seq
 
 WaitedEditsStartAfterTheirTurn ==
-  \A i \in 1..Len(q) : q[i].waitFor > 0 => hDone >= q[i].waitFor
+  \A c \in Chapters : \A i \in 1..Len(q[c]) : q[c][i].waitFor > 0 => hDone >= q[c][i].waitFor
 
 StaleNever == stale = FALSE
 

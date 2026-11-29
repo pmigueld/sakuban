@@ -102,6 +102,11 @@
   .sec.is-within::before { background: color-mix(in oklab, var(--accent) 22%, transparent); }
   .sec.is-lineage::before { background: color-mix(in oklab, var(--accent) 42%, transparent); }
   .sec.is-selected::before { background: var(--accent); }
+  .sec:focus-visible {
+    outline-offset: -2px;
+    border-radius: var(--radius-card);
+  }
+
   .sec.is-dim { opacity: 0.28; }
   .sec.is-dim:hover { opacity: 0.6; }
 

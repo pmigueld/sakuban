@@ -10,6 +10,11 @@
     color: var(--ink);
   }
 
+  [data-slot='dialog-content']:focus-visible,
+  [data-slot='alert-dialog-content']:focus-visible {
+    outline: none;
+  }
+
   [data-slot='menu-content'],
   [data-slot='popover-content'] {
     box-sizing: border-box;

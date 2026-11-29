@@ -148,15 +148,14 @@
 
   .shortcut-rows {
     display: grid;
-    gap: 0.3rem;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0.3rem 0.6rem;
     margin: 0;
   }
 
   .shortcut-row {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    align-items: baseline;
-    gap: 0.6rem;
+    display: contents;
   }
 
   .shortcut-row dt {

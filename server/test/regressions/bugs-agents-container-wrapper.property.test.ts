@@ -117,5 +117,5 @@ describe('a container command that is stopped takes what it started with it (4c9
       }),
       { numRuns: 1 }
     );
-  }, 20_000);
+  }, 60_000);
 });

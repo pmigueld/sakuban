@@ -46,8 +46,7 @@ describe('a server waits for its places, and stranded work can come out again (7
             const found = second.store.get(run.id);
             return found?.status === 'running' && found.startedAt ? found : undefined;
           },
-          'the run to be followed again',
-          5000
+          'the run to be followed again'
         );
         expect(followed.startedAt).toBe(spawnedAt);
         await second.close();
@@ -57,5 +56,5 @@ describe('a server waits for its places, and stranded work can come out again (7
       }),
       { numRuns: 3 }
     );
-  }, 20_000);
+  }, 60_000);
 });

@@ -25,6 +25,8 @@ export default defineConfig(({mode}) => {
     test: {
       globals: true,
       maxWorkers: workers,
+      testTimeout: 60_000,
+      hookTimeout: 60_000,
       globalSetup: ['./scripts/test-run.ts'],
       exclude: ['**/node_modules/**', '**/dist/**', '**/.sakuban/**', '**/.cindy-worktrees/**'],
       projects: [

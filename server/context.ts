@@ -311,12 +311,7 @@ export function workspaceFor(folderArg: string): string {
   return names(parent) ? parent : folder;
 }
 
-interface ContextOptions {
-  home?: string;
-  runMode?: RunMode;
-}
-
-export function createContext(rootArg: string, options: ContextOptions = {}): ServerContext {
+export function createContext(rootArg: string, options: { home?: string; runMode?: RunMode } = {}): ServerContext {
   const root = resolve(rootArg);
   if (!existsSync(root)) throw new Error(`Workspace folder does not exist: ${root}`);
   const home = resolve(options.home ?? process.env.SAKUBAN_HOME ?? join(homedir(), '.sakuban'));

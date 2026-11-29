@@ -91,19 +91,13 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
   res.status(500).json({ error: error instanceof Error ? error.message : 'Unexpected error' });
 }
 
-export interface SakubanApp {
-  app: Express;
-  watcher: SpecWatcher;
-  close(): void;
-}
-
 export type RouteModule = (app: Express, ctx: ServerContext, helpers: { watcher: SpecWatcher }) => void | Promise<void>;
 
-export interface AppOptions {
-  token?: string;
-}
-
-export async function createApp(ctx: ServerContext, modules: RouteModule[] = [], options: AppOptions = {}): Promise<SakubanApp> {
+export async function createApp(
+  ctx: ServerContext,
+  modules: RouteModule[] = [],
+  options: { token?: string } = {}
+): Promise<{ app: Express; watcher: SpecWatcher; close(): void }> {
   const app = express();
   app.disable('x-powered-by');
   if (options.token !== undefined) app.use(requireToken(options.token));

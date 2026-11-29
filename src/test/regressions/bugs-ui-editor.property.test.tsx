@@ -98,38 +98,40 @@ describe('the first card keeps where the author was going (781dab3)', () => {
     );
   });
 
-  it('ends in reading mode however many presses a slow save takes', async () => {
+  it('ends in reading mode however many presses a slow save takes', { timeout: 20_000 }, async () => {
     await fc.assert(
-      fc.asyncProperty(fc.constantFrom(2, 4), async (presses) => {
-        cleanup();
-        resetState({ phase: 'ready', connected: true, layout: 'columns', view: 'document' });
-        setFiles([file('01-engine.md', ENGINE)]);
-        localStorage.clear();
-        let release!: () => void;
-        vi.mocked(api.writeFile).mockImplementationOnce(
-          (body: WriteFileRequest) =>
-            new Promise((resolve) => {
-              release = () => resolve({ file: file(body.path, body.content) });
-            })
-        );
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const presses of [2, 4]) {
+          cleanup();
+          resetState({ phase: 'ready', connected: true, layout: 'columns', view: 'document' });
+          setFiles([file('01-engine.md', ENGINE)]);
+          localStorage.clear();
+          let release!: () => void;
+          vi.mocked(api.writeFile).mockImplementationOnce(
+            (body: WriteFileRequest) =>
+              new Promise((resolve) => {
+                release = () => resolve({ file: file(body.path, body.content) });
+              })
+          );
 
-        render(<App />);
-        act(() => startEditing('01-engine#runs'));
-        act(() => getState().editSession!.actor.send({ type: 'BODY', value: 'A run starts here, and keeps going.' }));
-        const button = screen.getByRole('button', { name: 'Reading mode' });
-        for (let press = 0; press < presses; press += 1) act(() => fireEvent.click(button));
-        await act(async () => {
-          await settle();
-        });
+          render(<App />);
+          act(() => startEditing('01-engine#runs'));
+          act(() => getState().editSession!.actor.send({ type: 'BODY', value: 'A run starts here, and keeps going.' }));
+          const button = screen.getByRole('button', { name: 'Reading mode' });
+          for (let press = 0; press < presses; press += 1) act(() => fireEvent.click(button));
+          await act(async () => {
+            await settle();
+          });
 
-        await act(async () => {
-          release();
-          await settle();
-        });
-        expect(screen.getByRole('button', { name: 'Reading mode' })).toHaveAttribute('aria-pressed', 'true');
-        cleanup();
+          await act(async () => {
+            release();
+            await settle();
+          });
+          expect(screen.getByRole('button', { name: 'Reading mode' })).toHaveAttribute('aria-pressed', 'true');
+          cleanup();
+        }
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   });
 });

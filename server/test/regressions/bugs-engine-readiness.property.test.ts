@@ -34,30 +34,32 @@ async function appFor(ws: TestWorkspace, ctx = ws.ctx) {
 describe('four faults between a new card and its first run (9ad3b30)', () => {
   it('reports a repository made, first commits and a merge begun outside Sakuban, with no chapter changed', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 1, max: 3 }), async (commits) => {
-        const ws = setup({ noCommit: true });
-        const gitDir = join(ws.root, '.git');
-        const elsewhere = join(ws.home, 'held-git');
-        renameSync(gitDir, elsewhere);
-        const { watcher, events } = await appFor(ws);
-        expect((await watcher.open()).runs).toMatchObject({ available: false, blocker: 'no-repository' });
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const commits of [1, 2, 3]) {
+          const ws = setup({ noCommit: true });
+          const gitDir = join(ws.root, '.git');
+          const elsewhere = join(ws.home, 'held-git');
+          renameSync(gitDir, elsewhere);
+          const { watcher, events } = await appFor(ws);
+          expect((await watcher.open()).runs).toMatchObject({ available: false, blocker: 'no-repository' });
 
-        renameSync(elsewhere, gitDir);
-        await watcher.flush();
-        expect(events.at(-1)).toMatchObject({ type: 'git', runs: { available: false, blocker: 'no-commits' } });
-
-        for (let i = 0; i < commits; i++) {
-          ws.git('-c', 'user.name=A', '-c', 'user.email=a@example.com', 'commit', '-q', '--allow-empty', '-m', `outside ${i}`);
+          renameSync(elsewhere, gitDir);
           await watcher.flush();
-          expect(events.at(-1)).toMatchObject({ type: 'git', runs: { available: true, reason: null } });
-        }
+          expect(events.at(-1)).toMatchObject({ type: 'git', runs: { available: false, blocker: 'no-commits' } });
 
-        writeFileSync(join(gitDir, 'MERGE_HEAD'), ws.git('rev-parse', 'HEAD'));
-        await watcher.flush();
-        expect(events.at(-1)).toMatchObject({ type: 'git', runs: { available: false, blocker: 'operation' } });
-        expect(events.filter((event) => event.type === 'files')).toEqual([]);
+          for (let i = 0; i < commits; i++) {
+            ws.git('-c', 'user.name=A', '-c', 'user.email=a@example.com', 'commit', '-q', '--allow-empty', '-m', `outside ${i}`);
+            await watcher.flush();
+            expect(events.at(-1)).toMatchObject({ type: 'git', runs: { available: true, reason: null } });
+          }
+
+          writeFileSync(join(gitDir, 'MERGE_HEAD'), ws.git('rev-parse', 'HEAD'));
+          await watcher.flush();
+          expect(events.at(-1)).toMatchObject({ type: 'git', runs: { available: false, blocker: 'operation' } });
+          expect(events.filter((event) => event.type === 'files')).toEqual([]);
+        }
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   }, 30_000);
 });
@@ -101,25 +103,29 @@ describe('read the repository when it changes, and keep found agents on screen (
 
   it('leaves the run lock with the server that has it through any number of scans, until the workspace is opened again', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 1, max: 3 }), fc.integer({ min: 0, max: 2 }), async (scans, written) => {
-        const ws = setup();
-        const first = await appFor(ws);
-        const standbyCtx = ws.newContext();
-        const second = await appFor(ws, standbyCtx);
-        expect((await first.watcher.open()).runs.available).toBe(true);
-        expect((await second.watcher.open()).runs).toMatchObject({ available: false, blocker: 'other-server' });
-        first.engine.close();
-        for (let i = 0; i < written; i++) ws.write('spec/01-intro.md', `${INTRO}\nA line written while the first server was stopping ${i}.\n`);
-        for (let i = 0; i < scans; i++) {
-          const answer = await second.watcher.flush();
-          expect(second.engine.isOwner).toBe(false);
-          expect(answer.runs).toMatchObject({ available: false, blocker: 'other-server' });
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const scans of [1, 2, 3]) {
+          for (const written of [0, 1, 2]) {
+            const ws = setup();
+            const first = await appFor(ws);
+            const standbyCtx = ws.newContext();
+            const second = await appFor(ws, standbyCtx);
+            expect((await first.watcher.open()).runs.available).toBe(true);
+            expect((await second.watcher.open()).runs).toMatchObject({ available: false, blocker: 'other-server' });
+            first.engine.close();
+            for (let i = 0; i < written; i++) ws.write('spec/01-intro.md', `${INTRO}\nA line written while the first server was stopping ${i}.\n`);
+            for (let i = 0; i < scans; i++) {
+              const answer = await second.watcher.flush();
+              expect(second.engine.isOwner).toBe(false);
+              expect(answer.runs).toMatchObject({ available: false, blocker: 'other-server' });
+            }
+            expect(second.engine.isOwner).toBe(false);
+            expect((await second.watcher.open()).runs.available).toBe(true);
+            expect(second.engine.isOwner).toBe(true);
+          }
         }
-        expect(second.engine.isOwner).toBe(false);
-        expect((await second.watcher.open()).runs.available).toBe(true);
-        expect(second.engine.isOwner).toBe(true);
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   }, 30_000);
 });

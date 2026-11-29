@@ -88,25 +88,29 @@ const sessionId = fc.oneof(
 describe('never offer a Pi continuation whose session was not saved (1167cc0)', () => {
   it('refuses a continuation and a resume before reading the session id when nothing was saved, and reads the id once something was', async () => {
     await fc.assert(
-      fc.asyncProperty(sessionId, fc.boolean(), fc.constantFrom(true, false, undefined), async (given, validId, saved) => {
-        if (saved !== false && validId) return;
-        const id = `20260101-${String(sequence++).padStart(9, '0')}-abcdef`;
-        const worktreePath = join(ws.ctx.worktreeDir, id);
-        mkdirSync(worktreePath, { recursive: true });
-        const session = validId ? given || 'session-1' : `!${given}`;
-        engine.store.save(runRecord(id, worktreePath, session, saved));
-        if (saved === false) {
-          await expect(engine.cont(id)).rejects.toMatchObject({
-            status: 409,
-            message: 'The agent never saved a session for this run, so it cannot be continued.',
-          });
-          await expect(engine.resume(id)).rejects.toMatchObject({
-            status: 409,
-            message: 'The agent never saved a session for this run, so it cannot be resumed.',
-          });
-        } else {
-          await expect(engine.cont(id)).rejects.toMatchObject({ status: 409, message: 'The session this run reported cannot be resumed.' });
-          await expect(engine.resume(id)).rejects.toMatchObject({ status: 409, message: 'The session this run reported cannot be resumed.' });
+      fc.asyncProperty(sessionId, async (given) => {
+        for (const validId of [false, true]) {
+          for (const saved of [false, true, undefined]) {
+            if (saved !== false && validId) continue;
+            const id = `20260101-${String(sequence++).padStart(9, '0')}-abcdef`;
+            const worktreePath = join(ws.ctx.worktreeDir, id);
+            mkdirSync(worktreePath, { recursive: true });
+            const session = validId ? given || 'session-1' : `!${given}`;
+            engine.store.save(runRecord(id, worktreePath, session, saved));
+            if (saved === false) {
+              await expect(engine.cont(id)).rejects.toMatchObject({
+                status: 409,
+                message: 'The agent never saved a session for this run, so it cannot be continued.',
+              });
+              await expect(engine.resume(id)).rejects.toMatchObject({
+                status: 409,
+                message: 'The agent never saved a session for this run, so it cannot be resumed.',
+              });
+            } else {
+              await expect(engine.cont(id)).rejects.toMatchObject({ status: 409, message: 'The session this run reported cannot be resumed.' });
+              await expect(engine.resume(id)).rejects.toMatchObject({ status: 409, message: 'The session this run reported cannot be resumed.' });
+            }
+          }
         }
       }),
       { numRuns: 8 }
@@ -115,15 +119,17 @@ describe('never offer a Pi continuation whose session was not saved (1167cc0)', 
 
   it('keeps for the run what Pi itself wrote: a saved session file or none', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.constantFrom('ok', 'fail', 'die'), async (behavior) => {
-        const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'pi', model: behavior }] });
-        const end = await waitFor(() => finished(engine.store.get(run.id)), `run ${run.id} to finish`);
-        const written = end.sessionId !== null && existsSync(join(ws.log, 'sessions', end.sessionId));
-        expect(end.sessionSaved).toBe(written);
-        const args = JSON.parse(readFileSync(join(ws.log, `${run.id}.args.json`), 'utf8')) as string[];
-        expect(args[args.indexOf('--session-dir') + 1]).toBe(join(ws.ctx.stateDir, 'pi-sessions'));
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const behavior of ['ok', 'fail', 'die']) {
+          const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'pi', model: behavior }] });
+          const end = await waitFor(() => finished(engine.store.get(run.id)), `run ${run.id} to finish`);
+          const written = end.sessionId !== null && existsSync(join(ws.log, 'sessions', end.sessionId));
+          expect(end.sessionSaved).toBe(written);
+          const args = JSON.parse(readFileSync(join(ws.log, `${run.id}.args.json`), 'utf8')) as string[];
+          expect(args[args.indexOf('--session-dir') + 1]).toBe(join(ws.ctx.stateDir, 'pi-sessions'));
+        }
       }),
-      { numRuns: 3 }
+      { numRuns: 1 }
     );
   }, 60_000);
 });

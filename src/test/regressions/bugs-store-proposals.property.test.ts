@@ -47,7 +47,7 @@ describe('a removal checks the text the author saw before deleting it (fff885a)'
     await fc.assert(
       fc.asyncProperty(chapterSources, fc.nat(), mutation, async (content, pick, change) => {
         const { proposal, sectionId } = removalProposal(content, pick);
-        if (!proposal) return true;
+        fc.pre(proposal !== null);
         const authored = authoredEdit(content, change);
         resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
         setFiles([file(PATH, authored)]);

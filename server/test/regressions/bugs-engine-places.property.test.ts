@@ -89,30 +89,32 @@ function childRecord(parent: Run, id: string): Run {
 describe('an isolated run’s place belongs to the server that owns its workspace (6e604ba)', () => {
   it('waits for a place still being made before it lets go of the workspace', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 0, max: 3 }), async (releaseAfterTicks) => {
-        let release = () => {};
-        const made = new Promise<void>((resolve) => (release = resolve));
-        const { engine, calls } = await setUp((places) => {
-          places.makePlace = async (_ctx, _repo, run) => {
-            calls.made.push(run.id);
-            await made;
-            return { mode: 'sandbox', sandbox: placeName(run.id) };
-          };
-        });
-        const [run] = await start(engine);
-        let closed = false;
-        const closing = engine.close().then(() => {
-          closed = true;
-        });
-        for (let i = 0; i < releaseAfterTicks; i++) await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(closed).toBe(false);
-        release();
-        await closing;
-        expect(closed).toBe(true);
-        expect(engine.get(run.id)?.status).toBe('queued');
-        expect(calls.prepared).toEqual([]);
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const releaseAfterTicks of [0, 1, 2, 3]) {
+          let release = () => {};
+          const made = new Promise<void>((resolve) => (release = resolve));
+          const { engine, calls } = await setUp((places) => {
+            places.makePlace = async (_ctx, _repo, run) => {
+              calls.made.push(run.id);
+              await made;
+              return { mode: 'sandbox', sandbox: placeName(run.id) };
+            };
+          });
+          const [run] = await start(engine);
+          let closed = false;
+          const closing = engine.close().then(() => {
+            closed = true;
+          });
+          for (let i = 0; i < releaseAfterTicks; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+          expect(closed).toBe(false);
+          release();
+          await closing;
+          expect(closed).toBe(true);
+          expect(engine.get(run.id)?.status).toBe('queued');
+          expect(calls.prepared).toEqual([]);
+        }
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   }, 20_000);
 
@@ -138,7 +140,7 @@ describe('an isolated run’s place belongs to the server that owns its workspac
 
   it('removes the place of a run that ended without starting, unless the run is a continuation', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.boolean(), async (continuation) => {
+      fc.asyncProperty(fc.constant(null), async () => {
         let release = () => {};
         const made = new Promise<void>((resolve) => (release = resolve));
         const cancelled = await setUp((places, setupCalls) => {
@@ -170,83 +172,97 @@ describe('an isolated run’s place belongs to the server that owns its workspac
         const [parent] = await start(queued.engine);
         await waitFor(() => finished(queued.engine.get(parent.id)), 'the parent to end');
         await queued.engine.close();
-        const id = newRunId();
-        const base: Run = continuation
-          ? childRecord(parent, id)
-          : {
-              ...parent,
-              id,
-              parentRunId: null,
-              continuation: null,
-              branch: `sakuban/goals-${id}`,
-              worktreePath: join(queued.ws.ctx.worktreeDir, id),
-            };
-        const record: Run = {
-          ...base,
-          status: 'queued',
-          startedAt: null,
-          finishedAt: null,
-          endReason: null,
-          outcome: null,
-          isolation: { mode: 'sandbox', sandbox: placeName(id) },
-        };
-        new RunStore(join(queued.ws.root, '.sakuban/runs'), { worktreeDir: queued.ws.ctx.worktreeDir, stateDir: queued.ws.ctx.stateDir }).save(record);
+        const records: Array<{ record: Run; continuation: boolean }> = [];
+        for (const continuation of [false, true]) {
+          const id = newRunId();
+          const base: Run = continuation
+            ? childRecord(parent, id)
+            : {
+                ...parent,
+                id,
+                parentRunId: null,
+                continuation: null,
+                branch: `sakuban/goals-${id}`,
+                worktreePath: join(queued.ws.ctx.worktreeDir, id),
+              };
+          const record: Run = {
+            ...base,
+            status: 'queued',
+            startedAt: null,
+            finishedAt: null,
+            endReason: null,
+            outcome: null,
+            isolation: { mode: 'sandbox', sandbox: placeName(id) },
+          };
+          new RunStore(join(queued.ws.root, '.sakuban/runs'), { worktreeDir: queued.ws.ctx.worktreeDir, stateDir: queued.ws.ctx.stateDir }).save(record);
+          records.push({ record, continuation });
+        }
         const fresh = await createRunEngine(queued.ws.newContext(), { ...OPTIONS, places: standInPlaces(queued.calls) });
         cleanups.push(() => fresh.close());
-        const ended = await waitFor(() => finished(fresh.get(record.id)), 'the queued record to be settled');
-        expect(ended.endReason).toBe('interrupted');
-        if (continuation) expect(queued.calls.removed).not.toContain(placeName(record.id));
-        else expect(queued.calls.removed).toContain(placeName(record.id));
+        for (const { record, continuation } of records) {
+          const ended = await waitFor(() => finished(fresh.get(record.id)), 'the queued record to be settled');
+          expect(ended.endReason).toBe('interrupted');
+          if (continuation) expect(queued.calls.removed).not.toContain(placeName(record.id));
+          else expect(queued.calls.removed).toContain(placeName(record.id));
+        }
       }),
       { numRuns: 1 }
     );
   }, 40_000);
 
   it('fails the run as work not brought out when the work cannot come out, and keeps its place', async () => {
-    const scenarios = fc.constantFrom('ok', 'fail');
-    const reasons = fc.constantFrom('the daemon said no', 'the volume has been removed', 'the sandbox was busy');
+    const scenarios = ['ok', 'fail'];
+    const reasons = ['the daemon said no', 'the volume has been removed', 'the sandbox was busy'];
     await fc.assert(
-      fc.asyncProperty(scenarios, reasons, async (scenario, reason) => {
-        const { engine, calls } = await setUp((places) => {
-          places.collectPlace = async () => {
-            throw new Error(reason);
-          };
-        });
-        const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: scenario }] });
-        const end = await done(engine, run.id);
-        expect(end.status).toBe('failed');
-        expect(end.endReason).toBe('bring-out-failed');
-        expect(end.error).toContain(reason);
-        expect(end.outcome).toBeNull();
-        expect(calls.removed).toEqual([]);
-        await engine.close();
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const scenario of scenarios) {
+          for (const reason of reasons) {
+            const { engine, calls } = await setUp((places) => {
+              places.collectPlace = async () => {
+                throw new Error(reason);
+              };
+            });
+            const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: scenario }] });
+            const end = await done(engine, run.id);
+            expect(end.status).toBe('failed');
+            expect(end.endReason).toBe('bring-out-failed');
+            expect(end.error).toContain(reason);
+            expect(end.outcome).toBeNull();
+            expect(calls.removed).toEqual([]);
+            await engine.close();
+          }
+        }
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   }, 30_000);
 
   it('keeps the run, its worktree and its place when the place cannot be confirmed removed', async () => {
-    const ops = fc.constantFrom('delete the run', 'remove its worktree');
-    const reasons = fc.constantFrom('the sandbox is still there', 'the Docker daemon did not answer');
+    const ops = ['delete the run', 'remove its worktree'];
+    const reasons = ['the sandbox is still there', 'the Docker daemon did not answer'];
     await fc.assert(
-      fc.asyncProperty(ops, reasons, async (op, reason) => {
-        const { engine } = await setUp((places) => {
-          places.removePlace = async () => {
-            throw new Error(reason);
-          };
-        });
-        const [run] = await start(engine);
-        const end = await done(engine, run.id);
-        expect(end.status).toBe('succeeded');
-        const attempt = op === 'delete the run' ? engine.deleteRun(run.id) : engine.removeWorktree(run.id);
-        await expect(attempt).rejects.toThrow(reason);
-        const kept = engine.get(run.id);
-        expect(kept).toBeDefined();
-        expect(kept!.worktreeRemoved).toBe(false);
-        expect(existsSync(kept!.worktreePath!)).toBe(true);
-        await engine.close();
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const op of ops) {
+          for (const reason of reasons) {
+            const { engine } = await setUp((places) => {
+              places.removePlace = async () => {
+                throw new Error(reason);
+              };
+            });
+            const [run] = await start(engine);
+            const end = await done(engine, run.id);
+            expect(end.status).toBe('succeeded');
+            const attempt = op === 'delete the run' ? engine.deleteRun(run.id) : engine.removeWorktree(run.id);
+            await expect(attempt).rejects.toThrow(reason);
+            const kept = engine.get(run.id);
+            expect(kept).toBeDefined();
+            expect(kept!.worktreeRemoved).toBe(false);
+            expect(existsSync(kept!.worktreePath!)).toBe(true);
+            await engine.close();
+          }
+        }
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   }, 30_000);
 });

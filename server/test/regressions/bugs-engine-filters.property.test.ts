@@ -152,11 +152,11 @@ describe('a commit from a sandbox cannot run the author’s filters, and every r
 
 describe('turn the author’s filters off only where Sakuban lands work unasked (3a64917)', () => {
   it('applies a run’s work to the author’s index through the author’s own clean filter', async () => {
-    const transforms = fc.constantFrom(
+    const transforms = [
       { smudge: 'tr a-z A-Z', apply: (text: string) => text.toUpperCase() },
       { smudge: 'sed -e "s/[aeiou]/_/g"', apply: (text: string) => text.replace(/[aeiou]/g, '_') },
-      { smudge: 'sed -e "s/line/LINE/g"', apply: (text: string) => text.replace(/line/g, 'LINE') }
-    );
+      { smudge: 'sed -e "s/line/LINE/g"', apply: (text: string) => text.replace(/line/g, 'LINE') },
+    ];
     const ws = setup();
     const engine = await createRunEngine(ws.ctx, OPTIONS);
     cleanups.push(() => engine.close());
@@ -164,27 +164,29 @@ describe('turn the author’s filters off only where Sakuban lands work unasked 
     await waitFor(() => finished(engine.get(run.id)), 'the run to end');
     await new Promise((resolve) => setTimeout(resolve, 80));
     await fc.assert(
-      fc.asyncProperty(transforms, async (transform) => {
-        ws.git('config', 'filter.author.smudge', transform.smudge);
-        ws.git('config', 'filter.author.clean', 'cat');
-        ws.git('config', 'filter.author.required', 'true');
-        writeFileSync(join(ws.root, '.gitattributes'), '*.txt filter=author\n');
-        try {
-          await engine.applyCode(run.id);
-          expect(ws.read('notes.txt')).toBe(transform.apply('left uncommitted\n'));
-          expect(ws.read('src/feature.txt')).toBe(transform.apply(`feature for ${run.id}\nline two\n`));
-        } finally {
-          rmSync(join(ws.root, '.gitattributes'), { force: true });
-          ws.git('config', '--unset', 'filter.author.smudge');
-          ws.git('config', '--unset', 'filter.author.clean');
-          ws.git('config', '--unset', 'filter.author.required');
-          ws.git('reset', '-q');
-          rmSync(join(ws.root, 'notes.txt'), { force: true });
-          rmSync(join(ws.root, 'src/feature.txt'), { force: true });
-          await engine.setVerdict(run.id, { verdict: null });
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const transform of transforms) {
+          ws.git('config', 'filter.author.smudge', transform.smudge);
+          ws.git('config', 'filter.author.clean', 'cat');
+          ws.git('config', 'filter.author.required', 'true');
+          writeFileSync(join(ws.root, '.gitattributes'), '*.txt filter=author\n');
+          try {
+            await engine.applyCode(run.id);
+            expect(ws.read('notes.txt')).toBe(transform.apply('left uncommitted\n'));
+            expect(ws.read('src/feature.txt')).toBe(transform.apply(`feature for ${run.id}\nline two\n`));
+          } finally {
+            rmSync(join(ws.root, '.gitattributes'), { force: true });
+            ws.git('config', '--unset', 'filter.author.smudge');
+            ws.git('config', '--unset', 'filter.author.clean');
+            ws.git('config', '--unset', 'filter.author.required');
+            ws.git('reset', '-q');
+            rmSync(join(ws.root, 'notes.txt'), { force: true });
+            rmSync(join(ws.root, 'src/feature.txt'), { force: true });
+            await engine.setVerdict(run.id, { verdict: null });
+          }
         }
       }),
-      { numRuns: 3 }
+      { numRuns: 1 }
     );
   }, 30_000);
 });

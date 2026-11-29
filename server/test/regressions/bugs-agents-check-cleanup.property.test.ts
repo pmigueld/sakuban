@@ -229,52 +229,54 @@ describe('wait for a check’s cleanup before letting the workspace go, stop a g
 
   it('stops what a dead server left in a group whose leader has already exited, whatever the group is still doing', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.stringMatching(/^[a-z][a-z0-9-]{0,8}$/), fc.boolean(), fc.integer({ min: 10, max: 40 }), async (tag, ignoreTerm, interval) => {
-        const ws = setup({});
-        const id = `20260101-${String(sequence++).padStart(9, '0')}-abcdef`;
-        const writes = join(ws.log, `${tag}-writes.txt`);
-        const ready = join(ws.log, `${tag}-child.json`);
-        const child = [
-          ignoreTerm ? "process.on('SIGTERM', () => {})" : '',
-          `setInterval(() => require('node:fs').appendFileSync(${JSON.stringify(writes)}, 'x'), ${interval})`,
-        ].join(';');
-        const leader = [
-          "const { spawn } = require('node:child_process')",
-          "const fs = require('node:fs')",
-          `const made = spawn(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: 'ignore' })`,
-          'made.unref()',
-          `fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify(made.pid))`,
-          'process.exit(0)',
-        ].join(';');
-        const leaderProc = spawn(process.execPath, ['-e', leader], { detached: true, stdio: 'ignore' });
-        cleanups.push(() => {
-          try {
-            process.kill(-leaderProc.pid!, 'SIGKILL');
-          } catch {}
-        });
-        await waitFor(() => existsSync(ready), 'the leader to start its child');
-        const childPid = JSON.parse(readFileSync(ready, 'utf8')) as number;
-        await waitFor(() => !alive(leaderProc.pid!), 'the leader to exit');
-        expect(alive(childPid)).toBe(true);
+      fc.asyncProperty(fc.stringMatching(/^[a-z][a-z0-9-]{0,8}$/), fc.integer({ min: 10, max: 40 }), async (tag, interval) => {
+        for (const ignoreTerm of [false, true]) {
+          const ws = setup({});
+          const id = `20260101-${String(sequence++).padStart(9, '0')}-abcdef`;
+          const writes = join(ws.log, `${tag}-writes.txt`);
+          const ready = join(ws.log, `${tag}-child.json`);
+          const child = [
+            ignoreTerm ? "process.on('SIGTERM', () => {})" : '',
+            `setInterval(() => require('node:fs').appendFileSync(${JSON.stringify(writes)}, 'x'), ${interval})`,
+          ].join(';');
+          const leader = [
+            "const { spawn } = require('node:child_process')",
+            "const fs = require('node:fs')",
+            `const made = spawn(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: 'ignore' })`,
+            'made.unref()',
+            `fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify(made.pid))`,
+            'process.exit(0)',
+          ].join(';');
+          const leaderProc = spawn(process.execPath, ['-e', leader], { detached: true, stdio: 'ignore' });
+          cleanups.push(() => {
+            try {
+              process.kill(-leaderProc.pid!, 'SIGKILL');
+            } catch {}
+          });
+          await waitFor(() => existsSync(ready), 'the leader to start its child');
+          const childPid = JSON.parse(readFileSync(ready, 'utf8')) as number;
+          await waitFor(() => !alive(leaderProc.pid!), 'the leader to exit');
+          expect(alive(childPid)).toBe(true);
 
-        mkdirSync(join(ws.ctx.dataDir, 'runs'), { recursive: true });
-        mkdirSync(ws.ctx.stateDir, { recursive: true });
-        writeFileSync(join(ws.ctx.stateDir, `${id}.run`), '');
-        writeFileSync(
-          join(ws.ctx.stateDir, `${id}.script.json`),
-          JSON.stringify({ kind: 'check', pid: leaderProc.pid, startTime: null })
-        );
-        writeFileSync(
-          join(ws.ctx.dataDir, 'runs', `${id}.json`),
-          JSON.stringify(leftRecord(id, { command: [process.execPath, '-e', leader], startedAt: new Date().toISOString(), finishedAt: null, exitCode: null, signal: null, passed: false, error: null, outputTail: '' }))
-        );
+          mkdirSync(join(ws.ctx.dataDir, 'runs'), { recursive: true });
+          mkdirSync(ws.ctx.stateDir, { recursive: true });
+          writeFileSync(join(ws.ctx.stateDir, `${id}.run`), '');
+          writeFileSync(
+            join(ws.ctx.stateDir, `${id}.script.json`),
+            JSON.stringify({ kind: 'check', pid: leaderProc.pid, startTime: null })
+          );
+          writeFileSync(
+            join(ws.ctx.dataDir, 'runs', `${id}.json`),
+            JSON.stringify(leftRecord(id, { command: [process.execPath, '-e', leader], startedAt: new Date().toISOString(), finishedAt: null, exitCode: null, signal: null, passed: false, error: null, outputTail: '' }))
+          );
 
-        const engine = await engineOf(ws);
-        await waitFor(() => !alive(childPid), 'the group the dead server left to be stopped');
-        expect(engine.store.get(id)?.check).toMatchObject({ passed: false, error: 'Sakuban stopped while it was running' });
-        expect(existsSync(join(ws.ctx.stateDir, `${id}.script.json`))).toBe(false);
+          const engine = await engineOf(ws);
+          await waitFor(() => !alive(childPid), 'the group the dead server left to be stopped');
+          expect(engine.store.get(id)?.check).toMatchObject({ passed: false, error: 'Sakuban stopped while it was running' });
+          expect(existsSync(join(ws.ctx.stateDir, `${id}.script.json`))).toBe(false);
+        }
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   }, 60_000);
 });

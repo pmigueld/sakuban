@@ -84,25 +84,25 @@ describe.skipIf(!withDocker)('a container run refuses a volume that is gone or d
   const containerName = (volume: string) => execFileSync(docker, ['ps', '-a', '--filter', `name=^${volume}$`, '--format', '{{.Names}}'], { encoding: 'utf8' }).trim();
 
   it('accepts a volume exactly when the run’s base commit is in the history of its HEAD, and leaves behind only a clone that may be the run’s work', async () => {
-    const shape = fc.constantFrom('gone', 'no-clone', 'same-branch', 'other-branch', 'unrelated');
     const extra = fc.integer({ min: 0, max: 2 });
     let n = 0;
     await fc.assert(
-      fc.asyncProperty(shape, extra, async (kind, commits) => {
-        n++;
-        const ws = makeWorkspace();
-        cleanups.push(ws.cleanup);
-        const id = `20261119-${String(Date.now()).slice(-9)}-${`${n}`.padStart(6, '0')}`;
-        const run = runOf(ws, id);
-        const repo = (await repoInfo(ws.root))!;
-        const isolation = (await makePlace(ws.ctx, repo, run, 'container', 'pi', () => {})) as Extract<RunIsolation, { mode: 'container' }>;
-        cleanups.push(() => removePlace(ws.ctx, isolation).catch(() => undefined));
-        run.isolation = isolation;
-        const volume = placeName(id);
-        if (kind === 'gone') await removePlace(ws.ctx, isolation);
-        if (kind === 'no-clone') inside(volume, 'rm -rf /work/repo');
-        if (kind === 'same-branch') {
-          for (let i = 0; i < commits; i++) inside(volume, `git -C /work/repo -c user.name=a -c user.email=a@e commit -q --allow-empty -m same${i}`);
+      fc.asyncProperty(extra, async (commits) => {
+        for (const kind of ['gone', 'no-clone', 'same-branch', 'other-branch', 'unrelated']) {
+          n++;
+          const ws = makeWorkspace();
+          cleanups.push(ws.cleanup);
+          const id = `20261119-${String(Date.now()).slice(-9)}-${`${n}`.padStart(6, '0')}`;
+          const run = runOf(ws, id);
+          const repo = (await repoInfo(ws.root))!;
+          const isolation = (await makePlace(ws.ctx, repo, run, 'container', 'pi', () => {})) as Extract<RunIsolation, { mode: 'container' }>;
+          cleanups.push(() => removePlace(ws.ctx, isolation).catch(() => undefined));
+          run.isolation = isolation;
+          const volume = placeName(id);
+          if (kind === 'gone') await removePlace(ws.ctx, isolation);
+          if (kind === 'no-clone') inside(volume, 'rm -rf /work/repo');
+          if (kind === 'same-branch') {
+            for (let i = 0; i < commits; i++) inside(volume, `git -C /work/repo -c user.name=a -c user.email=a@e commit -q --allow-empty -m same${i}`);
         }
         if (kind === 'other-branch') {
           inside(volume, 'git -C /work/repo checkout -q -b elsewhere');
@@ -128,8 +128,9 @@ describe.skipIf(!withDocker)('a container run refuses a volume that is gone or d
         }
         expect(await placeExists(ws.ctx, run.isolation!)).toBe(kind !== 'no-clone');
         await removePlace(ws.ctx, isolation);
+        }
       }),
-      { numRuns: 4 }
+      { numRuns: 1 }
     );
   }, 5 * 60_000);
 });

@@ -25,37 +25,39 @@ const LINGERING = [
 describe('harden the run engine after review (834f4f6)', () => {
   it('kills what is left in the group after the grace period when the run is finalised', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.constantFrom(200, 400), async (graceMs) => {
-        const ws: TestWorkspace = makeWorkspace({
-          agents: {
-            lingering: {
-              label: 'Lingering',
-              command: [process.execPath, '-e', LINGERING],
-              prompt: 'stdin',
-              parser: 'text',
-              models: ['only'],
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const graceMs of [200, 400]) {
+          const ws: TestWorkspace = makeWorkspace({
+            agents: {
+              lingering: {
+                label: 'Lingering',
+                command: [process.execPath, '-e', LINGERING],
+                prompt: 'stdin',
+                parser: 'text',
+                models: ['only'],
+              },
             },
-          },
-        });
-        cleanups.push(ws.cleanup);
-        const engine = await createRunEngine(ws.ctx, { pollMs: 30, killGraceMs: graceMs });
-        cleanups.push(() => engine.close());
-        const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'lingering', model: 'only' }] });
-        const pidFile = join(run.worktreePath!, 'leftover.pid');
-        await waitFor(() => existsSync(pidFile), 'the helper to write its pid');
-        const pid = Number(readFileSync(pidFile, 'utf8'));
-        cleanups.push(() => {
-          try {
-            process.kill(pid, 'SIGKILL');
-          } catch {}
-        });
-        const end = await waitFor(() => finished(engine.get(run.id)), 'the run to end');
-        expect(end.status).toBe('succeeded');
-        await waitFor(() => !processAlive(pid, null), 'the helper to be killed after the grace period', graceMs + 3000);
-        expect(processAlive(pid, null)).toBe(false);
-        await engine.close();
+          });
+          cleanups.push(ws.cleanup);
+          const engine = await createRunEngine(ws.ctx, { pollMs: 30, killGraceMs: graceMs });
+          cleanups.push(() => engine.close());
+          const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'lingering', model: 'only' }] });
+          const pidFile = join(run.worktreePath!, 'leftover.pid');
+          await waitFor(() => existsSync(pidFile), 'the helper to write its pid');
+          const pid = Number(readFileSync(pidFile, 'utf8'));
+          cleanups.push(() => {
+            try {
+              process.kill(pid, 'SIGKILL');
+            } catch {}
+          });
+          const end = await waitFor(() => finished(engine.get(run.id)), 'the run to end');
+          expect(end.status).toBe('succeeded');
+          await waitFor(() => !processAlive(pid, null), 'the helper to be killed after the grace period', graceMs + 3000);
+          expect(processAlive(pid, null)).toBe(false);
+          await engine.close();
+        }
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   }, 30_000);
 });

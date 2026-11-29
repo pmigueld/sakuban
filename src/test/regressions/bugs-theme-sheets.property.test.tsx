@@ -54,16 +54,18 @@ describe('close six findings from review of the rebuilt interface (a1e6c45)', ()
   test('the loading and error states write on a sheet, not straight on the desk', () => {
     const phases = ['loading', 'error'] as const;
     fc.assert(
-      fc.property(fc.constantFrom(...phases), plain, (phase, error) => {
-        resetState({ phase, error });
-        const { container } = render(<App />);
-        try {
-          const state = container.querySelector('.app-state');
-          expect(state, `the ${phase} state fills the window`).not.toBeNull();
-          expect(pageInksOutsideASheet(state!), `phase ${phase}`).toEqual([]);
-          if (phase === 'error') expect(state!.querySelector('.app-note'), 'the error is on a sheet').not.toBeNull();
-        } finally {
-          cleanup();
+      fc.property(plain, (error) => {
+        for (const phase of phases) {
+          resetState({ phase, error });
+          const { container } = render(<App />);
+          try {
+            const state = container.querySelector('.app-state');
+            expect(state, `the ${phase} state fills the window`).not.toBeNull();
+            expect(pageInksOutsideASheet(state!), `phase ${phase}`).toEqual([]);
+            if (phase === 'error') expect(state!.querySelector('.app-note'), 'the error is on a sheet').not.toBeNull();
+          } finally {
+            cleanup();
+          }
         }
       }),
       { numRuns: 2 }

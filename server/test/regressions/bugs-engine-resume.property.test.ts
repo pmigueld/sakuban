@@ -32,43 +32,46 @@ describe('resume a run that stopped early (e1bfca9)', () => {
     cleanups.push(ws.cleanup);
     const engine = await createRunEngine(ws.ctx, OPTIONS);
     cleanups.push(() => engine.close());
-    const endings = fc.constantFrom(...(Object.keys(CLAUSES) as RunEndReason[]));
     let round = 0;
     await fc.assert(
-      fc.asyncProperty(endings, fc.boolean(), fc.stringMatching(/^[a-z ]{3,80}$/), async (endReason, resume, saidSome) => {
-        round++;
-        const [parent] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: 'haiku' }] });
-        const end = await done(engine, parent.id);
-        const error = saidSome ? `the agent said: ${saidSome}` : null;
-        const ending: Run = {
-          ...engine.store.get(parent.id)!,
-          status: endReason === 'cancelled' ? 'cancelled' : 'failed',
-          endReason,
-          error,
-          resetsAt: endReason === 'usage-limit' ? new Date(1790000000 * 1000).toISOString() : null,
-          finishedAt: new Date().toISOString(),
-        };
-        engine.store.save(ending);
-        if (resume) {
-          const child = await engine.resume(parent.id);
-          expect(child.continuation).toBe('resume');
-          const note = engine.context(child.id).context;
-          expect(note.startsWith('<sakuban_resume')).toBe(true);
-          expect(note).toContain('did not finish:');
-          expect(note).toContain(CLAUSES[endReason]!);
-          await done(engine, child.id);
-        } else {
-          ws.write('spec/01-intro.md', INTRO.replace('Build a feature.', `Build a feature, round ${round}.`));
-          const child = await engine.cont(parent.id);
-          expect(child.continuation).toBe('changes');
-          const note = engine.context(child.id).context;
-          expect(note.startsWith('<sakuban_continue')).toBe(true);
-          expect(note).toContain('Your last turn did not finish:');
-          expect(note).toContain(CLAUSES[endReason]!);
-          await done(engine, child.id);
+      fc.asyncProperty(fc.stringMatching(/^[a-z ]{3,80}$/), async (saidSome) => {
+        for (const endReason of Object.keys(CLAUSES) as RunEndReason[]) {
+          for (const resume of [false, true]) {
+            round++;
+            const [parent] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: 'haiku' }] });
+            await done(engine, parent.id);
+            const error = saidSome ? `the agent said: ${saidSome}` : null;
+            const ending: Run = {
+              ...engine.store.get(parent.id)!,
+              status: endReason === 'cancelled' ? 'cancelled' : 'failed',
+              endReason,
+              error,
+              resetsAt: endReason === 'usage-limit' ? new Date(1790000000 * 1000).toISOString() : null,
+              finishedAt: new Date().toISOString(),
+            };
+            engine.store.save(ending);
+            if (resume) {
+              const child = await engine.resume(parent.id);
+              expect(child.continuation).toBe('resume');
+              const note = engine.context(child.id).context;
+              expect(note.startsWith('<sakuban_resume')).toBe(true);
+              expect(note).toContain('did not finish:');
+              expect(note).toContain(CLAUSES[endReason]!);
+              await done(engine, child.id);
+            } else {
+              ws.write('spec/01-intro.md', INTRO.replace('Build a feature.', `Build a feature, round ${round}.`));
+              const child = await engine.cont(parent.id);
+              expect(child.continuation).toBe('changes');
+              const note = engine.context(child.id).context;
+              expect(note.startsWith('<sakuban_continue')).toBe(true);
+              expect(note).toContain('Your last turn did not finish:');
+              expect(note).toContain(CLAUSES[endReason]!);
+              await done(engine, child.id);
+            }
+          }
         }
       }),
-      { numRuns: 3 }
+      { numRuns: 1 }
     );
   }, 60_000);
 
@@ -96,29 +99,33 @@ describe('resume a run that stopped early (e1bfca9)', () => {
     cleanups.push(() => engine.close());
     const badSessions = ['-rf', 'has space', 'has/slash', 'has;semi', 'has\nnewline', '.leading-dot', 'x'.repeat(201)];
     const badModels = ['-model', ' leading', 'trailing ', 'has\nnewline', 'x'.repeat(201)];
-    const cases = fc.oneof(
-      fc.record({ field: fc.constant('session' as const), value: fc.constantFrom(...badSessions), resume: fc.boolean() }),
-      fc.record({ field: fc.constant('model' as const), value: fc.constantFrom(...badModels), resume: fc.boolean() })
-    );
+    const cases: Array<{ field: 'session' | 'model'; value: string; resume: boolean }> = [
+      ...badSessions.map((value) => ({ field: 'session' as const, value, resume: true })),
+      ...badModels.map((value) => ({ field: 'model' as const, value, resume: true })),
+      ...badSessions.map((value) => ({ field: 'session' as const, value, resume: false })),
+      ...badModels.map((value) => ({ field: 'model' as const, value, resume: false })),
+    ];
     let round = 0;
     await fc.assert(
-      fc.asyncProperty(cases, async ({ field, value, resume }) => {
-        round++;
+      fc.asyncProperty(fc.constant(null), async () => {
         const [parent] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: 'haiku' }] });
         await done(engine, parent.id);
         const record = engine.store.get(parent.id)!;
-        engine.store.save({
-          ...record,
-          ...(resume ? { status: 'failed' as const, endReason: 'interrupted' as const } : {}),
-          [field === 'session' ? 'sessionId' : 'model']: value,
-        });
-        if (!resume) ws.write('spec/01-intro.md', INTRO.replace('Build a feature.', `Build a feature, validation ${round}.`));
-        const attempt = resume ? engine.resume(parent.id) : engine.cont(parent.id);
-        if (field === 'session') await expect(attempt).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/cannot be resumed/) });
-        else await expect(attempt).rejects.toMatchObject({ status: 400 });
+        for (const { field, value, resume } of cases) {
+          round++;
+          engine.store.save({
+            ...record,
+            ...(resume ? { status: 'failed' as const, endReason: 'interrupted' as const } : {}),
+            [field === 'session' ? 'sessionId' : 'model']: value,
+          });
+          if (!resume) ws.write('spec/01-intro.md', INTRO.replace('Build a feature.', `Build a feature, validation ${round}.`));
+          const attempt = resume ? engine.resume(parent.id) : engine.cont(parent.id);
+          if (field === 'session') await expect(attempt).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/cannot be resumed/) });
+          else await expect(attempt).rejects.toMatchObject({ status: 400 });
+        }
         expect(engine.store.all().filter((run) => run.parentRunId === parent.id)).toEqual([]);
       }),
-      { numRuns: 3 }
+      { numRuns: 1 }
     );
   }, 60_000);
 });

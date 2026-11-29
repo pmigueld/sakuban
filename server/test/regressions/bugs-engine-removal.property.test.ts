@@ -30,15 +30,17 @@ describe('a server waits for its places, and stranded work can come out again (7
     });
     const saved = process.env.PATH;
     await fc.assert(
-      fc.asyncProperty(fc.constantFrom<'container' | 'sandbox'>('container', 'sandbox'), fc.integer({ min: 0, max: 100 }), async (mode, n) => {
-        const id = `20261119-${String(Date.now()).slice(-9)}-${String(n).padStart(6, '0')}`;
-        process.env.PATH = empty;
-        try {
-          await expect(removePlace(ws.ctx, isolationOf(mode, id))).rejects.toThrow(
-            mode === 'container' ? /Docker is not available/ : /sandbox tool is not available/
-          );
-        } finally {
-          process.env.PATH = saved;
+      fc.asyncProperty(fc.integer({ min: 0, max: 100 }), async (n) => {
+        for (const mode of ['container', 'sandbox'] as const) {
+          const id = `20261119-${String(Date.now()).slice(-9)}-${String(n).padStart(6, '0')}`;
+          process.env.PATH = empty;
+          try {
+            await expect(removePlace(ws.ctx, isolationOf(mode, id))).rejects.toThrow(
+              mode === 'container' ? /Docker is not available/ : /sandbox tool is not available/
+            );
+          } finally {
+            process.env.PATH = saved;
+          }
         }
       }),
       { numRuns: 3 }

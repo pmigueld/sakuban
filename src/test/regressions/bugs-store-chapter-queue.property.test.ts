@@ -147,14 +147,14 @@ describe('close three gaps found in review of the session and the edit queue (59
         fc.scheduler(),
         async (content, suffix, scheduler) => {
           const chapter0 = parseChapter({ path: PATH, content });
-          if (chapter0.sections.length < 2) return true;
+          fc.pre(chapter0.sections.length >= 2);
           const last = chapter0.sections[chapter0.sections.length - 1];
           const base = sectionSource(chapter0, last);
           const draft = `${base}\n${suffix.join('\n')}`;
 
           const afterAdd = insertSection(chapter0, { after: last, asChild: false }).content;
           const chapter1 = parseChapter({ path: PATH, content: afterAdd });
-          if (!chapter1.sections.some((candidate) => candidate.title === 'New section')) return true;
+          fc.pre(chapter1.sections.some((candidate) => candidate.title === 'New section'));
           const moved = chapter1.sections.find((candidate) => candidate.id === last.id);
           const sameText = moved !== undefined && sectionSource(chapter1, moved) === base;
           const next = sameText ? replaceSectionSource(chapter1, moved, draft) : null;

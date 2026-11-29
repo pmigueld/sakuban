@@ -74,22 +74,24 @@ describe('a commit from a sandbox cannot run the author’s filters, and every r
 
   it('refuses the sandbox when a URL’s host cannot be named exactly, naming the remote but not the URL', async () => {
     const secrets = fc.stringMatching(/^[a-z0-9]{6,12}$/);
-    const forms = fc.constantFrom('ext::sh -c "echo SECRET"', 'https://2130706433/SECRET', 'https://user:SECRET@ex%61mple.com/me/repo.git');
+    const forms = ['ext::sh -c "echo SECRET"', 'https://2130706433/SECRET', 'https://user:SECRET@ex%61mple.com/me/repo.git'];
     await fc.assert(
-      fc.asyncProperty(fc.stringMatching(/^[a-z]{3,6}$/), secrets, forms, async (name, secret, form) => {
-        const ws = setup();
-        const url = form.replace('SECRET', secret);
-        ws.git('remote', 'add', name, url);
-        let message = '';
-        try {
-          await remoteHosts(ws.root);
-        } catch (error) {
-          message = (error as Error).message;
+      fc.asyncProperty(fc.stringMatching(/^[a-z]{3,6}$/), secrets, async (name, secret) => {
+        for (const form of forms) {
+          const ws = setup();
+          const url = form.replace('SECRET', secret);
+          ws.git('remote', 'add', name, url);
+          let message = '';
+          try {
+            await remoteHosts(ws.root);
+          } catch (error) {
+            message = (error as Error).message;
+          }
+          expect(message).toContain(`remote "${name}"`);
+          expect(message).not.toContain(secret);
         }
-        expect(message).toContain(`remote "${name}"`);
-        expect(message).not.toContain(secret);
       }),
-      { numRuns: 3 }
+      { numRuns: 1 }
     );
   });
 });

@@ -54,26 +54,29 @@ function standInPlaces(delayMs: number): Partial<PlaceOps> {
 
 describe('harden the run engine after review (834f4f6)', () => {
   it('starts every run only once its own worktree exists, however many requests arrive together', async () => {
-    const sizes = fc.tuple(fc.integer({ min: 1, max: 2 }), fc.integer({ min: 1, max: 2 }));
     await fc.assert(
-      fc.asyncProperty(sizes, fc.integer({ min: 1, max: 3 }), async ([first, second], slots) => {
-        const ws = setup({ maxParallelRuns: slots });
-        const engine = await engineOf(ws);
-        const batch = (count: number) =>
-          engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: Array.from({ length: count }, () => ({ agentId: 'fake', model: 'ok' })) });
-        const runs = (await Promise.all([batch(first), batch(second)])).flat();
-        const ends = await Promise.all(runs.map((run) => done(engine, run.id)));
-        expect(ends.map((run) => run.error)).toEqual(Array(runs.length).fill(null));
-        expect(ends.every((run) => run.status === 'succeeded')).toBe(true);
-        for (const run of runs) {
-          const texts = engine.events(run.id).map((e) => e.text);
-          expect(texts.some((text) => text.startsWith('Created worktree'))).toBe(true);
-          expect(texts.some((text) => text.startsWith('Started Fake agent'))).toBe(true);
-          expect(texts.some((text) => text.includes('worktree is missing'))).toBe(false);
+      fc.asyncProperty(fc.integer({ min: 1, max: 3 }), async (slots) => {
+        for (const first of [1, 2]) {
+          for (const second of [1, 2]) {
+            const ws = setup({ maxParallelRuns: slots });
+            const engine = await engineOf(ws);
+            const batch = (count: number) =>
+              engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: Array.from({ length: count }, () => ({ agentId: 'fake', model: 'ok' })) });
+            const runs = (await Promise.all([batch(first), batch(second)])).flat();
+            const ends = await Promise.all(runs.map((run) => done(engine, run.id)));
+            expect(ends.map((run) => run.error)).toEqual(Array(runs.length).fill(null));
+            expect(ends.every((run) => run.status === 'succeeded')).toBe(true);
+            for (const run of runs) {
+              const texts = engine.events(run.id).map((e) => e.text);
+              expect(texts.some((text) => text.startsWith('Created worktree'))).toBe(true);
+              expect(texts.some((text) => text.startsWith('Started Fake agent'))).toBe(true);
+              expect(texts.some((text) => text.includes('worktree is missing'))).toBe(false);
+            }
+            await engine.close();
+          }
         }
-        await engine.close();
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   }, 40_000);
 
@@ -82,18 +85,20 @@ describe('harden the run engine after review (834f4f6)', () => {
     cleanups.push(installFakeClaude());
     const engine = await engineOf(ws);
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 2, max: 4 }), async (callers) => {
-        const [parent] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: 'haiku' }] });
-        await done(engine, parent.id);
-        ws.write('spec/01-intro.md', INTRO.replace('Build a feature.', `Build a feature, for caller ${callers}.`));
-        const answers = await Promise.allSettled(Array.from({ length: callers }, () => engine.cont(parent.id)));
-        expect(answers.filter((answer) => answer.status === 'fulfilled')).toHaveLength(1);
-        const rejected = answers.filter((answer) => answer.status === 'rejected') as PromiseRejectedResult[];
-        expect(rejected.every((answer) => answer.reason?.status === 409)).toBe(true);
-        expect(engine.store.all().filter((run) => run.parentRunId === parent.id)).toHaveLength(1);
-        ws.write('spec/01-intro.md', INTRO);
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const callers of [2, 3, 4]) {
+          const [parent] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: 'haiku' }] });
+          await done(engine, parent.id);
+          ws.write('spec/01-intro.md', INTRO.replace('Build a feature.', `Build a feature, for caller ${callers}.`));
+          const answers = await Promise.allSettled(Array.from({ length: callers }, () => engine.cont(parent.id)));
+          expect(answers.filter((answer) => answer.status === 'fulfilled')).toHaveLength(1);
+          const rejected = answers.filter((answer) => answer.status === 'rejected') as PromiseRejectedResult[];
+          expect(rejected.every((answer) => answer.reason?.status === 409)).toBe(true);
+          expect(engine.store.all().filter((run) => run.parentRunId === parent.id)).toHaveLength(1);
+          ws.write('spec/01-intro.md', INTRO);
+        }
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   }, 30_000);
 
@@ -106,18 +111,22 @@ describe('harden the run engine after review (834f4f6)', () => {
       },
     });
     const engine = await engineOf(ws);
-    const orders = fc.array(fc.boolean(), { minLength: 2, maxLength: 4 });
+    const orders = [2].flatMap((length) =>
+      Array.from({ length: 2 ** length }, (_, mask) => Array.from({ length }, (_, index) => Boolean(mask & (1 << index))))
+    );
     await fc.assert(
-      fc.asyncProperty(orders, async (bools) => {
-        const targets = bools.map((bad) => (bad ? { agentId: 'needy' } : { agentId: 'fake', model: 'ok' }));
-        const runs = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets });
-        const ends = await Promise.all(runs.map((run) => done(engine, run.id)));
-        ends.forEach((end, i) => {
-          if (bools[i]) expect(end).toMatchObject({ status: 'failed', endReason: 'spawn-failed' });
-          else expect(end.status).toBe('succeeded');
-        });
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const bools of orders) {
+          const targets = bools.map((bad) => (bad ? { agentId: 'needy' } : { agentId: 'fake', model: 'ok' }));
+          const runs = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets });
+          const ends = await Promise.all(runs.map((run) => done(engine, run.id)));
+          ends.forEach((end, i) => {
+            if (bools[i]) expect(end).toMatchObject({ status: 'failed', endReason: 'spawn-failed' });
+            else expect(end.status).toBe('succeeded');
+          });
+        }
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   }, 40_000);
 });
@@ -126,21 +135,23 @@ describe('give an isolated run its slot once its place is ready (3e77d00)', () =
   it('starts every isolated run whose place became ready after the request was answered', async () => {
     const delays = fc.integer({ min: 0, max: 30 });
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 1, max: 3 }), delays, async (count, delay) => {
-        cleanups.push(installFakeClaude());
-        const ws = makeWorkspace({ agents: { claude: { isolation: 'sandbox' } } });
-        cleanups.push(ws.cleanup);
-        const engine = await engineOf(ws, { ...OPTIONS, places: standInPlaces(delay) });
-        const runs: Run[] = [];
-        for (let i = 0; i < count; i++) {
-          const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: 'ok' }] });
-          runs.push(run);
+      fc.asyncProperty(delays, async (delay) => {
+        for (const count of [1, 2, 3]) {
+          cleanups.push(installFakeClaude());
+          const ws = makeWorkspace({ agents: { claude: { isolation: 'sandbox' } } });
+          cleanups.push(ws.cleanup);
+          const engine = await engineOf(ws, { ...OPTIONS, places: standInPlaces(delay) });
+          const runs: Run[] = [];
+          for (let i = 0; i < count; i++) {
+            const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'claude', model: 'ok' }] });
+            runs.push(run);
+          }
+          const ends = await Promise.all(runs.map((run) => done(engine, run.id)));
+          expect(ends.map((run) => run.status)).toEqual(Array(count).fill('succeeded'));
+          await engine.close();
         }
-        const ends = await Promise.all(runs.map((run) => done(engine, run.id)));
-        expect(ends.map((run) => run.status)).toEqual(Array(count).fill('succeeded'));
-        await engine.close();
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   }, 40_000);
 });

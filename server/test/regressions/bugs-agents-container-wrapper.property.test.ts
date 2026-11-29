@@ -100,18 +100,22 @@ describe('a container command that is stopped takes what it started with it (4c9
 
   it('never calls a command that is no group’s leader stopped, whichever of the group’s members is recorded', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 1, max: 3 }), fc.integer({ min: 0, max: 2 }), pidFileName(), async (count, pick, pidName) => {
-        const dir = sample();
-        const pidFile = path.join(dir, pidName);
-        const running = Array.from({ length: count }, () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }));
-        for (const child of running) if (child.pid) children.push(child.pid);
-        const chosen = running[pick % running.length];
-        writeFileSync(pidFile, String(chosen.pid));
-        mkdirSync(`${pidFile}.claim`);
-        const stop = runScript(STOP_COMMAND, pidFile, 'true', dir);
-        expect(stop.status).toBe(1);
+      fc.asyncProperty(pidFileName(), async (pidName) => {
+        for (const count of [1, 2, 3]) {
+          for (let pick = 0; pick < count; pick++) {
+            const dir = sample();
+            const pidFile = path.join(dir, pidName);
+            const running = Array.from({ length: count }, () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }));
+            for (const child of running) if (child.pid) children.push(child.pid);
+            const chosen = running[pick % running.length];
+            writeFileSync(pidFile, String(chosen.pid));
+            mkdirSync(`${pidFile}.claim`);
+            const stop = runScript(STOP_COMMAND, pidFile, 'true', dir);
+            expect(stop.status).toBe(1);
+          }
+        }
       }),
-      { numRuns: 2 }
+      { numRuns: 1 }
     );
   }, 20_000);
 });

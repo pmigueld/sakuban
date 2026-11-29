@@ -31,22 +31,26 @@ async function settled(actor: Actor): Promise<void> {
 describe('a server waits for its places, and stranded work can come out again (7d596ca)', () => {
   it('makes one request however many times Bring the work out is clicked while it is out', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 1, max: 3 }), fc.boolean(), async (clicks, succeeds) => {
-        const outcomes = Array.from({ length: clicks }, () => (succeeds ? { ok: true as const } : { ok: false as const, error: 'the daemon said no' }));
-        const { actor, calls } = actorWith(outcomes);
-        for (let i = 0; i < clicks; i++) actor.send({ type: 'BRING_OUT' });
-        await settled(actor);
-        expect(calls()).toBe(1);
-        if (succeeds) {
-          expect(actor.getSnapshot().matches('idle')).toBe(true);
-          expect(actor.getSnapshot().context.error).toBeNull();
-        } else {
-          expect(actor.getSnapshot().matches('failed')).toBe(true);
-          expect(actor.getSnapshot().context.error).toBe('the daemon said no');
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const clicks of [1, 2, 3]) {
+          for (const succeeds of [false, true]) {
+            const outcomes = Array.from({ length: clicks }, () => (succeeds ? { ok: true as const } : { ok: false as const, error: 'the daemon said no' }));
+            const { actor, calls } = actorWith(outcomes);
+            for (let i = 0; i < clicks; i++) actor.send({ type: 'BRING_OUT' });
+            await settled(actor);
+            expect(calls()).toBe(1);
+            if (succeeds) {
+              expect(actor.getSnapshot().matches('idle')).toBe(true);
+              expect(actor.getSnapshot().context.error).toBeNull();
+            } else {
+              expect(actor.getSnapshot().matches('failed')).toBe(true);
+              expect(actor.getSnapshot().context.error).toBe('the daemon said no');
+            }
+            actor.stop();
+          }
         }
-        actor.stop();
       }),
-      { numRuns: 4 }
+      { numRuns: 1 }
     );
   });
 
@@ -76,24 +80,28 @@ describe('a server waits for its places, and stranded work can come out again (7
 
   it('goes back to idle, with nothing to say, when it is reset from any phase', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 0, max: 2 }), fc.boolean(), async (extraClicks, resetWhileOut) => {
-        const outcomes = Array.from({ length: 2 + extraClicks }, () => ({ ok: false as const, error: 'still stuck' }));
-        const { actor } = actorWith(outcomes);
-        for (let i = 0; i < extraClicks; i++) actor.send({ type: 'BRING_OUT' });
-        if (resetWhileOut) {
-          actor.send({ type: 'BRING_OUT' });
-          actor.send({ type: 'RESET' });
-        } else {
-          await settled(actor);
-          actor.send({ type: 'RESET' });
+      fc.asyncProperty(fc.constant(null), async () => {
+        for (const extraClicks of [0, 1, 2]) {
+          for (const resetWhileOut of [false, true]) {
+            const outcomes = Array.from({ length: 2 + extraClicks }, () => ({ ok: false as const, error: 'still stuck' }));
+            const { actor } = actorWith(outcomes);
+            for (let i = 0; i < extraClicks; i++) actor.send({ type: 'BRING_OUT' });
+            if (resetWhileOut) {
+              actor.send({ type: 'BRING_OUT' });
+              actor.send({ type: 'RESET' });
+            } else {
+              await settled(actor);
+              actor.send({ type: 'RESET' });
+            }
+            expect(actor.getSnapshot().matches('idle')).toBe(true);
+            expect(actor.getSnapshot().context.error).toBeNull();
+            await settled(actor);
+            expect(actor.getSnapshot().matches('idle')).toBe(true);
+            actor.stop();
+          }
         }
-        expect(actor.getSnapshot().matches('idle')).toBe(true);
-        expect(actor.getSnapshot().context.error).toBeNull();
-        await settled(actor);
-        expect(actor.getSnapshot().matches('idle')).toBe(true);
-        actor.stop();
       }),
-      { numRuns: 4 }
+      { numRuns: 1 }
     );
   });
 });

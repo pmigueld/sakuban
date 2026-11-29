@@ -125,35 +125,39 @@ describe('end a command only once the group it started is empty (a64ee96)', () =
 
   it('leaves nothing of the group running when it says the command ended, and keeps the command’s own verdict', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.integer({ min: 1, max: 3 }), fc.boolean(), fc.integer({ min: 10, max: 40 }), async (children, ignore, interval) => {
-        const dir = folder();
-        let leader: number | null = null;
-        const written = join(dir, 'written.txt');
-        const pidsFile = join(dir, 'pids.json');
-        const handle = run(leaderCode(children, ignore, interval, written, pidsFile), {
-          cwd: dir,
-          killGraceMs: 100,
-          onSpawn: (pid) => (leader = pid),
-        });
-        try {
-          const result = await handle.done;
-          expect(result.exitCode).toBe(0);
-          expect(result.passed).toBe(true);
-          expect(result.error).toBeNull();
-          const pids = JSON.parse(readFileSync(pidsFile, 'utf8')) as number[];
-          for (const pid of pids) expect(() => process.kill(pid, 0), `child ${pid}`).toThrow();
-          const size = existsSync(written) ? statSync(written).size : 0;
-          await new Promise((resolve) => setTimeout(resolve, interval * 3 + 40));
-          expect(existsSync(written) ? statSync(written).size : 0).toBe(size);
-        } finally {
-          if (leader !== null) {
+      fc.asyncProperty(fc.integer({ min: 10, max: 40 }), async (interval) => {
+        for (const children of [1, 2, 3]) {
+          for (const ignore of [false, true]) {
+            const dir = folder();
+            let leader: number | null = null;
+            const written = join(dir, 'written.txt');
+            const pidsFile = join(dir, 'pids.json');
+            const handle = run(leaderCode(children, ignore, interval, written, pidsFile), {
+              cwd: dir,
+              killGraceMs: 100,
+              onSpawn: (pid) => (leader = pid),
+            });
             try {
-              process.kill(-leader, 'SIGKILL');
-            } catch {}
+              const result = await handle.done;
+              expect(result.exitCode).toBe(0);
+              expect(result.passed).toBe(true);
+              expect(result.error).toBeNull();
+              const pids = JSON.parse(readFileSync(pidsFile, 'utf8')) as number[];
+              for (const pid of pids) expect(() => process.kill(pid, 0), `child ${pid}`).toThrow();
+              const size = existsSync(written) ? statSync(written).size : 0;
+              await new Promise((resolve) => setTimeout(resolve, interval * 3 + 40));
+              expect(existsSync(written) ? statSync(written).size : 0).toBe(size);
+            } finally {
+              if (leader !== null) {
+                try {
+                  process.kill(-leader, 'SIGKILL');
+                } catch {}
+              }
+            }
           }
         }
       }),
-      { numRuns: 4 }
+      { numRuns: 1 }
     );
   }, 30_000);
 });

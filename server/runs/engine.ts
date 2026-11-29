@@ -2026,11 +2026,16 @@ export class RunEngine {
     const shared = this.store.all().some((r) => r.id !== run.id && r.branch !== null && r.branch === run.branch);
     if (!shared) {
       let repo = await repositoryPaths(this.ctx.root);
+      let gitMissing = false;
       if (repo && run.branch) {
-        const listed = await this.worktrees(repo).catch((error: unknown) => {
-          if (typeof (error as NodeJS.ErrnoException | null)?.code === 'string') return [];
-          throw error;
-        });
+        let listed: WorktreeInfo[] = [];
+        try {
+          listed = await this.worktrees(repo);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') throw error;
+          gitMissing = true;
+          repo = null;
+        }
         const elsewhere = listed.find(
           (w) => w.branch === run.branch && (!run.worktreePath || !samePath(w.path, run.worktreePath))
         );
@@ -2040,7 +2045,7 @@ export class RunEngine {
       }
       if (run.isolation) {
         await this.places.removePlace(this.ctx, run.isolation);
-        repo = await repositoryPaths(this.ctx.root);
+        if (!gitMissing) repo = await repositoryPaths(this.ctx.root);
       }
       if (run.worktreePath && !run.worktreeRemoved) await this.dropWorktree(run.worktreePath, repo);
       if (repo && run.branch && (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).code === 0) {

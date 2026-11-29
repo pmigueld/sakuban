@@ -19,6 +19,16 @@ vi.mock('../isolation.ts', async (original) => ({
   isolationProblem: async () => null,
 }));
 
+const spawnFailure = vi.hoisted(() => ({ error: null as NodeJS.ErrnoException | null }));
+vi.mock('node:child_process', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:child_process')>();
+  const execFile = ((...args: unknown[]) => {
+    if (spawnFailure.error) throw spawnFailure.error;
+    return (real.execFile as (...rest: unknown[]) => unknown)(...args);
+  }) as typeof real.execFile;
+  return { ...real, execFile };
+});
+
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
@@ -455,6 +465,23 @@ describe('removing a place', () => {
     expect(engine.get(run.id)!.worktreeRemoved).toBe(false);
     expect(existsSync(engine.get(run.id)!.worktreePath!)).toBe(true);
   });
+
+  it('stops before removing anything when spawning git fails for another reason', async () => {
+    const { engine, calls } = await setUpWith(() => {});
+    calls.release();
+    const [run] = await start(engine);
+    await waitFor(() => finished(engine.get(run.id)), 'the run to end');
+
+    spawnFailure.error = Object.assign(new Error('spawn git EMFILE'), { code: 'EMFILE' });
+    try {
+      await expect(engine.deleteRun(run.id)).rejects.toMatchObject({ code: 'EMFILE' });
+    } finally {
+      spawnFailure.error = null;
+    }
+    expect(calls.removed).toEqual([]);
+    expect(engine.get(run.id)).toBeDefined();
+    expect(existsSync(engine.get(run.id)!.worktreePath!)).toBe(true);
+  }, 30_000);
 
   it('keeps the run and its worktree when the program that would remove its place is missing', async () => {
     const { engine, calls } = await setUpWith((places) => {

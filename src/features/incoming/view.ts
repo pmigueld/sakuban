@@ -1,6 +1,5 @@
-import { useMemo } from 'react';
 import { IncomingEntry, ProposalDecision, SpecFileData, chapterKeyOf, listProposals } from '../../core';
-import { useApp } from '../../store/store';
+import { useApp, type AppState } from '../../store/store';
 
 export interface IncomingView {
   sections: Map<string, IncomingEntry[]>;
@@ -47,15 +46,19 @@ function compute(
 
 let cached: { files: SpecFileData[]; entries: IncomingEntry[]; decisions: Record<string, Record<string, ProposalDecision>>; view: IncomingView } | null = null;
 
+export function incomingViewOf(state: Pick<AppState, 'files' | 'incoming' | 'incomingDecisions'>): IncomingView {
+  const { files, incoming: entries, incomingDecisions: decisions } = state;
+  if (entries === null) return EMPTY;
+  if (cached && cached.files === files && cached.entries === entries && cached.decisions === decisions) return cached.view;
+  const view = compute(files, entries, decisions);
+  cached = { files, entries, decisions, view };
+  return view;
+}
+
 export function useIncomingView(): IncomingView {
-  const files = useApp((state) => state.files);
-  const entries = useApp((state) => state.incoming);
-  const decisions = useApp((state) => state.incomingDecisions);
-  return useMemo(() => {
-    if (entries === null) return EMPTY;
-    if (cached && cached.files === files && cached.entries === entries && cached.decisions === decisions) return cached.view;
-    const view = compute(files, entries, decisions);
-    cached = { files, entries, decisions, view };
-    return view;
-  }, [files, entries, decisions]);
+  return useApp(incomingViewOf);
+}
+
+export function useIncomingCount(sectionRef: string): number {
+  return useApp((state) => incomingViewOf(state).sections.get(sectionRef)?.length ?? 0);
 }

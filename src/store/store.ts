@@ -38,7 +38,7 @@ type AgentDiscovery =
   | { status: 'failed'; reason: string }
   | { status: 'ready'; agents: AgentInfo[] };
 
-interface AppState {
+export interface AppState {
   phase: 'loading' | 'ready' | 'error';
   error: string | null;
   connected: boolean;

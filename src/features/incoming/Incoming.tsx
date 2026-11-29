@@ -6,7 +6,7 @@ import { formatAgo, plural } from '../../lib/format';
 import { Button } from '../../ui/Button';
 import { Popover } from '../../ui/Popover';
 import { ProposalList } from '../margin/Proposals';
-import { useIncomingView } from './view';
+import { useIncomingCount, useIncomingView } from './view';
 
 const NO_DECISIONS: Record<string, ProposalDecision> = {};
 
@@ -40,21 +40,20 @@ function EntryHeading({ entry }: { entry: IncomingEntry }) {
 }
 
 export function SectionIncomingBadge({ sectionRef, place }: { sectionRef: string; place: 'page' | 'card' }) {
-  const view = useIncomingView();
-  const entries = view.sections.get(sectionRef) ?? [];
-  if (entries.length === 0) return null;
+  const count = useIncomingCount(sectionRef);
+  if (count === 0) return null;
   return (
     <button
       type="button"
       className={`incoming-badge ${place === 'page' ? 'sec-incoming' : 'gcard-incoming'}`}
-      title={`${plural(entries.length, 'change')} queued from a program and waiting for review. Show them.`}
+      title={`${plural(count, 'change')} queued from a program and waiting for review. Show them.`}
       onClick={() => {
         select(sectionRef);
         openMargin('runs');
       }}
     >
       <Inbox size={11} aria-hidden="true" />
-      {entries.length}
+      {count}
     </button>
   );
 }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, waitFor, within } from '@testing-library/react';
+import { Profiler } from 'react';
+import { act, cleanup, render, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IncomingEntry, SpecFileData, hashText } from '../../core';
 import { api } from '../../api/client';
@@ -71,6 +72,20 @@ describe('incoming changes beside a section', () => {
     expect(getState().selectedRef).toBe('01-intro#goals');
     expect(getState().marginOpen).toBe(true);
     expect(getState().marginTab).toBe('runs');
+  });
+
+  it('leaves a badge alone when a chapter changes without changing its count', () => {
+    open([ENTRY]);
+    let renders = 0;
+    render(
+      <Profiler id="badge" onRender={() => renders++}>
+        <SectionIncomingBadge sectionRef="01-intro#intro" place="page" />
+        <SectionIncomingBadge sectionRef="01-intro#goals" place="page" />
+      </Profiler>
+    );
+    const before = renders;
+    act(() => setFiles([file('01-intro.md', INTRO.replace('The product in one line.', 'The product, in one line.'))]));
+    expect(renders).toBe(before);
   });
 
   it('shows nothing for a section with no changes waiting', () => {

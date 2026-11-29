@@ -40,15 +40,45 @@ function generated(): SpecFileData[] {
 
 interface Geometry {
   restore(): void;
+  size(height: number, width?: number): void;
+  resize(target: Element): void;
 }
+
+interface Viewport {
+  height: number;
+  width: number;
+  page: number;
+}
+
+interface FakeObserver {
+  callback: ResizeObserverCallback;
+  targets: Set<Element>;
+}
+
+let viewport: Viewport = { height: VIEW, width: WIDTH, page: 0 };
+let observers: FakeObserver[] = [];
 
 function rect(top: number, height: number, width = WIDTH): DOMRect {
   return { top, left: 0, bottom: top + height, right: width, width, height, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
 }
 
-function installGeometry(): Geometry {
+function deliver(observer: FakeObserver, target: Element): void {
+  const index = target instanceof HTMLElement ? target.dataset.contentsRow : undefined;
+  const blockSize = index === undefined ? viewport.height : heightAt(Number(index));
+  queueMicrotask(() => {
+    observer.callback(
+      [{ target, borderBoxSize: [{ blockSize, inlineSize: viewport.width }] } as unknown as ResizeObserverEntry],
+      observer as unknown as ResizeObserver
+    );
+  });
+}
+
+function installGeometry(options: { height?: number; width?: number; page?: number } = {}): Geometry {
+  viewport = { height: options.height ?? VIEW, width: options.width ?? WIDTH, page: options.page ?? 0 };
+  observers = [];
   const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
   const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!;
+  const clientWidth = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth')!;
   const bounds = Element.prototype.getBoundingClientRect;
   const observer = globalThis.ResizeObserver;
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
@@ -61,13 +91,21 @@ function installGeometry(): Geometry {
   Object.defineProperty(Element.prototype, 'clientHeight', {
     configurable: true,
     get(this: Element) {
-      return this.classList.contains('contents-scroll') ? VIEW : clientHeight.get!.call(this);
+      if (this.classList.contains('contents-scroll')) return viewport.height;
+      if (this === document.documentElement) return viewport.page;
+      return clientHeight.get!.call(this);
+    },
+  });
+  Object.defineProperty(Element.prototype, 'clientWidth', {
+    configurable: true,
+    get(this: Element) {
+      return this.classList.contains('contents-scroll') ? viewport.width : clientWidth.get!.call(this);
     },
   });
   Element.prototype.getBoundingClientRect = function (this: Element) {
     const box = this.closest<HTMLElement>('.contents-scroll');
     const scrollTop = box?.scrollTop ?? 0;
-    if (this.classList.contains('contents-scroll')) return rect(0, VIEW);
+    if (this.classList.contains('contents-scroll')) return rect(0, viewport.height);
     if (this.classList.contains('contents-list')) {
       const height = Number.parseFloat((this as HTMLElement).style.height || '0');
       return rect(-scrollTop, height);
@@ -80,29 +118,36 @@ function installGeometry(): Geometry {
     return bounds.call(this);
   };
   globalThis.ResizeObserver = class {
-    private readonly callback: ResizeObserverCallback;
+    readonly callback: ResizeObserverCallback;
+    readonly targets = new Set<Element>();
     constructor(callback: ResizeObserverCallback) {
       this.callback = callback;
+      observers.push(this as unknown as FakeObserver);
     }
     observe(target: Element): void {
-      if (!(target instanceof HTMLElement) || !target.classList.contains('contents-row')) return;
-      const size = heightAt(Number(target.dataset.contentsRow));
-      queueMicrotask(() => {
-        this.callback(
-          [{ target, borderBoxSize: [{ blockSize: size, inlineSize: WIDTH }] } as unknown as ResizeObserverEntry],
-          this as unknown as ResizeObserver
-        );
-      });
+      this.targets.add(target);
+      if (target instanceof HTMLElement && target.classList.contains('contents-row')) deliver(this as unknown as FakeObserver, target);
     }
-    unobserve(): void {}
-    disconnect(): void {}
+    unobserve(target: Element): void {
+      this.targets.delete(target);
+    }
+    disconnect(): void {
+      this.targets.clear();
+    }
   } as unknown as typeof ResizeObserver;
   return {
     restore() {
       Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight);
       Object.defineProperty(Element.prototype, 'clientHeight', clientHeight);
+      Object.defineProperty(Element.prototype, 'clientWidth', clientWidth);
       Element.prototype.getBoundingClientRect = bounds;
       globalThis.ResizeObserver = observer;
+    },
+    size(height: number, width?: number) {
+      viewport = { ...viewport, height, width: width ?? viewport.width };
+    },
+    resize(target: Element) {
+      for (const candidate of observers) if (candidate.targets.has(target)) deliver(candidate, target);
     },
   };
 }
@@ -110,7 +155,7 @@ function installGeometry(): Geometry {
 function scrollable(box: HTMLElement): HTMLElement {
   let top = 0;
   const total = () => Number.parseFloat(box.querySelector<HTMLElement>('.contents-list')?.style.height || '0');
-  const max = () => Math.max(0, total() - VIEW);
+  const max = () => Math.max(0, total() - viewport.height);
   Object.defineProperty(box, 'scrollTop', {
     configurable: true,
     get: () => top,
@@ -194,18 +239,21 @@ describe('the contents column draws only the rows near its viewport', () => {
       await act(async () => {
         box.scrollTop = position;
       });
-      const rows = rowItems(container);
-      const indexes = rows.map((row) => Number(row.dataset.contentsRow));
-      expect(indexes.length).toBeGreaterThan(0);
-      expect(indexes.length).toBeLessThan(40);
-      expect(indexes).toEqual(Array.from({ length: indexes.length }, (_, offset) => indexes[0] + offset));
+      const all = rowItems(container);
+      const indexes = all.map((row) => Number(row.dataset.contentsRow));
+      expect(indexes).toContain(0);
+      const rows = all.filter((row) => Number(row.dataset.contentsRow) !== 0);
+      const range = rows.map((row) => Number(row.dataset.contentsRow));
+      expect(rows.length).toBeGreaterThan(0);
+      expect(range.length).toBeLessThan(40);
+      expect(range).toEqual(Array.from({ length: range.length }, (_, offset) => range[0] + offset));
       for (let at = 1; at < rows.length; at++) {
         expect(rows[at].getBoundingClientRect().top).toBeCloseTo(rows[at - 1].getBoundingClientRect().bottom, 5);
       }
       expect(rows.filter((row) => row.getBoundingClientRect().bottom <= 0).length).toBeLessThanOrEqual(9);
       expect(rows.filter((row) => row.getBoundingClientRect().top >= VIEW).length).toBeLessThanOrEqual(9);
-      if (indexes[0] > 0) expect(rows[0].getBoundingClientRect().bottom).toBeLessThanOrEqual(0);
-      if (indexes[indexes.length - 1] < ROWS - 1) expect(rows[rows.length - 1].getBoundingClientRect().top).toBeGreaterThanOrEqual(VIEW);
+      if (range[0] > 1) expect(rows[0].getBoundingClientRect().bottom).toBeLessThanOrEqual(0);
+      if (range[range.length - 1] < ROWS - 1) expect(rows[rows.length - 1].getBoundingClientRect().top).toBeGreaterThanOrEqual(VIEW);
     }
   }, 30_000);
 
@@ -267,10 +315,14 @@ describe('the contents column draws only the rows near its viewport', () => {
   it('keeps the focused row mounted when it scrolls away', async () => {
     const { container, box } = open();
     const index = sectionRowIndex(1, 2);
+    expect(container.querySelector(`[data-contents-row="${index}"]`)).not.toBeNull();
+    expect(container.querySelector('[data-contents-row="25"]')).not.toBeNull();
     act(() => itemOfRow(container, index)!.focus());
+    expect(document.activeElement).toBe(itemOfRow(container, index));
     await act(async () => {
-      box.scrollTop = 0;
+      box.scrollTop = 3000;
     });
+    expect(container.querySelector('[data-contents-row="25"]')).toBeNull();
     expect(document.activeElement).toBe(itemOfRow(container, index));
     expect(container.querySelector(`[data-contents-row="${index}"]`)).not.toBeNull();
   });
@@ -449,5 +501,92 @@ describe('the contents column keeps its behaviour while it draws only the rows n
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     expect(container.querySelector('.contents-legacy')).toBeNull();
     expect(localStorage.getItem(LEGACY_HANDLED_KEY)).not.toBeNull();
+  });
+});
+
+describe('the contents column holds its window and its place under review', () => {
+  it('never pins an index past the rows when a collapse shrinks the outline under the focus', () => {
+    const rows = (count: number, prefix: string) => Array.from({ length: count }, (_, at) => [`## ${prefix}${at}`, '', 'Words.'].flat());
+    const files = [
+      file('01-a.md', ['# A', '', ...rows(8, 'A')].join('\n')),
+      file('02-b.md', ['# B', '', ...rows(4, 'B')].join('\n')),
+    ];
+    const { container } = open(files);
+    const focused = 13;
+    act(() => itemOfRow(container, focused)!.focus());
+    expect(document.activeElement).toBe(itemOfRow(container, focused));
+    fireEvent.click(container.querySelector('[data-contents-row="0"] [data-slot="tree-indicator"]')!);
+    expect(itemOfRow(container, 0)).toHaveAttribute('aria-expanded', 'false');
+    const active = document.activeElement;
+    expect(active).not.toBe(document.body);
+    expect(active?.closest('[data-contents-row]')?.textContent).toContain('B3');
+  }, 30_000);
+
+  it('keeps the roving tab stop drawn when it scrolls out of view', async () => {
+    const { container, box } = open();
+    await act(async () => {
+      box.scrollTop = 1200;
+    });
+    const stop = container.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]');
+    expect(stop).not.toBeNull();
+    expect(stop!.closest('[data-contents-row]')).not.toBeNull();
+  });
+
+  it('omits aria-expanded where nothing can be opened', () => {
+    const files = [
+      file('01-one.md', ['# One', '', '## Parent', '', 'P.', '', '### Child', '', 'C.'].join('\n')),
+      file('02-empty.md', ['---', 'title: Empty chapter', '---', '', 'Words with no headings.'].join('\n')),
+    ];
+    const { container } = open(files);
+    const parent = [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((item) => item.textContent?.includes('Parent'))!;
+    expect(parent).toHaveAttribute('aria-level', '2');
+    expect(parent).not.toHaveAttribute('aria-expanded');
+    const empty = [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((item) => item.textContent?.includes('Empty chapter'))!;
+    expect(empty).not.toHaveAttribute('aria-expanded');
+    const chapter = [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((item) => item.getAttribute('aria-level') === '1')!;
+    expect(chapter).toHaveAttribute('aria-expanded');
+  });
+
+  it('wraps each tree item in a presentational row', () => {
+    const { container } = open();
+    const rows = container.querySelectorAll('[data-contents-row]');
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toHaveAttribute('role', 'none');
+  });
+
+  it('stays windowed when the page is laid out but the column is briefly empty', async () => {
+    geometry?.restore();
+    geometry = installGeometry({ page: 800, height: 0 });
+    resetState({ phase: 'ready', view: 'document', layout: 'page', contentsOpen: true, marginOpen: false });
+    setFiles(generated());
+    const view = render(<Contents readOnly={false} />);
+    const box = scrollable(view.container.querySelector<HTMLElement>('.contents-scroll')!);
+    expect(view.container.querySelector('.contents-list')).toHaveClass('is-windowed');
+    expect(view.container.querySelectorAll('[data-contents-row]').length).toBeLessThan(40);
+    geometry.size(VIEW);
+    geometry.resize(box);
+    await settle(120);
+    expect(view.container.querySelectorAll('[data-contents-row]').length).toBeGreaterThan(0);
+    expect(view.container.querySelectorAll('[data-contents-row]').length).toBeLessThan(40);
+  }, 30_000);
+
+  it('never draws every row again after the column empties', async () => {
+    const { container, box } = open();
+    geometry!.size(0);
+    geometry!.resize(box);
+    await settle(80);
+    expect(container.querySelector('.contents-list')).toHaveClass('is-windowed');
+    expect(container.querySelectorAll('[data-contents-row]').length).toBeLessThan(40);
+  });
+
+  it('measures the rows again when the column width changes', async () => {
+    const { container, box } = open();
+    const before = Number.parseFloat(container.querySelector<HTMLElement>('.contents-list')!.style.height || '0');
+    geometry!.size(VIEW, 500);
+    geometry!.resize(box);
+    await settle(80);
+    const after = Number.parseFloat(container.querySelector<HTMLElement>('.contents-list')!.style.height || '0');
+    expect(after).not.toBe(before);
+    expect(after).toBeCloseTo(ROWS * 30, 0);
   });
 });

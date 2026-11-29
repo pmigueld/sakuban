@@ -1,9 +1,8 @@
-// @vitest-environment node
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
 import { createActor, fromCallback } from 'xstate';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { Run } from '../../../src/core/types.ts';
 import { quietClock, runLifecycle, type LifecycleEvent } from '../../runs/lifecycle.ts';
 import { createRunEngine, type RunEngine } from '../../runs/engine.ts';

@@ -1,8 +1,7 @@
-// @vitest-environment node
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { agentSpecs, buildLaunch, type LaunchInput } from '../agents.ts';
 import { opencodeAdapter } from '../agents/opencode.ts';
 import type { AgentConfig } from '../context.ts';

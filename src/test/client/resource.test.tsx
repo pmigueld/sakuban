@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'bun:test';
 import { cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { createActor } from 'xstate';
 import { resourceMachine } from '../../lib/resourceMachine';

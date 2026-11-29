@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import fc from 'fast-check';
 import { parseChapter, parseHeadingLine } from '../../core';
 import { draftSource, firstChapterSource, openSection, titleText } from '../../lib/sectionDraft';

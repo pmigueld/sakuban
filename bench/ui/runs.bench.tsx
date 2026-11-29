@@ -1,5 +1,5 @@
 import { measure, profiled, readyStore, recordSample, stallServer, unmountAll } from './harness';
-import { test } from 'vitest';
+import { test } from 'bun:test';
 import { RunsTab } from '../../src/features/margin/RunsTab';
 import { buildWorkspace } from '../../src/core';
 import { getState, setState } from '../../src/store/store';

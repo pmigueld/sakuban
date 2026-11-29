@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { api } from '../../api/client';
 import { hashText, type SpecFileData } from '../../core';
@@ -22,13 +23,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetState({ phase: 'ready', layout: 'page', contentsOpen: false });
   setFiles([initial]);
-  vi.mocked(api.writeFile).mockImplementation(async ({ content }) => ({ file: chapter(content) }));
-  vi.mocked(api.workspace).mockResolvedValue({
+  mocked(api.writeFile).mockImplementation(async ({ content }) => ({ file: chapter(content) }));
+  mocked(api.workspace).mockResolvedValue({
     name: 'Notes', root: '/notes', specDir: 'spec', files: [initial], git: null, runMode: 'read-only',
     runs: { available: false, reason: null },
   });
-  vi.mocked(api.agents).mockResolvedValue([]);
-  vi.mocked(api.runs).mockResolvedValue([]);
+  mocked(api.agents).mockResolvedValue([]);
+  mocked(api.runs).mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); resetSession(); });
 

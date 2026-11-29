@@ -1,9 +1,8 @@
-// @vitest-environment node
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { emptyUsage, type Run, type RunIsolation } from '../../../src/core/types.ts';
 import { repoInfo } from '../../git.ts';
 import { dockerProgram } from '../../isolation.ts';

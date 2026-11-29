@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { Chapter, Placement, Section, parseChapter, relocateSection, relocationPlan } from '../../core';
 
 const parse = (content: string): Chapter => parseChapter({ path: 'doc.md', content });

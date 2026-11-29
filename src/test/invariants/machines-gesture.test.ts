@@ -1,5 +1,4 @@
-// @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { fromCallback } from 'xstate';
 import { canvasGestureMachine, type Aim, type GestureEvent, type Press } from '../../features/columns/gestureMachine';
 import {

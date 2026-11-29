@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { Run, SpecFileData, hashText } from '../../core';
 import { ApiError, api } from '../../api/client';
@@ -63,10 +64,10 @@ beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([file(path, AUTHOR_EDITS)]);
   setState({ runs: [RUN] });
-  vi.mocked(api.runProposals).mockResolvedValue({ files: [{ path, base: BASE, proposed: RUN_EDITS }] });
-  vi.mocked(api.writeFile).mockImplementation(async ({ path: target, content }) => ({ file: file(target, content) }));
-  vi.mocked(api.deleteFile).mockResolvedValue({ ok: true });
-  vi.mocked(api.decideProposal).mockImplementation(async (_id, key, decision) => {
+  mocked(api.runProposals).mockResolvedValue({ files: [{ path, base: BASE, proposed: RUN_EDITS }] });
+  mocked(api.writeFile).mockImplementation(async ({ path: target, content }) => ({ file: file(target, content) }));
+  mocked(api.deleteFile).mockResolvedValue({ ok: true });
+  mocked(api.decideProposal).mockImplementation(async (_id, key, decision) => {
     const decisions = { ...(getState().runs[0].proposalDecisions ?? {}) };
     if (decision === null) delete decisions[key];
     else decisions[key] = decision;
@@ -102,8 +103,8 @@ describe('a proposal that overlaps the author’s edits', () => {
 
     fireEvent.click(apply);
     await waitFor(() => expect(titles(view.container)).toEqual([]));
-    expect(vi.mocked(api.writeFile)).toHaveBeenCalledTimes(1);
-    const written = vi.mocked(api.writeFile).mock.calls[0][0].content;
+    expect(mocked(api.writeFile)).toHaveBeenCalledTimes(1);
+    const written = mocked(api.writeFile).mock.calls[0][0].content;
     expect(written).toBe(AUTHOR_EDITS.replace('Mine two.', 'Mine two.\nRun two.'));
     expect(api.decideProposal).toHaveBeenCalledWith(RUN.id, `${path}#runs`, 'accepted');
   });
@@ -117,7 +118,7 @@ describe('a proposal that overlaps the author’s edits', () => {
     fireEvent.click(card(view.container).querySelector('[data-conflict="1"] [data-choice="theirs"]')!);
     fireEvent.click(view.getByText('Apply the choices').closest('button')!);
     await waitFor(() => expect(titles(view.container)).toEqual([]));
-    expect(vi.mocked(api.writeFile).mock.calls[0][0].content).toBe(AUTHOR_EDITS.replace('Mine two.', 'Run two.'));
+    expect(mocked(api.writeFile).mock.calls[0][0].content).toBe(AUTHOR_EDITS.replace('Mine two.', 'Run two.'));
   });
 
   it('goes back to reading without applying when the author does not want to choose yet', async () => {
@@ -153,7 +154,7 @@ describe('a proposal that does not overlap the author’s edits', () => {
 
   beforeEach(() => {
     setFiles([file(path, CLEAN)]);
-    vi.mocked(api.runProposals).mockResolvedValue({
+    mocked(api.runProposals).mockResolvedValue({
       files: [{ path, base: BASE, proposed: BASE.replace('It ends cleanly.', 'It ends cleanly, and the run adds a line.') }],
     });
   });
@@ -169,7 +170,7 @@ describe('a proposal that does not overlap the author’s edits', () => {
 
     fireEvent.click(view.getByText('Accept'));
     await waitFor(() => expect(titles(view.container)).toEqual([]));
-    const written = vi.mocked(api.writeFile).mock.calls[0][0].content;
+    const written = mocked(api.writeFile).mock.calls[0][0].content;
     expect(written).toContain('Mine one.');
     expect(written).toContain('Mine two.');
     expect(written).toContain('It ends cleanly, and the run adds a line.');
@@ -180,14 +181,14 @@ describe('a removal the author has edited since', () => {
   it('builds the question with the author’s changes in it', async () => {
     const edited = BASE.replace('To be dropped.', 'To be dropped, but the author kept a note.');
     setFiles([file(path, edited)]);
-    vi.mocked(api.runProposals).mockResolvedValue({ files: [{ path, base: BASE, proposed: BASE.replace('## Old idea <!-- section:id="old-idea" -->\n\nTo be dropped.\n', '') }] });
+    mocked(api.runProposals).mockResolvedValue({ files: [{ path, base: BASE, proposed: BASE.replace('## Old idea <!-- section:id="old-idea" -->\n\nTo be dropped.\n', '') }] });
     const view = render(<Panel />);
     await waitFor(() => expect(titles(view.container)).toEqual([`${path}#old-idea`]));
     fireEvent.click(view.getByText('Remove it'));
     await waitFor(() => expect(window.confirm).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(window.confirm).mock.calls[0][0]).toContain('along with the changes you made since the run started');
+    expect(mocked(window.confirm).mock.calls[0][0]).toContain('along with the changes you made since the run started');
     await waitFor(() => expect(api.writeFile).toHaveBeenCalledTimes(1));
-    const written = vi.mocked(api.writeFile).mock.calls[0][0].content;
+    const written = mocked(api.writeFile).mock.calls[0][0].content;
     expect(written).not.toContain('old-idea');
     expect(written).toContain('Command-line tools.');
   });
@@ -208,7 +209,7 @@ describe('a proposal offered in reading mode', () => {
 describe('a conflict between deleting a line and writing a blank one', () => {
   it('names each side’s shape, so two empty texts are not two dashes', async () => {
     setFiles([file(path, BASE.replace('A run is one model.', ''))]);
-    vi.mocked(api.runProposals).mockResolvedValue({ files: [{ path, base: BASE, proposed: BASE.replace('A run is one model.\n', '') }] });
+    mocked(api.runProposals).mockResolvedValue({ files: [{ path, base: BASE, proposed: BASE.replace('A run is one model.\n', '') }] });
     const view = render(<Panel />);
     await waitFor(() => expect(titles(view.container)).toEqual([`${path}#runs`]));
     const part = card(view.container).querySelector('[data-conflict="0"]')!;
@@ -230,7 +231,7 @@ describe('a text change that lands while the choices are being applied', () => {
     fireEvent.click(card(view.container).querySelector('[data-conflict="0"] [data-choice="mine"]')!);
     fireEvent.click(card(view.container).querySelector('[data-conflict="1"] [data-choice="theirs"]')!);
 
-    vi.mocked(api.writeFile).mockRejectedValueOnce(new ApiError(409, 'conflict', { error: 'conflict', file: file(path, BASE) }));
+    mocked(api.writeFile).mockRejectedValueOnce(new ApiError(409, 'conflict', { error: 'conflict', file: file(path, BASE) }));
     fireEvent.click(view.getByText('Apply the choices').closest('button')!);
     await waitFor(() => expect(phase(view.container)).toBe('stale'));
     fireEvent.click(view.getByText('Look again'));
@@ -239,14 +240,14 @@ describe('a text change that lands while the choices are being applied', () => {
 
     fireEvent.click(card(view.container).querySelector('[data-variant="primary"]')!);
     await waitFor(() => expect(titles(view.container)).toEqual([]));
-    expect(vi.mocked(api.writeFile).mock.calls.at(-1)![0].content).toContain('Run one.');
+    expect(mocked(api.writeFile).mock.calls.at(-1)![0].content).toContain('Run one.');
   });
 });
 
 describe('declining a proposal', () => {
   it('is a phase of its own while the decision is being saved, and takes the card off the list', async () => {
     let settle: (run: Run) => void = () => {};
-    vi.mocked(api.decideProposal).mockImplementationOnce(
+    mocked(api.decideProposal).mockImplementationOnce(
       () =>
         new Promise<Run>((resolve) => {
           settle = resolve;
@@ -266,7 +267,7 @@ describe('declining a proposal', () => {
 
 describe('a decline that cannot be saved', () => {
   it('stays on the card and asks again instead of showing it as declined', async () => {
-    vi.mocked(api.decideProposal).mockRejectedValueOnce(new Error('The decision could not be saved'));
+    mocked(api.decideProposal).mockRejectedValueOnce(new Error('The decision could not be saved'));
     const view = render(<Panel />);
     await waitFor(() => expect(titles(view.container)).toEqual([`${path}#runs`]));
     fireEvent.click(view.getByText('Decline'));

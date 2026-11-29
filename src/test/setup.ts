@@ -1,4 +1,9 @@
-import '@testing-library/jest-dom';
+import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import { expect } from 'bun:test';
+
+GlobalRegistrator.register({ url: 'http://localhost:3000/' });
+const { default: _all, toBeInTheDOM: _deprecated, ...matchers } = await import('@testing-library/jest-dom/matchers');
+expect.extend(matchers);
 
 if (typeof Element !== 'undefined') {
   Element.prototype.scrollTo ??= () => {};

@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'bun:test';
 import { Dialog } from '../../ui/Dialog';
 import { confirm, ConfirmHost } from '../../ui/confirm';
 import { Menu, type MenuItem } from '../../ui/Menu';

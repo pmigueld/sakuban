@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import fc from 'fast-check';
 import { ContextPart, RunScope, buildWorkspace, compileContext, contextDrift, getAncestors, hashText, shortRevision } from '../../core';
 import { fileData, specFromPlans, specPlansArbitrary, withLineEndings } from './coreArbitraries';

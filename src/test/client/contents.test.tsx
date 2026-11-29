@@ -1,12 +1,12 @@
 import '@testing-library/jest-dom/vitest';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Run, SpecFileData, hashText } from '../../core';
 import { Contents } from '../../features/contents/Contents';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-const mocks = vi.hoisted(() => ({ renameChapter: vi.fn(), deleteChapter: vi.fn() }));
+const mocks = ({ renameChapter: vi.fn(), deleteChapter: vi.fn() });
 
 vi.mock('../../store/actions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../store/actions')>()),

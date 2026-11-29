@@ -1,8 +1,7 @@
-// @vitest-environment node
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { createRunEngine, type RunEngine } from '../../runs/engine.ts';
 import { RunStore } from '../../runs/store.ts';
 import { finished, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';

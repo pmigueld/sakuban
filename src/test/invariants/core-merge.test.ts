@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import fc from 'fast-check';
 import { diffArrays } from 'diff';
 import { MergeChoice, MergeConflict, merge, resolveMerge, type MergeResult } from '../../core';

@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import fc from 'fast-check';
 import type { SectionStatus, WriteFileRequest } from '../../core';
 import { hashText, parseChapter, setSectionStatus } from '../../core';
@@ -60,8 +61,8 @@ describe('undo takes back the edit made last, not the write that finished last (
         resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
         setFiles(statuses.map((_, index) => file(pathOf(index), CHAPTER)));
         const server = contentServing(contents);
-        vi.mocked(api.writeFile).mockReset();
-        vi.mocked(api.writeFile).mockImplementation(scheduler.scheduleFunction(server.write));
+        mocked(api.writeFile).mockReset();
+        mocked(api.writeFile).mockImplementation(scheduler.scheduleFunction(server.write));
 
         const asked = statuses.map((status, index) => setStatus(`${keyOf(index)}#one`, status));
         await flush();

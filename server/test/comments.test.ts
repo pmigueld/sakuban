@@ -1,5 +1,4 @@
-// @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { compare, inspect, strip } from '../../scripts/comments.mjs';
 
 const found = (path: string, text: string) => inspect(path, text)!.comments.map((comment) => comment.text);

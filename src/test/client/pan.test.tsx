@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'bun:test';
 import { cleanup, render } from '@testing-library/react';
 import { SpecFileData, hashText } from '../../core';
 import { ColumnsView } from '../../features/columns/ColumnsView';

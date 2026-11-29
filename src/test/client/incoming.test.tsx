@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { Profiler } from 'react';
 import { act, cleanup, render, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -46,16 +47,16 @@ function open(entries: IncomingEntry[], decisions: Record<string, Record<string,
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([file('01-intro.md', INTRO)]);
   setState({ incoming: entries, incomingDecisions: decisions });
-  vi.mocked(api.writeFile).mockImplementation(async ({ path, content }) => ({ file: file(path, content) }));
-  vi.mocked(api.decideIncoming).mockImplementation(async (id, key, decision) => ({
+  mocked(api.writeFile).mockImplementation(async ({ path, content }) => ({ file: file(path, content) }));
+  mocked(api.decideIncoming).mockImplementation(async (id, key, decision) => ({
     entries: [],
     decisions: decision === null ? {} : { [id]: { [key]: decision } },
   }));
 }
 
 beforeEach(() => {
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.decideIncoming).mockReset();
+  mocked(api.writeFile).mockReset();
+  mocked(api.decideIncoming).mockReset();
 });
 
 afterEach(() => {
@@ -169,7 +170,7 @@ describe('a queued decline that cannot be saved', () => {
   it('stays on the card and asks again instead of showing it as declined', async () => {
     const user = userEvent.setup();
     open([ENTRY]);
-    vi.mocked(api.decideIncoming).mockRejectedValueOnce(new Error('The decision could not be saved'));
+    mocked(api.decideIncoming).mockRejectedValueOnce(new Error('The decision could not be saved'));
     const view = render(<IncomingSection sectionRef="01-intro#goals" readOnly={false} />);
     await waitFor(() => expect(view.container.querySelectorAll('[data-proposal]')).toHaveLength(1));
     await user.click(view.getByRole('button', { name: 'Decline' }));

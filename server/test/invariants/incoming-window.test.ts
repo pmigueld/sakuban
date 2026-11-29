@@ -1,17 +1,16 @@
-// @vitest-environment node
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
 
 type SchedulerLike = {
   scheduleFunction: <A extends unknown[], R>(task: (...args: A) => R | Promise<R>) => (...args: A) => Promise<R>;
 };
 
-const control = vi.hoisted(() => ({
+const control = ({
   scheduler: null as SchedulerLike | null,
   before: null as null | ((name: string, args: unknown[]) => void),
-}));
+});
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();

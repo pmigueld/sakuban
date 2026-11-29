@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { createActor } from 'xstate';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'bun:test';
 
 import { isDark, preferencesMachine, type PreferencesContext, type PreferencesEvent } from '../../features/theme/preferencesMachine';
 import { paletteColor } from '../../features/theme/appearance';

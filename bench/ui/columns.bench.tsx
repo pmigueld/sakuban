@@ -12,7 +12,7 @@ import {
   stallServer,
   unmountAll,
 } from './harness';
-import { test } from 'vitest';
+import { test } from 'bun:test';
 import { QuickSwitcher } from '../../src/features/shell/QuickSwitcher';
 import { select, setSwitcherOpen } from '../../src/store/actions';
 import { getState, setState } from '../../src/store/store';

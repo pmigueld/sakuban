@@ -1,11 +1,12 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { stubGlobal, unstubAllGlobals } from '../mocks';
 
-const shell = vi.hoisted(() => ({
+const shell = ({
   invoke: vi.fn(),
   channels: [] as Array<{ onmessage: (message: unknown) => void }>,
-}));
+});
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: shell.invoke,
@@ -47,7 +48,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   inBrowser();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 describe('the API client in the desktop app', () => {
@@ -59,7 +60,7 @@ describe('the API client in the desktop app', () => {
 
   it('asks the shell instead of fetching, naming the session the page was loaded in', async () => {
     const fetchSpy = vi.fn();
-    vi.stubGlobal('fetch', fetchSpy);
+    stubGlobal('fetch', fetchSpy);
     const { api } = await loadedPage(7);
     expect(shell.invoke).toHaveBeenLastCalledWith('desktop_state');
 

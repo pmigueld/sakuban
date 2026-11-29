@@ -1,6 +1,5 @@
-// @vitest-environment node
 import fc from 'fast-check';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { agentSpecs, buildLaunch, type AgentSpec, type LaunchInput } from '../../agents.ts';
 import { makeWorkspace, type TestWorkspace } from '../helpers.ts';
 

@@ -1,9 +1,8 @@
-// @vitest-environment node
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { buildWorkspace, compileContext, listProposals } from '../../src/core/index.ts';
 import type { Run } from '../../src/core/types.ts';
 import { listSpecFiles } from '../workspace.ts';

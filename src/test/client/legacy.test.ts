@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'bun:test';
 import { parseChapter } from '../../core';
 import { LEGACY_HANDLED_KEY, LEGACY_KEY, legacyToMarkdown, parseLegacy, pendingLegacy } from '../../lib/legacy';
 

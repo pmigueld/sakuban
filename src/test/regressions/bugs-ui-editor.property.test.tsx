@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createActor } from 'xstate';
 import type { SpecFileData, WriteFileRequest } from '../../core';
@@ -42,8 +43,8 @@ const titledArb = fc.tuple(titleArb, fc.array(commentArb, { maxLength: 2 })).map
 beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([]);
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
+  mocked(api.writeFile).mockReset();
+  mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
   localStorage.clear();
 });
 
@@ -55,12 +56,12 @@ describe('the first card keeps where the author was going (781dab3)', () => {
       fc.asyncProperty(titleArb, fc.constant<'compare'>('compare'), async (title, destination) => {
         resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
         setFiles([]);
-        vi.mocked(api.writeFile).mockClear();
+        mocked(api.writeFile).mockClear();
         openFirstCard();
         getState().editSession!.actor.send({ type: 'TITLE', value: title });
         setView(destination);
         await settle();
-        expect(vi.mocked(api.writeFile)).toHaveBeenCalledTimes(1);
+        expect(mocked(api.writeFile)).toHaveBeenCalledTimes(1);
         expect(getState().view).toBe(destination);
         expect(getState().selectedRef).toBe(`00-${title.replace(/\s+/g, '-')}#${title.replace(/\s+/g, '-')}`);
         expect(getState().editSession).toBeNull();
@@ -107,7 +108,7 @@ describe('the first card keeps where the author was going (781dab3)', () => {
           setFiles([file('01-engine.md', ENGINE)]);
           localStorage.clear();
           let release!: () => void;
-          vi.mocked(api.writeFile).mockImplementationOnce(
+          mocked(api.writeFile).mockImplementationOnce(
             (body: WriteFileRequest) =>
               new Promise((resolve) => {
                 release = () => resolve({ file: file(body.path, body.content) });

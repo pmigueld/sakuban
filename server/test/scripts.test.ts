@@ -1,8 +1,7 @@
-// @vitest-environment node
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'bun:test';
 import { SimulatedClock, createActor, fromCallback } from 'xstate';
 import { loadUserConfig, scriptsFor, type UserConfig, type WorkspaceScripts } from '../context.ts';
 import { scriptLifecycle, startScript, type ScriptEvent, type ScriptHandle, type ScriptOptions } from '../runs/scripts.ts';

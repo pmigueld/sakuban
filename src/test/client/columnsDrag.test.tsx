@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked, stubGlobal, unstubAllGlobals } from '../mocks';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { SpecFileData, hashText } from '../../core';
 import { ColumnsView } from '../../features/columns/ColumnsView';
@@ -77,16 +78,16 @@ function renderColumns(readOnly = false) {
 beforeEach(() => {
   resetState({ phase: 'ready', layout: 'columns', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles(FILES);
-  vi.mocked(dropSection).mockClear();
-  vi.stubGlobal('requestAnimationFrame', () => 0);
-  vi.stubGlobal('cancelAnimationFrame', () => {});
+  mocked(dropSection).mockClear();
+  stubGlobal('requestAnimationFrame', () => 0);
+  stubGlobal('cancelAnimationFrame', () => {});
   document.elementFromPoint = (x: number, y: number) => elementAt(x, y);
   Element.prototype.setPointerCapture = () => {};
 });
 
 afterEach(async () => {
   cleanup();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
   await new Promise((resolve) => setTimeout(resolve, 0));
 });
 

@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import fc from 'fast-check';
 import type { Run, WriteFileRequest } from '../../core';
 import { hashText } from '../../core';
@@ -55,11 +56,11 @@ function open(): void {
   setFiles([file('01-doc.md', DOC), file('02-other.md', OTHER)]);
   setState({ runs: [runOf('run-two', '01-doc#two')], layout: 'columns' });
   window.history.replaceState(null, '', '#/');
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
-  vi.mocked(api.renameFile).mockReset();
-  vi.mocked(api.runs).mockResolvedValue([]);
-  vi.mocked(api.agents).mockResolvedValue([]);
+  mocked(api.writeFile).mockReset();
+  mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
+  mocked(api.renameFile).mockReset();
+  mocked(api.runs).mockResolvedValue([]);
+  mocked(api.agents).mockResolvedValue([]);
 }
 
 describe('the raw text of a chapter is an editing session like any other (a67f30a)', () => {
@@ -76,7 +77,7 @@ describe('the raw text of a chapter is an editing session like any other (a67f30
         await flush();
 
         expect(api.writeFile).toHaveBeenCalledTimes(1);
-        expect(vi.mocked(api.writeFile).mock.calls[0][0]).toEqual({ path: '01-doc.md', content: draft, baseHash: hashText(DOC) });
+        expect(mocked(api.writeFile).mock.calls[0][0]).toEqual({ path: '01-doc.md', content: draft, baseHash: hashText(DOC) });
         expect(actor.getSnapshot().matches('closed')).toBe(true);
         expect(reached(way)).toBe(true);
         return true;
@@ -92,7 +93,7 @@ describe('the raw text of a chapter is an editing session like any other (a67f30
         openRawChapter('01-doc');
         const actor = getState().editSession!.actor;
         actor.send({ type: 'BODY', value: draft });
-        vi.mocked(api.writeFile).mockRejectedValue(new Error(reason));
+        mocked(api.writeFile).mockRejectedValue(new Error(reason));
 
         leaveBy(way);
         await flush();
@@ -164,10 +165,10 @@ describe('the raw text of a chapter is an editing session like any other (a67f30
     await fc.assert(
       fc.asyncProperty(fc.constantFrom('A longer run.', 'Runs and branches.'), fc.boolean(), async (text, refused) => {
         open();
-        vi.mocked(api.renameFile).mockImplementation(async (_from, to) => ({ file: file(to, getState().files[0].content), rewritten: [], skipped: [] }));
+        mocked(api.renameFile).mockImplementation(async (_from, to) => ({ file: file(to, getState().files[0].content), rewritten: [], skipped: [] }));
         startEditing('01-doc#one');
         getState().editSession!.actor.send({ type: 'BODY', value: text });
-        if (refused) vi.mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
+        if (refused) mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
 
         await renameChapter('01-doc', '02-moved.md');
         await flush();
@@ -180,7 +181,7 @@ describe('the raw text of a chapter is an editing session like any other (a67f30
           expect(getState().editSession!.actor.getSnapshot().context.body).toBe(text);
         } else {
           expect(api.writeFile).toHaveBeenCalledTimes(1);
-          expect(vi.mocked(api.writeFile).mock.calls[0][0].content).toContain(text);
+          expect(mocked(api.writeFile).mock.calls[0][0].content).toContain(text);
           expect(api.renameFile).toHaveBeenCalledTimes(1);
           expect(getState().spec.chapterByKey.has('02-moved')).toBe(true);
           expect(getState().editSession).toBeNull();

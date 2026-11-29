@@ -1,8 +1,7 @@
-// @vitest-environment node
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { createRunEngine, processAlive } from '../../runs/engine.ts';
 import { finished, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
 

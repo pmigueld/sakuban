@@ -1,6 +1,5 @@
-// @vitest-environment node
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { Run, RunEndReason } from '../../../src/core/types.ts';
 import { createRunEngine, type RunEngine } from '../../runs/engine.ts';
 import { INTRO, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import fc from 'fast-check';
 import { REFUSAL_TEXT, buildWorkspace, relocationPlan } from '../../core';
 import { Box, placementAt, previewDrop } from '../../lib/drop';

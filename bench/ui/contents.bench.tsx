@@ -1,5 +1,5 @@
 import { deliverWorkspace, fireEvent, loadingStore, measure, profiled, recordSample, stallServer, unmountAll } from './harness';
-import { test } from 'vitest';
+import { test } from 'bun:test';
 import { Contents } from '../../src/features/contents/Contents';
 import { useApp } from '../../src/store/store';
 import { SIZES, specFiles } from './fixtures';

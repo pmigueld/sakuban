@@ -12,7 +12,7 @@ import {
   textArea,
   unmountAll,
 } from './harness';
-import { test } from 'vitest';
+import { test } from 'bun:test';
 import { RunDetail } from '../../src/features/margin/RunDetail';
 import { select, setView, startEditing } from '../../src/store/actions';
 import { getState, setFiles, setState } from '../../src/store/store';

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'bun:test';
 import { ACCENT_OPTIONS, PALETTES } from '../../features/theme/appearance';
 import { fadedClasses, fadedSelectors, variantsWithoutPressedFace } from './guards';
 import { ACCENT_IDS, LOOKS, PAIRINGS, PAIRS, colourOf, contrast, declared, measure, modern, read, withoutComments } from './looks';

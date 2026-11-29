@@ -1,8 +1,7 @@
-// @vitest-environment node
 import { readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { hashText } from '../../../src/core/hash.ts';
 import { chapterKeyOf, parseChapter } from '../../../src/core/parse.ts';
 import type { SpecFileData } from '../../../src/core/types.ts';

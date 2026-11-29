@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { liveRuns, pathWithoutAgents, recordStart, recordedStart, sameRun, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
 

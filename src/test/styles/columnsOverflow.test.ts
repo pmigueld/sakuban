@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'bun:test';
 import { read, withoutComments } from './looks';
 
 const columns = withoutComments(read('features/columns.css'));

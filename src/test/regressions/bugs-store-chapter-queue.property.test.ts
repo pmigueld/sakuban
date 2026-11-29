@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import fc from 'fast-check';
 import type { SectionStatus, WriteFileRequest } from '../../core';
 import {
@@ -27,8 +28,8 @@ const KEY = '01-doc';
 function open(content: string): void {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([file(PATH, content)]);
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.startRuns).mockReset();
+  mocked(api.writeFile).mockReset();
+  mocked(api.startRuns).mockReset();
 }
 
 interface Server {
@@ -75,7 +76,7 @@ describe('apply edits to a chapter one at a time (7201068)', () => {
       fc.asyncProperty(chapterSources, fc.scheduler(), EDITS, async (content, scheduler, drafts) => {
         open(content);
         const server = contentServing(content);
-        vi.mocked(api.writeFile).mockImplementation(scheduler.scheduleFunction(server.write));
+        mocked(api.writeFile).mockImplementation(scheduler.scheduleFunction(server.write));
         const sections = parseChapter({ path: PATH, content }).sections;
         const steps = drafts.map((draft) => ({ id: sections[draft.section % sections.length].id, status: draft.status }));
 
@@ -107,7 +108,7 @@ describe('an edit that waited for an undo goes before one asked after it (582702
         async (content, pick, during, after, scheduler) => {
           open(content);
           const server = contentServing(content);
-          vi.mocked(api.writeFile).mockImplementation(scheduler.scheduleFunction(server.write));
+          mocked(api.writeFile).mockImplementation(scheduler.scheduleFunction(server.write));
           const sections = parseChapter({ path: PATH, content }).sections;
           const section = sections[pick % sections.length];
           const ref = `${KEY}#${section.id}`;
@@ -163,7 +164,7 @@ describe('close three gaps found in review of the session and the edit queue (59
 
           open(content);
           const server = contentServing(content);
-          vi.mocked(api.writeFile).mockImplementation(scheduler.scheduleFunction(server.write));
+          mocked(api.writeFile).mockImplementation(scheduler.scheduleFunction(server.write));
 
           const held = setStatus(`${KEY}#${chapter0.sections[0].id}`, 'ready');
           const adding = addSection(`${KEY}#${last.id}`, false);

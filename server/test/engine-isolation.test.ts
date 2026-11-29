@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'bun:test';
 import type { Run, RunIsolation } from '../../src/core/types.ts';
 import { createApp } from '../app.ts';
 import { createContext, type ServerContext } from '../context.ts';
@@ -19,7 +19,7 @@ vi.mock('../isolation.ts', async (original) => ({
   isolationProblem: async () => null,
 }));
 
-const spawnFailure = vi.hoisted(() => ({ error: null as NodeJS.ErrnoException | null }));
+const spawnFailure = ({ error: null as NodeJS.ErrnoException | null });
 vi.mock('node:child_process', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:child_process')>();
   const execFile = ((...args: unknown[]) => {

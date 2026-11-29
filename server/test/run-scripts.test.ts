@@ -1,8 +1,7 @@
-// @vitest-environment node
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { Run } from '../../src/core/types.ts';
 import { createRunEngine, type RunEngine } from '../runs/engine.ts';
 import { FIXTURES, INTRO, OTHER, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';

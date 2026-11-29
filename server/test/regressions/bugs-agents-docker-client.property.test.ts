@@ -1,9 +1,8 @@
-// @vitest-environment node
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
 import containerTools from '../../agents/pi-container-tools.ts';
 
 vi.mock('@earendil-works/pi-coding-agent', () => ({

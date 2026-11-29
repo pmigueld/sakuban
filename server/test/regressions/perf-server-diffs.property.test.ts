@@ -1,8 +1,7 @@
-// @vitest-environment node
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { gitOk } from '../../git.ts';
 import { diffFiles, parseDiffBundle } from '../../runs/engine.ts';
 import { makeWorkspace, type TestWorkspace } from '../helpers.ts';

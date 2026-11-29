@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { fireEvent, render } from '@testing-library/react';
 import { hashText, type SpecFileData } from '../../core';
 import { useKeyboard } from '../../features/shell/useKeyboard';

@@ -1,9 +1,8 @@
-// @vitest-environment node
 import { writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, test } from 'vitest';
+import { afterAll, beforeAll, describe, test } from 'bun:test';
 import { hashText } from '../../src/core/hash.ts';
 import type { ServerEvent } from '../../src/core/types.ts';
 import { createApp } from '../../server/app.ts';

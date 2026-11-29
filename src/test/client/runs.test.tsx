@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest';
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AgentInfo, Run, ScriptResult, SpecFileData, compileContext, hashText } from '../../core';
@@ -122,9 +123,9 @@ beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' }, runMode: 'execute' });
   setFiles([file('01-engine.md', SPEC)]);
   setState({ agentDiscovery: { status: 'ready', agents: [AGENT] }, runsAvailable: { available: true, reason: null }, runs: [] });
-  vi.mocked(api.runEvents).mockResolvedValue([]);
-  vi.mocked(api.runContext).mockResolvedValue({ context: 'The context text.' });
-  vi.mocked(api.deleteRun).mockResolvedValue({ ok: true });
+  mocked(api.runEvents).mockResolvedValue([]);
+  mocked(api.runContext).mockResolvedValue({ context: 'The context text.' });
+  mocked(api.deleteRun).mockResolvedValue({ ok: true });
   vi.spyOn(window, 'confirm').mockReturnValue(false);
 });
 
@@ -138,18 +139,18 @@ describe('RunsTab launcher', () => {
   it('explains failed discovery and retries through loading to an empty agent list', async () => {
     resetSession();
     setState({ agentDiscovery: { status: 'loading' } });
-    vi.mocked(api.workspace).mockResolvedValue({
+    mocked(api.workspace).mockResolvedValue({
       name: 'ws', root: '/ws', specDir: 'spec', files: getState().files, git: null, runMode: 'execute',
       runs: { available: true, reason: null },
     });
-    vi.mocked(api.runs).mockResolvedValue([]);
-    vi.mocked(api.agents).mockRejectedValueOnce(new Error('Agent discovery timed out'));
+    mocked(api.runs).mockResolvedValue([]);
+    mocked(api.agents).mockRejectedValueOnce(new Error('Agent discovery timed out'));
     await loadWorkspace();
     const view = render(<RunsTab section={section()} readOnly={false} />);
     expect(view.getByText('Could not check which agents are installed.').closest('.run-note')).toContainElement(view.getByText('Agent discovery timed out'));
     expect(getState().notices).toEqual([]);
     let finish!: (agents: AgentInfo[]) => void;
-    vi.mocked(api.agents).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    mocked(api.agents).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     fireEvent.click(view.getByRole('button', { name: /try again/i }));
     expect(view.getByText('Looking for agents…')).toBeInTheDocument();
     finish([]);
@@ -291,7 +292,7 @@ describe('RunDetail', () => {
     const view = render(<RunDetail run={run} readOnly={false} />);
     fireEvent.click(view.getByRole('button', { name: 'Delete' }));
     expect(window.confirm).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(window.confirm).mock.calls[0][0]).toContain('Delete this run?');
+    expect(mocked(window.confirm).mock.calls[0][0]).toContain('Delete this run?');
     await waitFor(() => expect(window.confirm).toHaveBeenCalled());
     expect(api.deleteRun).not.toHaveBeenCalled();
   });
@@ -320,7 +321,7 @@ describe('RunDetail ending and resume', () => {
   it('offers Resume for a run that stopped and whose specification has not changed, and opens the run it makes', async () => {
     const run = makeRun('run-1', LIMITED);
     const resumed = makeRun('run-2', { parentRunId: 'run-1', continuation: 'resume', status: 'running', endReason: null } as never);
-    vi.mocked(api.resumeRun).mockResolvedValue({ run: resumed });
+    mocked(api.resumeRun).mockResolvedValue({ run: resumed });
     setState({ runs: [run] });
     const view = render(<RunDetail run={run} readOnly={false} />);
 
@@ -446,7 +447,7 @@ describe('bringing a stranded run’s work out again', () => {
   it('offers the control, and shows the run’s own ending once the work comes out', async () => {
     const run = makeRun('run-1', STRANDED as never);
     setState({ runs: [run] });
-    vi.mocked(api.bringOutRun).mockResolvedValue(makeRun('run-1', { status: 'succeeded', endReason: 'completed' }));
+    mocked(api.bringOutRun).mockResolvedValue(makeRun('run-1', { status: 'succeeded', endReason: 'completed' }));
     const view = render(<Detail id="run-1" />);
 
     fireEvent.click(view.getByRole('button', { name: 'Bring the work out again' }));
@@ -460,7 +461,7 @@ describe('bringing a stranded run’s work out again', () => {
   it('offers the attempt again when the work still does not come out', async () => {
     const run = makeRun('run-1', STRANDED as never);
     setState({ runs: [run] });
-    vi.mocked(api.bringOutRun).mockResolvedValue({
+    mocked(api.bringOutRun).mockResolvedValue({
       ...run,
       error: 'The work could not be brought out of its sandbox: the volume is still there. It is kept there; bringing it out again may work.',
     });

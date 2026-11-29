@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
 import { Run, SpecFileData, buildWorkspace, emptyUsage, hashText } from '../../core';
 import App from '../../App';
 import { QuickSwitcher } from '../../features/shell/QuickSwitcher';

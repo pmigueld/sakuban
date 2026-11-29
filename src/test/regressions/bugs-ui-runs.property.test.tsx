@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, render } from '@testing-library/react';
 import { buildWorkspace, hashText, type Run, type RunStatus, type SpecFileData } from '../../core';
 import { SectionBlock } from '../../features/document/SectionBlock';

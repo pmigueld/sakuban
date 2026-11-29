@@ -1,9 +1,8 @@
-// @vitest-environment node
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { RunIsolation } from '../../../src/core/types.ts';
 import type { ServerContext } from '../../context.ts';
 import { git, gitOk, type RepoPaths } from '../../git.ts';

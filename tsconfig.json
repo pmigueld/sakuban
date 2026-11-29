@@ -24,5 +24,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src", "bench/ui", "vite.config.ts"]
+  "include": ["src", "vite.config.ts"],
+  "exclude": ["src/test"]
 }

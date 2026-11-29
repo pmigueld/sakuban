@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
 import { useEffect, useMemo, useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { SpecWorkspace, hashText, type SpecFileData } from '../../core';
 import { QuickSwitcher, searchSpec } from '../../features/shell/QuickSwitcher';

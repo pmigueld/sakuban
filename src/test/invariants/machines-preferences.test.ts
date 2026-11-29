@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { fromCallback, getInitialSnapshot } from 'xstate';
 import { preferencesMachine } from '../../features/theme/preferencesMachine';
 import {

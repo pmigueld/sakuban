@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'bun:test';
 
 import { hashText, type SpecFileData } from '../../core';
 import { askAboutChapter } from '../../store/actions';

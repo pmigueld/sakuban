@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { cleanup, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Run, SpecFileData, emptyUsage, hashText } from '../../core';
@@ -91,7 +92,7 @@ beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles(SPEC);
   setState({ view: 'compare', runs: [FABLE, OPUS], compareIds: ['r1', 'r2'], selectedRef: '01-engine#runs' });
-  vi.mocked(api.runDiff).mockResolvedValue({ diff: '', files: [] });
+  mocked(api.runDiff).mockResolvedValue({ diff: '', files: [] });
 });
 
 afterEach(() => {

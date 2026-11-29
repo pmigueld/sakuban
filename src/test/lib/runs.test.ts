@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { Run, RunEndReason, RunStatus, ScriptResult } from '../../core';
 import { ENDING_LABEL, canResume, checkState, endingLabel, runDurationMs, scriptDurationMs, sectionRunStatus } from '../../lib/runs';
 

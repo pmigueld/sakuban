@@ -1,5 +1,4 @@
-// @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'bun:test';
 import { SimulatedClock, createActor, fromCallback } from 'xstate';
 import { holdsSlot, isFollowed, runLifecycle, type LifecycleEvent, type LifecycleInput, type ScriptCommand, type ScriptInput } from '../runs/lifecycle.ts';
 

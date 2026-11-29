@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import fc from 'fast-check';
 import type { WriteFileRequest } from '../../core';
 import { listProposals, merge, parseChapter, sectionInChapter, sectionSource } from '../../core';
@@ -41,14 +42,14 @@ describe('accepting a run’s change keeps the author’s edits made since it st
 
         resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
         setFiles([file(PATH, authored)]);
-        vi.mocked(api.writeFile).mockReset();
-        vi.mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
+        mocked(api.writeFile).mockReset();
+        mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
 
         expect(await applyProposal(proposal)).toBe(true);
         await flush();
 
         expect(api.writeFile).toHaveBeenCalledTimes(1);
-        const written = vi.mocked(api.writeFile).mock.calls[0][0].content;
+        const written = mocked(api.writeFile).mock.calls[0][0].content;
         expect(written).toContain(RUN_LINE);
         expect(written).toContain(AUTHOR_LINE);
         const writtenChapter = parseChapter({ path: PATH, content: written });
@@ -81,7 +82,7 @@ describe('accepting a run’s change keeps the author’s edits made since it st
 
     resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
     setFiles([file(PATH, current)]);
-    vi.mocked(api.writeFile).mockReset();
+    mocked(api.writeFile).mockReset();
 
     expect(await applyProposal(proposal)).toBe(false);
     expect(api.writeFile).not.toHaveBeenCalled();
@@ -100,8 +101,8 @@ describe('accepting a run’s change keeps the author’s edits made since it st
 
     resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
     setFiles([file(PATH, authored)]);
-    vi.mocked(api.writeFile).mockReset();
-    vi.mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
+    mocked(api.writeFile).mockReset();
+    mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
 
     expect(await applyProposal(proposal)).toBe(false);
     expect(api.writeFile).not.toHaveBeenCalled();

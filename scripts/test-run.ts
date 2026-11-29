@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join, relative } from 'node:path';
 
 const RUNS = 'sakuban-test-share';
 const RUN_PREFIX = 'skt-';
@@ -68,6 +68,11 @@ export function workerCount(raw: string | undefined, share: number): number | st
   return share;
 }
 
+export function workersFor(count: number | string, cores = availableParallelism()): number {
+  if (typeof count === 'number') return count;
+  return Math.max(1, Math.floor((cores * Number.parseInt(count, 10)) / 100));
+}
+
 export function workerShare(base = tmpdir(), cores = availableParallelism(), pid = process.pid, isAlive: Alive = alive, identity: Identity = startOf): number {
   const registry = join(base, RUNS);
   mkdirSync(registry, { recursive: true });
@@ -120,28 +125,85 @@ export function pathWithoutAgents(path: string, mirrors: string): string {
       const mirror = join(mirrors, String(index));
       mkdirSync(mirror, { recursive: true });
       for (const name of entries) {
-        if (!AGENT_PROGRAMS.has(name)) symlinkSync(join(dir, name), join(mirror, name));
+        if (AGENT_PROGRAMS.has(name)) continue;
+        try {
+          symlinkSync(join(dir, name), join(mirror, name));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        }
       }
       return mirror;
     })
     .join(delimiter);
 }
 
-export default function setup(): () => void {
-  const base = tmpdir();
-  const before = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP, PATH: process.env.PATH };
-  sweepStaleRuns(base);
-  const root = mkdtempSync(join(base, `${RUN_PREFIX}${process.pid}-`));
-  recordStart(root, startOf(process.pid) ?? UNKNOWN);
-  process.env.PATH = pathWithoutAgents(process.env.PATH ?? '', join(root, 'path'));
-  process.env.TMPDIR = root;
-  process.env.TMP = root;
-  process.env.TEMP = root;
-  return () => {
-    for (const [name, value] of Object.entries(before)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
+export const ROOT_ENV = 'SAKUBAN_TEST_ROOT';
+
+export type TestRun = { root: string; env: Record<string, string>; remove(): void };
+
+function runEnv(root: string, path: string): Record<string, string> {
+  return { PATH: pathWithoutAgents(path, join(root, 'path')), TMPDIR: root, TMP: root, TEMP: root, [ROOT_ENV]: root };
+}
+
+export function openRun(base = tmpdir(), pid = process.pid, path = process.env.PATH ?? '', identity: Identity = startOf): TestRun {
+  sweepStaleRuns(base, alive, identity);
+  const root = mkdtempSync(join(base, `${RUN_PREFIX}${pid}-`));
+  recordStart(root, identity(pid) ?? UNKNOWN);
+  return { root, env: runEnv(root, path), remove: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+export function ownRun(base = tmpdir(), pid = process.pid, path = process.env.PATH ?? '', identity: Identity = startOf): TestRun {
+  const start = identity(pid) ?? UNKNOWN;
+  const mine = readdirSync(base).find((name) => name.startsWith(`${RUN_PREFIX}${pid}-`) && recordedStart(join(base, name)) === start);
+  if (mine === undefined) return openRun(base, pid, path, identity);
+  const root = join(base, mine);
+  return { root, env: runEnv(root, path), remove: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+const TEST_FILE = /(^|\/)[^/]+[._](test|spec)\.(ts|tsx|js|jsx|mts|mjs|cts|cjs)$/;
+const NOT_TESTED = /^(node_modules|dist|src-tauri)\//;
+
+function gitLines(root: string, args: string[]): string[] {
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean);
+}
+
+export function discoverTests(root: string): string[] {
+  return gitLines(root, ['ls-files', '--cached', '--others', '--exclude-standard'])
+    .filter((file) => TEST_FILE.test(file) && !NOT_TESTED.test(file) && existsSync(join(root, file)))
+    .sort();
+}
+
+export function changedFiles(root: string, ref: string): Set<string> {
+  return new Set([...gitLines(root, ['diff', '--name-only', ref, '--']), ...gitLines(root, ['ls-files', '--others', '--exclude-standard'])]);
+}
+
+export function importsOf(root: string, file: string, transpiler = new Bun.Transpiler({ loader: 'tsx' })): string[] {
+  const found: string[] = [];
+  for (const { path } of transpiler.scanImports(readFileSync(join(root, file), 'utf8'))) {
+    if (!path.startsWith('.') && !path.startsWith('@/')) continue;
+    try {
+      const target = relative(root, Bun.resolveSync(path.startsWith('@/') ? join(root, path.slice(2)) : path, join(root, dirname(file))));
+      if (!target.startsWith('..') && !target.includes('node_modules/')) found.push(target);
+    } catch {
+      continue;
     }
-    rmSync(root, { recursive: true, force: true });
+  }
+  return found;
+}
+
+export function affectedTests(root: string, tests: string[], ref: string): string[] {
+  const changed = changedFiles(root, ref);
+  const transpiler = new Bun.Transpiler({ loader: 'tsx' });
+  const reaches = new Map<string, boolean>();
+  const visit = (file: string, seen: Set<string>): boolean => {
+    const known = reaches.get(file);
+    if (known !== undefined) return known;
+    if (changed.has(file)) return reaches.set(file, true), true;
+    if (seen.has(file)) return false;
+    seen.add(file);
+    const result = importsOf(root, file, transpiler).some((target) => visit(target, seen));
+    reaches.set(file, result);
+    return result;
   };
+  return tests.filter((test) => visit(test, new Set()));
 }

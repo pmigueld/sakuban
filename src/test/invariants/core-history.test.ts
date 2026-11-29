@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import fc from 'fast-check';
 import { HISTORY_LIMIT, HistoryEntry, clearHistory, historySize, pushRedo, pushUndo, recordEdit, takeRedo, takeUndo } from '../../store/history';
 

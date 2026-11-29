@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { fromPromise } from 'xstate';
 import type { Proposal } from '../../core';
 import type { ProposalApplyOutcome } from '../../store/actions';

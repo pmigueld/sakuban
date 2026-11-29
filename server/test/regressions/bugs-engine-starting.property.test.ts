@@ -1,6 +1,5 @@
-// @vitest-environment node
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { Run, RunIsolation } from '../../../src/core/types.ts';
 import type { ServerContext } from '../../context.ts';
 import type { RepoPaths } from '../../git.ts';

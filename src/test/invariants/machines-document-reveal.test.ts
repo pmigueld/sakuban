@@ -1,5 +1,4 @@
-// @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { fromCallback } from 'xstate';
 import { documentRevealMachine, READING_LINE, type RevealTarget } from '../../features/document/revealMachine';
 import { breaches, edgeBreaches, eventTypesWithoutEdges, hasState, pathIs, serialize, walkMachine, type WalkEvent, type WalkSnapshot } from './machineWalk';

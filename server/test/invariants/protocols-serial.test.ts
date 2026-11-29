@@ -1,8 +1,7 @@
-// @vitest-environment node
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import type { ServerEvent, SpecFileData } from '../../../src/core/types.ts';
 import { hashText } from '../../../src/core/hash.ts';
 import { HttpError, type ServerContext } from '../../context.ts';

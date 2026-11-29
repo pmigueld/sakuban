@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked, stubGlobal, unstubAllGlobals } from '../mocks';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { hashText, type SpecFileData } from '../../core';
 import { ColumnsView } from '../../features/columns/ColumnsView';
@@ -85,21 +86,21 @@ function mount() {
 beforeEach(() => {
   resetState({ phase: 'ready', layout: 'columns', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles(FILES);
-  vi.mocked(dropSection).mockClear();
+  mocked(dropSection).mockClear();
   under = null;
   frames = [];
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+  stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     frames.push(callback);
     return frames.length;
   });
-  vi.stubGlobal('cancelAnimationFrame', () => {});
+  stubGlobal('cancelAnimationFrame', () => {});
   document.elementFromPoint = () => (under ? HEAD(under) : null);
   Element.prototype.setPointerCapture = () => {};
 });
 
 afterEach(async () => {
   cleanup();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
   await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
@@ -135,7 +136,7 @@ describe('drop where the pointer is let go, and end a pan when the window goes (
         fc.integer({ min: 10, max: 90 }),
         (last, atRelease, x, y) => {
           const { container } = mount();
-          vi.mocked(dropSection).mockClear();
+          mocked(dropSection).mockClear();
           const point = { x: BOXES[atRelease].left + x, y: BOXES[atRelease].top + y };
           const expected = previewDrop(getState().spec, '01-one#beta', atRelease, placementAt(BOXES[atRelease], point.x, point.y));
           under = last;
@@ -145,8 +146,8 @@ describe('drop where the pointer is let go, and end a pan when the window goes (
           release(point.x, point.y);
           expect(dropSection).toHaveBeenCalledTimes(expected.ok ? 1 : 0);
           if (expected.ok) {
-            expect(vi.mocked(dropSection).mock.calls[0].slice(0, 2)).toEqual(['01-one#beta', atRelease]);
-            expect(vi.mocked(dropSection).mock.calls[0][2]).toBe(placementAt(BOXES[atRelease], point.x, point.y));
+            expect(mocked(dropSection).mock.calls[0].slice(0, 2)).toEqual(['01-one#beta', atRelease]);
+            expect(mocked(dropSection).mock.calls[0][2]).toBe(placementAt(BOXES[atRelease], point.x, point.y));
           }
           expect(container.querySelectorAll('[data-drop]')).toHaveLength(0);
           cleanup();
@@ -182,7 +183,7 @@ describe('a drag released off the page, or that loses the pointer, drops nothing
     fc.assert(
       fc.property(fc.constantFrom('01-one#alpha', '01-one#gamma'), fc.integer({ min: 10, max: 200 }), (target, x) => {
         mount();
-        vi.mocked(dropSection).mockClear();
+        mocked(dropSection).mockClear();
         under = target;
         press(HEAD('01-one#beta'), 350, 20);
         move(350, 60);

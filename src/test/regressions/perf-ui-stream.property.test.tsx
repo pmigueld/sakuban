@@ -1,8 +1,8 @@
 import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
-import { vi } from 'vitest';
+import { vi } from 'bun:test';
 import { act } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Run, RunEvent, RunStatus, hashText, type SpecFileData } from '../../core';
 import { DocumentView } from '../../features/document/DocumentView';

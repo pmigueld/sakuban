@@ -1,5 +1,4 @@
-// @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { fromPromise } from 'xstate';
 import { editSessionMachine, hasUnsavedText, type SaveOutcome } from '../../store/editSessionMachine';
 import { titleText, type SectionDraft } from '../../lib/sectionDraft';

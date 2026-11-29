@@ -16,6 +16,25 @@ export const PARSE_LINES = [
 
 export const EDIT_LINES = ['# A', '## A', '## B <!-- section:id="b" -->', '### C', '', 'text', '```', 'See [[#a]]'] as const;
 
+export const PARSE_FORM_LINES = [
+  '---',
+  'title: The Engine',
+  'context: always',
+  '...',
+  '##### E',
+  '###### F',
+  '#',
+  '##',
+  '<!--',
+  '## Hidden',
+  '-->',
+  '## G <!-- section:id="g" status="done" role="owner" context="always" -->',
+  '# A\r',
+  '\uFEFF# BOM',
+] as const;
+
+export const parseFormLinesArbitrary = fc.array(fc.constantFrom(...PARSE_FORM_LINES), { maxLength: 6 });
+
 export function chapterContents(alphabet: readonly string[], maxLines: number): string[] {
   const contents = [''];
   let frontier: string[][] = [[]];

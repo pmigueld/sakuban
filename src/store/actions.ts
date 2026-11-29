@@ -49,7 +49,7 @@ import { LEGACY_HANDLED_KEY, legacyToMarkdown, pendingLegacy } from '../lib/lega
 import { columnNeighbor } from '../lib/columns';
 import { SectionDraft, draftSource, firstChapterSource, openSection, titleText } from '../lib/sectionDraft';
 import { Destination, EditSessionActor, SaveOutcome, editSessionMachine, hasUnsavedText } from './editSessionMachine';
-import { sessionMachine } from './sessionMachine';
+import { sessionMachine, type SessionEvent } from './sessionMachine';
 import { afterHistoryTurns, clearHistory, pushRedo, pushUndo, recordEdit, takeHistoryTurn, takeRedo, takeUndo } from './history';
 import type { HistoryEntry } from './history';
 import { EditSession, Layout, MarginTab, View, getState, setFiles, setState } from './store';
@@ -260,7 +260,9 @@ export function resetSession(): void {
   sessionActor = null;
 }
 
-function whenSettled(actor: SessionActor): Promise<void> {
+function ask(event: SessionEvent): Promise<void> {
+  const actor = session();
+  actor.send(event);
   return waitFor(
     actor,
     (snapshot) =>
@@ -272,15 +274,11 @@ function whenSettled(actor: SessionActor): Promise<void> {
 }
 
 export function loadRunsAndAgents(): Promise<void> {
-  const actor = session();
-  actor.send({ type: 'SYNC_RUNS' });
-  return whenSettled(actor);
+  return ask({ type: 'SYNC_RUNS' });
 }
 
 export function loadWorkspace(): Promise<void> {
-  const actor = session();
-  actor.send({ type: 'LOAD' });
-  return whenSettled(actor);
+  return ask({ type: 'LOAD' });
 }
 
 export function connect(): () => void {

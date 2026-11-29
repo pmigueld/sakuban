@@ -3,6 +3,7 @@ import { FileCode2, Plus } from 'lucide-react';
 import { Chapter, compileContext, getDescendants, getLineage, getSection } from '../../core';
 import { addFirstSection, openRawChapter } from '../../store/actions';
 import { getState, setState, useApp, type EditSession } from '../../store/store';
+import { SpecProvider } from '../../store/specContext';
 import { groupRunsByRef, sectionRunStatus } from '../../lib/runs';
 import { Button, IconButton } from '../../ui/Button';
 import { Markdown } from './Markdown';
@@ -132,29 +133,31 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
   }, [spec]);
 
   return (
-    <div ref={scroller} className="doc-scroll" tabIndex={-1}>
-      <div className="sheet">
-        {spec.chapters.map((chapter) => (
-          <ChapterBlock key={chapter.key} chapter={chapter} readOnly={readOnly} raw={!readOnly && rawSession && rawChapterKey === chapter.key ? rawSession : null}>
-            {chapter.sections.map((section) => {
-              const sectionRuns = runsByRef.get(section.ref) ?? [];
-              return (
-                <SectionBlock
-                  key={section.ref}
-                  section={section}
-                  chapter={chapter}
-                  mark={marks.get(section.ref) ?? null}
-                  dim={lit !== null && !lit.has(section.ref)}
-                  editor={!readOnly && editingRef === section.ref ? (editSession?.actor ?? null) : null}
-                  readOnly={readOnly}
-                  runCount={sectionRuns.length}
-                  runStatus={sectionRunStatus(sectionRuns)}
-                />
-              );
-            })}
-          </ChapterBlock>
-        ))}
+    <SpecProvider spec={spec}>
+      <div ref={scroller} className="doc-scroll" tabIndex={-1}>
+        <div className="sheet">
+          {spec.chapters.map((chapter) => (
+            <ChapterBlock key={chapter.key} chapter={chapter} readOnly={readOnly} raw={!readOnly && rawSession && rawChapterKey === chapter.key ? rawSession : null}>
+              {chapter.sections.map((section) => {
+                const sectionRuns = runsByRef.get(section.ref) ?? [];
+                return (
+                  <SectionBlock
+                    key={section.ref}
+                    section={section}
+                    chapter={chapter}
+                    mark={marks.get(section.ref) ?? null}
+                    dim={lit !== null && !lit.has(section.ref)}
+                    editor={!readOnly && editingRef === section.ref ? (editSession?.actor ?? null) : null}
+                    readOnly={readOnly}
+                    runCount={sectionRuns.length}
+                    runStatus={sectionRunStatus(sectionRuns)}
+                  />
+                );
+              })}
+            </ChapterBlock>
+          ))}
+        </div>
       </div>
-    </div>
+    </SpecProvider>
   );
 }

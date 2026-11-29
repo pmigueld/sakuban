@@ -4,6 +4,7 @@ import { Chapter, Section, compileContext, getAncestors, getSection } from '../.
 import { addFirstSection, addSection, addSectionAbove, openMargin, openRawChapter, select, startEditing } from '../../store/actions';
 import type { EditSessionActor } from '../../store/editSessionMachine';
 import { useApp } from '../../store/store';
+import { SpecProvider } from '../../store/specContext';
 import { CardLight, alignmentTargets, buildColumns, cardLights, withChildSlot } from '../../lib/columns';
 import { groupRunsByRef, isActive } from '../../lib/runs';
 import { Button, IconButton } from '../../ui/Button';
@@ -207,90 +208,92 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   }, []);
 
   return (
-    <div className="gcanvas-frame">
-      <div className="gtrail-strip">
-        {trail.length > 0 && (
-          <nav className="gtrail on-page" aria-label="Path to the selected section">
-            {trail.map((section, index) => (
-              <span key={section.ref} className="inline-flex min-w-0 items-center">
-                {index > 0 && <ChevronRight size={11} className="shrink-0 text-ink-3" />}
-                <button type="button" className="gtrail-item" aria-current={index === trail.length - 1 ? 'true' : undefined} onClick={() => select(section.ref)}>
-                  {section.title}
-                </button>
-              </span>
-            ))}
-          </nav>
+    <SpecProvider spec={spec}>
+      <div className="gcanvas-frame">
+        <div className="gtrail-strip">
+          {trail.length > 0 && (
+            <nav className="gtrail on-page" aria-label="Path to the selected section">
+              {trail.map((section, index) => (
+                <span key={section.ref} className="inline-flex min-w-0 items-center">
+                  {index > 0 && <ChevronRight size={11} className="shrink-0 text-ink-3" />}
+                  <button type="button" className="gtrail-item" aria-current={index === trail.length - 1 ? 'true' : undefined} onClick={() => select(section.ref)}>
+                    {section.title}
+                  </button>
+                </span>
+              ))}
+            </nav>
+          )}
+        </div>
+        <div ref={canvas} className="gcanvas" tabIndex={-1}>
+          {columns.map((column) => (
+            <div key={column.depth} className="gcol" data-depth={column.depth}>
+              {column.groups.map((group) => (
+                <div key={group.key} className="ggroup">
+                  {group.label && <div className="ggroup-label">{group.label}</div>}
+                  {group.preamble && (
+                    <article
+                      className="gcard gpreamble"
+                      data-light={!selected ? 'lineage' : sent ? (sent.has(group.chapterKey) ? 'within' : 'far') : selected.chapterKey === group.chapterKey ? 'lineage' : 'far'}
+                      title={readOnly ? undefined : 'The chapter’s opening text, before its first heading. Double-click to edit it in the chapter’s raw text.'}
+                      onDoubleClick={() => {
+                        if (readOnly) return;
+                        window.getSelection()?.removeAllRanges();
+                        openRawChapter(group.chapterKey);
+                      }}
+                    >
+                      <Markdown text={group.preamble} chapterKey={group.chapterKey} className="prose prose-card" />
+                    </article>
+                  )}
+                  {group.parentRef === null && group.sections.length === 0 && !readOnly && (
+                    <button type="button" className="gadd-first" onClick={() => void addFirstSection(group.chapterKey)}>
+                      <Plus size={12} /> Add a section
+                    </button>
+                  )}
+                  {group.sections.map((section) => {
+                    const chapter = spec.chapterByKey.get(section.chapterKey);
+                    if (!chapter) return null;
+                    const sectionRuns = runsByRef.get(section.ref);
+                    const light: CardLight = !selected
+                      ? 'lineage'
+                      : sent && section.ref !== selected.ref
+                        ? sent.has(section.ref)
+                          ? 'within'
+                          : 'far'
+                        : (lights.get(section.ref) ?? 'far');
+                    return (
+                      <Card
+                        key={section.ref}
+                        section={section}
+                        chapter={chapter}
+                        light={light}
+                        editor={!readOnly && editingRef === section.ref ? (editSession?.actor ?? null) : null}
+                        readOnly={readOnly}
+                        runCount={sectionRuns?.length ?? 0}
+                        runActive={sectionRuns?.some(isActive) ?? false}
+                        dragging={gestures.dragRef === section.ref}
+                        drop={gestures.dropRef === section.ref ? gestures.dropMark : null}
+                        dropParent={gestures.parentRef === section.ref}
+                        onHeadPointerDown={gestures.onHeadPointerDown}
+                      />
+                    );
+                  })}
+                  {group.slot && <ChildSlot parentRef={group.slot} />}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+        {dragged && gestures.aimState && (
+          <DragGhost
+            ref={gestures.ghostRef}
+            title={dragged.title}
+            fromLevel={dragged.level}
+            aim={gestures.aimState}
+            level={gestures.ghostLevel}
+            text={gestures.ghostText}
+          />
         )}
       </div>
-      <div ref={canvas} className="gcanvas" tabIndex={-1}>
-        {columns.map((column) => (
-          <div key={column.depth} className="gcol" data-depth={column.depth}>
-            {column.groups.map((group) => (
-              <div key={group.key} className="ggroup">
-                {group.label && <div className="ggroup-label">{group.label}</div>}
-                {group.preamble && (
-                  <article
-                    className="gcard gpreamble"
-                    data-light={!selected ? 'lineage' : sent ? (sent.has(group.chapterKey) ? 'within' : 'far') : selected.chapterKey === group.chapterKey ? 'lineage' : 'far'}
-                    title={readOnly ? undefined : 'The chapter’s opening text, before its first heading. Double-click to edit it in the chapter’s raw text.'}
-                    onDoubleClick={() => {
-                      if (readOnly) return;
-                      window.getSelection()?.removeAllRanges();
-                      openRawChapter(group.chapterKey);
-                    }}
-                  >
-                    <Markdown text={group.preamble} chapterKey={group.chapterKey} className="prose prose-card" />
-                  </article>
-                )}
-                {group.parentRef === null && group.sections.length === 0 && !readOnly && (
-                  <button type="button" className="gadd-first" onClick={() => void addFirstSection(group.chapterKey)}>
-                    <Plus size={12} /> Add a section
-                  </button>
-                )}
-                {group.sections.map((section) => {
-                  const chapter = spec.chapterByKey.get(section.chapterKey);
-                  if (!chapter) return null;
-                  const sectionRuns = runsByRef.get(section.ref);
-                  const light: CardLight = !selected
-                    ? 'lineage'
-                    : sent && section.ref !== selected.ref
-                      ? sent.has(section.ref)
-                        ? 'within'
-                        : 'far'
-                      : (lights.get(section.ref) ?? 'far');
-                  return (
-                    <Card
-                      key={section.ref}
-                      section={section}
-                      chapter={chapter}
-                      light={light}
-                      editor={!readOnly && editingRef === section.ref ? (editSession?.actor ?? null) : null}
-                      readOnly={readOnly}
-                      runCount={sectionRuns?.length ?? 0}
-                      runActive={sectionRuns?.some(isActive) ?? false}
-                      dragging={gestures.dragRef === section.ref}
-                      drop={gestures.dropRef === section.ref ? gestures.dropMark : null}
-                      dropParent={gestures.parentRef === section.ref}
-                      onHeadPointerDown={gestures.onHeadPointerDown}
-                    />
-                  );
-                })}
-                {group.slot && <ChildSlot parentRef={group.slot} />}
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
-      {dragged && gestures.aimState && (
-        <DragGhost
-          ref={gestures.ghostRef}
-          title={dragged.title}
-          fromLevel={dragged.level}
-          aim={gestures.aimState}
-          level={gestures.ghostLevel}
-          text={gestures.ghostText}
-        />
-      )}
-    </div>
+    </SpecProvider>
   );
 }

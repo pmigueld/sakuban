@@ -65,7 +65,7 @@ import {
   type Unstarted,
 } from './lifecycle.ts';
 import { createParser, type AgentParser, type ParsedEvent } from './parsers.ts';
-import { collectPlace, makePlace, placeExists, placeName, preparePlace, removePlace, stopPlace, type PlaceLaunch } from './places.ts';
+import { collectPlace, leftoversMessage, makePlace, placeExists, placeName, preparePlace, removePlace, stopPlace, type PlaceLaunch } from './places.ts';
 
 export interface PlaceOps {
   makePlace: typeof makePlace;
@@ -1541,20 +1541,10 @@ export class RunEngine {
     if (!status) return false;
     const repo = await repoInfo(wt);
     const key = repo?.commonDir ?? wt;
-    const model = run.resolvedModel ?? run.model ?? 'default';
-    const message = [
-      `Sakuban: work ${run.agentLabel} left uncommitted`,
-      '',
-      `Sakuban-Run: ${run.id}`,
-      `Sakuban-Section: ${run.sectionRef}`,
-      `Sakuban-Revision: ${run.revision}`,
-      `Sakuban-Model: ${model}`,
-      '',
-    ].join('\n');
     await withRepoLock(key, async () => {
       await gitRetry(wt, ['add', '-A']);
       const identity = await commitIdentityEnv(wt);
-      await gitRetry(wt, [...SAKUBAN_COMMIT_CONFIG, 'commit', '--no-verify', '--quiet', '-F', '-'], { input: message, env: identity });
+      await gitRetry(wt, [...SAKUBAN_COMMIT_CONFIG, 'commit', '--no-verify', '--quiet', '-F', '-'], { input: leftoversMessage(run), env: identity });
     });
     return true;
   }

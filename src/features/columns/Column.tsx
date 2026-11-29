@@ -215,6 +215,27 @@ function centered(col: HTMLElement, top: number, bottom: number): number {
 
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End']);
 
+const OWNS_ITS_KEYS = [
+  '[role="menu"]',
+  '[role="menubar"]',
+  '[role="listbox"]',
+  '[role="combobox"]',
+  '[role="tablist"]',
+  '[role="tree"]',
+  '[role="radiogroup"]',
+  '[role="toolbar"]',
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '.draft',
+].join(', ');
+
+function ownsKeys(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return true;
+  if (target.isContentEditable === true || target.closest('[contenteditable]:not([contenteditable="false"])') !== null) return true;
+  return target.closest(OWNS_ITS_KEYS) !== null;
+}
+
 export function Column({ column, spec, readOnly, selected, selectedRef, sent, lights, runsByRef, editingRef, editor, gestures, resized, onReady, ref }: ColumnProps) {
   const colRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<ColumnMode>('pending');
@@ -297,7 +318,7 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
       if (!current) return;
       setMode((mode) => (mode === 'windowed' || current.clientHeight > 0 || document.documentElement.clientHeight > 0 ? 'windowed' : mode));
       const nextWidth = current.clientWidth;
-      if (nextWidth === width) return;
+      if (nextWidth === width || nextWidth === 0) return;
       width = nextWidth;
       virtualizer.measure();
       for (const item of virtualizer.elementsCache.values()) virtualizer.measureElement(item as HTMLElement);
@@ -391,9 +412,14 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
   const finished = (request: AlignRequest & { passes: number }): boolean => {
     const col = colRef.current;
     if (!col) return false;
-    const write = lastWrite.current;
-    if (write !== null && Math.abs(col.scrollTop - write.after) <= 0.5 && Math.abs(write.wanted - write.after) > 0.5) return true;
     if (!mounted(request)) return false;
+    const write = lastWrite.current;
+    if (write !== null) {
+      const stayed = Math.abs(col.scrollTop - write.after) <= 0.5;
+      const short = Math.abs(write.wanted - write.after) > 0.5;
+      const atEnd = col.scrollTop >= col.scrollHeight - col.clientHeight - 0.5;
+      if (stayed && short && atEnd) return true;
+    }
     const top = desiredTop(request);
     return top === null || Math.abs(top - col.scrollTop) <= 0.5;
   };
@@ -419,7 +445,9 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
     if (!element) return;
     const interrupt = () => actor.send({ type: 'INTERRUPT' });
     const onKey = (event: KeyboardEvent) => {
-      if (SCROLL_KEYS.has(event.key)) interrupt();
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (!SCROLL_KEYS.has(event.key) || ownsKeys(event.target)) return;
+      interrupt();
     };
     element.addEventListener('wheel', interrupt, { passive: true });
     element.addEventListener('pointerdown', interrupt, { passive: true });

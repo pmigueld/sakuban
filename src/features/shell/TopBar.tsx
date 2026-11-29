@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import { BookOpen, Check, GitBranch, Palette, PanelLeft, PanelRight, Search, WifiOff } from 'lucide-react';
+import { BookOpen, Check, GitBranch, Keyboard, Palette, PanelLeft, PanelRight, Search, WifiOff } from 'lucide-react';
 import {
   Menu,
   MenuContent,
@@ -10,7 +10,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from '@ui-sdk/react/menu';
-import { openMargin, openRun, select, setLayout, setSwitcherOpen, toggleContents, toggleMargin } from '../../store/actions';
+import { openMargin, openRun, select, setLayout, setShortcutSheetOpen, setSwitcherOpen, toggleContents, toggleMargin } from '../../store/actions';
 import { getState, useApp } from '../../store/store';
 import type { Run, SpecWorkspace } from '../../core';
 import { isActive, runLabel } from '../../lib/runs';
@@ -185,6 +185,9 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
           <span className="hidden md:inline">Find</span>
           <span className="num text-[10.5px]">⌘K</span>
         </Button>
+        <IconButton label="Keyboard shortcuts" tooltip="Keyboard shortcuts ( ? )" onClick={() => setShortcutSheetOpen(true)}>
+          <Keyboard size={15} />
+        </IconButton>
         <IconButton
           label="Reading mode"
           tooltip={readOnly ? 'Reading mode is on: the document cannot be changed' : 'Reading mode'}

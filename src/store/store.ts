@@ -69,6 +69,7 @@ interface AppState {
   openRunId: string | null;
   compareIds: string[];
   switcherOpen: boolean;
+  shortcutSheetOpen: boolean;
   notices: Notice[];
 }
 
@@ -128,6 +129,7 @@ export const initialState: AppState = {
   openRunId: null,
   compareIds: [],
   switcherOpen: false,
+  shortcutSheetOpen: false,
   notices: [],
 };
 

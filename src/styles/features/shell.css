@@ -115,6 +115,69 @@
     }
   }
 
+  .key-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-family: var(--font-ui);
+    font-size: 10px;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+
+  .shortcut-note {
+    margin: 0 0 0.9rem;
+    color: var(--ink-3);
+    font-size: 11.5px;
+  }
+
+  .shortcut-sheet {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 1rem 1.6rem;
+    align-items: start;
+  }
+
+  .shortcut-group {
+    min-width: 0;
+  }
+
+  .shortcut-group .ui-label {
+    margin-bottom: 0.35rem;
+  }
+
+  .shortcut-rows {
+    display: grid;
+    gap: 0.3rem;
+    margin: 0;
+  }
+
+  .shortcut-row {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0.6rem;
+  }
+
+  .shortcut-row dt {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    white-space: nowrap;
+  }
+
+  .shortcut-row dd {
+    margin: 0;
+    color: var(--ink-2);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  .shortcut-or {
+    color: var(--ink-3);
+    font-size: 10px;
+  }
+
   @media (max-width: 859px) {
     .toc {
       position: absolute;

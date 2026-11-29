@@ -423,6 +423,10 @@ export function setSwitcherOpen(open: boolean): void {
   setState({ switcherOpen: open });
 }
 
+export function setShortcutSheetOpen(open: boolean): void {
+  setState({ shortcutSheetOpen: open });
+}
+
 type EditResult = string | SectionRename | null;
 type Edit = (chapter: Chapter) => EditResult;
 

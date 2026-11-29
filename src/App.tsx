@@ -6,6 +6,7 @@ import { Contents } from './features/contents/Contents';
 import { DocumentView } from './features/document/DocumentView';
 import { Margin } from './features/margin/Margin';
 import { QuickSwitcher } from './features/shell/QuickSwitcher';
+import { ShortcutSheet } from './features/shell/ShortcutSheet';
 import { Toasts } from './features/shell/Toasts';
 import { TopBar } from './features/shell/TopBar';
 import { Welcome } from './features/shell/Welcome';
@@ -132,6 +133,7 @@ export default function App() {
         </div>
       )}
       <QuickSwitcher />
+      <ShortcutSheet />
       <Toasts />
       <ConfirmHost />
     </div>

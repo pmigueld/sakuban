@@ -1,21 +1,6 @@
 import { useEffect } from 'react';
-import {
-  addSection,
-  addSectionAbove,
-  move,
-  moveInColumn,
-  openMargin,
-  openRun,
-  redo,
-  reorderSection,
-  setSwitcherOpen,
-  startEditing,
-  toggleContents,
-  toggleContextHighlight,
-  toggleMargin,
-  undo,
-} from '../../store/actions';
 import { getState } from '../../store/store';
+import { SHORTCUTS, shortcutMatches, type Shortcut } from './shortcuts';
 
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -40,100 +25,28 @@ function ownsItsKeys(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(OWNS_ITS_KEYS) !== null;
 }
 
+function press(shortcut: Shortcut, event: KeyboardEvent, readOnly: boolean): boolean {
+  const state = getState();
+  const context = { event, state, readOnly };
+  if (shortcut.when && !shortcut.when(context)) return false;
+  if (!shortcutMatches(shortcut, event)) return false;
+  if (shortcut.prevent) event.preventDefault();
+  shortcut.run(context);
+  return true;
+}
+
 export function useKeyboard(readOnly: boolean): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const mod = event.metaKey || event.ctrlKey;
-
-      if (mod && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        setSwitcherOpen(!getState().switcherOpen);
-        return;
-      }
+      const global = SHORTCUTS.filter((shortcut) => shortcut.global);
+      for (const shortcut of global) if (press(shortcut, event, readOnly)) return;
 
       const state = getState();
-      if (state.switcherOpen || event.defaultPrevented || isTyping(event.target) || ownsItsKeys(event.target)) return;
-      if (!readOnly && !event.altKey) {
-        const key = event.key.toLowerCase();
-        const redoKey = (mod && key === 'z' && event.shiftKey) || (event.ctrlKey && key === 'y');
-        const undoKey = mod && key === 'z' && !event.shiftKey;
-        if (redoKey || undoKey) {
-          event.preventDefault();
-          void (redoKey ? redo() : undo());
-          return;
-        }
-      }
-      if (event.altKey) {
-        if (!mod && !readOnly && state.view === 'document' && state.selectedRef && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-          event.preventDefault();
-          void reorderSection(state.selectedRef, event.key === 'ArrowUp' ? 'up' : 'down');
-        }
-        return;
-      }
-      const onControl = event.target instanceof HTMLElement && event.target.closest('button, a') !== null;
+      if (state.switcherOpen || state.shortcutSheetOpen || event.defaultPrevented || isTyping(event.target) || ownsItsKeys(event.target)) return;
 
-      if (event.key === 'Escape') {
-        if (state.openRunId) openRun(null);
-        else if (state.contextHighlight) toggleContextHighlight();
-        return;
-      }
-      if (!mod && event.key === '[') return void toggleContents();
-      if (!mod && event.key === ']') return void toggleMargin();
-      if (state.view !== 'document') return;
-
-      const ref = state.selectedRef;
-      if (mod && event.key === 'Enter') {
-        if (ref && !readOnly) {
-          event.preventDefault();
-          void (event.shiftKey ? addSectionAbove(ref) : addSection(ref, false));
-        }
-        return;
-      }
-      if (mod && event.key === 'ArrowRight') {
-        if (ref && !readOnly) {
-          event.preventDefault();
-          void addSection(ref, true);
-        }
-        return;
-      }
-      if (mod || event.shiftKey) return;
-
-      const columns = state.layout === 'columns';
-      switch (event.key) {
-        case 'ArrowUp':
-        case 'k':
-          event.preventDefault();
-          if (columns) moveInColumn('up');
-          else move('prev');
-          break;
-        case 'ArrowDown':
-        case 'j':
-          event.preventDefault();
-          if (columns) moveInColumn('down');
-          else move('next');
-          break;
-        case 'ArrowLeft':
-        case 'h':
-          event.preventDefault();
-          move('parent');
-          break;
-        case 'ArrowRight':
-        case 'l':
-          event.preventDefault();
-          move('child');
-          break;
-        case 'Enter':
-          if (ref && !readOnly && !onControl) {
-            event.preventDefault();
-            startEditing(ref);
-          }
-          break;
-        case 'r':
-          if (ref) openMargin('runs');
-          break;
-        case 'x':
-          if (ref) toggleContextHighlight();
-          break;
+      for (const shortcut of SHORTCUTS) {
+        if (shortcut.global) continue;
+        if (press(shortcut, event, readOnly)) return;
       }
     };
     window.addEventListener('keydown', onKeyDown);

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { hashText } from '../../src/core/hash.ts';
 import type { ServerEvent } from '../../src/core/types.ts';
 import { createApp } from '../app.ts';
-import { enqueueIncoming, incomingFolder, readQueue } from '../incoming/queue.ts';
+import { decideIncoming, enqueueIncoming, incomingFolder, readQueue } from '../incoming/queue.ts';
 import { register as registerIncoming } from '../incoming/routes.ts';
 import { writeSpecFile } from '../workspace.ts';
 import { INTRO, makeWorkspace, type TestWorkspace } from './helpers.ts';
@@ -151,6 +151,14 @@ describe('the incoming routes', () => {
     expect((await call(base, 'POST', '/api/incoming/missing-abcdef123456/proposals', { key: 'k', decision: 'declined' })).status).toBe(404);
     expect((await call(base, 'POST', `/api/incoming/${entry.id}/proposals`, 'key=k', 'text/plain')).status).toBe(415);
     expect((await call(base, 'GET', '/api/incoming')).status).toBe(200);
+  });
+
+  it('removes its temporary file when the decisions cannot be written', async () => {
+    const ws = workspace();
+    const entry = enqueueIncoming(ws.ctx, { path: '01-intro.md', base: INTRO, proposed: CHANGED, who: 'agent-x' });
+    mkdirSync(join(ws.ctx.stateDir, 'incoming-decisions.json'), { recursive: true });
+    await expect(decideIncoming(ws.ctx, entry.id, { key: '01-intro.md#goals', decision: 'declined' }, () => INTRO)).rejects.toBeTruthy();
+    expect(readdirSync(ws.ctx.stateDir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
   });
 
   it('publishes an event when a program queues something', async () => {

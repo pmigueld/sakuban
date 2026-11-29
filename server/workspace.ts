@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { watch, type FSWatcher } from 'node:fs';
+import { mkdirSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { chmod, link, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative, sep } from 'node:path';
 import { rewriteLinkChapters } from '../src/core/edit.ts';
@@ -133,10 +133,29 @@ async function heldOutside(hold: Hold, current: SpecFileData | null): Promise<Ou
   return hashText(text) === current.hash ? null : { text };
 }
 
+function rescueOutside(ctx: ServerContext, text: string | null): string | null {
+  if (text === null) return null;
+  const file = join(ctx.stateDir, `incoming-lost-${Date.now().toString(36)}-${randomBytes(6).toString('hex')}.md`);
+  try {
+    mkdirSync(ctx.stateDir, { recursive: true });
+    writeFileSync(file, text);
+    return file;
+  } catch {
+    return null;
+  }
+}
+
 function queueOutside(ctx: ServerContext, path: string, current: SpecFileData | null, outside: OutsideWrite): void {
   const base = current?.content ?? null;
   if (outside.text === base) return;
-  enqueueIncoming(ctx, { path, base, proposed: outside.text, who: WHILE_SAVING, rescue: true });
+  try {
+    enqueueIncoming(ctx, { path, base, proposed: outside.text, who: WHILE_SAVING, rescue: true });
+  } catch (error) {
+    const reason = error instanceof Error && error.message ? error.message : String(error);
+    const rescuedPath = rescueOutside(ctx, outside.text);
+    console.error(`[sakuban] an outside write to ${path} could not be queued: ${reason}`);
+    ctx.bus.publish({ type: 'incoming-lost', path, reason, rescuedPath });
+  }
 }
 
 async function replaceChapter(

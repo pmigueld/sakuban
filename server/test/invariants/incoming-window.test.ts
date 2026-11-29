@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { existsSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,6 +30,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 });
 
 import { hashText } from '../../../src/core/hash.ts';
+import type { ServerEvent } from '../../../src/core/types.ts';
 import { readQueue, WHILE_SAVING } from '../../incoming/queue.ts';
 import { deleteSpecFile, writeSpecFile } from '../../workspace.ts';
 import { INTRO, makeWorkspace, type TestWorkspace } from '../helpers.ts';
@@ -173,6 +174,53 @@ describe('a program that writes while Sakuban saves', () => {
     expect(written.content).toBe(mine);
     expect(readFileSync(realTarget(), 'utf8')).toBe(mine);
     expect(readQueue(ws.ctx)).toEqual([expect.objectContaining({ path: CHAPTER, base: INTRO, proposed: null, who: WHILE_SAVING })]);
+  });
+
+  it('keeps the save when the queue cannot be written, and tells the page with the text kept beside it', async () => {
+    const outside = `${INTRO}A program got here first.\n`;
+    const mine = `${INTRO}The author's save.\n`;
+    mkdirSync(ws.ctx.stateDir, { recursive: true });
+    writeFileSync(join(ws.ctx.stateDir, 'incoming'), 'not a folder');
+    const events: ServerEvent[] = [];
+    ws.ctx.bus.subscribe((event) => events.push(event));
+    let fired = false;
+    control.before = (name, args) => {
+      if (name !== 'rename' || fired) return;
+      fired = true;
+      writeFileSync(args[1] as string, outside);
+    };
+
+    const written = await writeSpecFile(ws.ctx, CHAPTER, mine, hashText(INTRO));
+
+    expect(written.content).toBe(mine);
+    expect(readFileSync(realTarget(), 'utf8')).toBe(mine);
+    expect(readQueue(ws.ctx)).toEqual([]);
+    const lost = events.find((event) => event.type === 'incoming-lost') as Extract<ServerEvent, { type: 'incoming-lost' }> | undefined;
+    expect(lost).toMatchObject({ path: CHAPTER });
+    expect(lost?.rescuedPath).not.toBeNull();
+    expect(readFileSync(lost!.rescuedPath!, 'utf8')).toBe(outside);
+  });
+
+  it('does not write a change larger than the queue holds, and tells the page what it kept instead', async () => {
+    const outside = `${INTRO}${'x'.repeat(2 * 1024 * 1024)}\n`;
+    const mine = `${INTRO}The author's save.\n`;
+    const events: ServerEvent[] = [];
+    ws.ctx.bus.subscribe((event) => events.push(event));
+    let fired = false;
+    control.before = (name, args) => {
+      if (name !== 'rename' || fired) return;
+      fired = true;
+      writeFileSync(args[1] as string, outside);
+    };
+
+    const written = await writeSpecFile(ws.ctx, CHAPTER, mine, hashText(INTRO));
+
+    expect(written.content).toBe(mine);
+    expect(readQueue(ws.ctx)).toEqual([]);
+    const lost = events.find((event) => event.type === 'incoming-lost') as Extract<ServerEvent, { type: 'incoming-lost' }> | undefined;
+    expect(lost?.reason).toMatch(/larger than the 2 MiB/);
+    expect(lost?.rescuedPath).not.toBeNull();
+    expect(readFileSync(lost!.rescuedPath!, 'utf8')).toBe(outside);
   });
 
   it('leaves a write that lands after Sakuban’s rename on disk, with nothing to queue', async () => {

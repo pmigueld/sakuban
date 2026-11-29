@@ -353,7 +353,8 @@ export type ServerEvent =
   | { type: 'run'; run: Run }
   | { type: 'run-removed'; id: string }
   | { type: 'run-event'; runId: string; event: RunEvent }
-  | { type: 'incoming' };
+  | { type: 'incoming' }
+  | { type: 'incoming-lost'; path: string; reason: string; rescuedPath: string | null };
 
 export function emptyTokenCounts(): TokenCounts {
   return {

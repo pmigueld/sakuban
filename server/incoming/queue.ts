@@ -10,7 +10,7 @@ export const WHILE_SAVING = 'a program that wrote while Sakuban saved';
 
 const MAX_ENTRIES = 200;
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
-const MAX_ENTRY_BYTES = MAX_TEXT_BYTES * 2 + 64 * 1024;
+const MAX_ENTRY_BYTES = 32 * 1024 * 1024;
 const MAX_WHO = 120;
 const MAX_KEY = 1000;
 const MAX_DECISIONS = 5000;
@@ -90,7 +90,10 @@ export function readQueue(ctx: ServerContext): IncomingEntry[] {
     try {
       if (statSync(file).size > MAX_ENTRY_BYTES) continue;
       const entry = shaped(JSON.parse(readFileSync(file, 'utf8')), id);
-      if (entry) found.push(entry);
+      if (!entry) continue;
+      if (entry.base !== null && textTooLarge(entry.base)) continue;
+      if (entry.proposed !== null && textTooLarge(entry.proposed)) continue;
+      found.push(entry);
     } catch {}
   }
   return found.sort((a, b) => (a.when === b.when ? a.id.localeCompare(b.id) : a.when.localeCompare(b.when)));
@@ -105,20 +108,15 @@ export function enqueueIncoming(ctx: ServerContext, draft: IncomingDraft): Incom
   const who = whoProblem(draft.who);
   if (who) throw new HttpError(400, who);
   if (draft.base === draft.proposed) throw new HttpError(409, `That text is the same as ${draft.path}, so there is nothing to queue.`);
-  if (!draft.rescue) {
-    if (draft.base !== null && textTooLarge(draft.base)) throw new HttpError(413, `The chapter text is larger than the ${MAX_TEXT_BYTES / (1024 * 1024)} MiB the queue holds.`);
-    if (draft.proposed !== null && textTooLarge(draft.proposed)) throw new HttpError(413, `The proposed text is larger than the ${MAX_TEXT_BYTES / (1024 * 1024)} MiB the queue holds.`);
-    if (readQueue(ctx).length >= MAX_ENTRIES) {
-      throw new HttpError(429, `The queue of outside changes is full (${MAX_ENTRIES} entries). Review it in Sakuban before queueing more.`);
-    }
+  if (draft.base !== null && textTooLarge(draft.base)) throw new HttpError(413, `The chapter text is larger than the ${MAX_TEXT_BYTES / (1024 * 1024)} MiB the queue holds.`);
+  if (draft.proposed !== null && textTooLarge(draft.proposed)) throw new HttpError(413, `The proposed text is larger than the ${MAX_TEXT_BYTES / (1024 * 1024)} MiB the queue holds.`);
+  if (!draft.rescue && readQueue(ctx).length >= MAX_ENTRIES) {
+    throw new HttpError(429, `The queue of outside changes is full (${MAX_ENTRIES} entries). Review it in Sakuban before queueing more.`);
   }
   const id = `${Date.now().toString(36)}-${randomBytes(6).toString('hex')}`;
   const entry: IncomingEntry = { id, path: draft.path, base: draft.base, proposed: draft.proposed, who: draft.who, when: new Date().toISOString() };
-  const folder = incomingFolder(ctx);
-  mkdirSync(folder, { recursive: true });
-  const temp = join(folder, `.${id}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
-  writeFileSync(temp, `${JSON.stringify(entry, null, 2)}\n`);
-  renameSync(temp, entryFile(ctx, id));
+  mkdirSync(incomingFolder(ctx), { recursive: true });
+  writeAtomically(entryFile(ctx, id), `${JSON.stringify(entry, null, 2)}\n`);
   return entry;
 }
 
@@ -142,13 +140,21 @@ function readDecisions(ctx: ServerContext): Decisions {
   return all;
 }
 
+function writeAtomically(file: string, text: string): void {
+  const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    writeFileSync(temp, text);
+    renameSync(temp, file);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
 function writeDecisions(ctx: ServerContext, all: Decisions): void {
   mkdirSync(ctx.stateDir, { recursive: true });
-  const file = decisionsFile(ctx);
-  const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   const shapedValue = Object.fromEntries([...all].map(([id, decisions]) => [id, Object.fromEntries(decisions)]));
-  writeFileSync(temp, `${JSON.stringify(shapedValue, null, 2)}\n`);
-  renameSync(temp, file);
+  writeAtomically(decisionsFile(ctx), `${JSON.stringify(shapedValue, null, 2)}\n`);
 }
 
 function decisionObject(all: Decisions): Record<string, Record<string, ProposalDecision>> {

@@ -171,6 +171,12 @@ function handleServerEvent(event: ServerEvent): void {
     case 'incoming':
       void loadIncoming();
       break;
+    case 'incoming-lost':
+      notify(
+        'error',
+        `A program changed ${event.path} while Sakuban saved, and the queue could not keep it: ${event.reason}${event.rescuedPath ? ` Its text is in ${event.rescuedPath}.` : ''}`
+      );
+      break;
   }
 }
 

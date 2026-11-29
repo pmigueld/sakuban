@@ -164,3 +164,17 @@ describe('incoming changes to a whole chapter', () => {
     await waitFor(() => expect(api.decideIncoming).toHaveBeenCalledWith('new-entry', '03-new.md', 'accepted'));
   });
 });
+
+describe('a queued decline that cannot be saved', () => {
+  it('stays on the card and asks again instead of showing it as declined', async () => {
+    const user = userEvent.setup();
+    open([ENTRY]);
+    vi.mocked(api.decideIncoming).mockRejectedValueOnce(new Error('The decision could not be saved'));
+    const view = render(<IncomingSection sectionRef="01-intro#goals" readOnly={false} />);
+    await waitFor(() => expect(view.container.querySelectorAll('[data-proposal]')).toHaveLength(1));
+    await user.click(view.getByRole('button', { name: 'Decline' }));
+    await waitFor(() => expect(view.container.querySelector('[data-proposal]')!.getAttribute('data-phase')).toBe('refused'));
+    expect(view.container.textContent).not.toContain('Declined.');
+    expect(getState().notices.map((notice) => notice.text).join(' ')).toMatch(/The decision could not be saved/);
+  });
+});

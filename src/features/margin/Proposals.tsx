@@ -59,7 +59,7 @@ const reviewLogic = proposalReviewMachine.provide({
 
 interface ProposalActions {
   onAccept: (proposal: Proposal, options?: ProposalApplyOptions) => Promise<boolean | ProposalApplyOutcome>;
-  onDecide: (key: string, decision: ProposalDecision | null) => Promise<void>;
+  onDecide: (key: string, decision: ProposalDecision | null) => Promise<boolean>;
 }
 
 function ProposalCard({
@@ -89,7 +89,7 @@ function ProposalCard({
   };
   const applyRef = useRef(apply);
   applyRef.current = apply;
-  const declineRef = useRef(() => Promise.resolve());
+  const declineRef = useRef<() => Promise<boolean>>(() => Promise.resolve(false));
   declineRef.current = () => onDecide(proposal.key, 'declined');
   const [review, send] = useMachine(reviewLogic, {
     input: {

@@ -24,9 +24,7 @@ function IncomingProposalList({ entry, readOnly }: { entry: IncomingEntry; readO
       showBeyond
       error={null}
       onAccept={(proposal, options) => acceptIncoming(entry.id, proposal, options)}
-      onDecide={async (key, decision) => {
-        await decideIncoming(entry.id, key, decision);
-      }}
+      onDecide={(key, decision) => decideIncoming(entry.id, key, decision)}
     />
   );
 }

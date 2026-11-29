@@ -263,3 +263,20 @@ describe('declining a proposal', () => {
     expect(api.decideProposal).toHaveBeenCalledWith(RUN.id, `${path}#runs`, 'declined');
   });
 });
+
+describe('a decline that cannot be saved', () => {
+  it('stays on the card and asks again instead of showing it as declined', async () => {
+    vi.mocked(api.decideProposal).mockRejectedValueOnce(new Error('The decision could not be saved'));
+    const view = render(<Panel />);
+    await waitFor(() => expect(titles(view.container)).toEqual([`${path}#runs`]));
+    fireEvent.click(view.getByText('Decline'));
+    await waitFor(() => expect(phase(view.container)).toBe('refused'));
+    expect(card(view.container).textContent).not.toContain('Declined.');
+    expect(getState().notices.map((notice) => notice.text).join(' ')).toMatch(/The decision could not be saved/);
+
+    fireEvent.click(view.getByText('Look again'));
+    await waitFor(() => expect(phase(view.container)).toBe('reviewing'));
+    fireEvent.click(view.getByText('Decline'));
+    await waitFor(() => expect(titles(view.container)).toEqual([]));
+  });
+});

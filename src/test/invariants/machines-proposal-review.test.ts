@@ -27,12 +27,12 @@ const START = proposal('## Runs\n\nA run is one model, in one worktree.');
 const MOVED = proposal('## Runs\n\nA run is one model, and one worktree only.');
 
 const actor = fromPromise<ProposalApplyOutcome, ProposalApplyRequest>(() => new Promise(() => {}));
-const declineActor = fromPromise<void, () => Promise<void>>(() => new Promise(() => {}));
+const declineActor = fromPromise<boolean, () => Promise<boolean>>(() => new Promise(() => {}));
 const apply = () => Promise.resolve('applied' as const);
-const decline = () => Promise.resolve();
+const decline = () => Promise.resolve(true);
 const replies = {
   apply: { done: ['applied', 'refused', 'stale'], error: [new Error('The server did not answer')] },
-  decline: { done: [null], error: [new Error('The decision could not be saved')] },
+  decline: { done: [true, false], error: [new Error('The decision could not be saved')] },
 };
 const rest = (snapshot: WalkSnapshot) =>
   hasState(snapshot, 'reviewing') || hasState(snapshot, 'done') || hasState(snapshot, 'declined');
@@ -200,12 +200,21 @@ describe('reviewing a proposal with overlapping edits', () => {
     ).toEqual([]);
     const finished = overlapping.edges.filter((edge) => hasState(edge.toSnapshot, 'declined') && !hasState(edge.fromSnapshot, 'declined'));
     expect(finished.length).toBeGreaterThan(0);
-    expect(finished.every((edge) => edge.event.type === 'xstate.done.actor.0.proposalReview.declining')).toBe(true);
+    expect(
+      finished.every(
+        (edge) => edge.event.type === 'xstate.done.actor.0.proposalReview.declining' && (edge.event as any).output === true
+      )
+    ).toBe(true);
     const failed = overlapping.edges.filter(
       (edge) => hasState(edge.toSnapshot, 'refused') && !hasState(edge.fromSnapshot, 'refused') && hasState(edge.fromSnapshot, 'declining')
     );
     expect(failed.length).toBeGreaterThan(0);
-    expect(failed.every((edge) => edge.event.type === 'xstate.error.actor.0.proposalReview.declining')).toBe(true);
+    expect(
+      failed.every((edge) => {
+        if (edge.event.type === 'xstate.error.actor.0.proposalReview.declining') return true;
+        return edge.event.type === 'xstate.done.actor.0.proposalReview.declining' && (edge.event as any).output === false;
+      })
+    ).toBe(true);
   });
 
   it('holds no state of its own beyond the text, the choices, the consent and the two decisions', () => {

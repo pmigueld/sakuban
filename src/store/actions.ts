@@ -1150,8 +1150,8 @@ export async function decideIncoming(entryId: string, key: string, decision: Pro
   return true;
 }
 
-export async function decideProposal(runId: string, key: string, decision: ProposalDecision | null): Promise<void> {
-  await changeRun(runId, () => api.decideProposal(runId, key, decision), 'The decision could not be saved');
+export async function decideProposal(runId: string, key: string, decision: ProposalDecision | null): Promise<boolean> {
+  return (await changeRun(runId, () => api.decideProposal(runId, key, decision), 'The decision could not be saved')) !== null;
 }
 
 export async function cancelRun(id: string): Promise<void> {

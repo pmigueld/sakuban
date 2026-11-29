@@ -11,7 +11,7 @@ export interface ProposalReviewInput {
   proposal: Proposal;
   conflicts: number;
   apply: ProposalApply;
-  decline: () => Promise<void>;
+  decline: () => Promise<boolean>;
 }
 
 export interface ProposalReviewContext {
@@ -20,7 +20,7 @@ export interface ProposalReviewContext {
   choices: Array<MergeChoice | null>;
   consented: boolean;
   apply: ProposalApply;
-  decline: () => Promise<void>;
+  decline: () => Promise<boolean>;
 }
 
 type ProposalReviewEvent =
@@ -64,7 +64,7 @@ export const proposalReviewMachine = setup({
     apply: fromPromise<ProposalApplyOutcome, ProposalApplyRequest>(async ({ input }) =>
       input.apply(input.proposal, { choices: input.choices, consented: input.consented })
     ),
-    decline: fromPromise<void, () => Promise<void>>(({ input }) => input()),
+    decline: fromPromise<boolean, () => Promise<boolean>>(({ input }) => input()),
   },
   actions: {
     takeConsent: assign({
@@ -149,7 +149,7 @@ export const proposalReviewMachine = setup({
       invoke: {
         src: 'decline',
         input: ({ context }) => context.decline,
-        onDone: 'declined',
+        onDone: [{ guard: ({ event }) => event.output, target: 'declined' }, { target: 'refused' }],
         onError: 'refused',
       },
     },

@@ -5,6 +5,14 @@ GlobalRegistrator.register({ url: 'http://localhost:3000/' });
 const { default: _all, toBeInTheDOM: _deprecated, ...matchers } = await import('@testing-library/jest-dom/matchers');
 expect.extend(matchers);
 
+const { prettyDOM } = await import('@testing-library/dom');
+Object.defineProperty(window.Node.prototype, Bun.inspect.custom, {
+  configurable: true,
+  value(this: Node) {
+    return prettyDOM(this as Element, 7000, { highlight: false }) || this.nodeName;
+  },
+});
+
 if (typeof Element !== 'undefined') {
   Element.prototype.scrollTo ??= () => {};
   Element.prototype.scrollIntoView ??= () => {};

@@ -215,28 +215,6 @@ export const SHORTCUTS: readonly Shortcut[] = [
     },
   },
   {
-    id: 'move-up',
-    group: 'Sections',
-    label: 'Move the section above its sibling',
-    combos: [{ key: 'ArrowUp', alt: true }],
-    when: (context) => !context.readOnly && onSelectedSection(context),
-    prevent: true,
-    run: ({ state }) => {
-      if (state.selectedRef) void reorderSection(state.selectedRef, 'up');
-    },
-  },
-  {
-    id: 'move-down',
-    group: 'Sections',
-    label: 'Move the section below its sibling',
-    combos: [{ key: 'ArrowDown', alt: true }],
-    when: (context) => !context.readOnly && onSelectedSection(context),
-    prevent: true,
-    run: ({ state }) => {
-      if (state.selectedRef) void reorderSection(state.selectedRef, 'down');
-    },
-  },
-  {
     id: 'edit',
     group: 'Sections',
     label: 'Edit the selected section',
@@ -291,6 +269,28 @@ export const SHORTCUTS: readonly Shortcut[] = [
     prevent: true,
     run: ({ state }) => {
       if (state.selectedRef) void addSection(state.selectedRef, true);
+    },
+  },
+  {
+    id: 'move-up',
+    group: 'Sections',
+    label: 'Move the section above its sibling',
+    combos: [{ key: 'ArrowUp', alt: true }],
+    when: (context) => !context.readOnly && onSelectedSection(context),
+    prevent: true,
+    run: ({ state }) => {
+      if (state.selectedRef) void reorderSection(state.selectedRef, 'up');
+    },
+  },
+  {
+    id: 'move-down',
+    group: 'Sections',
+    label: 'Move the section below its sibling',
+    combos: [{ key: 'ArrowDown', alt: true }],
+    when: (context) => !context.readOnly && onSelectedSection(context),
+    prevent: true,
+    run: ({ state }) => {
+      if (state.selectedRef) void reorderSection(state.selectedRef, 'down');
     },
   },
   {

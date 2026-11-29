@@ -135,16 +135,16 @@ function installGeometry(options: { height?: number; width?: number; page?: numb
   Object.defineProperty(Element.prototype, 'clientWidth', {
     configurable: true,
     get(this: Element) {
-      return this.classList.contains('doc-scroll') ? viewport.width : clientWidth.get!.call(this);
+      return this.classList.contains('doc-scroll') || this.classList.contains('doc-list') ? viewport.width : clientWidth.get!.call(this);
     },
   });
   Element.prototype.getBoundingClientRect = function (this: Element) {
     const box = this.closest<HTMLElement>('.doc-scroll');
     const scrollTop = box?.scrollTop ?? 0;
-    if (this.classList.contains('doc-scroll')) return rect(0, viewport.height);
+    if (this.classList.contains('doc-scroll')) return rect(0, viewport.height, viewport.width);
     if (this.classList.contains('doc-list')) {
       const height = Number.parseFloat((this as HTMLElement).style.height || '0');
-      return rect(PAD - scrollTop, height);
+      return rect(PAD - scrollTop, height, viewport.width);
     }
     if (this.classList.contains('doc-row')) {
       const offset = /translateY\(([-\d.]+)px\)/.exec((this as HTMLElement).style.transform);
@@ -675,14 +675,62 @@ describe('the document holds its window and its place under review', () => {
     expect(container.querySelectorAll('[data-doc-row]').length).toBeLessThan(50);
   });
 
-  it('measures the rows again when the scroller width changes', async () => {
+  it('keeps the measured row gaps when the column width changes under the rows', async () => {
     const { container, box } = open();
-    const before = Number.parseFloat(container.querySelector<HTMLElement>('.doc-list')!.style.height || '0');
+    const list = () => container.querySelector<HTMLElement>('.doc-list')!;
+    const gaps = () => {
+      const rows = [...container.querySelectorAll<HTMLElement>('.doc-row')].sort(
+        (a, b) => Number(a.dataset.docRow) - Number(b.dataset.docRow)
+      );
+      return rows.slice(1).map((row, at) => row.getBoundingClientRect().top - rows[at].getBoundingClientRect().bottom);
+    };
+    expect(gaps().every((gap) => Math.abs(gap) < 0.5)).toBe(true);
+    await settle(220);
     geometry!.size(VIEW, 500);
     geometry!.resize(box);
+    geometry!.resize(list());
     await settle(80);
-    const after = Number.parseFloat(container.querySelector<HTMLElement>('.doc-list')!.style.height || '0');
-    expect(after).not.toBe(before);
-    expect(after).toBeCloseTo(ROWS * 140, 0);
+    expect(list().getBoundingClientRect().width).toBe(500);
+    expect(gaps().every((gap) => Math.abs(gap) < 0.5)).toBe(true);
   });
+});
+
+describe('the document under review, again', () => {
+  it('keeps revealing while a key is typed, modified or claimed by a control', async () => {
+    const { container, box } = open();
+    const cases: Array<() => void> = [
+      () => {
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        input.focus();
+        fireEvent.keyDown(input, { key: ' ' });
+        input.remove();
+      },
+      () => fireEvent.keyDown(window, { key: 'ArrowDown', metaKey: true }),
+      () => {
+        const menu = document.createElement('div');
+        menu.setAttribute('role', 'menu');
+        document.body.appendChild(menu);
+        fireEvent.keyDown(menu, { key: ' ' });
+        menu.remove();
+      },
+      () => {
+        const event = new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true, cancelable: true });
+        event.preventDefault();
+        window.dispatchEvent(event);
+      },
+    ];
+    for (const [index, fire] of cases.entries()) {
+      act(() => {
+        box.scrollTop = 0;
+      });
+      act(() => select(sectionRef(6, 19), { scroll: true }));
+      act(fire);
+      const row = await still(() => container.querySelector<HTMLElement>(`[data-doc-row="${sectionRowIndex(6, 19)}"]`));
+      expect(row, `case ${index}`).not.toBeNull();
+      const top = row!.getBoundingClientRect().top;
+      expect(top, `case ${index}`).toBeGreaterThanOrEqual(0);
+      expect(top, `case ${index}`).toBeLessThan(VIEW);
+    }
+  }, 30_000);
 });

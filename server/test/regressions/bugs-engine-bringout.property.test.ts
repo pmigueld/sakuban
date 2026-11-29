@@ -4,7 +4,7 @@ import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Run, RunIsolation } from '../../../src/core/types.ts';
 import type { ServerContext } from '../../context.ts';
-import { git, gitOk, type RepoInfo } from '../../git.ts';
+import { git, gitOk, type RepoPaths } from '../../git.ts';
 import { createRunEngine, type PlaceOps, type RunEngine } from '../../runs/engine.ts';
 import { placeName, type PlaceLaunch } from '../../runs/places.ts';
 import { RunStore, newRunId } from '../../runs/store.ts';
@@ -21,7 +21,7 @@ interface Calls {
 
 function standInPlaces(calls: Calls, change: (places: Partial<PlaceOps>) => void = () => {}): Partial<PlaceOps> {
   const places: Partial<PlaceOps> = {
-    async makePlace(_ctx: ServerContext, _repo: RepoInfo, run: Run): Promise<RunIsolation> {
+    async makePlace(_ctx: ServerContext, _repo: RepoPaths, run: Run): Promise<RunIsolation> {
       return { mode: 'sandbox', sandbox: placeName(run.id) };
     },
     async preparePlace(_ctx, _repo, run): Promise<PlaceLaunch> {
@@ -67,7 +67,7 @@ const done = (engine: RunEngine, id: string) => waitFor(() => finished(engine.st
 
 function failingThenWorking(calls: Calls, failures: number, reason: string) {
   let attempts = 0;
-  return async (_ctx: ServerContext, _repo: RepoInfo, run: Run) => {
+  return async (_ctx: ServerContext, _repo: RepoPaths, run: Run) => {
     attempts++;
     calls.collected.push(run.id);
     if (attempts <= failures) throw new Error(reason);

@@ -41,14 +41,18 @@ import { HttpError, ensureDataDir, type ServerContext } from '../context.ts';
 import {
   SAKUBAN_COMMIT_CONFIG,
   commitIdentityEnv,
+  existingRefs,
   git,
   gitOk,
   gitRetry,
+  headTreeAndBranch,
   readBlobs,
   repoInfo,
+  repositoryPaths,
   specRepoPath,
   withRepoLock,
   type RepoInfo,
+  type RepoPaths,
 } from '../git.ts';
 import { buildContinuationNote, buildResumeNote, unfinishedReason } from './continuation.ts';
 import {
@@ -604,15 +608,14 @@ export class RunEngine {
     return this.store.readEvents(run.id);
   }
 
-  private async snapshot(repo: RepoInfo, commit: boolean): Promise<Snapshot> {
+  private async snapshot(repo: RepoPaths, commit: boolean): Promise<Snapshot> {
     const top = repo.toplevel;
     const spec = specRepoPath(this.ctx, repo);
     return withRepoLock(repo.commonDir, async () => {
-      const head = await gitOk(top, ['rev-parse', '--verify', 'HEAD^{commit}']);
-      const branch = await git(top, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+      const { head, tree: headTree, branch } = await headTreeAndBranch(top);
       const status = await gitOk(top, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', `:(top,literal)${spec}`]);
       let base = head;
-      let tree = await gitOk(top, ['rev-parse', `${head}^{tree}`]);
+      let tree = headTree;
       if (status) {
         const dir = mkdtempSync(join(tmpdir(), 'sakuban-index-'));
         try {
@@ -636,7 +639,7 @@ export class RunEngine {
         }
       }
       const files = await this.readSpecTree(top, tree, spec);
-      return { startCommit: head, startBranch: branch.code === 0 ? branch.stdout.trim() : null, baseCommit: base, files };
+      return { startCommit: head, startBranch: branch, baseCommit: base, files };
     });
   }
 
@@ -659,9 +662,9 @@ export class RunEngine {
   }
 
   private async branchNamespace(top: string): Promise<string> {
-    const exists = async (ref: string) => (await git(top, ['rev-parse', '--verify', '--quiet', ref])).code === 0;
-    if (!(await exists('refs/heads/sakuban'))) return 'sakuban/';
-    if (!(await exists('refs/heads/sakuban-runs'))) return 'sakuban-runs/';
+    const refs = await existingRefs(top, ['refs/heads/sakuban', 'refs/heads/sakuban-runs']);
+    if (!refs.has('refs/heads/sakuban')) return 'sakuban/';
+    if (!refs.has('refs/heads/sakuban-runs')) return 'sakuban-runs/';
     return 'sakuban-run-';
   }
 
@@ -948,7 +951,7 @@ export class RunEngine {
     if (!agent || !agent.info.available || !agent.executable) {
       throw new LaunchRefused(`${run.agentLabel} is not available: ${agent?.info.reason ?? 'it is no longer configured'}`);
     }
-    const repo = await repoInfo(this.ctx.root);
+    const repo = await repositoryPaths(this.ctx.root);
     const cwd = run.worktreePath ? join(run.worktreePath, repo?.prefix ?? '') : null;
     if (!cwd || run.worktreeRemoved || !existsSync(cwd)) throw new LaunchRefused('The run’s worktree is missing.');
 
@@ -1351,7 +1354,7 @@ export class RunEngine {
     const isolation = run.isolation!;
     const where = isolation.mode === 'container' ? 'its container' : 'its sandbox';
     try {
-      const repo = await repoInfo(this.ctx.root);
+      const repo = await repositoryPaths(this.ctx.root);
       if (!repo) throw new Error('the repository is missing');
       const { head, committed, warning } = await this.places.collectPlace(this.ctx, repo, run, isolation);
       if (committed) this.status(run.id, `Committed the changes the agent left uncommitted, in ${where}`);
@@ -1505,7 +1508,7 @@ export class RunEngine {
     if (!wt || run.worktreeRemoved || !existsSync(wt)) return result;
     let left: string;
     try {
-      const repo = await repoInfo(wt);
+      const repo = await repositoryPaths(wt);
       left = await withRepoLock(repo?.commonDir ?? wt, async () => {
         await gitRetry(wt, ['reset', '--hard', '--quiet', run.outcome?.headCommit ?? 'HEAD']);
         await gitRetry(wt, ['clean', '-d', '--force', '--force', '--quiet']);
@@ -1551,14 +1554,11 @@ export class RunEngine {
 
   private async commitLeftovers(run: Run): Promise<boolean> {
     const wt = run.worktreePath!;
-    const lockPath = (await git(wt, ['rev-parse', '--git-path', 'index.lock'])).stdout.trim();
-    if (lockPath) {
-      const absolute = resolve(wt, lockPath);
-      if (existsSync(absolute)) rmSync(absolute, { force: true });
-    }
+    const repo = await repositoryPaths(wt);
+    const lock = repo ? join(repo.gitDir, 'index.lock') : null;
+    if (lock && existsSync(lock)) rmSync(lock, { force: true });
     const status = await gitOk(wt, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
     if (!status) return false;
-    const repo = await repoInfo(wt);
     const key = repo?.commonDir ?? wt;
     await withRepoLock(key, async () => {
       await gitRetry(wt, ['add', '-A']);
@@ -1570,7 +1570,7 @@ export class RunEngine {
 
   private async measure(run: Run, summary: string | null): Promise<RunOutcome | null> {
     if (!run.baseCommit) return null;
-    const repo = await repoInfo(this.ctx.root);
+    const repo = await repositoryPaths(this.ctx.root);
     if (!repo) return null;
     const spec = specRepoPath(this.ctx, repo);
     const wt = this.worktreeAt(run);
@@ -1608,7 +1608,7 @@ export class RunEngine {
   private async recover(): Promise<void> {
     this.store.load();
     const runs = this.store.all();
-    if (runs.length > 0) this.prefix = (await repoInfo(this.ctx.root).catch(() => null))?.prefix ?? this.prefix;
+    if (runs.length > 0) this.prefix = (await repositoryPaths(this.ctx.root).catch(() => null))?.prefix ?? this.prefix;
     for (const run of runs) {
       if (this.lives.has(run.id)) continue;
       try {
@@ -1862,7 +1862,7 @@ export class RunEngine {
     return this.store.get(run.id)!;
   }
 
-  private async headOf(repo: RepoInfo, run: Run): Promise<string | null> {
+  private async headOf(repo: RepoPaths, run: Run): Promise<string | null> {
     if (run.outcome?.headCommit) return run.outcome.headCommit;
     if (!run.branch) return null;
     return (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).stdout.trim() || null;
@@ -1910,7 +1910,7 @@ export class RunEngine {
 
   async proposals(id: unknown): Promise<{ files: ProposalFile[] }> {
     const run = this.get(id);
-    const repo = await repoInfo(this.ctx.root);
+    const repo = await repositoryPaths(this.ctx.root);
     const changed = run.outcome?.specFiles ?? [];
     if (!repo || !run.baseCommit || changed.length === 0) return { files: [] };
     const head = await this.headOf(repo, run);
@@ -1999,8 +1999,8 @@ export class RunEngine {
     return this.store.get(run.id)!;
   }
 
-  private async dropWorktree(path: string): Promise<void> {
-    const repo = await repoInfo(this.ctx.root);
+  private async dropWorktree(path: string, known?: RepoPaths | null): Promise<void> {
+    const repo = known === undefined ? await repositoryPaths(this.ctx.root) : known;
     if (!repo) {
       rmSync(path, { recursive: true, force: true });
       return;
@@ -2024,7 +2024,7 @@ export class RunEngine {
     if (!shared) {
       const repo = await repoInfo(this.ctx.root);
       if (repo && run.branch) {
-        const elsewhere = (await this.worktrees()).find(
+        const elsewhere = (await this.worktrees(repo)).find(
           (w) => w.branch === run.branch && (!run.worktreePath || !samePath(w.path, run.worktreePath))
         );
         if (elsewhere) {
@@ -2032,7 +2032,7 @@ export class RunEngine {
         }
       }
       if (run.isolation) await this.places.removePlace(this.ctx, run.isolation);
-      if (run.worktreePath && !run.worktreeRemoved) await this.dropWorktree(run.worktreePath);
+      if (run.worktreePath && !run.worktreeRemoved) await this.dropWorktree(run.worktreePath, repo);
       if (repo && run.branch && (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).code === 0) {
         await withRepoLock(repo.commonDir, () => gitRetry(repo.toplevel, ['branch', '-D', run.branch!]));
       }
@@ -2066,7 +2066,7 @@ export class RunEngine {
     const scope = query.scope ?? 'all';
     if (scope !== 'all' && scope !== 'code' && scope !== 'spec') throw new HttpError(400, 'scope must be code, spec or all');
     const path = validateRepoPath(query.path);
-    const repo = await repoInfo(this.ctx.root);
+    const repo = await repositoryPaths(this.ctx.root);
     if (!repo || !run.baseCommit) return { diff: '', files: [] };
     const spec = specRepoPath(this.ctx, repo);
 
@@ -2112,8 +2112,8 @@ export class RunEngine {
     return { diff: diff ? `${diff}\n` : '', files };
   }
 
-  async worktrees(): Promise<WorktreeInfo[]> {
-    const repo = await repoInfo(this.ctx.root);
+  async worktrees(known?: RepoPaths): Promise<WorktreeInfo[]> {
+    const repo = known === undefined ? await repositoryPaths(this.ctx.root) : known;
     if (!repo) return [];
     const out = await gitOk(repo.toplevel, ['worktree', 'list', '--porcelain', '-z']);
     const list: WorktreeInfo[] = [];

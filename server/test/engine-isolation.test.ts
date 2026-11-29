@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Run, RunIsolation } from '../../src/core/types.ts';
 import { createApp } from '../app.ts';
 import { createContext, type ServerContext } from '../context.ts';
-import { git, gitOk, type RepoInfo } from '../git.ts';
+import { git, gitOk, type RepoPaths } from '../git.ts';
 import { createRunEngine, READ_ONLY_REASON, type PlaceOps, type RunEngine } from '../runs/engine.ts';
 import { placeName, removePlace, type PlaceLaunch } from '../runs/places.ts';
 import { engineFor, register as registerRuns } from '../runs/routes.ts';
@@ -37,7 +37,7 @@ interface Calls {
 function standInPlaces(calls: Calls): Partial<PlaceOps> {
   let ready: Promise<void> = new Promise((resolve) => (calls.release = resolve));
   return {
-    async makePlace(_ctx: ServerContext, _repo: RepoInfo, run: Run): Promise<RunIsolation> {
+    async makePlace(_ctx: ServerContext, _repo: RepoPaths, run: Run): Promise<RunIsolation> {
       calls.made.push(run.id);
       await ready;
       ready = Promise.resolve();

@@ -6,7 +6,7 @@ import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RunIsolation } from '../../../src/core/types.ts';
 import type { ServerContext } from '../../context.ts';
-import { git, gitOk, type RepoInfo } from '../../git.ts';
+import { git, gitOk, type RepoPaths } from '../../git.ts';
 import { createRunEngine, type PlaceOps } from '../../runs/engine.ts';
 import { placeName, removePlace, type PlaceLaunch } from '../../runs/places.ts';
 import { finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
@@ -52,7 +52,7 @@ describe('a server waits for its places, and stranded work can come out again (7
     const ws = makeWorkspace({ agents: { claude: { isolation: 'sandbox' } } });
     cleanups.push(ws.cleanup);
     const places: Partial<PlaceOps> = {
-      async makePlace(_ctx: ServerContext, _repo: RepoInfo, run) {
+      async makePlace(_ctx: ServerContext, _repo: RepoPaths, run) {
         return { mode: 'sandbox', sandbox: placeName(run.id) };
       },
       async preparePlace(_ctx, _repo, run): Promise<PlaceLaunch> {

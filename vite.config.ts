@@ -2,11 +2,10 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import {defineConfig} from 'vite';
-import {workerShare} from './scripts/test-run';
+import {workerCount, workerShare} from './scripts/test-run.ts';
 
-export default defineConfig(({mode}) => {
-  const testing = mode === 'test' || mode === 'benchmark';
-  const workers = process.env.SAKUBAN_TEST_WORKERS ?? (testing ? workerShare() : undefined);
+export default defineConfig(() => {
+  const workers = process.env.VITEST ? workerCount(process.env.SAKUBAN_TEST_WORKERS, workerShare()) : undefined;
   return {
     plugins: [react(), tailwindcss()],
     resolve: {
@@ -25,8 +24,9 @@ export default defineConfig(({mode}) => {
     test: {
       globals: true,
       maxWorkers: workers,
-      testTimeout: 60_000,
-      hookTimeout: 60_000,
+      testTimeout: 30_000,
+      hookTimeout: 30_000,
+      vmMemoryLimit: '300MB',
       globalSetup: ['./scripts/test-run.ts'],
       exclude: ['**/node_modules/**', '**/dist/**', '**/.sakuban/**', '**/.cindy-worktrees/**'],
       projects: [
@@ -50,7 +50,6 @@ export default defineConfig(({mode}) => {
             environment: 'jsdom',
             setupFiles: './src/test/setup.ts',
             pool: 'vmThreads',
-            vmMemoryLimit: '300MB',
           },
         },
         {

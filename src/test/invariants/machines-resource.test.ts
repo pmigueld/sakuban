@@ -24,7 +24,7 @@ const context = (snapshot: WalkSnapshot) => snapshot.context as Record<string, a
 
 describe('a resource that is read from the server', () => {
   it('reaches every phase of a read', () => {
-    expect(walk.snapshots.size).toBe(51);
+    expect(walk.snapshots.size).toBe(33);
     expect(walk.deadNodeIds).toEqual([]);
   });
 
@@ -113,7 +113,7 @@ describe('a resource that is read from the server', () => {
     expect(walk.unreachableFromRest).toEqual([]);
   });
 
-  it.fails('a read in flight holds no error from an earlier one', () => {
+  it('a read in flight holds no error from an earlier one', () => {
     expect(
       breaches(
         walk,

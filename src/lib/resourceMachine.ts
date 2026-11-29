@@ -34,8 +34,8 @@ export const resourceMachine = setup({
       actions: assign({ key: ({ event }) => event.key, data: undefined, loaded: false, error: null }),
     },
     REFRESH: [
-      { guard: 'loaded', target: '.refreshing', reenter: true },
-      { target: '.loading', reenter: true },
+      { guard: 'loaded', target: '.refreshing', reenter: true, actions: assign({ error: null }) },
+      { target: '.loading', reenter: true, actions: assign({ error: null }) },
     ],
   },
   states: {

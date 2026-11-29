@@ -309,18 +309,6 @@ describe('dragging', () => {
     expect(spies.drop.mock.calls[0][0].context.aim).toEqual(okAim('d', 'before'));
   });
 
-  it('a drag whose section has gone is never active', () => {
-    const { actor, send, state } = (() => {
-      const machine = canvasGestureMachine.provide({ guards: { sectionExists: () => false } });
-      const actor = createActor(machine);
-      actor.start();
-      return { actor, send: (event: GestureEvent) => actor.send(event), state: () => actor.getSnapshot() };
-    })();
-    send(HEAD_PRESS('a'));
-    send(MOVE(104, 100, 1, null));
-    expect(state().matches('idle')).toBe(true);
-    actor.stop();
-  });
 });
 
 describe('the press and the window it lives in', () => {

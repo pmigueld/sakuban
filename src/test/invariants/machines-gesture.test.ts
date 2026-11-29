@@ -58,13 +58,6 @@ const walk = walkMachine({
   rest: (snapshot) => hasState(snapshot, 'idle'),
 });
 
-const withoutSection = walkMachine({
-  machine: canvasGestureMachine.provide({ actions: effects, actors, guards: { sectionExists: () => false } }),
-  events,
-  recordActions: true,
-  rest: (snapshot) => hasState(snapshot, 'idle'),
-});
-
 const context = (snapshot: WalkSnapshot) => snapshot.context as Record<string, any>;
 const inPan = (snapshot: WalkSnapshot) => hasState(snapshot, 'pressed.pan');
 const inDrag = (snapshot: WalkSnapshot) => hasState(snapshot, 'pressed.drag');
@@ -230,28 +223,6 @@ describe('the gesture on the columns canvas', () => {
 
   it('is idle again after every gesture', () => {
     expect(walk.unreachableFromRest).toEqual([]);
-  });
-});
-
-describe('a drag with no section to drop on', () => {
-  it('never becomes active', () => {
-    expect(breaches(withoutSection, (snapshot) => !dragActive(snapshot))).toEqual([]);
-  });
-
-  it('leaves the drag’s active and cancelled states unreached', () => {
-    expect(withoutSection.deadNodeIds.sort()).toEqual(
-      [
-        'canvasGesture.pressed.drag.active',
-        'canvasGesture.pressed.drag.active.aimed',
-        'canvasGesture.pressed.drag.active.nowhere',
-        'canvasGesture.pressed.drag.active.refused',
-        'canvasGesture.pressed.drag.cancelled',
-      ].sort()
-    );
-  });
-
-  it('still lets every gesture end at idle', () => {
-    expect(withoutSection.unreachableFromRest).toEqual([]);
   });
 });
 

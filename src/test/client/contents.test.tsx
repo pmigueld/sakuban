@@ -39,14 +39,19 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Contents', () => {
-  it('lists the chapters, and their sections nested as the headings are', () => {
+  it('lists the chapters, and their sections in outline order at the headings’ levels', () => {
     render(<Contents readOnly={false} />);
     expect(screen.getByRole('treeitem', { name: /Interface/ })).toBeInTheDocument();
-    const runs = itemOf(/Runs/);
-    expect(within(runs).getByText('Lifecycle')).toBeInTheDocument();
-    expect(within(runs).getByText('Usage')).toBeInTheDocument();
-    expect(within(itemOf(/Engine/)).getByText('Agents')).toBeInTheDocument();
-    expect(within(itemOf(/Interface/)).getByText('Margin')).toBeInTheDocument();
+    expect(itemOf(/Runs/)).toHaveAttribute('aria-level', '2');
+    expect(itemOf(/Lifecycle/)).toHaveAttribute('aria-level', '3');
+    expect(itemOf(/Usage/)).toHaveAttribute('aria-level', '3');
+    expect(itemOf(/Agents/)).toHaveAttribute('aria-level', '2');
+    expect(itemOf(/Margin/)).toHaveAttribute('aria-level', '2');
+    expect(itemOf(/Engine/)).toHaveAttribute('aria-level', '1');
+    const labels = [...document.querySelectorAll('[data-slot="tree-label"]')].map((label) => label.textContent);
+    expect(labels.indexOf('Engine')).toBeLessThan(labels.indexOf('Runs'));
+    expect(labels.indexOf('Runs')).toBeLessThan(labels.indexOf('Lifecycle'));
+    expect(labels.indexOf('Usage')).toBeLessThan(labels.indexOf('Agents'));
   });
 
   it('does not list a chapter’s title section twice', () => {
@@ -140,9 +145,9 @@ describe('Contents', () => {
     const user = userEvent.setup();
     setFiles([file('03-project.md', ['---', 'title: Project', '---', '', '## First task <!-- section:id="first" status="ready" -->', '', 'One.', '', '## Second task', '', 'Two.'].join('\n'))]);
     render(<Contents readOnly={false} />);
-    const chapter = itemOf(/^Project/);
-    expect(within(chapter).getByText('First task')).toBeInTheDocument();
-    expect(within(chapter).getByText('Second task')).toBeInTheDocument();
+    expect(itemOf(/^Project/)).toBeInTheDocument();
+    expect(itemOf(/First task/)).toHaveAttribute('aria-level', '2');
+    expect(itemOf(/Second task/)).toHaveAttribute('aria-level', '2');
     expect(rowOf('Project').querySelector('.ui-dot')).toBeNull();
     expect(rowOf('First task').querySelector('[data-status="ready"]')).not.toBeNull();
 

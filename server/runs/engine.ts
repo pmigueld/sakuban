@@ -1088,7 +1088,6 @@ export class RunEngine {
         events.push({ kind: 'status', text: `Further standard error output is only in ${paths.stderr}` });
       }
     }
-    if (flush) events.push(...active.parser.finish());
 
     if (events.length === 0 && outLines.length === 0) return;
     this.emit(active.id, events);

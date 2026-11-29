@@ -24,7 +24,6 @@ export interface AgentParser {
   readonly kind: ParserKind;
   readonly expectsTerminal: boolean;
   feed(line: string): ParsedEvent[];
-  finish(): ParsedEvent[];
   usage(): RunUsage;
   readonly sessionId: string | null;
   readonly sessionSaved: boolean | null;
@@ -442,7 +441,6 @@ export function createClaudeParser(): AgentParser {
           return [];
       }
     },
-    finish: () => [],
     usage: () => final ?? liveUsage(),
     get sessionId() {
       return sessionId;
@@ -583,7 +581,6 @@ export function createOpencodeParser(): OpencodeParser {
           return [];
       }
     },
-    finish: () => [],
     usage,
     applyExport(exported, sinceMs) {
       if (!exported || typeof exported !== 'object') return false;
@@ -877,7 +874,6 @@ export function createPiParser(): AgentParser {
           return [];
       }
     },
-    finish: () => [],
     usage,
     get sessionId() {
       return sessionId;
@@ -913,7 +909,6 @@ export function createTextParser(): AgentParser {
       if (tail.length > 200) tail.shift();
       return clean.trim() ? [{ kind: 'text', text: clean }] : [];
     },
-    finish: () => [],
     usage: () => emptyUsage(),
     sessionId: null,
     sessionSaved: null,
@@ -947,6 +942,5 @@ export function parseAll(kind: ParserKind, output: string): { parser: AgentParse
   const parser = createParser(kind);
   const events: ParsedEvent[] = [];
   for (const line of output.split('\n')) events.push(...parser.feed(line));
-  events.push(...parser.finish());
   return { parser, events };
 }

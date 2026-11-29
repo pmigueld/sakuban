@@ -25,8 +25,116 @@ const rounds = (iterations: number) => ({ iterations, warmupIterations: 1, time:
 
 const FIND_INPUT = 'Find a chapter, a section, or some text';
 
+const SIZED = { columnHeight: 600, columnWidth: 320, canvasWidth: 1280 };
+
 function box(element: HTMLElement): void {
   element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: 100, right: 300, bottom: 100, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+}
+
+function cardHeight(ref: string | undefined): number {
+  if (!ref) return 60;
+  let sum = 0;
+  for (const letter of ref) sum += letter.charCodeAt(0);
+  return 80 + (sum % 3) * 20;
+}
+
+function contentHeight(element: Element | null): number {
+  if (!element) return 0;
+  if (element.classList.contains('ggroup-label')) return 20;
+  if (element.classList.contains('gpreamble')) return 60;
+  if (element.classList.contains('gslot')) return 44;
+  if (element.classList.contains('gadd-first')) return 22;
+  if (element.classList.contains('gcard')) return cardHeight((element as HTMLElement).dataset.ref);
+  return 0;
+}
+
+function sizedViewport(): () => void {
+  const saved: Array<{ target: object; key: string; descriptor?: PropertyDescriptor }> = [];
+  const scrolls = new WeakMap<Element, number>();
+  const sides = new WeakMap<Element, number>();
+  const override = (target: object, key: string, descriptor: PropertyDescriptor) => {
+    saved.push({ target, key, descriptor: Object.getOwnPropertyDescriptor(target, key) });
+    Object.defineProperty(target, key, { configurable: true, ...descriptor });
+  };
+  const rectOf = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+  override(window, 'innerHeight', { value: 800, writable: true });
+  override(HTMLElement.prototype, 'offsetHeight', {
+    get(this: HTMLElement) {
+      if (this.classList.contains('gcol')) return SIZED.columnHeight;
+      if (this.classList.contains('grow')) return (parseFloat(this.style.paddingTop) || 0) + contentHeight(this.firstElementChild);
+      return contentHeight(this);
+    },
+  });
+  override(Element.prototype, 'clientHeight', {
+    get(this: Element) {
+      return this.classList.contains('gcol') ? SIZED.columnHeight : 0;
+    },
+  });
+  override(Element.prototype, 'clientWidth', {
+    get(this: Element) {
+      if (this.classList.contains('gcanvas')) return SIZED.canvasWidth;
+      return this.classList.contains('gcol') ? SIZED.columnWidth : 0;
+    },
+  });
+  override(HTMLElement.prototype, 'offsetWidth', {
+    get(this: HTMLElement) {
+      return this.classList.contains('gcol') ? SIZED.columnWidth : 0;
+    },
+  });
+  override(HTMLElement.prototype, 'offsetLeft', {
+    get(this: HTMLElement) {
+      return this.classList.contains('gcol') ? Number(this.dataset.depth ?? 0) * SIZED.columnWidth : 0;
+    },
+  });
+  override(Element.prototype, 'scrollTop', {
+    get(this: Element) {
+      return scrolls.get(this) ?? 0;
+    },
+    set(this: Element, value: number) {
+      scrolls.set(this, Math.max(0, value));
+    },
+  });
+  override(Element.prototype, 'scrollLeft', {
+    get(this: Element) {
+      return sides.get(this) ?? 0;
+    },
+    set(this: Element, value: number) {
+      sides.set(this, Math.max(0, value));
+    },
+  });
+  override(Element.prototype, 'scrollTo', {
+    value(this: Element, options: ScrollToOptions) {
+      if (options && typeof options === 'object') {
+        if (typeof options.top === 'number') this.scrollTop = options.top;
+        if (typeof options.left === 'number') this.scrollLeft = options.left;
+      }
+    },
+  });
+  override(Element.prototype, 'getBoundingClientRect', {
+    value(this: Element) {
+      if (this.classList.contains('gcol')) {
+        return rectOf(Number((this as HTMLElement).dataset.depth ?? 0) * SIZED.columnWidth, 0, SIZED.columnWidth, SIZED.columnHeight);
+      }
+      if (this.classList.contains('gcanvas')) return rectOf(0, 0, SIZED.canvasWidth, SIZED.columnHeight);
+      const row = this.closest?.('.grow');
+      if (row instanceof HTMLElement) {
+        const col = row.closest('.gcol');
+        return rectOf(0, (parseFloat(row.style.top) || 0) + (parseFloat(row.style.paddingTop) || 0) - (col?.scrollTop ?? 0), SIZED.columnWidth, contentHeight(this));
+      }
+      return rectOf(0, 0, 0, 0);
+    },
+  });
+  return () => {
+    for (const item of saved.reverse()) {
+      if (item.descriptor) Object.defineProperty(item.target, item.key, item.descriptor);
+      else delete (item.target as Record<string, unknown>)[item.key];
+    }
+  };
+}
+
+function mountedCards(): number {
+  return document.querySelectorAll('.gcard[data-ref]').length;
 }
 
 for (const size of SIZES) {
@@ -114,5 +222,55 @@ for (const size of SIZES) {
       }
     ).run(rounds(size.label === '100x100' ? 3 : 6));
     act(() => setSwitcherOpen(false));
+  }, 3_600_000);
+
+  test(`Columns at ${size.words} in a sized viewport`, async ({ bench }) => {
+    const restore = sizedViewport();
+    try {
+      unmountAll();
+      loadingStore({ layout: 'columns' });
+      profiled(
+        <>
+          <WorkbenchShell />
+          <QuickSwitcher />
+        </>
+      );
+      await bench(
+        `opening a sized Columns at ${size.words}`,
+        () => {
+          const timing = measure(() => deliverWorkspace(files));
+          recordSample(`sized open columns ${size.label} (${mountedCards()} cards, ${timing.components} components)`, timing);
+        }
+      ).run(ONCE);
+
+      const refs = getState().spec.sections.map((section) => section.ref);
+      const far = refs[Math.floor(refs.length * 0.75)];
+      await bench(
+        `selecting a far card at ${size.words} in a sized viewport`,
+        () => {
+          const timing = measure(() => {
+            select(far);
+            for (const column of document.querySelectorAll<HTMLElement>('.gcol')) fireEvent.scroll(column);
+          }, { count: false });
+          recordSample(`sized select ${size.label} (${mountedCards()} cards)`, timing);
+        }
+      ).run(ONCE);
+
+      const column = document.querySelector<HTMLElement>('.gcol[data-depth="1"]');
+      if (!column) throw new Error('no second column');
+      await bench(
+        `scrolling a column at ${size.words} in a sized viewport`,
+        () => {
+          const timing = measure(() => {
+            column.scrollTop += 600;
+            fireEvent.scroll(column);
+          }, { count: false });
+          recordSample(`sized scroll ${size.label} (${mountedCards()} cards)`, timing);
+        }
+      ).run(rounds(3));
+    } finally {
+      unmountAll();
+      restore();
+    }
   }, 3_600_000);
 }

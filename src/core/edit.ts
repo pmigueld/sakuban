@@ -182,7 +182,7 @@ export function moveSection(chapter: Chapter, section: Section, direction: 'up' 
   return splice(chapter.content, aStart, bEnd, b + a);
 }
 
-export function shiftSectionLevel(chapter: Chapter, section: Section, delta: 1 | -1): string | null {
+export function shiftSectionLevel(chapter: Chapter, section: Section, delta: number): string | null {
   const subtree = chapter.sections.filter(
     (s) => s.headingLine >= section.headingLine && s.headingLine < section.subtreeEndLine
   );
@@ -246,7 +246,7 @@ export function relocateSection(chapter: Chapter, section: Section, target: Sect
   if ('refused' in plan) return plan;
 
   const eol = chapter.eol;
-  const shifted = plan.delta === 0 ? chapter.content : shiftLevels(chapter, section, plan.delta);
+  const shifted = shiftSectionLevel(chapter, section, plan.delta) ?? chapter.content;
   const starts = lineStarts(shifted);
   const blockStart = starts[section.headingLine];
   const blockEnd = starts[section.subtreeEndLine];
@@ -284,19 +284,6 @@ export function relocateSection(chapter: Chapter, section: Section, target: Sect
 
   if (!landedAsPlanned(chapter, parseChapter({ path: chapter.path, content }), section, plan, headingLine)) return { refused: 'unsafe' };
   return { ...plan, content, headingLine };
-}
-
-function shiftLevels(chapter: Chapter, section: Section, delta: number): string {
-  const subtree = chapter.sections.filter((s) => s.headingLine >= section.headingLine && s.headingLine < section.subtreeEndLine);
-  const starts = lineStarts(chapter.content);
-  let content = chapter.content;
-  for (const s of [...subtree].reverse()) {
-    const line = chapter.lines[s.headingLine];
-    const shifted = line.replace(/^( {0,3})#{1,6}/, (_m, indent: string) => indent + '#'.repeat(s.level + delta));
-    const start = starts[s.headingLine];
-    content = splice(content, start, start + line.length, shifted);
-  }
-  return content;
 }
 
 function landedAsPlanned(before: Chapter, after: Chapter, section: Section, plan: RelocationPlan, headingLine: number): boolean {

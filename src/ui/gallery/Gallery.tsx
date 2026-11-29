@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS, THEME_OPTIONS, usePreferences } from '../../features/theme';
+import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS, THEME_OPTIONS } from '../../features/theme/themeConstants';
+import { usePreferences } from '../../features/theme';
 import { Segmented } from '../Segmented';
 import { ActionsGallery } from './ActionsGallery';
 import { FormsGallery } from './FormsGallery';

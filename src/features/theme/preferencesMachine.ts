@@ -95,25 +95,6 @@ export function isDark(theme: Theme, mode: Mode, systemIsDark: boolean): boolean
   return mode === 'dark' || (mode === 'system' && systemIsDark);
 }
 
-function applyAppearanceToDOM(appearance: { theme: Theme; palette: Palette; dark: boolean; accent: Accent }): void {
-  if (typeof document === 'undefined') return;
-
-  const { theme, palette, dark, accent } = appearance;
-  const root = document.documentElement;
-
-  root.classList.remove('theme-modern', 'theme-retro', 'dark', ...PALETTE_CLASSES, ...LEGACY_THEME_CLASSES);
-  root.classList.add(`theme-${theme}`);
-  if (theme === 'modern' && palette !== 'neutral') root.classList.add(`palette-${palette}`);
-  if (dark) root.classList.add('dark');
-  root.style.colorScheme = dark ? 'dark' : 'light';
-  root.dataset.accent = accent;
-
-  const metaTheme = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
-  if (metaTheme) {
-    metaTheme.content = themeColor(theme, palette, dark);
-  }
-}
-
 const systemTheme = fromCallback(({ sendBack }) => {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
 
@@ -144,12 +125,20 @@ export const preferencesMachine = setup({
   },
   actions: {
     applyAppearance: ({ context }) => {
-      applyAppearanceToDOM({
-        theme: context.theme,
-        palette: context.palette,
-        dark: isDark(context.theme, context.mode, context.systemIsDark),
-        accent: context.accent,
-      });
+      if (typeof document === 'undefined') return;
+      const { theme, palette, mode, accent, systemIsDark } = context;
+      const dark = isDark(theme, mode, systemIsDark);
+      const root = document.documentElement;
+
+      root.classList.remove('theme-modern', 'theme-retro', 'dark', ...PALETTE_CLASSES, ...LEGACY_THEME_CLASSES);
+      root.classList.add(`theme-${theme}`);
+      if (theme === 'modern' && palette !== 'neutral') root.classList.add(`palette-${palette}`);
+      if (dark) root.classList.add('dark');
+      root.style.colorScheme = dark ? 'dark' : 'light';
+      root.dataset.accent = accent;
+
+      const metaTheme = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
+      if (metaTheme) metaTheme.content = themeColor(theme, palette, dark);
     },
     persistTheme: ({ context }) => {
       writeStored(THEME_KEY, context.theme);

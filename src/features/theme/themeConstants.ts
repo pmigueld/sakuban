@@ -1,6 +1,6 @@
-import { AccentOption, ModeOption, Palette, PaletteOption, Theme, ThemeOption } from './types';
+import { Accent, Mode, Option, Palette, Theme } from './types';
 
-export const THEME_OPTIONS: ThemeOption[] = [
+export const THEME_OPTIONS: Array<Option<Theme> & { desc: string }> = [
   {
     id: 'modern',
     name: 'Modern',
@@ -13,19 +13,19 @@ export const THEME_OPTIONS: ThemeOption[] = [
   },
 ];
 
-export const MODE_OPTIONS: ModeOption[] = [
+export const MODE_OPTIONS: Option<Mode>[] = [
   { id: 'system', name: 'Auto' },
   { id: 'light', name: 'Light' },
   { id: 'dark', name: 'Dark' },
 ];
 
-export const PALETTE_OPTIONS: PaletteOption[] = [
+export const PALETTE_OPTIONS: Option<Palette>[] = [
   { id: 'neutral', name: 'Neutral' },
   { id: 'catppuccin', name: 'Catppuccin' },
   { id: 'solarized', name: 'Solarized' },
 ];
 
-export const ACCENT_OPTIONS: AccentOption[] = [
+export const ACCENT_OPTIONS: Option<Accent>[] = [
   { id: 'blue', name: 'Blue' },
   { id: 'emerald', name: 'Emerald' },
   { id: 'violet', name: 'Violet' },

@@ -37,7 +37,10 @@ function compute(
     for (const proposal of open) {
       if (proposal.kind === 'remove-chapter') add(view.chapters, proposal.path, entry);
       else if (proposal.kind === 'new-chapter') add(view.created, proposal.path, entry);
+      else if (proposal.kind === 'add' && proposal.beforeId !== null) add(view.sections, `${chapterKeyOf(proposal.path)}#${proposal.beforeId}`, entry);
+      else if (proposal.kind === 'add') add(view.chapters, entry.path, entry);
       else if (proposal.sectionId !== null) add(view.sections, `${chapterKeyOf(proposal.path)}#${proposal.sectionId}`, entry);
+      else add(view.chapters, entry.path, entry);
     }
     if (beyondOpen) add(view.chapters, entry.path, entry);
   }

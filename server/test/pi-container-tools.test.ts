@@ -20,7 +20,7 @@ import containerTools, {
   nextBashLife,
   readConfig,
   RUN_COMMAND,
-  STOP_COMMAND,
+  stopCommand,
   type BashLife,
 } from '../agents/pi-container-tools.ts';
 import { dockerProgram } from '../isolation.ts';
@@ -441,7 +441,7 @@ describe('bash', () => {
 
   it('never lets a detached child write after its command was aborted or timed out', async () => {
     const pi = load();
-    const command = '(sleep 3; echo leaked > marker.txt) & echo started; sleep 30';
+    const command = '(sleep 2; echo leaked > marker.txt) & echo started; sleep 30';
 
     const aborted = new AbortController();
     const first = runBash(pi, command, { signal: aborted.signal });
@@ -452,18 +452,18 @@ describe('bash', () => {
     const second = runBash(pi, command, { timeout: 1 });
     await expect(second.done).rejects.toThrow('timeout:1');
 
-    await sleep(3500);
+    await sleep(2500);
     expect(existsSync(inRoot('marker.txt'))).toBe(false);
   }, 20_000);
 
   it('a docker exec that is slow to start does not run its command once a timeout has stopped it', async () => {
     process.env.SAKUBAN_DOCKER = writeDockerShim(FAKE_CONTAINER, {
-      FAKE_DOCKER_DELAY_EXEC_MS: '1000',
+      FAKE_DOCKER_DELAY_EXEC_MS: '300',
       FAKE_DOCKER_DELAY_EXEC_MATCH: 'setsid',
     });
     const pi = load();
     await expect(runBash(pi, 'echo ran > ran.txt', { timeout: 0.2 }).done).rejects.toThrow('timeout:0.2');
-    await sleep(1500);
+    await sleep(900);
     expect(existsSync(inRoot('ran.txt'))).toBe(false);
     const tmp = readdirSync(path.join(root, 'tmp'));
     expect(tmp.filter((name) => name.endsWith('.claim'))).toHaveLength(1);
@@ -551,7 +551,7 @@ describe('the claim that orders a stop against the start of its command', () => 
 
   it('a stop that takes the claim first means the command never starts', () => {
     const pidFile = path.join(base, 'cmd.pid');
-    expect(runScript(STOP_COMMAND, pidFile).status).toBe(0);
+    expect(runScript(stopCommand(), pidFile).status).toBe(0);
     expect(runScript(RUN_COMMAND, pidFile, 'echo ran > ran.txt').status).toBe(130);
     expect(existsSync(path.join(base, 'ran.txt'))).toBe(false);
     expect(leftovers(pidFile)).toEqual([]);
@@ -567,7 +567,7 @@ describe('the claim that orders a stop against the start of its command', () => 
   it('a stop that finds a claim but no recorded id reports failure, never success', () => {
     const pidFile = path.join(base, 'cmd.pid');
     mkdirSync(`${pidFile}.claim`);
-    const result = runScript(STOP_COMMAND, pidFile);
+    const result = runScript(stopCommand(2), pidFile);
     expect(result.status).toBe(1);
     expect(result.stderr).toMatch(/did not record itself/);
   }, 20_000);
@@ -616,7 +616,7 @@ describe.skipIf(!dockerReady())('bash, in a real container', () => {
     const second = runBash(pi, command, { timeout: 2 });
     await expect(second.done).rejects.toThrow('timeout:2');
 
-    await sleep(3500);
+    await sleep(2500);
     expect(inside('ls /tmp/marker.txt 2>&1 || true')).toContain('No such file');
     expect(inside('ps -eo args | grep -c "^sleep" || true').trim()).toBe('1');
   }, 60_000);

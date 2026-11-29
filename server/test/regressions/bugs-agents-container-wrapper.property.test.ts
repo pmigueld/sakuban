@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { RUN_COMMAND, STOP_COMMAND } from '../../agents/pi-container-tools.ts';
+import { RUN_COMMAND, stopCommand } from '../../agents/pi-container-tools.ts';
 
 vi.mock('@earendil-works/pi-coding-agent', () => ({
   createReadTool: () => ({}),
@@ -69,7 +69,7 @@ describe('a stop that arrives before its command starts stops it (e08f524)', () 
       fc.property(marker, pidFileName(), (got, pidName) => {
         const dir = sample();
         const pidFile = path.join(dir, pidName);
-        const stop = runScript(STOP_COMMAND, pidFile, 'true', dir);
+        const stop = runScript(stopCommand(), pidFile, 'true', dir);
         const run = runScript(RUN_COMMAND, pidFile, commandFor(got), dir);
         expect(stop.status).toBe(0);
         expect(run.status).toBe(130);
@@ -110,7 +110,7 @@ describe('a container command that is stopped takes what it started with it (4c9
             const chosen = running[pick % running.length];
             writeFileSync(pidFile, String(chosen.pid));
             mkdirSync(`${pidFile}.claim`);
-            const stop = runScript(STOP_COMMAND, pidFile, 'true', dir);
+            const stop = runScript(stopCommand(), pidFile, 'true', dir);
             expect(stop.status).toBe(1);
           }
         }

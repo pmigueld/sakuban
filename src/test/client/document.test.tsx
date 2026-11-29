@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { SpecFileData, hashText } from '../../core';
+import { SpecFileData, hashText, type Run } from '../../core';
 import { DocumentView } from '../../features/document/DocumentView';
 import { SectionBlock, isInteractive, sectionMenu } from '../../features/document/SectionBlock';
 import { getState, resetState, setFiles, setState } from '../../store/store';
@@ -198,6 +198,22 @@ describe('DocumentView controls', () => {
     expect(question).toContain('01-engine.md');
     expect(question).toContain('Undo brings it back.');
     expect(getState().spec.sectionByRef.has('01-engine#usage')).toBe(true);
+  });
+
+  it('says a deleted section’s runs stay in the record and are listed under it again when Undo brings it back', async () => {
+    const user = userEvent.setup();
+    const asked = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    setState({ runs: [{ id: 'r1', sectionRef: '01-engine#usage', status: 'succeeded', createdAt: '2026-11-29T00:00:00.000Z' } as Run] });
+    const { container } = render(<DocumentView readOnly={false} />);
+    fireEvent.click(container.querySelector('[data-ref="01-engine#usage"] .sec-title')!);
+    const section = container.querySelector('[data-ref="01-engine#usage"]') as HTMLElement;
+
+    await user.click(within(section).getByRole('button', { name: 'More actions' }));
+    await user.click(screen.getByRole('menuitem', { name: /Delete section/ }));
+
+    const question = String(asked.mock.calls[0][0]);
+    expect(question).toContain('Its 1 run stays in the record and is listed under the section again when Undo brings it back.');
+    expect(question).not.toContain('ledger');
   });
 
   it('does not delete a section whose chapter changed while the question was open', async () => {

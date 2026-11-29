@@ -54,7 +54,9 @@ async function confirmRemoveSection(section: Section): Promise<void> {
   const recorded = runs.filter((run) => run.sectionRef === section.ref).length;
   const after = [
     linking > 0 ? `${plural(linking, 'section')} ${linking === 1 ? 'links' : 'link'} to it and will point at nothing.` : null,
-    recorded > 0 ? `Its ${plural(recorded, 'run')} ${recorded === 1 ? 'stays' : 'stay'} in the ledger.` : null,
+    recorded > 0
+      ? `Its ${plural(recorded, 'run')} ${recorded === 1 ? 'stays' : 'stay'} in the record and ${recorded === 1 ? 'is' : 'are'} listed under the section again when Undo brings it back.`
+      : null,
     'Undo brings it back.',
   ]
     .filter((sentence) => sentence !== null)

@@ -5,11 +5,9 @@ import { HISTORY_LIMIT, HistoryEntry, clearHistory, historySize, pushRedo, pushU
 type Operation =
   | { kind: 'record'; seq: number }
   | { kind: 'undo' }
-  | { kind: 'undo-lost' }
   | { kind: 'undo-failed' }
   | { kind: 'undo-done' }
   | { kind: 'redo' }
-  | { kind: 'redo-lost' }
   | { kind: 'redo-failed' }
   | { kind: 'redo-done' }
   | { kind: 'clear' };
@@ -22,11 +20,9 @@ const OPERATIONS: Operation[] = [
   { kind: 'record', seq: 4 },
   { kind: 'record', seq: 5 },
   { kind: 'undo' },
-  { kind: 'undo-lost' },
   { kind: 'undo-failed' },
   { kind: 'undo-done' },
   { kind: 'redo' },
-  { kind: 'redo-lost' },
   { kind: 'redo-failed' },
   { kind: 'redo-done' },
   { kind: 'clear' },
@@ -81,17 +77,35 @@ class Model {
     this.undo = [];
     this.redo = [];
   }
+}
 
-  orderHolds(): boolean {
-    for (let index = 1; index < this.undo.length; index += 1) if (this.undo[index - 1].seq > this.undo[index].seq) return false;
-    for (let index = 1; index < this.redo.length; index += 1) if (this.redo[index - 1].seq < this.redo[index].seq) return false;
-    return true;
-  }
+interface Stacks {
+  undo: HistoryEntry[];
+  redo: HistoryEntry[];
+}
 
-  allEntriesDistinct(): boolean {
-    const all = [...this.undo, ...this.redo];
-    return new Set(all).size === all.length;
-  }
+function realStacks(): Stacks {
+  const undo: HistoryEntry[] = [];
+  for (let entry = takeUndo(); entry !== undefined; entry = takeUndo()) undo.push(entry);
+  undo.reverse();
+  for (const entry of undo) pushUndo(entry);
+  const redo: HistoryEntry[] = [];
+  for (let entry = takeRedo(); entry !== undefined; entry = takeRedo()) redo.push(entry);
+  redo.reverse();
+  for (const entry of redo) pushRedo(entry);
+  return { undo, redo };
+}
+
+function sameEntries(real: HistoryEntry[], model: HistoryEntry[]): boolean {
+  return real.length === model.length && real.every((entry, index) => entry === model[index]);
+}
+
+function ascending(stack: HistoryEntry[]): boolean {
+  return stack.every((entry, index) => index === 0 || stack[index - 1].seq <= entry.seq);
+}
+
+function descending(stack: HistoryEntry[]): boolean {
+  return stack.every((entry, index) => index === 0 || stack[index - 1].seq >= entry.seq);
 }
 
 function sequences(length: number): Operation[][] {
@@ -109,6 +123,16 @@ function sequences(length: number): Operation[][] {
 
 const ALL_SEQUENCES = Array.from({ length: MAX_SEQUENCE }, (_, depth) => sequences(depth + 1)).flat();
 
+function checkReal(real: Stacks, sequence: readonly Operation[], violations: string[]): void {
+  if (!ascending(real.undo)) violations.push(`real undo order: ${JSON.stringify(sequence)}`);
+  if (!descending(real.redo)) violations.push(`real redo order: ${JSON.stringify(sequence)}`);
+  const all = [...real.undo, ...real.redo];
+  if (new Set(all).size !== all.length) violations.push(`real duplicate entry: ${JSON.stringify(sequence)}`);
+  if (real.undo.length > HISTORY_LIMIT || real.redo.length > HISTORY_LIMIT) {
+    violations.push(`real limit: ${JSON.stringify(sequence)}`);
+  }
+}
+
 function runSequence(sequence: readonly Operation[], violations: string[]): void {
   clearHistory();
   const model = new Model();
@@ -125,7 +149,6 @@ function runSequence(sequence: readonly Operation[], violations: string[]): void
         break;
       }
       case 'undo':
-      case 'undo-lost':
         expected = model.undoPop();
         if (takeUndo() !== expected) violations.push(`takeUndo: ${JSON.stringify(sequence)}`);
         break;
@@ -146,7 +169,6 @@ function runSequence(sequence: readonly Operation[], violations: string[]): void
         }
         break;
       case 'redo':
-      case 'redo-lost':
         expected = model.redoPop();
         if (takeRedo() !== expected) violations.push(`takeRedo: ${JSON.stringify(sequence)}`);
         break;
@@ -171,13 +193,14 @@ function runSequence(sequence: readonly Operation[], violations: string[]): void
         model.clear();
         break;
     }
+    const real = realStacks();
     const size = historySize();
     if (size.undo !== model.undo.length || size.redo !== model.redo.length) {
       violations.push(`size after ${operation.kind}: ${JSON.stringify(sequence)}`);
     }
-    if (!model.orderHolds()) violations.push(`order: ${JSON.stringify(sequence)}`);
-    if (!model.allEntriesDistinct()) violations.push(`duplicate entry: ${JSON.stringify(sequence)}`);
-    if (model.undo.length > HISTORY_LIMIT || model.redo.length > HISTORY_LIMIT) violations.push(`limit: ${JSON.stringify(sequence)}`);
+    if (!sameEntries(real.undo, model.undo)) violations.push(`undo stack after ${operation.kind}: ${JSON.stringify(sequence)}`);
+    if (!sameEntries(real.redo, model.redo)) violations.push(`redo stack after ${operation.kind}: ${JSON.stringify(sequence)}`);
+    checkReal(real, sequence, violations);
   }
 }
 
@@ -189,10 +212,11 @@ beforeEach(() => {
 const TIMEOUT = 30_000;
 
 describe('history invariants', () => {
-  it(`every sequence of up to ${MAX_SEQUENCE} operations from the ${OPERATIONS.length} the editor performs keeps the two stacks in step with a plain two-stack model, ${ALL_SEQUENCES.length} sequences in all`, { timeout: TIMEOUT }, () => {
+  it(`every sequence of up to ${MAX_SEQUENCE} operations from the ${OPERATIONS.length} the editor performs keeps the real two stacks in step with a plain two-stack model, ${ALL_SEQUENCES.length} sequences in all`, { timeout: TIMEOUT }, () => {
     const violations: string[] = [];
     for (const sequence of ALL_SEQUENCES) runSequence(sequence, violations);
     expect(ALL_SEQUENCES.length).toBe(OPERATIONS.length ** 1 + OPERATIONS.length ** 2 + OPERATIONS.length ** 3 + OPERATIONS.length ** 4);
+    expect(ALL_SEQUENCES.length).toBe(30_940);
     expect(violations).toEqual([]);
   });
 
@@ -233,5 +257,24 @@ describe('history invariants', () => {
     expect(takeUndo()?.seq).toBe(3);
     expect(takeUndo()?.seq).toBe(1);
     expect(takeUndo()).toBeUndefined();
+  });
+
+  it(`holds every invariant through sequences that pass the ${HISTORY_LIMIT}-edit limit`, { timeout: TIMEOUT }, () => {
+    const violations: string[] = [];
+    fc.assert(
+      fc.property(
+        fc.array(fc.constantFrom(...OPERATIONS), { minLength: 1, maxLength: 40 }),
+        fc.integer({ min: HISTORY_LIMIT + 1, max: HISTORY_LIMIT + 60 }),
+        (tail, records) => {
+          const long: Operation[] = [
+            ...Array.from({ length: records }, (_, index): Operation => ({ kind: 'record', seq: index % 6 })),
+            ...tail,
+          ];
+          runSequence(long, violations);
+        }
+      ),
+      { numRuns: 12 }
+    );
+    expect(violations).toEqual([]);
   });
 });

@@ -6,7 +6,7 @@ import { DEFAULT_FILE_MB, affectedTests, diagnostics, discoverTests, getsDom, la
 
 const ROOT = resolve(import.meta.dir, '..');
 const TIMINGS = join(ROOT, 'node_modules', '.cache', 'sakuban-test-records.json');
-const FILE_DEADLINE_MS = Number(process.env.SAKUBAN_TEST_FILE_DEADLINE_MS ?? 600_000);
+const FILE_DEADLINE_MS = Number(process.env.SAKUBAN_TEST_FILE_DEADLINE_MS ?? 120_000);
 const KILL_GRACE_MS = 2_000;
 const DRAIN_AFTER_EXIT_MS = 2_000;
 

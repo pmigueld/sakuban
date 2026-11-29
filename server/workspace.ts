@@ -269,7 +269,6 @@ export async function watchSpec(ctx: ServerContext): Promise<SpecWatcher> {
   };
 
   let watcher: FSWatcher | null = null;
-  let poll: NodeJS.Timeout | null = null;
   const start = () => {
     try {
       watcher = watch(ctx.specPath, { recursive: true }, schedule);
@@ -282,7 +281,7 @@ export async function watchSpec(ctx: ServerContext): Promise<SpecWatcher> {
     }
   };
   start();
-  poll = setInterval(() => {
+  const poll = setInterval(() => {
     if (!watcher) start();
     schedule();
   }, 4000);
@@ -294,7 +293,7 @@ export async function watchSpec(ctx: ServerContext): Promise<SpecWatcher> {
     tick,
     close() {
       if (timer) clearTimeout(timer);
-      if (poll) clearInterval(poll);
+      clearInterval(poll);
       watcher?.close();
     },
   };

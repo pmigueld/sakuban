@@ -307,7 +307,7 @@ async function runBash(
   let life: BashLife = { phase: 'starting' };
   let stopping: Promise<string | undefined> | undefined;
   const now = (): BashLife => life;
-  const started = startDocker(
+  const { child, exchange } = startDocker(
     sandbox.config,
     execArgs(id, ['sh', '-c', RUN_COMMAND, 'sh', pidFile, command], guestCwd),
     {
@@ -317,7 +317,6 @@ async function runBash(
       },
     },
   );
-  const { child, exchange } = started;
 
   const stop = (reason: StopReason): void => {
     if (life.phase !== 'starting' && life.phase !== 'running') return;

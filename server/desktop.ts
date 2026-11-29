@@ -69,7 +69,7 @@ function listen(server: Server, socket: string | undefined): Promise<Endpoint> {
   });
 }
 
-function watchShell(): { gone(): boolean; then(action: () => void): void } {
+function watchShell(): { then(action: () => void): void } {
   let gone = false;
   let action: (() => void) | null = null;
   const lost = () => {
@@ -77,11 +77,8 @@ function watchShell(): { gone(): boolean; then(action: () => void): void } {
     gone = true;
     action?.();
   };
-  process.stdin.on('end', lost);
-  process.stdin.on('close', lost);
-  process.stdin.on('error', lost);
+  process.stdin.on('end', lost).on('close', lost).on('error', lost);
   return {
-    gone: () => gone,
     then(next) {
       action = next;
       if (gone) next();

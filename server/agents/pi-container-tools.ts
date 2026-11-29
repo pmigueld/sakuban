@@ -307,7 +307,6 @@ async function runBash(
   let life: BashLife = { phase: 'starting' };
   let stopping: Promise<string | undefined> | undefined;
   const now = (): BashLife => life;
-  const pendingStop = (): Promise<string | undefined> | undefined => stopping;
   const started = startDocker(
     sandbox.config,
     execArgs(id, ['sh', '-c', RUN_COMMAND, 'sh', pidFile, command], guestCwd),
@@ -321,7 +320,7 @@ async function runBash(
   const { child, exchange } = started;
 
   const stop = (reason: StopReason): void => {
-    if (now().phase !== 'starting' && now().phase !== 'running') return;
+    if (life.phase !== 'starting' && life.phase !== 'running') return;
     life = nextBashLife(life, { type: 'STOP', reason });
     stopping = stopInside(sandbox, pidFile).finally(() => {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
@@ -336,8 +335,7 @@ async function runBash(
     const before = now();
     const reason = before.phase === 'stopping' ? before.reason : undefined;
     life = nextBashLife(life, { type: 'EXITED' });
-    const pending = pendingStop();
-    const stopFailure = pending ? await pending : undefined;
+    const stopFailure = stopping ? await stopping : undefined;
     if (reason) {
       if (stopFailure) {
         throw new DockerError(

@@ -9,6 +9,7 @@ import {
   Placement,
   Proposal,
   ProposalDecision,
+  Run,
   RunScope,
   RunTarget,
   REFUSAL_TEXT,
@@ -67,6 +68,26 @@ export function dismissNotice(id: number): void {
 
 function reportError(error: unknown, fallback: string): void {
   notify('error', error instanceof Error && error.message ? error.message : fallback);
+}
+
+async function attempt<T>(fallback: string, work: () => Promise<T>): Promise<T | null> {
+  try {
+    return await work();
+  } catch (error) {
+    reportError(error, fallback);
+    return null;
+  }
+}
+
+async function changeRun(id: string, change: () => Promise<Run>, fallback: string): Promise<Run | null> {
+  const run = await attempt(fallback, change);
+  if (run) setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
+  return run;
+}
+
+async function startRun(id: string, start: () => Promise<Run>, fallback: string): Promise<void> {
+  const run = await attempt(fallback, start);
+  if (run) setState((s) => ({ runs: s.runs.some((r) => r.id === run.id) ? s.runs : [run, ...s.runs], openRunId: run.id }));
 }
 
 interface SectionRename {
@@ -934,12 +955,8 @@ export async function askAboutChapter(key: string, ask: () => Promise<boolean>):
 
 export async function deleteChapter(key: string): Promise<void> {
   const chapter = getState().spec.chapterByKey.get(key);
-  if (!chapter) return;
-  try {
-    await api.deleteFile(chapter.path, chapter.hash);
+  if (chapter && (await attempt('The chapter could not be deleted', () => api.deleteFile(chapter.path, chapter.hash)))) {
     applyFiles([], [chapter.path]);
-  } catch (error) {
-    reportError(error, 'The chapter could not be deleted');
   }
 }
 
@@ -971,54 +988,29 @@ export async function startRuns(sectionRef: string, scope: RunScope, targets: Ru
   }
 }
 
-export async function continueRun(id: string): Promise<void> {
-  try {
-    const { run } = await api.continueRun(id);
-    setState((s) => ({ runs: s.runs.some((r) => r.id === run.id) ? s.runs : [run, ...s.runs], openRunId: run.id }));
-  } catch (error) {
-    reportError(error, 'The run could not be continued');
-  }
+export function continueRun(id: string): Promise<void> {
+  return startRun(id, () => api.continueRun(id).then((r) => r.run), 'The run could not be continued');
 }
 
-export async function resumeRun(id: string): Promise<void> {
-  try {
-    const { run } = await api.resumeRun(id);
-    setState((s) => ({ runs: s.runs.some((r) => r.id === run.id) ? s.runs : [run, ...s.runs], openRunId: run.id }));
-  } catch (error) {
-    reportError(error, 'The run could not be resumed');
-  }
+export function resumeRun(id: string): Promise<void> {
+  return startRun(id, () => api.resumeRun(id).then((r) => r.run), 'The run could not be resumed');
 }
 
 export async function bringOutAgain(id: string): Promise<boolean> {
-  try {
-    const run = await api.bringOutRun(id);
-    setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
-    return run.endReason !== 'bring-out-failed';
-  } catch (error) {
-    reportError(error, 'The work could not be brought out');
-    return false;
-  }
+  const run = await changeRun(id, () => api.bringOutRun(id), 'The work could not be brought out');
+  return run !== null && run.endReason !== 'bring-out-failed';
 }
 
 export async function setVerdict(id: string, verdict: RunVerdict | null): Promise<void> {
-  try {
-    const run = await api.setVerdict(id, verdict);
-    setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
-  } catch (error) {
-    reportError(error, 'The verdict could not be saved');
-  }
+  await changeRun(id, () => api.setVerdict(id, verdict), 'The verdict could not be saved');
 }
 
 export async function applyRunCode(id: string): Promise<boolean> {
-  try {
-    const { run, files, branch } = await api.applyRun(id);
-    setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
-    notify('info', `${files} changed file${files === 1 ? '' : 's'} applied to ${branch ?? 'your checkout'} and staged. Review them with git before you commit.`);
-    return true;
-  } catch (error) {
-    reportError(error, 'The run’s code could not be applied');
-    return false;
-  }
+  const applied = await attempt('The run’s code could not be applied', () => api.applyRun(id));
+  if (!applied) return false;
+  setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? applied.run : r)) }));
+  notify('info', `${applied.files} changed file${applied.files === 1 ? '' : 's'} applied to ${applied.branch ?? 'your checkout'} and staged. Review them with git before you commit.`);
+  return true;
 }
 
 const PROPOSAL_STALE = 'The text this proposal applies to has changed, so it was not applied. The proposal now shows the difference from the new text.';
@@ -1104,48 +1096,23 @@ export async function acceptBranchProposal(branch: string, proposal: Proposal): 
 }
 
 export async function decideBranchProposal(branch: string, key: string, decision: ProposalDecision | null): Promise<boolean> {
-  try {
-    await api.decideBranchProposal(branch, key, decision);
-    return true;
-  } catch (error) {
-    reportError(error, 'The decision could not be saved');
-    return false;
-  }
+  return (await attempt('The decision could not be saved', () => api.decideBranchProposal(branch, key, decision))) !== null;
 }
 
 export async function decideProposal(runId: string, key: string, decision: ProposalDecision | null): Promise<void> {
-  try {
-    const run = await api.decideProposal(runId, key, decision);
-    setState((s) => ({ runs: s.runs.map((r) => (r.id === runId ? run : r)) }));
-  } catch (error) {
-    reportError(error, 'The decision could not be saved');
-  }
+  await changeRun(runId, () => api.decideProposal(runId, key, decision), 'The decision could not be saved');
 }
 
 export async function cancelRun(id: string): Promise<void> {
-  try {
-    await api.cancelRun(id);
-  } catch (error) {
-    reportError(error, 'The run could not be cancelled');
-  }
+  await attempt('The run could not be cancelled', () => api.cancelRun(id));
 }
 
 export async function removeRunWorktree(id: string): Promise<void> {
-  try {
-    const run = await api.removeWorktree(id);
-    setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
-  } catch (error) {
-    reportError(error, 'The worktree could not be removed');
-  }
+  await changeRun(id, () => api.removeWorktree(id), 'The worktree could not be removed');
 }
 
 export async function deleteRun(id: string): Promise<void> {
-  try {
-    await api.deleteRun(id);
-    forgetRun(id);
-  } catch (error) {
-    reportError(error, 'The run could not be deleted');
-  }
+  if (await attempt('The run could not be deleted', () => api.deleteRun(id))) forgetRun(id);
 }
 
 export function openRun(id: string | null): void {
@@ -1183,15 +1150,11 @@ function showRun(id: string): void {
 
 export async function checkpoint(message: string): Promise<boolean> {
   const before = getState();
-  try {
-    const { git, runs } = await api.checkpoint(message);
-    const current = getState();
-    if (current.git === before.git && current.runsAvailable === before.runsAvailable) {
-      setState({ git, runsAvailable: runs ?? current.runsAvailable });
-    }
-    return true;
-  } catch (error) {
-    reportError(error, 'The checkpoint could not be made');
-    return false;
+  const made = await attempt('The checkpoint could not be made', () => api.checkpoint(message));
+  if (!made) return false;
+  const current = getState();
+  if (current.git === before.git && current.runsAvailable === before.runsAvailable) {
+    setState({ git: made.git, runsAvailable: made.runs ?? current.runsAvailable });
   }
+  return true;
 }

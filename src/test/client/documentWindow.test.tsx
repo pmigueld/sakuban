@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -336,19 +336,19 @@ describe('the document draws only the rows near the viewport', () => {
 
   it('keeps the row that holds the focus mounted when it scrolls away', async () => {
     const { container, box } = open();
-    const ref = sectionRef(1, 2);
-    const index = sectionRowIndex(1, 2);
-    act(() => select(ref, { scroll: true }));
-    await still(() => container.querySelector(`section[data-ref="${ref}"]`)?.closest<HTMLElement>('[data-doc-row]') ?? null);
-    const button = container.querySelector<HTMLButtonElement>(`[data-ref="${ref}"] button[aria-label="Edit this section"]`);
-    expect(button).not.toBeNull();
-    act(() => button!.focus());
-    act(() => setState({ selectedRef: null }));
-    act(() => {
-      box.scrollTop = 0;
+    const ref = sectionRef(0, 0);
+    const index = sectionRowIndex(0, 0);
+    const link = container.querySelector<HTMLElement>(`[data-ref="${ref}"] .wikilink`);
+    expect(link).not.toBeNull();
+    act(() => link!.focus());
+    expect(getState().selectedRef).toBeNull();
+    await act(async () => {
+      box.scrollTop = spanStart(sectionRowIndex(9, 0));
     });
-    expect(document.activeElement).toBe(button);
+    await waitFor(() => expect(mountedRows(container).some((row) => row.index > sectionRowIndex(5, 0))).toBe(true));
+    expect(document.activeElement).toBe(link);
     expect(container.querySelector(`[data-doc-row="${index}"]`)).not.toBeNull();
+    expect(container.querySelector(`[data-doc-row="${index + 1}"]`)).toBeNull();
   }, 30_000);
 });
 

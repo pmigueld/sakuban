@@ -9,6 +9,21 @@
     border-right: 1px solid var(--chrome-rule);
   }
 
+  .contents-list {
+    position: relative;
+  }
+
+  .contents-row {
+    display: flow-root;
+  }
+
+  .contents-list.is-windowed > .contents-row {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+  }
+
   .contents-chapter {
     position: relative;
     margin-top: 0.25rem;

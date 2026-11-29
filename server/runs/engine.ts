@@ -1655,15 +1655,7 @@ export class RunEngine {
   }
 
   async cont(id: unknown): Promise<Run> {
-    const repo = await this.requireRepo();
-    const parent = this.store.require(id);
-    if (this.continuing.has(parent.id)) throw new HttpError(409, 'This run is already being continued.');
-    this.continuing.add(parent.id);
-    try {
-      return await this.continueFrom(repo, parent);
-    } finally {
-      this.continuing.delete(parent.id);
-    }
+    return this.nextFrom(id, 'continue');
   }
 
   private async continueFrom(repo: RepoInfo, parent: Run): Promise<Run> {
@@ -1677,25 +1669,8 @@ export class RunEngine {
     if (!parent.startedAt || parent.endReason === 'setup-failed' || parent.endReason === 'spawn-failed') {
       throw new HttpError(409, 'This run’s agent never started, so there is no session to continue. Start a new run instead.');
     }
-    if (!parent.sessionId) throw new HttpError(409, 'The agent did not report a session for this run, so it cannot be continued.');
-    if (parent.sessionSaved === false) throw new HttpError(409, 'The agent never saved a session for this run, so it cannot be continued.');
-    if (!SESSION_ID_RE.test(parent.sessionId)) throw new HttpError(409, 'The session this run reported cannot be resumed.');
-    const agent = await getAgent(this.ctx, parent.agentId).catch(() => null);
-    if (!agent) throw new HttpError(409, `${parent.agentLabel} is no longer configured.`);
-    if (!agent.spec.adapter.capabilities.resumeSession) {
-      throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be continued.`);
-    }
-    if (!agent.info.available) throw new HttpError(409, `${agent.info.label} is not available: ${agent.info.reason ?? ''}`.trim());
-    if (this.store.all().some((r) => r.sessionId === parent.sessionId && isActive(r))) {
-      throw new HttpError(409, 'Another run is using this agent session.');
-    }
-    await this.requireSamePlace(parent, agent.spec.isolation, agent.info.label, 'continue');
-
-    const snapshot = await this.snapshot(repo, false);
-    const ws = buildWorkspace(snapshot.files);
-    const section = resolveStoredRef(ws, parent.sectionRef);
-    if (!section) throw new HttpError(409, 'The section this run implemented is no longer in the specification.');
-    const compiled = compileContext(ws, section.ref, parent.scope, { specDir: this.ctx.specDir })!;
+    const agent = await this.resumable(parent, 'continue');
+    const { section, compiled } = await this.recompiled(repo, parent);
     const drift = contextDrift(parent.contextParts, compiled.parts);
     if (compiled.revision === parent.revision || !drift) {
       throw new HttpError(
@@ -1710,35 +1685,11 @@ export class RunEngine {
       drift,
       unfinished: unfinishedReason(parent),
     });
-
-    const runId = newRunId();
-    const run: Run = {
-      ...this.childOf(parent, runId, 'changes'),
-      model: validateModel(parent.model),
-      effort: validateEffort(agent.spec, parent.effort),
-      sectionRef: compiled.targetRef,
-      sectionTitle: section.title,
-      coveredRefs: compiled.coveredRefs,
-      agentLabel: agent.info.label,
-      agentVersion: agent.info.version,
-      resolvedModel: null,
-      command: [],
-      revision: compiled.revision,
-      contextChars: note.length,
-      contextTokensEstimate: Math.ceil(note.length / 4),
-      contextParts: compiled.parts,
-    };
-    this.store.writeText(runId, 'context', note);
-    this.store.writeText(runId, 'compiled', compiled.text);
-    this.store.save(run);
+    const run = this.nextRun(parent, agent, 'changes', note, section, compiled);
     const what = [drift.target ? 'the target' : null, drift.context.length > 0 ? `context (${drift.context.join(', ')})` : null]
       .filter(Boolean)
       .join(' and ');
-    this.status(runId, `Continuing run ${parent.id} because ${what} changed`);
-    this.publish(run);
-    this.begin(runId, 'waiting');
-    this.pump();
-    return this.store.get(runId)!;
+    return this.startNext(run, note, compiled.text, `Continuing run ${parent.id} because ${what} changed`);
   }
 
   private async requireSamePlace(parent: Run, isolation: RunIsolation['mode'] | 'off', label: string, what: 'continue' | 'resume'): Promise<void> {
@@ -1781,15 +1732,7 @@ export class RunEngine {
   }
 
   async resume(id: unknown): Promise<Run> {
-    const repo = await this.requireRepo();
-    const parent = this.store.require(id);
-    if (this.continuing.has(parent.id)) throw new HttpError(409, 'This run is already being continued.');
-    this.continuing.add(parent.id);
-    try {
-      return await this.resumeFrom(repo, parent);
-    } finally {
-      this.continuing.delete(parent.id);
-    }
+    return this.nextFrom(id, 'resume');
   }
 
   private async resumeFrom(repo: RepoInfo, parent: Run): Promise<Run> {
@@ -1805,46 +1748,87 @@ export class RunEngine {
     if (parent.worktreeRemoved || !parent.worktreePath || !existsSync(parent.worktreePath)) {
       throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to resume.');
     }
-    if (!parent.sessionId) throw new HttpError(409, 'The agent did not report a session for this run, so it cannot be resumed.');
-    if (parent.sessionSaved === false) throw new HttpError(409, 'The agent never saved a session for this run, so it cannot be resumed.');
+    const agent = await this.resumable(parent, 'resume');
+    const { compiled } = await this.recompiled(repo, parent);
+    if (compiled.revision !== parent.revision && contextDrift(parent.contextParts, compiled.parts)) {
+      throw new HttpError(409, 'The specification has changed since this run started. Continue it instead, so the agent is given the change.');
+    }
+    const note = buildResumeNote({ parentRunId: parent.id, targetRef: compiled.targetRef, scope: parent.scope, revision: parent.revision, unfinished });
+    const run = this.nextRun(parent, agent, 'resume', note, null, null);
+    return this.startNext(run, note, this.store.compiledContext(parent.id) ?? compiled.text, `Resuming run ${parent.id}, which did not finish: ${unfinished}`);
+  }
+
+  private async nextFrom(id: unknown, how: 'continue' | 'resume'): Promise<Run> {
+    const repo = await this.requireRepo();
+    const parent = this.store.require(id);
+    if (this.continuing.has(parent.id)) throw new HttpError(409, 'This run is already being continued.');
+    this.continuing.add(parent.id);
+    try {
+      return how === 'continue' ? await this.continueFrom(repo, parent) : await this.resumeFrom(repo, parent);
+    } finally {
+      this.continuing.delete(parent.id);
+    }
+  }
+
+  private async resumable(parent: Run, what: 'continue' | 'resume'): Promise<Awaited<ReturnType<typeof getAgent>>> {
+    const verb = what === 'continue' ? 'continued' : 'resumed';
+    if (!parent.sessionId) throw new HttpError(409, `The agent did not report a session for this run, so it cannot be ${verb}.`);
+    if (parent.sessionSaved === false) throw new HttpError(409, `The agent never saved a session for this run, so it cannot be ${verb}.`);
     if (!SESSION_ID_RE.test(parent.sessionId)) throw new HttpError(409, 'The session this run reported cannot be resumed.');
     const agent = await getAgent(this.ctx, parent.agentId).catch(() => null);
     if (!agent) throw new HttpError(409, `${parent.agentLabel} is no longer configured.`);
-    if (!agent.spec.adapter.capabilities.resumeSession) throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be resumed.`);
+    if (!agent.spec.adapter.capabilities.resumeSession) throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be ${verb}.`);
     if (!agent.info.available) throw new HttpError(409, `${agent.info.label} is not available: ${agent.info.reason ?? ''}`.trim());
     if (this.store.all().some((r) => r.sessionId === parent.sessionId && isActive(r))) {
       throw new HttpError(409, 'Another run is using this agent session.');
     }
-    await this.requireSamePlace(parent, agent.spec.isolation, agent.info.label, 'resume');
+    await this.requireSamePlace(parent, agent.spec.isolation, agent.info.label, what);
+    return agent;
+  }
 
+  private async recompiled(
+    repo: RepoInfo,
+    parent: Run
+  ): Promise<{ section: { id: string; title: string }; compiled: NonNullable<ReturnType<typeof compileContext>> }> {
     const snapshot = await this.snapshot(repo, false);
     const ws = buildWorkspace(snapshot.files);
     const section = resolveStoredRef(ws, parent.sectionRef);
     if (!section) throw new HttpError(409, 'The section this run implemented is no longer in the specification.');
     const compiled = compileContext(ws, section.ref, parent.scope, { specDir: this.ctx.specDir })!;
-    if (compiled.revision !== parent.revision && contextDrift(parent.contextParts, compiled.parts)) {
-      throw new HttpError(409, 'The specification has changed since this run started. Continue it instead, so the agent is given the change.');
-    }
-    const note = buildResumeNote({ parentRunId: parent.id, targetRef: compiled.targetRef, scope: parent.scope, revision: parent.revision, unfinished });
+    return { section, compiled };
+  }
 
-    const runId = newRunId();
-    const run: Run = {
-      ...this.childOf(parent, runId, 'resume'),
+  private nextRun(
+    parent: Run,
+    agent: Awaited<ReturnType<typeof getAgent>>,
+    continuation: 'changes' | 'resume',
+    note: string,
+    section: { id: string; title: string } | null,
+    compiled: NonNullable<ReturnType<typeof compileContext>> | null
+  ): Run {
+    return {
+      ...this.childOf(parent, newRunId(), continuation),
       model: validateModel(parent.model),
       effort: validateEffort(agent.spec, parent.effort),
+      ...(section && compiled
+        ? { sectionRef: compiled.targetRef, sectionTitle: section.title, coveredRefs: compiled.coveredRefs, revision: compiled.revision, contextParts: compiled.parts }
+        : {}),
       agentLabel: agent.info.label,
       agentVersion: agent.info.version,
       contextChars: note.length,
       contextTokensEstimate: Math.ceil(note.length / 4),
     };
-    this.store.writeText(runId, 'context', note);
-    this.store.writeText(runId, 'compiled', this.store.compiledContext(parent.id) ?? compiled.text);
+  }
+
+  private startNext(run: Run, note: string, compiled: string, said: string): Run {
+    this.store.writeText(run.id, 'context', note);
+    this.store.writeText(run.id, 'compiled', compiled);
     this.store.save(run);
-    this.status(runId, `Resuming run ${parent.id}, which did not finish: ${unfinished}`);
+    this.status(run.id, said);
     this.publish(run);
-    this.begin(runId, 'waiting');
+    this.begin(run.id, 'waiting');
     this.pump();
-    return this.store.get(runId)!;
+    return this.store.get(run.id)!;
   }
 
   private async headOf(repo: RepoInfo, run: Run): Promise<string | null> {

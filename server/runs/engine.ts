@@ -290,19 +290,20 @@ export async function diffFiles(cwd: string, base: string, head: string | null, 
   }
 
   const counts = new Map<string, { added: number; removed: number; binary: boolean }>();
+  const counted = /^(\d+|-)\t(\d+|-)\t(.*)$/s;
   for (;;) {
     const token = tokens[index];
     if (token === undefined) break;
-    const [added, removed, path] = token.split('\t');
-    if (added === undefined || removed === undefined || path === undefined) break;
+    const match = counted.exec(token);
+    if (!match) break;
     index += 1;
-    let target = path;
+    let path = match[3];
     if (path === '') {
       index += 1;
-      target = tokens[index++] ?? '';
+      path = tokens[index++] ?? '';
     }
-    const binary = added === '-' && removed === '-';
-    counts.set(target, { added: binary ? 0 : Number(added) || 0, removed: binary ? 0 : Number(removed) || 0, binary });
+    const binary = match[1] === '-' && match[2] === '-';
+    counts.set(path, { added: binary ? 0 : Number(match[1]) || 0, removed: binary ? 0 : Number(match[2]) || 0, binary });
   }
 
   return changes.map(({ code, path, oldPath }) => {
@@ -2024,7 +2025,7 @@ export class RunEngine {
     if (this.collecting.has(run.id)) throw new HttpError(409, 'The run’s work is being brought out. Wait for that to finish.');
     const shared = this.store.all().some((r) => r.id !== run.id && r.branch !== null && r.branch === run.branch);
     if (!shared) {
-      const repo = await repoInfo(this.ctx.root);
+      let repo = await repoInfo(this.ctx.root);
       if (repo && run.branch) {
         const elsewhere = (await this.worktrees(repo)).find(
           (w) => w.branch === run.branch && (!run.worktreePath || !samePath(w.path, run.worktreePath))
@@ -2033,7 +2034,10 @@ export class RunEngine {
           throw new HttpError(409, `The branch ${run.branch} is checked out in ${elsewhere.path}. Switch that checkout to another branch first.`);
         }
       }
-      if (run.isolation) await this.places.removePlace(this.ctx, run.isolation);
+      if (run.isolation) {
+        await this.places.removePlace(this.ctx, run.isolation);
+        repo = await repoInfo(this.ctx.root);
+      }
       if (run.worktreePath && !run.worktreeRemoved) await this.dropWorktree(run.worktreePath, repo);
       if (repo && run.branch && (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).code === 0) {
         await withRepoLock(repo.commonDir, () => gitRetry(repo.toplevel, ['branch', '-D', run.branch!]));

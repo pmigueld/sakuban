@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import fc from 'fast-check';
@@ -15,6 +15,7 @@ import {
   repositoryPaths,
   repoInfo,
   repoInfoUncached,
+  userIdentity,
 } from '../../git.ts';
 import { diffFiles } from '../../runs/engine.ts';
 
@@ -83,17 +84,30 @@ async function oldPaths(cwd: string) {
   return { toplevel, commonDir: isAbsolute(common) ? common : join(cwd, common), gitDir, prefix };
 }
 
+let refCheckDir = '';
+function outsideRepository(): string {
+  if (refCheckDir === '') {
+    refCheckDir = mkdtempSync(join(tmpdir(), 'sakuban-ref-check-'));
+    cleanups.push(() => {
+      rmSync(refCheckDir, { recursive: true, force: true });
+      refCheckDir = '';
+    });
+  }
+  return refCheckDir;
+}
+
+function validBranchName(name: string): boolean {
+  try {
+    execFileSync('git', ['check-ref-format', '--branch', name], { cwd: outsideRepository(), stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const branchName = fc
   .array(fc.constantFrom('a', 'Z', '0', '-', '_', '.', '/', 'ü', 'ñ', '@', '{', '}'), { minLength: 1, maxLength: 30 })
-  .map((parts) => parts.join(''))
-  .filter((name) => {
-    try {
-      execFileSync('git', ['check-ref-format', '--branch', name], { stdio: 'ignore' });
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  .map((parts) => parts.join(''));
 
 interface State {
   name: string;
@@ -183,14 +197,21 @@ describe('one git call answers what two used to, about HEAD', () => {
     for (const state of states) {
       await fc.assert(
         fc.asyncProperty(fc.option(branchName, { nil: null }), async (name) => {
+          fc.pre(name === null || validBranchName(name));
           const target = state.make(repo());
-          if (name && ['born', 'detached', 'worktree'].includes(state.name)) {
+          if (name && state.name === 'detached') {
+            attempt(target, ['branch', name]);
+          } else if (name && ['born', 'worktree'].includes(state.name)) {
             attempt(target, ['checkout', '-q', '-b', name]);
             attempt(target, ['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', `on ${name}`]);
           }
           const old = await oldHeadAndBranch(target);
           const fresh = await repoInfoUncached(target);
           const cached = await repoInfo(target);
+          if (name && state.name === 'detached') {
+            expect(old.head).not.toBeNull();
+            expect(old.branch).toBeNull();
+          }
           expect({ head: fresh?.head ?? null, branch: fresh?.branch ?? null }).toEqual(old);
           expect({ head: cached?.head ?? null, branch: cached?.branch ?? null }).toEqual(old);
           const paths = await oldPaths(target);
@@ -204,24 +225,43 @@ describe('one git call answers what two used to, about HEAD', () => {
   }, 120_000);
 
   it('gives the old short branch name for branches named like options and with unusual characters', async () => {
-    await fc.assert(
-      fc.asyncProperty(fc.constantFrom('--force', 'a/b/c', 'üñí-name--x', 'a.b', 'x@y', 'sakuban/run-1', 'main'), async (name) => {
-        const root = repo();
-        init(root, 'main');
-        commit(root, 'first');
-        if (name.startsWith('-')) {
-          run(root, ['update-ref', `refs/heads/${name}`, 'HEAD']);
-          run(root, ['symbolic-ref', 'HEAD', `refs/heads/${name}`]);
-        } else {
-          attempt(root, ['checkout', '-q', '-b', name]);
-        }
-        const old = await oldHeadAndBranch(root);
-        const fresh = await repoInfoUncached(root);
-        expect({ head: fresh?.head ?? null, branch: fresh?.branch ?? null }).toEqual(old);
-        expect(old.branch).toBe(name);
-      }),
-      { numRuns: 7 }
-    );
+    for (const name of ['--force', 'a/b/c', 'üñí-name--x', 'a.b', 'x@y', 'sakuban/run-1', 'main']) {
+      const root = repo();
+      init(root, 'main');
+      commit(root, 'first');
+      if (name.startsWith('-')) {
+        run(root, ['update-ref', `refs/heads/${name}`, 'HEAD']);
+        run(root, ['symbolic-ref', 'HEAD', `refs/heads/${name}`]);
+      } else {
+        attempt(root, ['checkout', '-q', '-b', name]);
+      }
+      const old = await oldHeadAndBranch(root);
+      const fresh = await repoInfoUncached(root);
+      expect({ head: fresh?.head ?? null, branch: fresh?.branch ?? null }).toEqual(old);
+      expect(old.branch).toBe(name);
+    }
+  }, 60_000);
+
+  it('gives the old branch when a ref named HEAD exists, beside it or as the branch', async () => {
+    for (const ref of ['refs/tags/HEAD', 'refs/heads/HEAD', 'refs/remotes/HEAD', 'refs/HEAD']) {
+      const root = repo();
+      init(root, 'main');
+      commit(root, 'first');
+      run(root, ['update-ref', ref, 'HEAD']);
+      const beside = await oldHeadAndBranch(root);
+      const besideFresh = await repoInfoUncached(root);
+      const besideCached = await repoInfo(root);
+      expect({ head: besideFresh?.head ?? null, branch: besideFresh?.branch ?? null }).toEqual(beside);
+      expect({ head: besideCached?.head ?? null, branch: besideCached?.branch ?? null }).toEqual(beside);
+      const tree = (await git(root, ['rev-parse', `${beside.head}^{tree}`])).stdout.trim();
+      expect(await headTreeAndBranch(root)).toEqual({ head: beside.head!, tree, branch: beside.branch });
+
+      run(root, ['symbolic-ref', 'HEAD', ref]);
+      const attach = await oldHeadAndBranch(root);
+      const attachFresh = await repoInfoUncached(root);
+      expect({ head: attachFresh?.head ?? null, branch: attachFresh?.branch ?? null }).toEqual(attach);
+      expect(await headTreeAndBranch(root)).toEqual({ head: attach.head!, tree, branch: attach.branch });
+    }
   }, 60_000);
 });
 
@@ -255,21 +295,31 @@ describe('one git call answers what three used to, about a snapshot', () => {
 });
 
 describe('one git call answers what two used to, about the author', () => {
-  async function compareIdentity(local: string[] = [], global: string[] = [], include: string[] = []): Promise<void> {
+  interface Shape {
+    local?: string[];
+    global?: string[];
+    include?: string[];
+    condition?: string;
+    rawLocal?: string;
+  }
+
+  async function compareIdentity(shape: Shape): Promise<void> {
     const root = repo();
     init(root, 'main', false);
     const home = dir('sakuban-home-');
     const globalFile = join(home, '.gitconfig');
-    writeFileSync(globalFile, global.join('\n'));
-    if (include.length > 0) {
+    writeFileSync(globalFile, (shape.global ?? []).join('\n'));
+    if (shape.include) {
       const target = join(home, 'included.gitconfig');
-      writeFileSync(target, include.join('\n'));
-      writeFileSync(globalFile, `[include]\n\tpath = ${target}\n`);
+      writeFileSync(target, shape.include.join('\n'));
+      const head = shape.condition ? `[includeIf "${shape.condition}"]` : '[include]';
+      writeFileSync(globalFile, `${head}\n\tpath = ${target}\n`);
     }
-    for (const line of local) {
+    for (const line of shape.local ?? []) {
       const cut = line.indexOf(' = ');
-      run(root, ['config', line.slice(0, cut), line.slice(cut + 3)]);
+      run(root, ['config', '--add', line.slice(0, cut), line.slice(cut + 3)]);
     }
+    if (shape.rawLocal) appendFileSync(join(root, '.git', 'config'), shape.rawLocal);
     const saved = { GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
     process.env.GIT_CONFIG_GLOBAL = globalFile;
     process.env.GIT_CONFIG_NOSYSTEM = '1';
@@ -288,6 +338,10 @@ describe('one git call answers what two used to, about the author', () => {
         old.GIT_COMMITTER_EMAIL = 'sakuban@localhost';
       }
       expect(await commitIdentityEnv(root)).toEqual(old);
+      expect(await userIdentity(root)).toEqual({
+        name: name.code === 0 ? name.stdout.replace(/\n$/, '') : null,
+        email: email.code === 0 ? email.stdout.replace(/\n$/, '') : null,
+      });
     } finally {
       for (const [key, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[key];
@@ -296,7 +350,7 @@ describe('one git call answers what two used to, about the author', () => {
     }
   }
 
-  const shapes: Array<{ local?: string[]; global?: string[]; include?: string[] }> = [
+  const shapes: Shape[] = [
     {},
     { local: ['user.name = Local Name'] },
     { local: ['user.email = local@example.com'] },
@@ -308,13 +362,16 @@ describe('one git call answers what two used to, about the author', () => {
     { local: ['user.name =    ', 'user.email = local@example.com'] },
     { local: ['user.name = Ünïcode Nàme', 'user.email = ünï@example.com'] },
     { include: ['[user]', '\tname = Included Name', '\temail = included@example.com'] },
+    { include: ['[user]', '\tname = Conditional Name', '\temail = conditional@example.com'], condition: 'onbranch:main' },
+    { include: ['[user]', '\tname = Unmatched Name'], condition: 'onbranch:elsewhere' },
     { local: ['user.name = First', 'user.name = Second'] },
-    { global: ['[includeIf "gitdir:/nowhere/**"]', '\tpath = /nowhere/none'], local: ['user.name = Local Name'] },
+    { local: ['user.name = Local Name'], rawLocal: '\n[user]\n\tname\n' },
+    { global: ['[user]', '\tname = Global Name', '\temail = global@example.com'], rawLocal: '\n[user]\n\tname\n' },
     { local: ['user.name = Multi Line\nName', 'user.email = someone@example.com'] },
   ];
 
   it('names the same missing or present author for any shape of configuration', async () => {
-    for (const shape of shapes) await compareIdentity(shape.local, shape.global, shape.include);
+    for (const shape of shapes) await compareIdentity(shape);
   }, 60_000);
 
   it('keeps a value that spans lines, as the old reads did', async () => {
@@ -325,6 +382,7 @@ describe('one git call answers what two used to, about the author', () => {
     expect(old.code).toBe(0);
     expect(old.stdout.trim()).toBe('Multi Line\nName');
     expect((await commitIdentityEnv(root)).GIT_AUTHOR_NAME).toBeUndefined();
+    expect((await userIdentity(root)).name).toBe('Multi Line\nName');
   }, 30_000);
 });
 
@@ -460,6 +518,19 @@ describe('one git call answers what two used to, about a diff', () => {
       await compareAfter(root, () => apply(root, 1));
     }
   }, 120_000);
+
+  it('counts a changed file whose name holds a tab, as the whole-diff parse does', async () => {
+    const root = baseRepo();
+    writeFileSync(join(root, 'a\tb.txt'), 'one\n');
+    run(root, ['add', '-A']);
+    run(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'tabbed']);
+    const base = run(root, ['rev-parse', 'HEAD']).trim();
+    writeFileSync(join(root, 'a\tb.txt'), 'one\ntwo\n');
+    run(root, ['add', '-A']);
+    run(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'tabbed change']);
+    const files = await diffFiles(root, base, 'HEAD', []);
+    expect(files.find((file) => file.path === 'a\tb.txt')).toMatchObject({ status: 'modified', added: 1, removed: 0, binary: false });
+  }, 60_000);
 
   it('names the same files, statuses and counts for any change between two commits', async () => {
     const kinds = Object.keys(MUTATIONS);

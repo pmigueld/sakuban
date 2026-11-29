@@ -20,7 +20,7 @@ function IncomingProposalList({ entry, readOnly }: { entry: IncomingEntry; readO
       note="Each edit is offered on its own and compared with your text as it is now. Nothing becomes part of your specification unless you accept it."
       editedSince="it was queued"
       loadingText="Reading what was queued…"
-      proposedBy={entry.who}
+      proposedBy="this change"
       showBeyond
       error={null}
       onAccept={(proposal, options) => acceptIncoming(entry.id, proposal, options)}

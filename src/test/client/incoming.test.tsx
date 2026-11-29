@@ -108,6 +108,22 @@ describe('incoming changes beside a section', () => {
     expect(getState().files[0].content).toBe(CHANGED);
   });
 
+  it('speaks of the queued change, not of who queued it, when merging around the author’s edits', async () => {
+    const user = userEvent.setup();
+    const mine = INTRO.replace('Build a feature.', 'Build a feature.\n\nThen ship it.');
+    open([ENTRY]);
+    setFiles([file('01-intro.md', mine)]);
+    const view = render(<IncomingSection sectionRef="01-intro#goals" readOnly={false} />);
+    await waitFor(() => expect(view.container.querySelectorAll('[data-proposal]')).toHaveLength(1));
+    const card = view.container.querySelector('[data-proposal="01-intro.md#goals"]')!;
+    expect(card.textContent).toContain('the change’s are merged around them');
+    expect(card.textContent).not.toContain('agent-x’s');
+
+    await user.click(view.getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(api.decideIncoming).toHaveBeenCalledWith(ENTRY.id, '01-intro.md#goals', 'accepted'));
+    expect(getState().files[0].content).toBe(CHANGED.replace('Build two features.', 'Build two features.\n\nThen ship it.'));
+  });
+
   it('shows the change without actions in reading mode', async () => {
     open([ENTRY]);
     const view = render(<IncomingSection sectionRef="01-intro#goals" readOnly />);

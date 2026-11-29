@@ -41,9 +41,15 @@ function unchangedChapter(previous: SpecWorkspace | undefined, file: SpecFileDat
 }
 
 export function buildWorkspace(files: SpecFileData[], previous?: SpecWorkspace): SpecWorkspace {
+  const reused = new Set<Chapter>();
   const chapters = [...files]
     .sort((a, b) => comparePaths(a.path, b.path))
-    .map((file) => unchangedChapter(previous, file) ?? parseChapter(file));
+    .map((file) => {
+      const known = unchangedChapter(previous, file);
+      if (!known || reused.has(known)) return parseChapter(file);
+      reused.add(known);
+      return known;
+    });
   const chapterByKey = new Map<string, Chapter>();
   const sectionByRef = new Map<string, Section>();
   const sections: Section[] = [];
@@ -91,11 +97,11 @@ interface LinkIndex {
   keyByAlias: Map<string, string>[];
   chapters: Map<string, ChapterNames>;
   sectionsById: Map<string, Named[]>;
+  outbound: WeakMap<Section, readonly string[]>;
 }
 
 const namesByChapter = new WeakMap<Chapter, ChapterNames>();
 const linkIndexes = new WeakMap<SpecWorkspace, LinkIndex>();
-const outboundBySection = new WeakMap<Section, { index: LinkIndex; refs: readonly string[] }>();
 
 function appendTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const list = map.get(key);
@@ -138,7 +144,7 @@ function buildLinkIndex(chapters: Chapter[], names: ChapterNames[]): LinkIndex {
     byKey.set(chapter.key, names[i]);
     for (const named of names[i].all) appendTo(sectionsById, named.id, named);
   });
-  return { signatures: names.map((n) => n.signature), keyByAlias, chapters: byKey, sectionsById };
+  return { signatures: names.map((n) => n.signature), keyByAlias, chapters: byKey, sectionsById, outbound: new WeakMap() };
 }
 
 function indexWorkspace(ws: SpecWorkspace, previous?: SpecWorkspace): LinkIndex {
@@ -297,14 +303,14 @@ export function getLineage(ws: SpecWorkspace, section: Section): LineageStep[] {
 }
 
 function outboundRefs(ws: SpecWorkspace, index: LinkIndex, section: Section): readonly string[] {
-  const known = outboundBySection.get(section);
-  if (known && known.index === index) return known.refs;
+  const known = index.outbound.get(section);
+  if (known) return known;
   const refs: string[] = [];
   for (const link of section.links) {
     const resolved = resolveLink(ws, section.chapterKey, link);
     if (resolved.kind === 'section' && resolved.ref !== section.ref) refs.push(resolved.ref);
   }
-  outboundBySection.set(section, { index, refs });
+  index.outbound.set(section, refs);
   return refs;
 }
 

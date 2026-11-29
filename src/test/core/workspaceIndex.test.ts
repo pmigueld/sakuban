@@ -3,15 +3,18 @@ import fc from 'fast-check';
 import {
   buildWorkspace,
   computeBacklinks,
+  getAncestors,
   hashText,
   getLineage,
+  navigate,
+  resolveChapter,
   resolveChapterKey,
   resolveLink,
   sectionInChapter,
   slugify,
 } from '../../core';
 import type { Chapter, LinkTarget, ResolvedLink, Section, SpecFileData } from '../../core';
-import type { SpecWorkspace } from '../../core/workspace';
+import type { LineageStep, SpecWorkspace } from '../../core/workspace';
 
 function referenceSection(section: Section): ResolvedLink {
   return { kind: 'section', ref: section.ref, chapterKey: section.chapterKey, sectionId: section.id };
@@ -30,13 +33,17 @@ function referenceFragment(chapter: Chapter, fragment: string): ResolvedLink | u
   return referencePick(chapter.sections.filter((s) => slugify(s.title) === slug));
 }
 
+function referenceChapter(ws: SpecWorkspace, name: string): Chapter | null {
+  const key = resolveChapterKey(
+    ws.chapters.map((c) => c.key),
+    name
+  );
+  return key === null ? null : (ws.chapterByKey.get(key) ?? null);
+}
+
 function referenceResolve(ws: SpecWorkspace, fromChapterKey: string, link: LinkTarget): ResolvedLink {
   if (link.chapter) {
-    const key = resolveChapterKey(
-      ws.chapters.map((c) => c.key),
-      link.chapter
-    );
-    const chapter = key === null ? null : (ws.chapterByKey.get(key) ?? null);
+    const chapter = referenceChapter(ws, link.chapter);
     if (!chapter) return { kind: 'broken' };
     if (!link.sectionId) return { kind: 'chapter', chapterKey: chapter.key };
     return referenceFragment(chapter, link.sectionId) ?? { kind: 'broken' };
@@ -62,35 +69,93 @@ function referenceBacklinks(ws: SpecWorkspace): Map<string, string[]> {
   return backlinks;
 }
 
-const paths = ['01-intro.md', '03-intro.md', 'intro.md', 'guide/intro.md', 'b/intro.md', 'Guide.md', '02-guide.md', 'a/b/Notes.md', 'notes.md'];
-const names = ['intro', 'Intro', '01-intro', 'guide', 'guide/intro', 'Guide.md', 'notes', 'a/b/notes', 'missing', ''];
-const titles = ['Overview', 'Details', 'overview', 'Open questions', 'Details', 'Run', 'A & B'];
-const ids = ['overview', 'details', 'details-2', 'run', 'pinned', 'a-b', 'nothing'];
+function referenceLineage(ws: SpecWorkspace, section: Section): LineageStep[] {
+  const seen = new Set<string>();
+  const parentOf = (chapter: Chapter): Section | null => {
+    if (!chapter.parent) return null;
+    const resolved = referenceResolve(ws, chapter.key, chapter.parent);
+    if (resolved.kind !== 'section' || resolved.chapterKey === chapter.key) return null;
+    return ws.sectionByRef.get(resolved.ref) ?? null;
+  };
+  const walk = (s: Section): LineageStep[] => {
+    const chapter = ws.chapterByKey.get(s.chapterKey);
+    if (!chapter || seen.has(chapter.key)) return [];
+    seen.add(chapter.key);
+    const steps: LineageStep[] = [];
+    const parent = parentOf(chapter);
+    if (parent && !seen.has(parent.chapterKey)) steps.push(...walk(parent), { kind: 'section', section: parent });
+    if (chapter.preamble) steps.push({ kind: 'preamble', chapter });
+    for (const ancestor of getAncestors(ws, s)) steps.push({ kind: 'section', section: ancestor });
+    return steps;
+  };
+  return walk(section);
+}
+
+function forwardScanEnds(chapter: Chapter): number[] {
+  return chapter.sections.map((section, i) => {
+    for (let j = i + 1; j < chapter.sections.length; j++) {
+      if (chapter.sections[j].level <= section.level) return chapter.sections[j].headingLine;
+    }
+    return chapter.lines.length;
+  });
+}
+
+const paths = [
+  '01-intro.md',
+  '03-intro.md',
+  'intro.md',
+  'guide/intro.md',
+  'b/intro.md',
+  'Guide.md',
+  '02-guide.md',
+  'a/b/Notes.md',
+  'notes.md',
+  '07.md',
+  '7.md',
+];
+const names = ['intro', 'Intro', '01-intro', 'guide', 'guide/intro', 'Guide.md', 'notes', 'a/b/notes', '07', '7', 'missing', '', ' intro.MD '];
+const titles = ['Overview', 'Details', 'overview', 'Open questions', 'Details', 'Run', 'A & B', 'A B', 'A_B', '', '!!!'];
+const ids = ['overview', 'details', 'details-2', 'run', 'pinned', 'a-b', 'Overview', 'nothing', 'section'];
+
+const fragment = fc.constantFrom(...ids, ...titles);
 
 const linkText = fc.oneof(
   fc.constantFrom(...names).map((name) => `[[${name}]]`),
-  fc.tuple(fc.constantFrom(...names), fc.constantFrom(...ids, ...titles)).map(([name, frag]) => `[[${name}#${frag}]]`),
-  fc.constantFrom(...ids, ...titles).map((frag) => `[[#${frag}]]`)
+  fc.tuple(fc.constantFrom(...names), fragment).map(([name, frag]) => `[[${name}#${frag}]]`),
+  fragment.map((frag) => `[[#${frag}]]`)
 );
 
 const sectionText = fc
   .record({
-    level: fc.integer({ min: 1, max: 4 }),
+    level: fc.integer({ min: 1, max: 6 }),
     title: fc.constantFrom(...titles),
     marker: fc.option(fc.constantFrom(...ids), { nil: null }),
     links: fc.array(linkText, { maxLength: 3 }),
+    fenced: fc.boolean(),
   })
-  .map(({ level, title, marker, links }) => {
+  .map(({ level, title, marker, links, fenced }) => {
     const heading = `${'#'.repeat(level)} ${title}${marker ? ` <!-- section:id="${marker}" -->` : ''}`;
-    return `${heading}\n\n${links.join(' ')}\n`;
+    return `${heading}\n\n${links.join(' ')}\n${fenced ? '\n```\n# not a heading\n```\n' : ''}`;
   });
 
-const chapterText = fc
-  .tuple(fc.option(fc.constantFrom(...names), { nil: null }), fc.array(sectionText, { maxLength: 6 }))
-  .map(([parent, sections]) => `${parent ? `---\nparent: "[[${parent}]]"\n---\n` : ''}${sections.join('\n')}`);
+const parentLine = fc.oneof(
+  fc.constantFrom(...names).map((name) => `[[${name}]]`),
+  fc.tuple(fc.constantFrom(...names), fragment).map(([name, frag]) => `[[${name}#${frag}]]`)
+);
 
-function fileOf(path: string, content: string): SpecFileData {
-  return { path, content, hash: hashText(content), mtimeMs: 0 };
+const chapterText = fc
+  .tuple(
+    fc.option(parentLine, { nil: null }),
+    fc.option(fc.array(linkText, { minLength: 1, maxLength: 2 }), { nil: null }),
+    fc.array(sectionText, { maxLength: 6 })
+  )
+  .map(
+    ([parent, preamble, sections]) =>
+      `${parent ? `---\nparent: "${parent}"\n---\n` : ''}${preamble ? `Before any heading ${preamble.join(' ')}\n\n` : ''}${sections.join('\n')}`
+  );
+
+function fileOf(path: string, content: string, hash = hashText(content)): SpecFileData {
+  return { path, content, hash, mtimeMs: 0 };
 }
 
 const workspaceFiles = fc
@@ -101,10 +166,17 @@ const edit = fc.oneof(
   fc.record({ kind: fc.constant('append' as const), at: fc.nat(), text: fc.oneof(linkText, fc.constant('plain words')) }),
   fc.record({ kind: fc.constant('replace' as const), at: fc.nat(), content: chapterText }),
   fc.record({ kind: fc.constant('remove' as const), at: fc.nat() }),
-  fc.record({ kind: fc.constant('add' as const), path: fc.constantFrom(...paths), content: chapterText })
+  fc.record({ kind: fc.constant('add' as const), path: fc.constantFrom(...paths), content: chapterText }),
+  fc.record({ kind: fc.constant('rehash' as const), at: fc.nat(), hash: fc.string({ minLength: 1, maxLength: 4 }) }),
+  fc.record({ kind: fc.constant('recase' as const), at: fc.nat() }),
+  fc.record({ kind: fc.constant('retitle' as const), at: fc.nat(), from: fc.constantFrom('A B', 'A_B', 'Details'), to: fc.constantFrom('A B', 'A_B', 'Details', 'Run') })
 );
 
 type Edit = typeof edit extends fc.Arbitrary<infer T> ? T : never;
+
+function recased(path: string): string {
+  return path.endsWith('.md') ? `${path.slice(0, -3)}.MD` : `${path.slice(0, -3)}.md`;
+}
 
 function applyEdit(files: SpecFileData[], change: Edit): SpecFileData[] {
   if (change.kind === 'add') {
@@ -115,47 +187,71 @@ function applyEdit(files: SpecFileData[], change: Edit): SpecFileData[] {
   if (change.kind === 'remove') return files.filter((_, i) => i !== at);
   return files.map((file, i) => {
     if (i !== at) return file;
-    return fileOf(file.path, change.kind === 'append' ? `${file.content}\n${change.text}\n` : change.content);
+    switch (change.kind) {
+      case 'append':
+        return fileOf(file.path, `${file.content}\n${change.text}\n`);
+      case 'replace':
+        return fileOf(file.path, change.content);
+      case 'rehash':
+        return fileOf(file.path, file.content, change.hash);
+      case 'recase':
+        return fileOf(recased(file.path), file.content);
+      case 'retitle':
+        return fileOf(file.path, file.content.split(` ${change.from}`).join(` ${change.to}`));
+    }
   });
 }
 
-function everyResolution(ws: SpecWorkspace): ResolvedLink[] {
-  return ws.sections.flatMap((section) => section.links.map((link) => resolveLink(ws, section.chapterKey, link)));
+function everyLink(ws: SpecWorkspace): Array<[string, LinkTarget]> {
+  return [
+    ...ws.chapters.flatMap((chapter) => [
+      ...chapter.preambleLinks.map((link): [string, LinkTarget] => [chapter.key, link]),
+      ...(chapter.parent ? [[chapter.key, chapter.parent] as [string, LinkTarget]] : []),
+    ]),
+    ...ws.sections.flatMap((section) => section.links.map((link): [string, LinkTarget] => [section.chapterKey, link])),
+    ...ws.sections.flatMap((section) => section.links.map((link): [string, LinkTarget] => ['not-a-chapter', link])),
+  ];
 }
 
-function everyReferenceResolution(ws: SpecWorkspace): ResolvedLink[] {
-  return ws.sections.flatMap((section) => section.links.map((link) => referenceResolve(ws, section.chapterKey, link)));
+function expectSameAsReference(ws: SpecWorkspace, reference: SpecWorkspace): void {
+  expect(everyLink(ws).map(([from, link]) => resolveLink(ws, from, link))).toEqual(
+    everyLink(reference).map(([from, link]) => referenceResolve(reference, from, link))
+  );
+  for (const name of names) expect(resolveChapter(ws, name)?.key ?? null).toBe(referenceChapter(reference, name)?.key ?? null);
+  expect(computeBacklinks(ws)).toEqual(referenceBacklinks(reference));
+  ws.sections.forEach((section, i) => expect(getLineage(ws, section)).toEqual(referenceLineage(reference, reference.sections[i])));
+  for (const chapter of ws.chapters) expect(chapter.sections.map((s) => s.subtreeEndLine)).toEqual(forwardScanEnds(chapter));
 }
 
 describe('the indexed workspace', () => {
-  it('resolves every link exactly as a search of the whole workspace does', () => {
+  it('resolves every link, chapter name and lineage exactly as a search of the whole workspace does', () => {
     fc.assert(
       fc.property(workspaceFiles, (files) => {
         const ws = buildWorkspace(files);
-        expect(everyResolution(ws)).toEqual(everyReferenceResolution(ws));
-        expect(computeBacklinks(ws)).toEqual(referenceBacklinks(ws));
+        expectSameAsReference(ws, ws);
       }),
-      { numRuns: 300 }
+      { numRuns: 150 }
     );
   });
 
-  it('gives the same workspace, links and backlinks after any edits as building from scratch', () => {
+  it('gives the same workspace, links, lineages and backlinks after any edits as building from scratch', () => {
     fc.assert(
-      fc.property(workspaceFiles, fc.array(edit, { minLength: 1, maxLength: 8 }), (start, edits) => {
+      fc.property(workspaceFiles, fc.array(edit, { minLength: 1, maxLength: 6 }), (start, edits) => {
         let files: SpecFileData[] = start;
         let ws = buildWorkspace(files);
         computeBacklinks(ws);
+        const history: Array<[SpecWorkspace, SpecFileData[]]> = [[ws, files]];
         for (const change of edits) {
           files = applyEdit(files, change);
           ws = buildWorkspace(files, ws);
           const fresh = buildWorkspace(files);
           expect(ws).toEqual(fresh);
-          expect(computeBacklinks(ws)).toEqual(referenceBacklinks(fresh));
-          expect(everyResolution(ws)).toEqual(everyReferenceResolution(fresh));
-          for (const section of ws.sections) expect(getLineage(ws, section)).toEqual(getLineage(fresh, section));
+          expectSameAsReference(ws, fresh);
+          history.push([ws, files]);
         }
+        for (const [earlier, earlierFiles] of history) expectSameAsReference(earlier, buildWorkspace(earlierFiles));
       }),
-      { numRuns: 200 }
+      { numRuns: 40 }
     );
   });
 
@@ -181,5 +277,17 @@ describe('the indexed workspace', () => {
     const after = buildWorkspace([{ path: 'a.md', content: '# A\n', hash: 'two', mtimeMs: 0 }], before);
     expect(after.chapters[0]).not.toBe(before.chapters[0]);
     expect(after.chapters[0].hash).toBe('two');
+  });
+
+  it('gives a path named twice two chapters, and navigates them as building from scratch does', () => {
+    const file = fileOf('a.md', '# A\n\n## B\n');
+    const fresh = buildWorkspace([file, file]);
+    const reused = buildWorkspace([file, file], fresh);
+    expect(reused.chapters[0]).not.toBe(reused.chapters[1]);
+    for (const ref of ['a#a', 'a#b']) {
+      for (const direction of ['prev', 'next', 'parent', 'child'] as const) {
+        expect(navigate(reused, ref, direction)).toBe(navigate(fresh, ref, direction));
+      }
+    }
   });
 });

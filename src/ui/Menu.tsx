@@ -18,15 +18,6 @@ export interface MenuItem {
   hint?: string;
 }
 
-export interface MenuProps {
-  label: string;
-  trigger: ReactNode;
-  items: MenuItem[];
-  align?: 'left' | 'right';
-  triggerVariant?: 'icon' | 'button';
-  triggerClassName?: string;
-}
-
 const keepClickHere = (event: MouseEvent) => event.stopPropagation();
 
 export function Menu({
@@ -36,7 +27,14 @@ export function Menu({
   align = 'right',
   triggerVariant = 'icon',
   triggerClassName,
-}: MenuProps): JSX.Element {
+}: {
+  label: string;
+  trigger: ReactNode;
+  items: MenuItem[];
+  align?: 'left' | 'right';
+  triggerVariant?: 'icon' | 'button';
+  triggerClassName?: string;
+}): JSX.Element {
   return (
     <MenuRoot>
       <MenuTrigger

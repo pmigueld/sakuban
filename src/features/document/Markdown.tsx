@@ -107,13 +107,7 @@ function components(chapterKey: string): Components {
   };
 }
 
-interface MarkdownProps {
-  text: string;
-  chapterKey: string;
-  className?: string;
-}
-
-export const Markdown = memo(function Markdown({ text, chapterKey, className = 'prose' }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, chapterKey, className = 'prose' }: { text: string; chapterKey: string; className?: string }) {
   if (!text.trim()) return null;
   return (
     <div className={className}>

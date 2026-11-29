@@ -1,13 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Tooltip as SdkTooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
 
-export interface TooltipProps {
-  content: ReactNode;
-  side?: 'top' | 'bottom' | 'left' | 'right';
-  children: ReactElement<any>;
-}
-
-export function Tooltip({ content, side = 'top', children }: TooltipProps) {
+export function Tooltip({ content, side = 'top', children }: { content: ReactNode; side?: 'top' | 'bottom' | 'left' | 'right'; children: ReactElement<any> }) {
   return (
     <SdkTooltip>
       <TooltipTrigger render={children} />

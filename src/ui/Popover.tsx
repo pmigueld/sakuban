@@ -1,15 +1,6 @@
 import type { JSX, ReactNode } from 'react';
 import { Popover as PopoverRoot, PopoverContent, PopoverTrigger } from '@ui-sdk/react/popover';
 
-export interface PopoverProps {
-  label: string;
-  trigger: ReactNode;
-  triggerClassName?: string;
-  align?: 'left' | 'right';
-  className?: string;
-  children: ReactNode;
-}
-
 const keepClickHere = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
 export function Popover({
@@ -19,7 +10,14 @@ export function Popover({
   align = 'right',
   className,
   children,
-}: PopoverProps): JSX.Element {
+}: {
+  label: string;
+  trigger: ReactNode;
+  triggerClassName?: string;
+  align?: 'left' | 'right';
+  className?: string;
+  children: ReactNode;
+}): JSX.Element {
   return (
     <PopoverRoot>
       <PopoverTrigger aria-label={label} className={triggerClassName} onClick={keepClickHere}>

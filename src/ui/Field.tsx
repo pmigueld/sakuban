@@ -6,15 +6,7 @@ import {
   FieldLabel,
 } from '@ui-sdk/react/field';
 
-export interface FieldProps {
-  label: React.ReactNode;
-  description?: React.ReactNode;
-  error?: React.ReactNode;
-  className?: string;
-  children: React.ReactNode;
-}
-
-export function Field({ label, description, error, className, children }: FieldProps) {
+export function Field({ label, description, error, className, children }: { label: React.ReactNode; description?: React.ReactNode; error?: React.ReactNode; className?: string; children: React.ReactNode }) {
   return (
     <SdkField className={className} invalid={error ? true : undefined}>
       <FieldLabel>{label}</FieldLabel>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { FileCode2, Plus } from 'lucide-react';
 import { Chapter, compileContext, getDescendants, getLineage, getSection } from '../../core';
 import { addFirstSection, openRawChapter } from '../../store/actions';
@@ -11,14 +11,7 @@ import { RawChapterEditor } from './RawChapterEditor';
 
 type RawSession = Extract<EditSession, { what: 'chapter' }>;
 
-interface ChapterBlockProps {
-  chapter: Chapter;
-  readOnly: boolean;
-  raw: RawSession | null;
-  children: React.ReactNode;
-}
-
-function ChapterBlock({ chapter, readOnly, raw, children }: ChapterBlockProps) {
+function ChapterBlock({ chapter, readOnly, raw, children }: { chapter: Chapter; readOnly: boolean; raw: RawSession | null; children: React.ReactNode }) {
   return (
     <article className="chapter" data-chapter={chapter.key}>
       <div className="chapter-rule">

@@ -12,16 +12,6 @@ import { linkQueryAt, matchSections } from './sectionLinks';
 export type DraftPlace = 'card' | 'page';
 type Field = 'title' | 'body';
 
-interface DraftEditorProps {
-  actor: EditSessionActor;
-  place: DraftPlace;
-  level: number | null;
-  chapterKey: string | null;
-  closable?: boolean;
-  titlePlaceholder?: string;
-  bodyPlaceholder?: string;
-}
-
 const TITLE_CLASS: Record<DraftPlace, (level: number | null) => string> = {
   card: () => 'gcard-title draft-title',
   page: (level) => `sec-title h${Math.min(level ?? 1, 6)} draft-title`,
@@ -40,7 +30,15 @@ export function DraftEditor({
   closable = true,
   titlePlaceholder = 'Section title',
   bodyPlaceholder = 'What this part should do…',
-}: DraftEditorProps) {
+}: {
+  actor: EditSessionActor;
+  place: DraftPlace;
+  level: number | null;
+  chapterKey: string | null;
+  closable?: boolean;
+  titlePlaceholder?: string;
+  bodyPlaceholder?: string;
+}) {
   const title = useSelector(actor, (snapshot) => snapshot.context.title);
   const body = useSelector(actor, (snapshot) => snapshot.context.body);
   const unsaved = useSelector(actor, hasUnsavedText);

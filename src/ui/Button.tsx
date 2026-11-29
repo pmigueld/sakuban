@@ -20,13 +20,7 @@ export function Button({ variant = 'default', size = 'md', ...props }: ButtonPro
   );
 }
 
-export interface IconButtonProps extends Omit<ButtonProps, 'aria-label' | 'variant'> {
-  label: string;
-  tooltip?: string;
-  pressed?: boolean;
-}
-
-export function IconButton({ label, tooltip, pressed, size = 'md', children, ...props }: IconButtonProps) {
+export function IconButton({ label, tooltip, pressed, size = 'md', children, ...props }: Omit<ButtonProps, 'aria-label' | 'variant'> & { label: string; tooltip?: string; pressed?: boolean }) {
   return (
     <Tooltip content={tooltip ?? label} side="bottom">
       <Button

@@ -12,9 +12,9 @@ import {
   structuralDamage,
 } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn(), startRuns: vi.fn() } };
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
+  return { ...real, api: { ...real.api, writeFile: vi.fn(), startRuns: vi.fn() } };
 });
 
 import { ApiError, api } from '../../api/client';

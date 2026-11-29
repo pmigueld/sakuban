@@ -4,9 +4,9 @@ import fc from 'fast-check';
 import type { WriteFileRequest } from '../../core';
 import { REFUSAL_TEXT, keepsItsSections, moveSection, parseChapter, shiftSectionLevel } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn() } };
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
+  return { ...real, api: { ...real.api, writeFile: vi.fn() } };
 });
 
 import { api } from '../../api/client';

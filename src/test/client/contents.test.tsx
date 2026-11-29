@@ -8,8 +8,9 @@ import { getState, resetState, setFiles, setState } from '../../store/store';
 
 const mocks = ({ renameChapter: vi.fn(), deleteChapter: vi.fn() });
 
-vi.mock('../../store/actions', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../store/actions')>()),
+const real = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => ({
+  ...real,
   renameChapter: mocks.renameChapter,
   deleteChapter: mocks.deleteChapter,
 }));

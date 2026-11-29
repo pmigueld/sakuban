@@ -12,8 +12,8 @@ const mocks = ({
   subscribe: vi.fn(),
 });
 
-vi.mock('../../api/client', async (original) => {
-  const real = await original<typeof import('../../api/client')>();
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
   return {
     ...real,
     api: { ...real.api, workspace: mocks.workspace, runs: mocks.runs, agents: mocks.agents },

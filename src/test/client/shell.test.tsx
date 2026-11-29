@@ -10,9 +10,9 @@ import { api } from '../../api/client';
 import { startEditing } from '../../store/actions';
 import { getState, resetState } from '../../store/store';
 
-vi.mock('../../store/actions', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../store/actions')>();
-  return { ...actual, loadWorkspace: vi.fn(async () => undefined), connect: vi.fn(() => () => undefined) };
+const real = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => {
+  return { ...real, loadWorkspace: vi.fn(async () => undefined), connect: vi.fn(() => () => undefined) };
 });
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });

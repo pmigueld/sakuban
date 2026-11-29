@@ -6,9 +6,9 @@ import { SpecFileData, hashText } from '../../core';
 import { useKeyboard } from '../../features/shell/useKeyboard';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.mock('../../store/actions', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../store/actions')>();
-  return { ...original, undo: vi.fn(() => Promise.resolve(false)), redo: vi.fn(() => Promise.resolve(false)) };
+const real = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => {
+  return { ...real, undo: vi.fn(() => Promise.resolve(false)), redo: vi.fn(() => Promise.resolve(false)) };
 });
 import { redo, undo } from '../../store/actions';
 

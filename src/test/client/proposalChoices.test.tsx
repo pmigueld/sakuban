@@ -6,12 +6,12 @@ import { ApiError, api } from '../../api/client';
 import { Proposals } from '../../features/margin/Proposals';
 import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
   return {
-    ...actual,
+    ...real,
     api: {
-      ...actual.api,
+      ...real.api,
       runProposals: vi.fn(),
       decideProposal: vi.fn(),
       writeFile: vi.fn(),

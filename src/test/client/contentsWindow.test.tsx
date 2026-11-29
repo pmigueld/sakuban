@@ -9,8 +9,9 @@ import { getState, resetState, setFiles, setState } from '../../store/store';
 
 const mocks = ({ createChapter: vi.fn() });
 
-vi.mock('../../store/actions', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../store/actions')>()),
+const real = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => ({
+  ...real,
   createChapter: mocks.createChapter,
 }));
 
@@ -77,8 +78,8 @@ function installGeometry(options: { height?: number; width?: number; page?: numb
   viewport = { height: options.height ?? VIEW, width: options.width ?? WIDTH, page: options.page ?? 0 };
   observers = [];
   const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
-  const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!;
-  const clientWidth = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth')!;
+  const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!;
+  const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')!;
   const bounds = Element.prototype.getBoundingClientRect;
   const observer = globalThis.ResizeObserver;
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
@@ -88,7 +89,7 @@ function installGeometry(options: { height?: number; width?: number; page?: numb
       return index === undefined ? offsetHeight.get!.call(this) : heightAt(Number(index));
     },
   });
-  Object.defineProperty(Element.prototype, 'clientHeight', {
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
     configurable: true,
     get(this: Element) {
       if (this.classList.contains('contents-scroll')) return viewport.height;
@@ -96,7 +97,7 @@ function installGeometry(options: { height?: number; width?: number; page?: numb
       return clientHeight.get!.call(this);
     },
   });
-  Object.defineProperty(Element.prototype, 'clientWidth', {
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
     configurable: true,
     get(this: Element) {
       return this.classList.contains('contents-scroll') || this.classList.contains('contents-list') ? viewport.width : clientWidth.get!.call(this);
@@ -138,8 +139,8 @@ function installGeometry(options: { height?: number; width?: number; page?: numb
   return {
     restore() {
       Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight);
-      Object.defineProperty(Element.prototype, 'clientHeight', clientHeight);
-      Object.defineProperty(Element.prototype, 'clientWidth', clientWidth);
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', clientHeight);
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', clientWidth);
       Element.prototype.getBoundingClientRect = bounds;
       globalThis.ResizeObserver = observer;
     },

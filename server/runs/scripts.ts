@@ -159,6 +159,7 @@ export const scriptLifecycle = setup({
   },
   guards: {
     stopAsked: ({ context }) => context.stopBecause !== null,
+    firstStop: ({ context }) => context.stopBecause === null,
   },
   delays: {
     killGrace: ({ context }) => context.options.killGraceMs,
@@ -190,7 +191,7 @@ export const scriptLifecycle = setup({
           { target: 'running', actions: 'started' },
         ],
         FAILED: { target: 'ended', actions: 'failed' },
-        STOP: { actions: 'stopBy' },
+        STOP: { guard: 'firstStop', actions: 'stopBy' },
       },
     },
 

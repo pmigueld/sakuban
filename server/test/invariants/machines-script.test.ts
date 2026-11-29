@@ -81,7 +81,7 @@ describe('a setup or check command', () => {
     ).toEqual([]);
   });
 
-  it.fails('the first stop is the one the command remembers', () => {
+  it('the first stop is the one the command remembers', () => {
     expect(
       edgeBreaches(
         walk,

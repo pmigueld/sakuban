@@ -312,8 +312,7 @@ async function diffFiles(cwd: string, base: string, head: string | null, pathspe
 }
 
 function inSpec(file: FileChange, specPath: string): boolean {
-  const prefix = `${specPath}/`;
-  return file.path.startsWith(prefix) || (file.status === 'deleted' && file.path.startsWith(prefix));
+  return file.path.startsWith(`${specPath}/`);
 }
 
 function validateRepoPath(input: unknown): string | null {

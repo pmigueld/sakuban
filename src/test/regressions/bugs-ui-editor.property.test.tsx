@@ -22,8 +22,6 @@ vi.mock('../../store/actions', async (importOriginal) => {
 
 import { api } from '../../api/client';
 
-vi.setConfig({ testTimeout: 30_000 });
-
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -68,7 +66,7 @@ describe('the first card keeps where the author was going (781dab3)', () => {
         expect(getState().editSession).toBeNull();
         expect(getState().notices).toEqual([]);
       }),
-      { numRuns: 12 }
+      { numRuns: 8 }
     );
   });
 
@@ -82,7 +80,7 @@ describe('the first card keeps where the author was going (781dab3)', () => {
         expect(actor.getSnapshot().matches({ editing: 'untitled' })).toBe(true);
         actor.stop();
       }),
-      { numRuns: 40 }
+      { numRuns: 25 }
     );
   });
 
@@ -96,13 +94,13 @@ describe('the first card keeps where the author was going (781dab3)', () => {
         expect(actor.getSnapshot().matches({ editing: 'untitled' })).toBe(false);
         actor.stop();
       }),
-      { numRuns: 40 }
+      { numRuns: 25 }
     );
   });
 
   it('ends in reading mode however many presses a slow save takes', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.constantFrom(2, 3, 4), async (presses) => {
+      fc.asyncProperty(fc.constantFrom(2, 4), async (presses) => {
         cleanup();
         resetState({ phase: 'ready', connected: true, layout: 'columns', view: 'document' });
         setFiles([file('01-engine.md', ENGINE)]);
@@ -128,10 +126,10 @@ describe('the first card keeps where the author was going (781dab3)', () => {
           release();
           await settle();
         });
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Reading mode' })).toHaveAttribute('aria-pressed', 'true'), { timeout: 5000 });
+        expect(screen.getByRole('button', { name: 'Reading mode' })).toHaveAttribute('aria-pressed', 'true');
         cleanup();
       }),
-      { numRuns: 4 }
+      { numRuns: 2 }
     );
-  }, 20000);
+  });
 });

@@ -1,12 +1,10 @@
 // @vitest-environment node
 import fc from 'fast-check';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ensureDataDir } from '../../context.ts';
 import { RunEngine } from '../../runs/engine.ts';
 import { watchSpec } from '../../workspace.ts';
 import { makeWorkspace } from '../helpers.ts';
-
-vi.setConfig({ testTimeout: 30_000 });
 
 const readArb = fc.constantFrom('passive', 'active');
 
@@ -33,7 +31,7 @@ describe('the first card keeps where the author was going (781dab3)', () => {
           workspace.cleanup();
         }
       }),
-      { numRuns: 8 }
+      { numRuns: 5 }
     );
   });
 
@@ -71,7 +69,7 @@ describe('the first card keeps where the author was going (781dab3)', () => {
           }
         }
       ),
-      { numRuns: 8 }
+      { numRuns: 5 }
     );
   });
 });

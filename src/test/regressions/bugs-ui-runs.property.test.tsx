@@ -1,12 +1,10 @@
 import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { buildWorkspace, hashText, type Run, type RunStatus, type SpecFileData } from '../../core';
 import { SectionBlock } from '../../features/document/SectionBlock';
 import { RUN_STATUS_LABEL, sectionRunStatus } from '../../lib/runs';
-
-vi.setConfig({ testTimeout: 30_000 });
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 const spec = buildWorkspace([file('01-one.md', ['# Alpha', 'One.', '## Beta', 'Two.', ''].join('\n\n'))]);

@@ -13,8 +13,6 @@ import { redo, setStatus, undo } from '../../store/actions';
 import { historySize } from '../../store/history';
 import { getState, resetState, setFiles } from '../../store/store';
 
-vi.setConfig({ testTimeout: 30_000 });
-
 const { ApiError } = await vi.importActual<typeof import('../../api/client')>('../../api/client');
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });

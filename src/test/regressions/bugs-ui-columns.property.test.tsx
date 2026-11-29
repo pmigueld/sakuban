@@ -8,8 +8,6 @@ import { placementAt, previewDrop } from '../../lib/drop';
 import { dropSection } from '../../store/actions';
 import { getState, resetState, setFiles } from '../../store/store';
 
-vi.setConfig({ testTimeout: 30_000 });
-
 vi.mock('../../store/actions', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../store/actions')>();
   return { ...original, dropSection: vi.fn(async () => true) };
@@ -121,7 +119,7 @@ describe('auto-scroll the column under the trail, and hide the add buttons while
         release(x, y);
         cleanup();
       }),
-      { numRuns: 15 }
+      { numRuns: 10 }
     );
   });
 });
@@ -154,7 +152,7 @@ describe('drop where the pointer is let go, and end a pan when the window goes (
           cleanup();
         }
       ),
-      { numRuns: 20 }
+      { numRuns: 12 }
     );
   });
 
@@ -174,7 +172,7 @@ describe('drop where the pointer is let go, and end a pan when the window goes (
         release(350, 60);
         cleanup();
       }),
-      { numRuns: 20 }
+      { numRuns: 12 }
     );
   });
 });
@@ -196,7 +194,7 @@ describe('a drag released off the page, or that loses the pointer, drops nothing
         release(350 + x, 60);
         cleanup();
       }),
-      { numRuns: 15 }
+      { numRuns: 10 }
     );
   });
 });

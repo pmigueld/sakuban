@@ -1,13 +1,11 @@
 import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { buildWorkspace, hashText, type SpecFileData } from '../../core';
 import { Contents } from '../../features/contents/Contents';
 import { searchSpec } from '../../features/shell/QuickSwitcher';
 import { resetState, setFiles, setState } from '../../store/store';
-
-vi.setConfig({ testTimeout: 30_000 });
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 

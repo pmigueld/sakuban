@@ -4,8 +4,6 @@ import { createActor, fromCallback } from 'xstate';
 import type { Placement } from '../../core';
 import { canvasGestureMachine, type Aim, type GestureEvent, type Press } from '../../features/columns/gestureMachine';
 
-vi.setConfig({ testTimeout: 30_000 });
-
 const press = (over: Partial<Press> = {}): Press => ({ pointerId: 1, button: 0, x: 100, y: 100, left: 300, top: 200, column: null, ...over });
 const PAN_PRESS = (at: Partial<Press> = {}): GestureEvent => ({ type: 'PAN_PRESS', press: { ...press(), ...at } });
 const HEAD_PRESS = (ref = 'a', at: Partial<Press> = {}): GestureEvent => ({ type: 'HEAD_PRESS', ref, press: { ...press(), ...at } });

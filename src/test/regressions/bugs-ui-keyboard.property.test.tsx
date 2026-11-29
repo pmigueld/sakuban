@@ -1,12 +1,10 @@
 import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render } from '@testing-library/react';
 import { hashText, type SpecFileData } from '../../core';
 import { useKeyboard } from '../../features/shell/useKeyboard';
 import { getState, resetState, setFiles, setState } from '../../store/store';
-
-vi.setConfig({ testTimeout: 30_000 });
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 const FILES = [file('01-a.md', ['# A', 'One.', '## B', 'Two.', '## C', 'Three.'].join('\n\n'))];

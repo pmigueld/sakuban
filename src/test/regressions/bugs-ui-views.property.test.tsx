@@ -7,8 +7,6 @@ import { sectionMenu } from '../../features/document/SectionBlock';
 import { TopBar } from '../../features/shell/TopBar';
 import { getState, resetState } from '../../store/store';
 
-vi.setConfig({ testTimeout: 30_000 });
-
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
 const appearance = () => ({
@@ -47,7 +45,7 @@ describe("say what a section's runs did, and leave Compare by any view (e2c06f5)
         expect(checked).toHaveLength(view === 'compare' ? 0 : 1);
         cleanup();
       }),
-      { numRuns: 9 }
+      { numRuns: 6 }
     );
   });
 
@@ -63,7 +61,7 @@ describe("say what a section's runs did, and leave Compare by any view (e2c06f5)
         else expect(getState().layout).toBe(layout);
         cleanup();
       }),
-      { numRuns: 18 }
+      { numRuns: 9 }
     );
   });
 

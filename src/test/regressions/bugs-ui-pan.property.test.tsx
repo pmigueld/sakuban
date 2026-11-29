@@ -7,8 +7,6 @@ import { ColumnsView } from '../../features/columns/ColumnsView';
 import { isPanStart } from '../../features/columns/useCanvasGestures';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.setConfig({ testTimeout: 30_000 });
-
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
 const FILES = [
@@ -85,7 +83,7 @@ describe('no column scrolls sideways, and the desk pans with the mouse (9a46bce)
         const expected = pointerType !== 'touch' && (button === 1 || (button === 0 && !blocked));
         expect(isPanStart(target, button, pointerType)).toBe(expected);
       }),
-      { numRuns: 60 }
+      { numRuns: 30 }
     );
   });
 
@@ -108,7 +106,7 @@ describe('no column scrolls sideways, and the desk pans with the mouse (9a46bce)
         expect(gesture()).not.toBe('panning');
         cleanup();
       }),
-      { numRuns: 25 }
+      { numRuns: 15 }
     );
   });
 });

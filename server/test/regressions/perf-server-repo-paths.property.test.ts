@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import fc from 'fast-check';
@@ -118,5 +118,17 @@ describe('the repository paths a server keeps', () => {
     rmSync(join(dir, '.git'));
     await expect(repoInfo(dir)).resolves.toEqual(await repoInfoUncached(dir));
     expect(await repoInfo(dir)).toBeNull();
+
+    const first = `${root}-first`;
+    const second = `${root}-second`;
+    cleanups.push(() => rmSync(first, { recursive: true, force: true }));
+    cleanups.push(() => rmSync(second, { recursive: true, force: true }));
+    git(root, ['worktree', 'add', '-q', '--detach', '--', first, 'HEAD']);
+    git(root, ['worktree', 'add', '-q', '--detach', '--', second, 'HEAD']);
+    const before = await repoInfo(second);
+    writeFileSync(join(second, '.git'), readFileSync(join(first, '.git'), 'utf8'));
+    const now = await repoInfoUncached(second);
+    expect(now?.gitDir).not.toBe(before?.gitDir);
+    await expect(repoInfo(second)).resolves.toEqual(now);
   }, 30_000);
 });

@@ -66,6 +66,7 @@ import {
   type Unstarted,
 } from './lifecycle.ts';
 import { createParser, type AgentParser, type ParsedEvent } from './parsers.ts';
+import { groupAlive, signalGroup } from './process-group.ts';
 import { collectPlace, leftoversMessage, makePlace, placeExists, placeName, preparePlace, removePlace, stopPlace, type PlaceLaunch } from './places.ts';
 
 export interface PlaceOps {
@@ -151,26 +152,6 @@ export function processAlive(pid: number, startTime: string | null): boolean {
     if (now !== null && now !== startTime && processStartTime(pid, false) !== startTime) return false;
   }
   return true;
-}
-
-function signalGroup(pid: number, signal: NodeJS.Signals): void {
-  if (!Number.isInteger(pid) || pid <= 0) return;
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    try {
-      process.kill(pid, signal);
-    } catch {}
-  }
-}
-
-function groupAlive(pid: number): boolean {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }
 
 function readFrom(file: string, offset: number): Buffer {

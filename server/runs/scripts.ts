@@ -4,6 +4,7 @@ import { assertEvent, assign, createActor, fromCallback, setup } from 'xstate';
 import type { ScriptResult } from '../../src/core/types.ts';
 import type { ScriptConfig } from '../context.ts';
 import { quietClock } from './lifecycle.ts';
+import { groupAlive, signalGroup } from './process-group.ts';
 
 export type ScriptStopReason = 'cancelled' | 'shutdown';
 
@@ -84,16 +85,6 @@ const spawnScript = fromCallback<ScriptEvent, ScriptOptions>(({ input, sendBack 
     closeSync(fd);
   }
 });
-
-function groupAlive(pid: number | null): boolean {
-  if (pid === null) return false;
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
 
 const watchGroup = fromCallback<ScriptEvent, { pid: number | null }>(({ input, sendBack }) => {
   if (!groupAlive(input.pid)) {
@@ -242,17 +233,6 @@ function stopMessage(because: StopBecause | null, timeoutMinutes: number): strin
   if (because === 'cancelled') return 'Stopped';
   if (because === 'shutdown') return 'Sakuban stopped while it was running';
   return null;
-}
-
-function signalGroup(pid: number | null, signal: NodeJS.Signals): void {
-  if (pid === null) return;
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    try {
-      process.kill(pid, signal);
-    } catch {}
-  }
 }
 
 function killGroup(pid: number | null): void {

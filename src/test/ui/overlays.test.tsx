@@ -306,9 +306,11 @@ describe('Toasts', () => {
     vi.useFakeTimers();
     try {
       render(<Toasts notices={[info]} onDismiss={vi.fn()} />);
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(60_000);
-      });
+      for (let second = 0; second < 60; second += 1) {
+        await act(async () => {
+          vi.advanceTimersByTime(1_000);
+        });
+      }
       expect(screen.getByText('Saved', titled)).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

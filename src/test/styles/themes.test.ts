@@ -190,10 +190,14 @@ describe('the guards', () => {
 });
 
 describe("the browser's theme colour", () => {
-  const header = (look: string) => LOOKS.find((entry) => entry.look === look)!.value('--chrome');
+  const header = (look: string) => {
+    const value = LOOKS.find((entry) => entry.look === look)!.value('--chrome');
+    if (value === undefined) throw new Error(`${look} sets no browser theme colour`);
+    return value;
+  };
 
   test.each(PALETTES)('$name matches its header, light and dark', ({ id, meta }) => {
-    expect(meta.light).toBe(header(`${id} light`));
-    expect(meta.dark).toBe(header(`${id} dark`));
+    expect<string>(meta.light).toBe(header(`${id} light`));
+    expect<string>(meta.dark).toBe(header(`${id} dark`));
   });
 });

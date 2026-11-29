@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { stubGlobal, unstubAllGlobals } from '../mocks';
 
 const shell = ({
@@ -27,10 +27,13 @@ const inBrowser = () => delete (window as unknown as Record<string, unknown>).__
 
 const stateOf = (session: number) => ({ workspace: { name: 'demo', root: '/work/demo' }, recent: [], error: null, note: null, session });
 
+let generation = 0;
+
 async function freshPage() {
-  vi.resetModules();
-  const bridge = await import('../../desktop/bridge');
-  const client = await import('../../api/client');
+  generation += 1;
+  const bridge = (await import(`../../desktop/bridge?fresh=${generation}`)) as typeof import('../../desktop/bridge');
+  mock.module('../../desktop/bridge', () => bridge);
+  const client = (await import(`../../api/client?fresh=${generation}`)) as typeof import('../../api/client');
   return { ...bridge, ...client };
 }
 
@@ -65,7 +68,7 @@ describe('the API client in the desktop app', () => {
     expect(shell.invoke).toHaveBeenLastCalledWith('desktop_state');
 
     shell.invoke.mockResolvedValue({ status: 200, body: JSON.stringify({ name: 'demo' }) });
-    await expect(api.workspace()).resolves.toEqual({ name: 'demo' });
+    expect<unknown>(await api.workspace()).toEqual({ name: 'demo' });
     expect(shell.invoke).toHaveBeenLastCalledWith('api_request', { session: 7, method: 'GET', path: '/api/workspace', body: null });
 
     shell.invoke.mockResolvedValue({ status: 200, body: JSON.stringify({ ok: true }) });

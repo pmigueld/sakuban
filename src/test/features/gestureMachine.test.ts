@@ -58,6 +58,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (vi.isFakeTimers()) vi.runOnlyPendingTimers();
   vi.useRealTimers();
 });
 

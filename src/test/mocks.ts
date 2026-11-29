@@ -1,4 +1,4 @@
-import type { Mock } from 'bun:test';
+import { mock, type Mock } from 'bun:test';
 
 export type Mocked<T> = T extends (...args: never[]) => unknown ? Mock<T> & T : { [K in keyof T]: Mocked<T[K]> };
 
@@ -38,4 +38,30 @@ export function unstubAllGlobals(): void {
     if (window) restore(window, name, original.window);
   }
   stubbed.clear();
+}
+
+type StorageMethod = 'getItem' | 'setItem' | 'removeItem' | 'clear' | 'key';
+const storageSpies = new Map<Storage, Map<StorageMethod, PropertyDescriptor>>();
+
+export function spyOnStorage<M extends StorageMethod>(storage: Storage, method: M): Mock<Storage[M]> {
+  let originals = storageSpies.get(storage);
+  if (!originals) {
+    originals = new Map();
+    storageSpies.set(storage, originals);
+  }
+  if (!originals.has(method)) {
+    const value = storage[method];
+    originals.set(method, { value, writable: true, configurable: true, enumerable: true });
+  }
+  const original = originals.get(method)!.value as (...args: unknown[]) => unknown;
+  const spy = mock((...args: unknown[]) => original(...args)) as unknown as Mock<Storage[M]>;
+  Object.defineProperty(storage, method, { value: spy, writable: true, configurable: true, enumerable: true });
+  return spy;
+}
+
+export function restoreStorageSpies(): void {
+  for (const [storage, originals] of storageSpies) {
+    for (const [method, descriptor] of originals) Object.defineProperty(storage, method, descriptor);
+  }
+  storageSpies.clear();
 }

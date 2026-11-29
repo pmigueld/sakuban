@@ -804,31 +804,66 @@ describe('a settle that cannot move the column, or that the reader interrupts', 
     return { container: view.container, column: expectWindowed(view.container, 2) };
   }
 
-  it('stops at its live end once the last target has mounted and been measured, and writes nothing more', async () => {
-    const { container, column } = mountTall();
+  it('stops at its live end in fewer passes than the limit, even when the last row measures exactly its estimate', async () => {
+    installViewport({ innerHeight: TALL.innerHeight });
+    sizeColumn(TALL.column);
+    sizeCards(new Map([['01-one#c59', 51]]));
+    setFiles(PAIRED);
+    const view = render(<ColumnsView readOnly={false} />);
+    const column = expectWindowed(view.container, 2);
     const writes: number[] = [];
     const apply = Element.prototype.scrollTo as (this: Element, options: ScrollToOptions) => void;
     column.scrollTo = ((options?: ScrollToOptions) => {
-      if (options && typeof options === 'object' && typeof options.top === 'number') writes.push(options.top);
+      if (options && typeof options === 'object' && typeof options.top === 'number' && options.behavior !== undefined) writes.push(options.top);
       apply.call(column, options as ScrollToOptions);
     }) as typeof column.scrollTo;
 
     act(() => setState({ selectedRef: '01-one#p59' }));
-    await settleMeasured(container);
-    const target = container.querySelector<HTMLElement>('[data-ref="01-one#c59"]');
+    await settleMeasured(view.container);
+    const target = view.container.querySelector<HTMLElement>('[data-ref="01-one#c59"]');
     expect(target).not.toBeNull();
     const row = target?.closest<HTMLElement>('.grow');
     if (!row || !target) throw new Error('no target row');
     const top = rowTop(row) + rowPad(row);
     expect(top).toBeGreaterThanOrEqual(column.scrollTop - 1);
     expect(top + target.offsetHeight).toBeLessThanOrEqual(column.scrollTop + column.clientHeight + 1);
+    expect(writes.length).toBeLessThan(8);
 
     const settledWrites = writes.length;
     const settledTop = column.scrollTop;
     await pause(250);
     expect(writes.length).toBe(settledWrites);
     expect(column.scrollTop).toBe(settledTop);
-    expect(container.querySelector('[data-ref="01-one#p59"]')).toHaveAttribute('data-light', 'selected');
+    expect(view.container.querySelector('[data-ref="01-one#p59"]')).toHaveAttribute('data-light', 'selected');
+  });
+
+  it('settles a lone slot in one pass, not at the pass limit, though its height is its estimate', async () => {
+    installViewport();
+    setFiles([file('01-one.md', ['# One', '', '## A', '', 'Text A.', '', '## B', '', 'Text B.'].join('\n'))]);
+    const view = render(<ColumnsView readOnly={false} />);
+    act(() => setState({ selectedRef: '01-one#a' }));
+    await pause(200);
+    const column = expectWindowed(view.container, 2);
+    expect(column.querySelector('.gslot')).not.toBeNull();
+
+    const writes: number[] = [];
+    const apply = Element.prototype.scrollTo as (this: Element, options: ScrollToOptions) => void;
+    column.scrollTo = ((options?: ScrollToOptions) => {
+      if (options && typeof options === 'object' && typeof options.top === 'number' && options.behavior !== undefined) writes.push(options.top);
+      apply.call(column, options as ScrollToOptions);
+    }) as typeof column.scrollTo;
+
+    act(() => setState({ selectedRef: '01-one#b' }));
+    await pause(200);
+    const slot = column.querySelector<HTMLElement>('.gslot');
+    expect(slot).not.toBeNull();
+    const row = slot?.closest<HTMLElement>('.grow');
+    if (!row || !slot) throw new Error('no slot row');
+    const top = rowTop(row) + rowPad(row);
+    expect(top).toBeGreaterThanOrEqual(column.scrollTop - 1);
+    expect(top + slot.offsetHeight).toBeLessThanOrEqual(column.scrollTop + column.clientHeight + 1);
+    expect(Math.abs(column.scrollTop - (rowTop(row) + row.offsetHeight / 2 - column.clientHeight / 2))).toBeLessThanOrEqual(1);
+    expect(writes.length).toBeLessThan(8);
   });
 
   it('keeps correcting while the first position is clamped, until the target has mounted and grown the column', async () => {

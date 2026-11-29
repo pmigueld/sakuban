@@ -1,4 +1,4 @@
-import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem } from '@tanstack/react-virtual';
 import { useActorRef } from '@xstate/react';
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
 import { GripVertical, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';
@@ -332,11 +332,6 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
     const row = rows[index];
     const item = virtualizer.measurementsCache[index];
     if (!row || !item) return null;
-    const element = virtualizer.elementsCache.get(item.key) as HTMLElement | undefined;
-    if (element) {
-      const rendered = parseFloat(element.style.top) || 0;
-      return { top: rendered + row.gap, bottom: rendered + element.offsetHeight };
-    }
     return { top: item.start + row.gap, bottom: item.start + item.size };
   };
 
@@ -357,11 +352,17 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
     return fits ? targets : [targets[0]];
   };
 
+  const measuredItem = (item: VirtualItem): boolean => {
+    const element = virtualizer.elementsCache.get(item.key) as HTMLElement | undefined;
+    return element !== undefined && Math.abs(element.offsetHeight - item.size) <= 0.5;
+  };
+
   const mounted = (request: AlignRequest): boolean => {
     if (mode !== 'windowed') return true;
+    virtualizer.getVirtualItems();
     return neededIndexes(request).every((index) => {
       const item = virtualizer.measurementsCache[index];
-      return item !== undefined && virtualizer.elementsCache.has(item.key) && virtualizer.itemSizeCache.has(item.key);
+      return item !== undefined && measuredItem(item);
     });
   };
 
@@ -410,7 +411,7 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
     lastWrite.current = instant ? { wanted: top, after: col.scrollTop } : null;
   };
 
-  const viewMeasured = (): boolean => virtualizer.getVirtualItems().every((item) => virtualizer.itemSizeCache.has(item.key));
+  const viewMeasured = (): boolean => virtualizer.getVirtualItems().every(measuredItem);
 
   const finished = (request: AlignRequest & { passes: number }): boolean => {
     const col = colRef.current;

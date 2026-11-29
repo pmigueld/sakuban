@@ -12,5 +12,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["server", "src/core", "bench/server", "scripts"]
+  "include": ["server", "src/core", "bench/server", "scripts"],
+  "exclude": ["scripts/test-preload.ts"]
 }

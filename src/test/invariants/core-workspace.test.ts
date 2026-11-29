@@ -310,7 +310,7 @@ describe('link resolution', () => {
               break;
             case 'chapter':
               expect(workspace.chapterByKey.has(resolved.chapterKey)).toBe(true);
-              expect(resolved.chapterKey).toBe(resolveChapterKey(keys, target.chapter!));
+              expect<string | null>(resolved.chapterKey).toBe(resolveChapterKey(keys, target.chapter!));
               break;
             case 'ambiguous':
               expect(resolved.candidates.length).toBeGreaterThan(1);
@@ -338,7 +338,7 @@ describe('link resolution', () => {
           if (marked.length === 1 && !workspace.sectionByRef.has(lost)) expect(resolved).toBe(marked[0]);
           if (resolved && resolved.ref !== lost) {
             expect(resolved.hasMarker).toBe(true);
-            expect(resolved.id).toBe(splitRef(lost).sectionId);
+            expect<string | null>(resolved.id).toBe(splitRef(lost).sectionId);
           }
         }
         const unknown = resolveStoredRef(workspace, `gone#nowhere-${seed}`);
@@ -404,7 +404,7 @@ describe('tree helpers', () => {
             expect(ancestor.subtreeEndLine).toBeGreaterThan(section.headingLine);
             if (index > 0) expect(ancestor.level).toBeGreaterThan(ancestors[index - 1].level);
           });
-          if (ancestors.length > 0) expect(ancestors[ancestors.length - 1].id).toBe(section.parentId);
+          if (ancestors.length > 0) expect<string | null>(ancestors[ancestors.length - 1].id).toBe(section.parentId);
           const descendants = getDescendants(workspace, section);
           const byRange = workspace.chapters
             .find((chapter) => chapter.key === section.chapterKey)!

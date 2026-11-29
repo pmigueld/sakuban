@@ -268,7 +268,7 @@ describe('the indexed workspace', () => {
         for (const chapter of after.chapters) {
           const old = before.chapterByKey.get(chapter.key);
           if (chapter.path === files[at].path) expect(chapter).not.toBe(old);
-          else expect(chapter).toBe(old);
+          else expect<Chapter | undefined>(chapter).toBe(old);
         }
       }),
       { numRuns: 200 }

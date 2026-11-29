@@ -3,6 +3,6 @@
   "compilerOptions": {
     "types": ["bun", "vite/client"]
   },
-  "include": ["src/test", "bench/ui"],
+  "include": ["src/test", "bench/ui", "scripts/test-preload.ts"],
   "exclude": []
 }

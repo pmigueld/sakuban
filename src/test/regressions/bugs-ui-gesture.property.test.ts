@@ -196,7 +196,7 @@ describe('a press released outside the canvas does not leave a pan armed (78dd32
     );
   });
 
-  it.fails('a pan that has moved also stops at a move with no button held', () => {
+  it('a pan that has moved also stops at a move with no button held', () => {
     const { actor, send, state, spies } = start();
     send(PAN_PRESS());
     send(MOVE(110, 100, 1));

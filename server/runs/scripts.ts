@@ -110,35 +110,17 @@ export const scriptLifecycle = setup({
     kill: () => {},
     leftBehind: assign({ leftBehind: true }),
     finish: () => {},
-    started: assign({
-      pid: ({ event }) => {
-        assertEvent(event, 'STARTED');
-        return event.pid;
-      },
-      outputOffset: ({ event }) => {
-        assertEvent(event, 'STARTED');
-        return event.outputOffset;
-      },
+    started: assign(({ event }) => {
+      assertEvent(event, 'STARTED');
+      return { pid: event.pid, outputOffset: event.outputOffset };
     }),
-    exited: assign({
-      exitCode: ({ event }) => {
-        assertEvent(event, 'EXITED');
-        return event.code;
-      },
-      signal: ({ event }) => {
-        assertEvent(event, 'EXITED');
-        return event.signal;
-      },
+    exited: assign(({ event }) => {
+      assertEvent(event, 'EXITED');
+      return { exitCode: event.code, signal: event.signal };
     }),
-    failed: assign({
-      failure: ({ event }) => {
-        assertEvent(event, 'FAILED');
-        return event.error;
-      },
-      outputOffset: ({ event }) => {
-        assertEvent(event, 'FAILED');
-        return event.outputOffset;
-      },
+    failed: assign(({ event }) => {
+      assertEvent(event, 'FAILED');
+      return { failure: event.error, outputOffset: event.outputOffset };
     }),
     stopBy: assign({
       stopBecause: ({ event }) => {

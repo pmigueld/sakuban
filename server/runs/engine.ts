@@ -141,28 +141,6 @@ export function processStartTime(pid: number, fixedWording = true): string | nul
   }
 }
 
-function processStartTimes(pids: number[]): Promise<Map<number, string | null>> {
-  return new Promise((settle) => {
-    execFile(
-      'ps',
-      ['-o', 'pid=', '-o', 'lstart=', '-p', pids.join(',')],
-      { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', LANG: 'C', TZ: 'UTC' } },
-      (error, stdout) => {
-        if (error) {
-          settle(new Map());
-          return;
-        }
-        const found = new Map<number, string | null>();
-        for (const line of stdout.split('\n')) {
-          const match = /^\s*(\d+)\s+(.+?)\s*$/.exec(line);
-          if (match) found.set(Number(match[1]), match[2]);
-        }
-        settle(found);
-      }
-    );
-  });
-}
-
 export function processAlive(pid: number, startTime: string | null): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -441,8 +419,6 @@ export class RunEngine {
     },
   });
   private takeover: Promise<void> | null = null;
-  private startTimeQueue: Array<{ pid: number; settle: (value: string | null) => void }> = [];
-  private startTimesScheduled = false;
   private readonly continuing = new Set<string>();
   private prefix = '';
   private timer: NodeJS.Timeout | null = null;
@@ -707,26 +683,6 @@ export class RunEngine {
 
   private status(id: string, text: string, isError = false): void {
     this.emit(id, [{ kind: isError ? 'error' : 'status', text, ...(isError ? { isError: true } : {}) }]);
-  }
-
-  private startTimeFor(pid: number): Promise<string | null> {
-    return new Promise((settle) => {
-      this.startTimeQueue.push({ pid, settle });
-      if (this.startTimesScheduled) return;
-      this.startTimesScheduled = true;
-      setImmediate(() => {
-        this.startTimesScheduled = false;
-        void this.settleStartTimes();
-      });
-    });
-  }
-
-  private async settleStartTimes(): Promise<void> {
-    const queue = this.startTimeQueue;
-    this.startTimeQueue = [];
-    if (queue.length === 0) return;
-    const found = await processStartTimes(queue.map(({ pid }) => pid));
-    for (const { pid, settle } of queue) settle(found.get(pid) ?? null);
   }
 
   async start(body: unknown): Promise<Run[]> {
@@ -1038,6 +994,8 @@ export class RunEngine {
     const agentCwd = place?.cwd ?? cwd;
 
     rmSync(paths.exit, { force: true });
+    const stdoutOffset = existsSync(paths.stdout) ? fstatSize(paths.stdout) : 0;
+    const stderrOffset = existsSync(paths.stderr) ? fstatSize(paths.stderr) : 0;
     const out = openSync(paths.stdout, 'a');
     const err = openSync(paths.stderr, 'a');
     const input = plan.stdin ? openSync(paths.context, 'r') : 'ignore';
@@ -1063,9 +1021,7 @@ export class RunEngine {
     }
     child.unref();
     const pid = child.pid;
-    const startTime = await this.startTimeFor(pid);
-    const stdoutOffset = existsSync(paths.stdout) ? fstatSize(paths.stdout) : 0;
-    const stderrOffset = existsSync(paths.stderr) ? fstatSize(paths.stderr) : 0;
+    const startTime = processStartTime(pid);
     this.store.writeProc(id, { pid, startTime, spawnedAt: now(), stdoutOffset, stderrOffset });
 
     const active = this.track(id, {

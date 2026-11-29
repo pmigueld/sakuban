@@ -13,23 +13,14 @@ interface DialogProps {
   title: string;
   hideTitle?: boolean;
   description?: ReactNode;
-  className?: string;
   children: ReactNode;
 }
 
-export function Dialog({
-  open,
-  onOpenChange,
-  title,
-  hideTitle = false,
-  description,
-  className,
-  children,
-}: DialogProps): JSX.Element {
+export function Dialog({ open, onOpenChange, title, hideTitle = false, description, children }: DialogProps): JSX.Element {
   return (
     <DialogRoot open={open} onOpenChange={(next) => onOpenChange(next)}>
       <DialogBackdrop />
-      <DialogContent className={['on-page', className].filter(Boolean).join(' ')}>
+      <DialogContent className="on-page">
         <DialogTitle className={hideTitle ? 'sr-only' : undefined}>{title}</DialogTitle>
         {description && <DialogDescription>{description}</DialogDescription>}
         {children}

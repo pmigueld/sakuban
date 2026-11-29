@@ -3,34 +3,13 @@ import { Popover as PopoverRoot, PopoverContent, PopoverTrigger } from '@ui-sdk/
 
 const keepClickHere = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
-export function Popover({
-  label,
-  trigger,
-  triggerClassName,
-  align = 'right',
-  className,
-  children,
-}: {
-  label: string;
-  trigger: ReactNode;
-  triggerClassName?: string;
-  align?: 'left' | 'right';
-  className?: string;
-  children: ReactNode;
-}): JSX.Element {
+export function Popover({ label, trigger, children }: { label: string; trigger: ReactNode; children: ReactNode }): JSX.Element {
   return (
     <PopoverRoot>
-      <PopoverTrigger aria-label={label} className={triggerClassName} onClick={keepClickHere}>
+      <PopoverTrigger aria-label={label} onClick={keepClickHere}>
         {trigger}
       </PopoverTrigger>
-      <PopoverContent
-        aria-label={label}
-        className={['on-page', className].filter(Boolean).join(' ')}
-        side="bottom"
-        sideOffset={4}
-        align={align === 'right' ? 'end' : 'start'}
-        onClick={keepClickHere}
-      >
+      <PopoverContent aria-label={label} className="on-page" side="bottom" sideOffset={4} align="end" onClick={keepClickHere}>
         {children}
       </PopoverContent>
     </PopoverRoot>

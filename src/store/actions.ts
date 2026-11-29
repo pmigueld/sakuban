@@ -50,7 +50,7 @@ import { columnNeighbor } from '../lib/columns';
 import { SectionDraft, draftSource, firstChapterSource, openSection, titleText } from '../lib/sectionDraft';
 import { Destination, EditSessionActor, SaveOutcome, editSessionMachine, hasUnsavedText } from './editSessionMachine';
 import { sessionMachine } from './sessionMachine';
-import { clearHistory, pushRedo, pushUndo, recordEdit, takeRedo, takeUndo } from './history';
+import { afterHistoryTurns, clearHistory, pushRedo, pushUndo, recordEdit, takeHistoryTurn, takeRedo, takeUndo } from './history';
 import type { HistoryEntry } from './history';
 import { EditSession, Layout, MarginTab, View, getState, setFiles, setState } from './store';
 
@@ -472,13 +472,8 @@ const chapterQueues = new Map<string, Promise<unknown>>();
 function editChapter(key: string, edit: Edit, stale: string, options: { history?: boolean; refuse?: Refuse } = {}): Promise<boolean> {
   const refuse = options.refuse ?? sayRefusal;
   const recording: Recording | null = options.history === false ? null : { seq: ++editsAsked, selectedBefore: getState().selectedRef };
-  if (recording && historyDone < historyAsked) {
-    const waitFor = historyAsked;
-    return new Promise((resolve, reject) => {
-      waitingEdits.push({ waitFor, admit: () => queueChapterEdit(key, edit, stale, recording, refuse).then(resolve, reject) });
-    });
-  }
-  return queueChapterEdit(key, edit, stale, recording, refuse);
+  const queued = () => queueChapterEdit(key, edit, stale, recording, refuse);
+  return recording ? afterHistoryTurns(queued) : queued();
 }
 
 function queueChapterEdit(key: string, edit: Edit, stale: string, recording: Recording | null, refuse: Refuse): Promise<boolean> {
@@ -783,21 +778,6 @@ async function saveRawChapter(key: string, baseHash: string, content: string): P
 
 const STALE_UNDO = 'That chapter has changed since, so the edit was not undone. Nothing was overwritten.';
 const STALE_REDO = 'That chapter has changed since, so the edit was not redone. Nothing was overwritten.';
-
-let historyTurns: Promise<unknown> = Promise.resolve();
-let historyAsked = 0;
-let historyDone = 0;
-const waitingEdits: Array<{ waitFor: number; admit: () => void }> = [];
-
-function takeHistoryTurn(step: () => Promise<boolean>): Promise<boolean> {
-  historyAsked += 1;
-  const next = historyTurns.then(step).finally(() => {
-    historyDone += 1;
-    while (waitingEdits.length > 0 && waitingEdits[0].waitFor <= historyDone) waitingEdits.shift()!.admit();
-  });
-  historyTurns = next.catch(() => undefined);
-  return next;
-}
 
 async function settleChapterEdits(): Promise<void> {
   await Promise.all([...chapterQueues.values()].map((tail) => tail.catch(() => undefined)));

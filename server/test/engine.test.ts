@@ -11,7 +11,7 @@ import { createRunEngine, processAlive, processStartTime, type RunEngine } from 
 import { newRunId, recordProblem } from '../runs/store.ts';
 import { FAKE_AGENT, INTRO, finished, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
 
-const OPTIONS = { pollMs: 40, killGraceMs: 800 };
+const OPTIONS = { pollMs: 10, killGraceMs: 800 };
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {

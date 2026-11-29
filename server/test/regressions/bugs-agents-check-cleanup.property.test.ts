@@ -8,7 +8,7 @@ import type { Run } from '../../../src/core/types.ts';
 import { createRunEngine, type RunEngine } from '../../runs/engine.ts';
 import { finished, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
 
-const OPTIONS = { pollMs: 40, killGraceMs: 300 };
+const OPTIONS = { pollMs: 10, killGraceMs: 300 };
 
 let cleanups: Array<() => unknown> = [];
 let sequence = 0;

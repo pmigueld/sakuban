@@ -29,7 +29,7 @@ function installFakePi(): () => void {
 beforeAll(async () => {
   ws = makeWorkspace({ agents: { pi: { isolation: 'off' } } });
   restorePi = installFakePi();
-  engine = await createRunEngine(ws.ctx, { pollMs: 40, killGraceMs: 300 });
+  engine = await createRunEngine(ws.ctx, { pollMs: 10, killGraceMs: 300 });
 });
 
 afterAll(async () => {

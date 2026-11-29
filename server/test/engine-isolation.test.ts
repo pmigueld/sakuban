@@ -70,7 +70,7 @@ async function setUp(scripts?: { setup?: unknown; check?: unknown }): Promise<{ 
   const ws = makeWorkspace({ agents: { claude: { isolation: 'sandbox' } }, scripts });
   cleanups.push(ws.cleanup);
   const calls: Calls = { made: [], prepared: [], collected: [], removed: [], stopped: [], exists: true, release: () => {} };
-  const engine = await createRunEngine(ws.ctx, { pollMs: 50, killGraceMs: 500, places: standInPlaces(calls) });
+  const engine = await createRunEngine(ws.ctx, { pollMs: 10, killGraceMs: 500, places: standInPlaces(calls) });
   cleanups.push(() => engine.close());
   return { ws, engine, calls };
 }
@@ -84,7 +84,7 @@ async function setUpWith(change: (places: Partial<PlaceOps>, calls: Calls) => vo
   const calls: Calls = { made: [], prepared: [], collected: [], removed: [], stopped: [], exists: true, release: () => {} };
   const places = standInPlaces(calls);
   change(places, calls);
-  const engine = await createRunEngine(ws.ctx, { pollMs: 50, killGraceMs: 500, places });
+  const engine = await createRunEngine(ws.ctx, { pollMs: 10, killGraceMs: 500, places });
   cleanups.push(() => engine.close());
   return { ws, engine, calls };
 }
@@ -141,7 +141,7 @@ describe('an isolated run', () => {
     const config = JSON.parse(readFileSync(join(ws.home, 'config.json'), 'utf8'));
     config.agents.claude = { isolation: 'off' };
     writeFileSync(join(ws.home, 'config.json'), JSON.stringify(config));
-    const fresh = await createRunEngine(ws.newContext(), { pollMs: 50, places: standInPlaces(calls) });
+    const fresh = await createRunEngine(ws.newContext(), { pollMs: 10, places: standInPlaces(calls) });
     cleanups.push(() => fresh.close());
     await expect(fresh.cont(run.id)).rejects.toThrow(/ran in a sandbox, and Claude Code is now set to run on your machine/);
   });
@@ -164,7 +164,7 @@ describe('an isolated run', () => {
     cleanups.push(ws.cleanup);
     const removed: string[] = [];
     const engine = await createRunEngine(ws.ctx, {
-      pollMs: 50,
+      pollMs: 10,
       places: {
         makePlace: async () => {
           throw new Error('the sandbox tool said no');
@@ -210,7 +210,7 @@ describe('a server that stops owning the workspace', () => {
     await closing;
     expect(engine.get(run.id)?.status).toBe('queued');
 
-    const fresh = await createRunEngine(ws.newContext(), { pollMs: 50, places: standInPlaces(calls) });
+    const fresh = await createRunEngine(ws.newContext(), { pollMs: 10, places: standInPlaces(calls) });
     cleanups.push(() => fresh.close());
     const ended = await waitFor(() => finished(fresh.get(run.id)), 'the run to be recorded');
     expect(calls.removed).toEqual([placeName(run.id)]);
@@ -238,7 +238,7 @@ describe('a server that stops owning the workspace', () => {
     engine.store.save(child);
     await engine.close();
 
-    const fresh = await createRunEngine(ws.newContext(), { pollMs: 50, places: standInPlaces(calls) });
+    const fresh = await createRunEngine(ws.newContext(), { pollMs: 10, places: standInPlaces(calls) });
     cleanups.push(() => fresh.close());
     const ended = await waitFor(() => finished(fresh.get(child.id)), 'the continuation to be recorded');
     expect(ended.endReason).toBe('interrupted');
@@ -292,7 +292,7 @@ describe('a server that stops owning the workspace', () => {
     engine.store.save({ ...engine.get(run.id)!, status: 'queued', startedAt: null, finishedAt: null, endReason: null, outcome: null });
     await engine.close();
 
-    const fresh = await createRunEngine(ws.newContext(), { pollMs: 50, places: standInPlaces(calls) });
+    const fresh = await createRunEngine(ws.newContext(), { pollMs: 10, places: standInPlaces(calls) });
     cleanups.push(() => fresh.close());
     const followed = await waitFor(() => (fresh.get(run.id)?.status === 'running' ? fresh.get(run.id) : undefined), 'the run to be followed again');
     expect(followed.startedAt).toBe(spawnedAt);

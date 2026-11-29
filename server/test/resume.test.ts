@@ -15,7 +15,7 @@ async function setup(): Promise<{ ws: TestWorkspace; engine: RunEngine }> {
   const ws = makeWorkspace();
   cleanups.push(ws.cleanup);
   cleanups.push(installFakeClaude());
-  const engine = await createRunEngine(ws.ctx, { pollMs: 40, killGraceMs: 800 });
+  const engine = await createRunEngine(ws.ctx, { pollMs: 10, killGraceMs: 800 });
   cleanups.push(() => engine.close());
   return { ws, engine };
 }
@@ -106,7 +106,7 @@ describe('resuming', () => {
   it('refuses a run whose agent cannot resume a session', async () => {
     const ws = makeWorkspace();
     cleanups.push(ws.cleanup);
-    const engine = await createRunEngine(ws.ctx, { pollMs: 40, killGraceMs: 800 });
+    const engine = await createRunEngine(ws.ctx, { pollMs: 10, killGraceMs: 800 });
     cleanups.push(() => engine.close());
     const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'fake', model: 'fail' }] });
     await done(engine, run.id);

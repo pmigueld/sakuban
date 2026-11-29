@@ -632,6 +632,11 @@ export class RunEngine {
     this.ctx.bus.publish({ type: 'run', run });
   }
 
+  private keep(run: Run): void {
+    this.store.save(run);
+    this.publish(run);
+  }
+
   private emit(id: string, events: ParsedEvent[]): void {
     if (events.length === 0) return;
     const stamped: RunEvent[] = events.map((e) => ({ seq: this.store.nextSeq(id), at: now(), ...e }));
@@ -732,8 +737,7 @@ export class RunEngine {
       exitCode: null,
     };
     this.store.writeText(id, 'context', compiled.text);
-    this.store.save(run);
-    this.publish(run);
+    this.keep(run);
     const isolation = target.agent.spec.isolation;
     const life = this.begin(id, 'preparing', this.ctx.scripts.setup !== null && isolation === 'off');
     const problem = await this.createWorktree(repo, run);
@@ -753,8 +757,7 @@ export class RunEngine {
         isolation === 'container'
           ? { mode: 'container', volume: placeName(id), image: this.ctx.user.container.image }
           : { mode: 'sandbox', sandbox: placeName(id) };
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
       this.trackInFlight(
         this.making,
         id,
@@ -775,8 +778,7 @@ export class RunEngine {
     if (!run) return 'The run’s record is gone.';
     try {
       run.isolation = await this.places.makePlace(this.ctx, repo, run, mode, agentProgram, (text) => this.status(id, text));
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
       return null;
     } catch (error) {
       const place: RunIsolation =
@@ -787,8 +789,7 @@ export class RunEngine {
       try {
         await this.places.removePlace(this.ctx, place);
         run.isolation = null;
-        this.store.save(run);
-        this.publish(run);
+        this.keep(run);
       } catch (removal) {
         this.status(
           id,
@@ -1099,8 +1100,7 @@ export class RunEngine {
     this.adopt(run, active.parser);
     if (Date.now() - active.lastSaved > 1000 || flush) {
       active.lastSaved = Date.now();
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
     }
   }
 
@@ -1164,8 +1164,7 @@ export class RunEngine {
     if (!run || !isActive(run)) return;
     Object.assign(run, { status: 'failed' as RunStatus, endReason: 'interrupted' as RunEndReason, error: message, finishedAt: now() });
     try {
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
     } catch {}
   }
 
@@ -1459,8 +1458,7 @@ export class RunEngine {
     const run = this.store.get(id);
     if (!run) return;
     run[kind] = result;
-    this.store.save(run);
-    this.publish(run);
+    this.keep(run);
   }
 
   private async undoCheck(run: Run, result: ScriptResult): Promise<ScriptResult> {
@@ -1605,8 +1603,7 @@ export class RunEngine {
       changed = true;
     }
     if (changed) {
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
     }
   }
 
@@ -1627,8 +1624,7 @@ export class RunEngine {
     if (run.status === 'queued' && proc) {
       run.status = 'running';
       run.startedAt ??= proc.spawnedAt;
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
     }
     const parser = createParser(this.parserKind(run.agentId));
     const paths = this.store.paths(run.id);
@@ -1923,8 +1919,7 @@ export class RunEngine {
     if (decision !== null) kept.push([key, decision]);
     if (kept.length > 5000) throw new HttpError(400, 'Too many decisions are recorded for this run');
     run.proposalDecisions = Object.fromEntries(kept);
-    this.store.save(run);
-    this.publish(run);
+    this.keep(run);
     return run;
   }
 
@@ -1936,8 +1931,7 @@ export class RunEngine {
       throw new HttpError(400, 'verdict must be "adopted", "rejected" or null');
     }
     run.verdict = verdict;
-    this.store.save(run);
-    this.publish(run);
+    this.keep(run);
     return run;
   }
 
@@ -1951,8 +1945,7 @@ export class RunEngine {
       if (run.isolation) {
         await this.places.removePlace(this.ctx, run.isolation);
         run.isolation = null;
-        this.store.save(run);
-        this.publish(run);
+        this.keep(run);
       }
       return run;
     }
@@ -1965,8 +1958,7 @@ export class RunEngine {
     await this.dropWorktree(run.worktreePath);
     for (const r of sharing) {
       r.worktreeRemoved = true;
-      this.store.save(r);
-      this.publish(r);
+      this.keep(r);
     }
     return this.store.get(run.id)!;
   }
@@ -2029,8 +2021,7 @@ export class RunEngine {
         contextParts.some((p, i) => p.ref !== run.contextParts[i].ref);
       if (!changed) continue;
       Object.assign(run, { sectionRef, coveredRefs, contextParts });
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
     }
   }
 

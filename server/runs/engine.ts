@@ -108,7 +108,6 @@ interface Active {
   deadline: number;
   identityCheckedAt: number;
   lastSaved: number;
-  dirty: boolean;
 }
 
 interface Life {
@@ -1021,7 +1020,6 @@ export class RunEngine {
       stderrEvents: 0,
       identityCheckedAt: Date.now(),
       lastSaved: 0,
-      dirty: false,
     };
     this.active.set(id, active);
     return active;
@@ -1098,17 +1096,19 @@ export class RunEngine {
 
     const run = this.store.get(active.id);
     if (!run) return;
-    run.usage = active.parser.usage();
-    run.sessionId ??= active.parser.sessionId;
-    if (active.parser.sessionSaved !== null && run.parentRunId === null) run.sessionSaved = active.parser.sessionSaved;
-    run.resolvedModel = active.parser.resolvedModel ?? run.resolvedModel;
-    active.dirty = true;
+    this.adopt(run, active.parser);
     if (Date.now() - active.lastSaved > 1000 || flush) {
       active.lastSaved = Date.now();
-      active.dirty = false;
       this.store.save(run);
       this.publish(run);
     }
+  }
+
+  private adopt(run: Run, parser: AgentParser): void {
+    run.usage = parser.usage();
+    run.sessionId ??= parser.sessionId;
+    if (parser.sessionSaved !== null && run.parentRunId === null) run.sessionSaved = parser.sessionSaved;
+    run.resolvedModel = parser.resolvedModel ?? run.resolvedModel;
   }
 
   private announceStop(context: LifecycleContext): void {
@@ -1212,10 +1212,7 @@ export class RunEngine {
       }
 
       const parser = active.parser;
-      run.usage = parser.usage();
-      run.sessionId ??= parser.sessionId;
-      if (parser.sessionSaved !== null && run.parentRunId === null) run.sessionSaved = parser.sessionSaved;
-      run.resolvedModel = parser.resolvedModel ?? run.resolvedModel;
+      this.adopt(run, parser);
       run.exitCode = exit?.code ?? null;
       run.agentExitedAt = exit?.at ?? this.lastOutputAt(id);
 

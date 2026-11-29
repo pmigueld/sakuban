@@ -27,6 +27,83 @@ const COLUMN_WIDTH = 300;
 const CANVAS_WIDTH = 600;
 const OVERSCAN = 4;
 
+interface SizedViewport {
+  innerHeight: number;
+  columnHeight: number;
+  columnWidth: number;
+  canvasWidth: number;
+  documentHeight: number;
+  cardExtra: number;
+}
+
+const SIZED: SizedViewport = {
+  innerHeight: 800,
+  columnHeight: COLUMN_HEIGHT,
+  columnWidth: COLUMN_WIDTH,
+  canvasWidth: CANVAS_WIDTH,
+  documentHeight: 0,
+  cardExtra: 0,
+};
+
+function sizeColumn(height: number, width = SIZED.columnWidth): void {
+  SIZED.columnHeight = height;
+  SIZED.columnWidth = width;
+}
+
+function sizeDocument(height: number): void {
+  SIZED.documentHeight = height;
+}
+
+function sizeCardExtra(extra: number): void {
+  SIZED.cardExtra = extra;
+}
+
+interface FakeResizeObserverInstance {
+  targets: Set<Element>;
+  callback: ResizeObserverCallback;
+}
+
+const resizeObservers: FakeResizeObserverInstance[] = [];
+
+class FakeResizeObserver {
+  targets = new Set<Element>();
+  callback: ResizeObserverCallback;
+
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+    resizeObservers.push(this);
+  }
+
+  observe(target: Element): void {
+    this.targets.add(target);
+  }
+
+  unobserve(target: Element): void {
+    this.targets.delete(target);
+  }
+
+  disconnect(): void {
+    this.targets.clear();
+  }
+}
+
+function fireResize(target: Element): void {
+  for (const observer of [...resizeObservers]) {
+    if (!observer.targets.has(target)) continue;
+    const width = target instanceof HTMLElement ? target.clientWidth : 0;
+    const height = target instanceof HTMLElement ? target.clientHeight : 0;
+    const entry = { target, contentRect: { width, height } } as unknown as ResizeObserverEntry;
+    observer.callback([entry], observer as unknown as ResizeObserver);
+  }
+}
+
+function maxScrollTop(element: Element): number {
+  if (!element.classList.contains('gcol')) return Number.POSITIVE_INFINITY;
+  const list = element.querySelector<HTMLElement>('.gwin');
+  const total = list ? parseFloat(list.style.height) || 0 : 0;
+  return Math.max(0, total - SIZED.columnHeight);
+}
+
 const scrollTops = new WeakMap<Element, number>();
 const scrollLefts = new WeakMap<Element, number>();
 const saved: Array<{ target: object; key: string; descriptor?: PropertyDescriptor }> = [];
@@ -44,7 +121,7 @@ function cardHeight(ref: string | undefined): number {
   if (!ref) return 60;
   let sum = 0;
   for (const letter of ref) sum += letter.charCodeAt(0);
-  return 80 + (sum % 3) * 20;
+  return 80 + (sum % 3) * 20 + SIZED.cardExtra;
 }
 
 function contentHeight(element: Element | null): number {
@@ -65,35 +142,44 @@ function rectOf(left: number, top: number, width: number, height: number): DOMRe
   return { left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) } as DOMRect;
 }
 
-function installViewport(): void {
+function installViewport(options: { innerHeight?: number } = {}): void {
   resetSaved();
-  override(window, 'innerHeight', { value: 800, writable: true });
+  resizeObservers.length = 0;
+  SIZED.innerHeight = options.innerHeight ?? 800;
+  SIZED.columnHeight = COLUMN_HEIGHT;
+  SIZED.columnWidth = COLUMN_WIDTH;
+  SIZED.canvasWidth = CANVAS_WIDTH;
+  SIZED.documentHeight = 0;
+  SIZED.cardExtra = 0;
+  override(window, 'innerHeight', { value: SIZED.innerHeight, writable: true });
+  override(globalThis, 'ResizeObserver', { value: FakeResizeObserver as unknown as typeof ResizeObserver });
   override(HTMLElement.prototype, 'offsetHeight', {
     get(this: HTMLElement) {
-      if (this.classList.contains('gcol')) return COLUMN_HEIGHT;
+      if (this.classList.contains('gcol')) return SIZED.columnHeight;
       if (this.classList.contains('grow')) return rowPad(this) + contentHeight(this.firstElementChild);
       return contentHeight(this);
     },
   });
   override(Element.prototype, 'clientHeight', {
     get(this: Element) {
-      return this.classList.contains('gcol') ? COLUMN_HEIGHT : 0;
+      if (this === document.documentElement) return SIZED.documentHeight;
+      return this.classList.contains('gcol') ? SIZED.columnHeight : 0;
     },
   });
   override(Element.prototype, 'clientWidth', {
     get(this: Element) {
-      if (this.classList.contains('gcanvas')) return CANVAS_WIDTH;
-      return this.classList.contains('gcol') ? COLUMN_WIDTH : 0;
+      if (this.classList.contains('gcanvas')) return SIZED.canvasWidth;
+      return this.classList.contains('gcol') ? SIZED.columnWidth : 0;
     },
   });
   override(HTMLElement.prototype, 'offsetWidth', {
     get(this: HTMLElement) {
-      return this.classList.contains('gcol') ? COLUMN_WIDTH : 0;
+      return this.classList.contains('gcol') ? SIZED.columnWidth : 0;
     },
   });
   override(HTMLElement.prototype, 'offsetLeft', {
     get(this: HTMLElement) {
-      return this.classList.contains('gcol') ? Number(this.dataset.depth ?? 0) * COLUMN_WIDTH : 0;
+      return this.classList.contains('gcol') ? Number(this.dataset.depth ?? 0) * SIZED.columnWidth : 0;
     },
   });
   override(Element.prototype, 'scrollTop', {
@@ -101,7 +187,7 @@ function installViewport(): void {
       return scrollTops.get(this) ?? 0;
     },
     set(this: Element, value: number) {
-      scrollTops.set(this, Math.max(0, value));
+      scrollTops.set(this, Math.max(0, Math.min(value, maxScrollTop(this))));
     },
   });
   override(Element.prototype, 'scrollLeft', {
@@ -123,17 +209,17 @@ function installViewport(): void {
   override(Element.prototype, 'getBoundingClientRect', {
     value(this: Element) {
       if (this.classList.contains('gcol')) {
-        return rectOf(Number((this as HTMLElement).dataset.depth ?? 0) * COLUMN_WIDTH, 0, COLUMN_WIDTH, COLUMN_HEIGHT);
+        return rectOf(Number((this as HTMLElement).dataset.depth ?? 0) * SIZED.columnWidth, 0, SIZED.columnWidth, SIZED.columnHeight);
       }
-      if (this.classList.contains('gcanvas')) return rectOf(0, 0, CANVAS_WIDTH, COLUMN_HEIGHT);
+      if (this.classList.contains('gcanvas')) return rectOf(0, 0, SIZED.canvasWidth, SIZED.columnHeight);
       const row = this.closest?.('.grow');
       if (row instanceof HTMLElement) {
         const col = row.closest('.gcol');
         const top = parseFloat(row.style.top) || 0;
-        return rectOf(0, top + rowPad(row) - (col?.scrollTop ?? 0), COLUMN_WIDTH, contentHeight(this));
+        return rectOf(0, top + rowPad(row) - (col?.scrollTop ?? 0), SIZED.columnWidth, contentHeight(this));
       }
       const col = this.closest?.('.gcol');
-      if (col) return rectOf(0, -col.scrollTop, COLUMN_WIDTH, contentHeight(this));
+      if (col) return rectOf(0, -col.scrollTop, SIZED.columnWidth, contentHeight(this));
       return rectOf(0, 0, 0, 0);
     },
   });
@@ -258,6 +344,12 @@ function setScroll(column: HTMLElement, top: number): void {
   act(() => {
     column.scrollTop = top;
     fireEvent.scroll(column);
+  });
+}
+
+async function pause(ms: number): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms));
   });
 }
 
@@ -617,5 +709,130 @@ describe('the card itself is the same in both column modes', () => {
     const after = normalized(windowed.container.querySelector<HTMLElement>('[data-ref="01-one#alpha"]')?.outerHTML);
     expect(after).toBe(before);
     expect(after).not.toBeUndefined();
+  });
+});
+
+describe('a settle that cannot move the column, or that the reader interrupts', () => {
+  const TALL = { innerHeight: 3000, column: 2920 };
+  const PAIRED = [
+    file(
+      '01-one.md',
+      [
+        '# One',
+        ...Array.from({ length: 60 }, (_, index) => [`## P${index}`, '', `Parent ${index}.`, '', `### C${index}`, '', `Child ${index}.`]).flat(),
+      ].join('\n')
+    ),
+  ];
+
+  function mountTall(): { container: HTMLElement; column: HTMLElement } {
+    installViewport({ innerHeight: TALL.innerHeight });
+    sizeColumn(TALL.column);
+    setFiles(PAIRED);
+    const view = render(<ColumnsView readOnly={false} />);
+    return { container: view.container, column: expectWindowed(view.container, 2) };
+  }
+
+  it('stops retrying once the column is already at its end, instead of rewriting the clamped position every frame', async () => {
+    const { container, column } = mountTall();
+    const writes: number[] = [];
+    const apply = Element.prototype.scrollTo as (this: Element, options: ScrollToOptions) => void;
+    column.scrollTo = ((options?: ScrollToOptions) => {
+      if (options && typeof options === 'object' && typeof options.top === 'number') writes.push(options.top);
+      apply.call(column, options as ScrollToOptions);
+    }) as typeof column.scrollTo;
+
+    act(() => setState({ selectedRef: '01-one#p59' }));
+    await pause(250);
+
+    const list = column.querySelector<HTMLElement>('.gwin');
+    if (!list) throw new Error('no windowed list');
+    const max = parseFloat(list.style.height) - TALL.column;
+    expect(max).toBeGreaterThan(0);
+    expect(column.scrollTop).toBeCloseTo(max, 0);
+    expect(writes.length).toBeLessThanOrEqual(2);
+    expect(container.querySelector('[data-ref="01-one#p59"]')).toHaveAttribute('data-light', 'selected');
+  });
+
+  const INTERRUPTS: Array<[string, (column: HTMLElement) => void]> = [
+    ['the wheel', (column) => fireEvent.wheel(column)],
+    ['a press', (column) => fireEvent.pointerDown(column, { clientX: 450, clientY: 100, button: 0, buttons: 1, pointerId: 2, pointerType: 'mouse' })],
+    ['a touch', (column) => fireEvent.touchStart(column)],
+    ['a scroll key', () => fireEvent.keyDown(window, { key: 'PageDown' })],
+  ];
+
+  for (const [name, interrupt] of INTERRUPTS) {
+    it(`lets go as soon as the reader uses ${name} while it is settling`, async () => {
+      const { column } = mountTall();
+      act(() => setState({ selectedRef: '01-one#p50' }));
+      await pause(40);
+      expect(column.scrollTop).toBeGreaterThan(0);
+      act(() => {
+        column.scrollTop = 900;
+      });
+      act(() => interrupt(column));
+      await pause(200);
+      expect(column.scrollTop).toBe(900);
+    });
+  }
+});
+
+describe('a column that has no size yet, and a column that changes width', () => {
+  it('windows a column that starts with no size in a laid-out document, and fills it when it gains one', async () => {
+    installViewport();
+    sizeDocument(800);
+    sizeColumn(0);
+    setFiles(longSpec(60));
+    const view = render(<ColumnsView readOnly={false} />);
+    const column = columnAt(view.container, 1);
+    expect(column.classList.contains('is-windowed')).toBe(true);
+    expect(column.querySelector('.gwin')).not.toBeNull();
+    expect(column.querySelectorAll('.ggroup')).toHaveLength(0);
+    expect(column.querySelectorAll('.gcard').length).toBe(0);
+
+    sizeColumn(400);
+    await act(async () => {
+      fireResize(column);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(column.querySelectorAll('.gcard[data-ref]').length).toBeGreaterThan(0);
+    expect(column.querySelectorAll('.gcard[data-ref]').length).toBeLessThan(30);
+  });
+
+  it('keeps a windowed column windowed when its height falls back to zero', async () => {
+    installViewport();
+    setFiles(longSpec(60));
+    const view = render(<ColumnsView readOnly={false} />);
+    const column = expectWindowed(view.container);
+    sizeColumn(0);
+    await act(async () => {
+      fireEvent(window, new Event('resize'));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(column.classList.contains('is-windowed')).toBe(true);
+    expect(column.querySelectorAll('.ggroup')).toHaveLength(0);
+    expect(column.querySelector('.gwin')).not.toBeNull();
+  });
+
+  it('re-measures the cached rows when the column changes width', async () => {
+    installViewport();
+    setFiles(longSpec(60));
+    const view = render(<ColumnsView readOnly={false} />);
+    const column = expectWindowed(view.container);
+    const list = column.querySelector<HTMLElement>('.gwin');
+    if (!list) throw new Error('no windowed list');
+    setScroll(column, 2500);
+    setScroll(column, 0);
+    const before = parseFloat(list.style.height);
+
+    sizeCardExtra(120);
+    sizeColumn(400, 240);
+    await act(async () => {
+      fireResize(column);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const after = parseFloat(list.style.height);
+    expect(Math.abs(after - before)).toBeGreaterThan(10);
+    expect(column.classList.contains('is-windowed')).toBe(true);
   });
 });

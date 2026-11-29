@@ -1,6 +1,6 @@
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { useActorRef } from '@xstate/react';
-import { memo, useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
 import { GripVertical, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';
 import { Chapter, Run, Section, SpecWorkspace } from '../../core';
 import { addFirstSection, addSection, addSectionAbove, openMargin, openRawChapter, select, startEditing } from '../../store/actions';
@@ -213,6 +213,8 @@ function centered(col: HTMLElement, top: number, bottom: number): number {
   return Math.max(0, fits ? (top + bottom) / 2 - col.clientHeight / 2 : top - 12);
 }
 
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End']);
+
 export function Column({ column, spec, readOnly, selected, selectedRef, sent, lights, runsByRef, editingRef, editor, gestures, resized, onReady, ref }: ColumnProps) {
   const colRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<ColumnMode>('pending');
@@ -275,13 +277,34 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
   useLayoutEffect(() => {
     const element = colRef.current;
     if (!element) return;
-    const next: ColumnMode = element.clientHeight > 0 ? 'windowed' : 'full';
-    setMode((current) => (current === next ? current : next));
+    setMode((current) => {
+      if (current === 'windowed') return current;
+      if (element.clientHeight > 0 || document.documentElement.clientHeight > 0) return 'windowed';
+      return current === 'pending' ? 'full' : current;
+    });
     if (!announced.current) {
       announced.current = true;
       onReady();
     }
   }, [resized, onReady]);
+
+  useLayoutEffect(() => {
+    const element = colRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    let width = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const current = colRef.current;
+      if (!current) return;
+      setMode((mode) => (mode === 'windowed' || current.clientHeight > 0 || document.documentElement.clientHeight > 0 ? 'windowed' : mode));
+      const nextWidth = current.clientWidth;
+      if (nextWidth === width) return;
+      width = nextWidth;
+      virtualizer.measure();
+      for (const item of virtualizer.elementsCache.values()) virtualizer.measureElement(item as HTMLElement);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [virtualizer]);
 
   const boxOf = (index: number): Box | null => {
     const row = rows[index];
@@ -353,6 +376,8 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
     return request.resting && first ? first.top - 12 : null;
   };
 
+  const lastWrite = useRef<{ wanted: number; after: number } | null>(null);
+
   const scroll = (request: AlignRequest & { passes: number }): void => {
     const col = colRef.current;
     if (!col) return;
@@ -360,11 +385,15 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
     if (top === null) return;
     const instant = request.passes > 0 || !mounted(request);
     col.scrollTo({ top, behavior: instant ? 'auto' : request.behavior });
+    lastWrite.current = instant ? { wanted: top, after: col.scrollTop } : null;
   };
 
   const finished = (request: AlignRequest & { passes: number }): boolean => {
     const col = colRef.current;
-    if (!col || !mounted(request)) return false;
+    if (!col) return false;
+    const write = lastWrite.current;
+    if (write !== null && Math.abs(col.scrollTop - write.after) <= 0.5 && Math.abs(write.wanted - write.after) > 0.5) return true;
+    if (!mounted(request)) return false;
     const top = desiredTop(request);
     return top === null || Math.abs(top - col.scrollTop) <= 0.5;
   };
@@ -384,6 +413,25 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
     })
   );
   const actor = useActorRef(logic);
+
+  useEffect(() => {
+    const element = colRef.current;
+    if (!element) return;
+    const interrupt = () => actor.send({ type: 'INTERRUPT' });
+    const onKey = (event: KeyboardEvent) => {
+      if (SCROLL_KEYS.has(event.key)) interrupt();
+    };
+    element.addEventListener('wheel', interrupt, { passive: true });
+    element.addEventListener('pointerdown', interrupt, { passive: true });
+    element.addEventListener('touchstart', interrupt, { passive: true });
+    window.addEventListener('keydown', onKey);
+    return () => {
+      element.removeEventListener('wheel', interrupt);
+      element.removeEventListener('pointerdown', interrupt);
+      element.removeEventListener('touchstart', interrupt);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [actor]);
 
   const handle = useMemo<ColumnHandle>(
     () => ({

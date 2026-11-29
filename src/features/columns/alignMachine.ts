@@ -8,7 +8,7 @@ export interface AlignRequest {
   behavior: ScrollBehavior;
 }
 
-export type ColumnAlignEvent = ({ type: 'ALIGN' } & AlignRequest) | { type: 'TICK' };
+export type ColumnAlignEvent = ({ type: 'ALIGN' } & AlignRequest) | { type: 'TICK' } | { type: 'INTERRUPT' };
 
 interface AlignContext extends AlignRequest {
   passes: number;
@@ -62,6 +62,7 @@ export const columnAlignMachine = setup({
           { guard: 'finished', target: 'idle' },
           { actions: ['count', 'scroll'] },
         ],
+        INTERRUPT: { target: 'idle' },
       },
     },
   },

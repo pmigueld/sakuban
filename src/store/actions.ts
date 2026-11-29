@@ -5,6 +5,7 @@ import {
   Chapter,
   HeadingDepthError,
   InsertOptions,
+  MergeChoice,
   NavDirection,
   Placement,
   Proposal,
@@ -30,6 +31,8 @@ import {
   insertSection,
   insertSource,
   keepsItsSections,
+  merge,
+  resolveMerge,
   moveSection,
   navigate,
   newChapterContent,
@@ -989,6 +992,15 @@ export async function applyRunCode(id: string): Promise<boolean> {
 }
 
 const PROPOSAL_STALE = 'The text this proposal applies to has changed, so it was not applied. The proposal now shows the difference from the new text.';
+const PROPOSAL_OVERLAPS = 'Your text and the proposed text change the same lines. Choose what to keep for each overlapping part, then accept again.';
+const PROPOSAL_REMOVES_EDITS = 'You changed this text after the change was proposed, so accepting would remove those changes too. Accept only if you mean to lose them.';
+
+export type ProposalApplyOutcome = 'applied' | 'refused' | 'stale';
+
+export interface ProposalApplyOptions {
+  choices?: MergeChoice[];
+  consentToRemoveEdits?: boolean;
+}
 
 function keepsSections(before: Chapter, after: Chapter): boolean {
   let kept = 0;
@@ -999,27 +1011,53 @@ function keepsSections(before: Chapter, after: Chapter): boolean {
   return kept === before.sections.length;
 }
 
-export async function applyProposal(proposal: Proposal): Promise<boolean> {
+export async function applyProposalOutcome(proposal: Proposal, options: ProposalApplyOptions = {}): Promise<ProposalApplyOutcome> {
   const key = chapterKeyOf(proposal.path);
   const ref = `${key}#${proposal.sectionId ?? ''}`;
+  let stale = false;
   let refused = false;
+  const refuse = (reason: string) => {
+    if (reason === PROPOSAL_STALE) stale = true;
+    else refused = true;
+    notify('error', reason);
+  };
   const swallows = () => {
     refused = true;
     notify('error', 'Accepting this would swallow or change other sections, usually because of a code fence that is not closed. Edit it in by hand instead.');
+  };
+  const stop = (reason: string): ProposalApplyOutcome => {
+    notify('error', reason);
+    return 'refused';
   };
   let ok = false;
   try {
     if (proposal.kind === 'change') {
       const target = onSection(ref, (chapter, section) => {
-        if (sectionSource(chapter, section) !== proposal.current) return null;
-        const content = replaceSectionSource(chapter, section, proposal.proposed);
+        const current = sectionSource(chapter, section);
+        if (current !== proposal.current) return null;
+        let next = proposal.proposed;
+        if (proposal.edited) {
+          const merged = merge(proposal.base, current, proposal.proposed);
+          if (merged.clean) {
+            next = merged.text;
+          } else {
+            const choices = options.choices;
+            if (!choices || choices.length !== merged.conflicts.length) {
+              refused = true;
+              notify('error', PROPOSAL_OVERLAPS);
+              return chapter.content;
+            }
+            next = resolveMerge(proposal.base, current, proposal.proposed, choices);
+          }
+        }
+        const content = replaceSectionSource(chapter, section, next);
         if (structuralDamage(chapter, parseChapter({ path: chapter.path, content }), section.id).length > 0) {
           swallows();
           return chapter.content;
         }
         return content;
       });
-      ok = target ? await editChapter(target[0], target[1], PROPOSAL_STALE) : false;
+      ok = target ? await editChapter(target[0], target[1], PROPOSAL_STALE, { refuse }) : false;
     } else if (proposal.kind === 'add') {
       ok = await editChapter(
         key,
@@ -1032,16 +1070,19 @@ export async function applyProposal(proposal: Proposal): Promise<boolean> {
           }
           return content;
         },
-        PROPOSAL_STALE
+        PROPOSAL_STALE,
+        { refuse }
       );
     } else if (proposal.kind === 'remove') {
+      if (proposal.edited && !options.consentToRemoveEdits) return stop(PROPOSAL_REMOVES_EDITS);
       const target = onSection(ref, (chapter, section) => (subtreeSource(chapter, section) === proposal.current ? deleteSection(chapter, section) : null));
-      ok = target ? await editChapter(target[0], target[1], PROPOSAL_STALE) : false;
+      ok = target ? await editChapter(target[0], target[1], PROPOSAL_STALE, { refuse }) : false;
     } else if (proposal.kind === 'new-chapter') {
       const { file } = await api.writeFile({ path: proposal.path, content: proposal.insert ?? proposal.proposed, baseHash: null });
       applyFiles([file], []);
       ok = true;
     } else {
+      if (proposal.edited && !options.consentToRemoveEdits) return stop(PROPOSAL_REMOVES_EDITS);
       const chapter = getState().spec.chapterByKey.get(key);
       if (chapter && chapter.content === proposal.current) {
         await api.deleteFile(chapter.path, chapter.hash);
@@ -1049,20 +1090,26 @@ export async function applyProposal(proposal: Proposal): Promise<boolean> {
         ok = true;
       } else {
         notify('error', PROPOSAL_STALE);
+        stale = true;
       }
     }
   } catch (error) {
     reportError(error, 'The proposal could not be applied');
-    return false;
+    return 'refused';
   }
-  if (!ok || refused) return false;
-  return true;
+  if (refused) return 'refused';
+  if (!ok) return stale ? 'stale' : 'refused';
+  return 'applied';
 }
 
-export async function acceptProposal(runId: string, proposal: Proposal): Promise<boolean> {
-  if (!(await applyProposal(proposal))) return false;
-  await decideProposal(runId, proposal.key, 'accepted');
-  return true;
+export async function applyProposal(proposal: Proposal, options: ProposalApplyOptions = {}): Promise<boolean> {
+  return (await applyProposalOutcome(proposal, options)) === 'applied';
+}
+
+export async function acceptProposal(runId: string, proposal: Proposal, options?: ProposalApplyOptions): Promise<ProposalApplyOutcome> {
+  const outcome = await applyProposalOutcome(proposal, options);
+  if (outcome === 'applied') await decideProposal(runId, proposal.key, 'accepted');
+  return outcome;
 }
 
 export async function decideProposal(runId: string, key: string, decision: ProposalDecision | null): Promise<void> {

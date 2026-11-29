@@ -286,7 +286,7 @@ function describeScript(label: string, result: ScriptResult): string {
 
 const DIFF_FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '-M'];
 
-async function diffFiles(cwd: string, base: string, head: string | null, pathspecs: string[]): Promise<FileChange[]> {
+export async function diffFiles(cwd: string, base: string, head: string | null, pathspecs: string[]): Promise<FileChange[]> {
   const range = head ? [base, head] : [base];
   const [numstat, names] = await Promise.all([
     gitOk(cwd, ['diff', ...DIFF_FLAGS, '--numstat', '-z', ...range, '--', ...pathspecs]),
@@ -327,6 +327,58 @@ async function diffFiles(cwd: string, base: string, head: string | null, pathspe
     files.push({ path, ...(oldPath && code.startsWith('R') ? { oldPath } : {}), status, added: c.added, removed: c.removed, binary: c.binary });
   }
   return files;
+}
+
+interface DiffBundle {
+  diff: string;
+  files: FileChange[];
+}
+
+export function parseDiffBundle(output: string): DiffBundle {
+  const tokens = output.split('\0');
+  const counts = new Map<string, { added: number; removed: number; binary: boolean }>();
+  const changes: Array<{ code: string; path: string; oldPath?: string }> = [];
+  let index = 0;
+  const raw = /^:\d+ \d+ [0-9a-f]+ [0-9a-f]+ ([A-Z][0-9]*)$/;
+  while (index < tokens.length && tokens[index].startsWith(':')) {
+    const match = raw.exec(tokens[index++]);
+    const first = tokens[index++];
+    if (!match || first === undefined) break;
+    const code = match[1];
+    if (code.startsWith('R') || code.startsWith('C')) {
+      const second = tokens[index++];
+      if (second === undefined) break;
+      changes.push({ code, oldPath: first, path: second });
+    } else {
+      changes.push({ code, path: first });
+    }
+  }
+  const counted = /^(\d+|-)\t(\d+|-)\t(.*)$/s;
+  for (;;) {
+    const token = tokens[index];
+    if (token === undefined) break;
+    const match = counted.exec(token);
+    if (!match) break;
+    index += 1;
+    let path = match[3];
+    if (path === '') {
+      index += 1;
+      path = tokens[index++] ?? '';
+    }
+    const binary = match[1] === '-' && match[2] === '-';
+    counts.set(path, { added: binary ? 0 : Number(match[1]) || 0, removed: binary ? 0 : Number(match[2]) || 0, binary });
+  }
+  const diff = tokens
+    .slice(index)
+    .filter((token) => token !== '')
+    .join('\0');
+  const files: FileChange[] = changes.map(({ code, path, oldPath }) => {
+    const status: FileChange['status'] =
+      code.startsWith('A') || code.startsWith('C') ? 'added' : code.startsWith('D') ? 'deleted' : code.startsWith('R') ? 'renamed' : 'modified';
+    const c = counts.get(path) ?? { added: 0, removed: 0, binary: false };
+    return { path, ...(oldPath && code.startsWith('R') ? { oldPath } : {}), status, added: c.added, removed: c.removed, binary: c.binary };
+  });
+  return { diff, files };
 }
 
 function inSpec(file: FileChange, specPath: string): boolean {
@@ -2086,10 +2138,21 @@ export class RunEngine {
       if (!head) return { diff: '', files: [] };
       range = [run.baseCommit, head];
     }
-    const [diff, files] = await Promise.all([
-      gitOk(cwd, ['diff', ...DIFF_FLAGS, '--src-prefix=a/', '--dst-prefix=b/', ...range, '--', ...pathspecs]),
-      diffFiles(cwd, range[0], range[1] ?? null, pathspecs),
+    const output = await gitOk(cwd, [
+      'diff',
+      ...DIFF_FLAGS,
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      '--raw',
+      '-z',
+      '--numstat',
+      '-z',
+      '--patch',
+      ...range,
+      '--',
+      ...pathspecs,
     ]);
+    const { diff, files } = parseDiffBundle(output);
     return { diff: diff ? `${diff}\n` : '', files };
   }
 

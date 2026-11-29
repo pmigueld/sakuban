@@ -21,10 +21,6 @@
     box-shadow: var(--sheet-shadow);
   }
 
-  .doc-invite-title {
-    font-family: var(--font-display);
-  }
-
   .doc-path {
     padding: 0.1rem 0.25rem;
     border-radius: var(--radius-sm);

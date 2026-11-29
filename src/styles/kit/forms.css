@@ -158,11 +158,6 @@
     background: var(--quiet-hover);
   }
 
-  [data-slot='select-item'][data-disabled] {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
   [data-slot='select-item-indicator'] {
     display: inline-flex;
     flex: none;

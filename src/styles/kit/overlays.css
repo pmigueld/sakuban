@@ -72,10 +72,6 @@
     color: var(--control-ink);
   }
 
-  [data-slot='menu-trigger'][data-disabled] {
-    opacity: 0.5;
-  }
-
   [data-slot='menu-content'] {
     min-width: 13rem;
     padding: 4px;
@@ -295,11 +291,6 @@
     background: color-mix(in oklab, var(--bad) 88%, var(--ink));
   }
 
-  [data-slot='dialog-close']:is([data-pending], [data-disabled]),
-  [data-slot='alert-dialog-close']:is([data-pending], [data-disabled]) {
-    opacity: 0.5;
-  }
-
   [data-slot='toast-region'] {
     inset: auto;
     bottom: 1.25rem;
@@ -375,10 +366,6 @@
   [data-slot='toast-close']:hover {
     background: var(--quiet-hover);
     color: var(--ink);
-  }
-
-  [data-slot='toast-close'][data-pending] {
-    opacity: 0.5;
   }
 
   @media (prefers-reduced-motion: no-preference) {

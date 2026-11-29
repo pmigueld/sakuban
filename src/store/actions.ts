@@ -95,7 +95,9 @@ interface SectionRename {
   refs: Map<string, string>;
 }
 
-function applyFiles(changed: SpecFileData[], removed: string[], rename?: SectionRename): void {
+const pendingRenames = new Map<string, SectionRename>();
+
+function applyFiles(changed: SpecFileData[], removed: string[]): void {
   const state = getState();
   const byPath = new Map(state.files.map((f) => [f.path, f]));
   const renamedRefs = new Map<string, string>();
@@ -104,6 +106,7 @@ function applyFiles(changed: SpecFileData[], removed: string[], rename?: Section
   for (const file of changed) {
     if (byPath.get(file.path)?.hash === file.hash) continue;
     byPath.set(file.path, file);
+    const rename = pendingRenames.get(file.path);
     if (rename?.content === file.content) {
       for (const [from, to] of rename.refs) renamedRefs.set(from, to);
     }
@@ -441,10 +444,11 @@ async function writeChapterEdit(key: string, edit: Edit, stale: string, recordin
     const content = typeof result === 'string' ? result : result.content;
     if (content === chapter.content) return true;
 
-    if (!rename) applyFiles([{ path: chapter.path, content, hash: hashText(content), mtimeMs: Date.now() }], []);
+    if (rename) pendingRenames.set(chapter.path, rename);
+    else applyFiles([{ path: chapter.path, content, hash: hashText(content), mtimeMs: Date.now() }], []);
     try {
       const { file } = await api.writeFile({ path: chapter.path, content, baseHash: chapter.hash });
-      applyFiles([file], [], rename ?? undefined);
+      applyFiles([file], []);
       if (recording) {
         recordEdit({ seq: recording.seq, key, path: chapter.path, before: chapter.content, after: file.content, selectedBefore: recording.selectedBefore, selectedAfter: null });
       }
@@ -452,13 +456,15 @@ async function writeChapterEdit(key: string, edit: Edit, stale: string, recordin
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
         const conflict = error.body as WriteFileConflict;
-        if (conflict?.file) applyFiles([conflict.file], [], rename ?? undefined);
+        if (conflict?.file) applyFiles([conflict.file], []);
         else applyFiles([], [chapter.path]);
         continue;
       }
       if (!rename) applyFiles([{ path: chapter.path, content: chapter.content, hash: chapter.hash, mtimeMs: Date.now() }], []);
       refuse(error instanceof Error && error.message ? error.message : 'The chapter could not be saved');
       return false;
+    } finally {
+      if (rename) pendingRenames.delete(chapter.path);
     }
   }
   refuse('The chapter kept changing on disk while saving. Nothing was overwritten; try again in a moment.');

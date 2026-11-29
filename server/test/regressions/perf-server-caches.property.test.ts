@@ -8,7 +8,7 @@ import { chapterKeyOf, parseChapter } from '../../../src/core/parse.ts';
 import type { SpecFileData } from '../../../src/core/types.ts';
 import { buildWorkspace, getSection } from '../../../src/core/workspace.ts';
 import { readGitState, worktreeStatus } from '../../git.ts';
-import { listSpecFiles, readSpecFile, workspaceOf } from '../../workspace.ts';
+import { listSpecFiles, readSpecFile, workspaceOf, writeSpecFile } from '../../workspace.ts';
 import { makeWorkspace, type TestWorkspace } from '../helpers.ts';
 
 let cleanups: Array<() => void> = [];
@@ -132,6 +132,23 @@ describe('a workspace kept between requests', () => {
     const after = await listSpecFiles(ws.ctx);
     expect(after.find((file) => file.path === '01-a.md')?.content).toBe('# A\n\nBBBB\n');
   }, 30_000);
+
+  it('sees a file replaced by another of the same size and an older mtime, and refuses a write based on the text it replaced', async () => {
+    const ws = setup({ 'spec/01-a.md': '# A\n\nAAAA\n' });
+    const path = join(ws.root, 'spec', '01-a.md');
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(path, old, old);
+    const first = await readSpecFile(ws.ctx, '01-a.md');
+    expect(first?.content).toBe('# A\n\nAAAA\n');
+    const replacement = join(ws.root, 'spec', '.replacement');
+    writeFileSync(replacement, '# A\n\nBBBB\n');
+    utimesSync(replacement, old, old);
+    renameSync(replacement, path);
+    expect(statSync(path).mtimeMs).toBe(old.getTime());
+    expect((await readSpecFile(ws.ctx, '01-a.md'))?.content).toBe('# A\n\nBBBB\n');
+    await expect(writeSpecFile(ws.ctx, '01-a.md', '# A\n\nCCCC\n', first!.hash)).rejects.toMatchObject({ status: 409 });
+    expect(readFileSync(path, 'utf8')).toBe('# A\n\nBBBB\n');
+  });
 
   it('names the same dirty chapters from one status call as from the whole repository read', async () => {
     const ws = setup(initialFiles());

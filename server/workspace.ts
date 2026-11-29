@@ -71,7 +71,9 @@ async function writeAtomic(target: string, content: string): Promise<void> {
 interface CachedFile {
   content: string;
   hash: string;
+  ino: number;
   mtimeMs: number;
+  ctimeMs: number;
   size: number;
   observedAt: number;
 }
@@ -88,23 +90,26 @@ function filesOf(ctx: ServerContext): Map<string, CachedFile> {
   return files;
 }
 
-async function readSpecFileAt(ctx: ServerContext, path: string): Promise<SpecFileData | null> {
+async function readSpecFileAt(ctx: ServerContext, path: string, fresh = false): Promise<SpecFileData | null> {
   try {
     const abs = join(ctx.specPath, path);
     const info = await stat(abs);
     const cached = filesOf(ctx).get(path);
     if (
+      !fresh &&
       cached &&
+      cached.ino === info.ino &&
       cached.mtimeMs === info.mtimeMs &&
+      cached.ctimeMs === info.ctimeMs &&
       cached.size === info.size &&
-      Math.floor(cached.mtimeMs / SAFE_TICK_MS) < Math.floor(cached.observedAt / SAFE_TICK_MS)
+      Math.floor(Math.max(cached.mtimeMs, cached.ctimeMs) / SAFE_TICK_MS) < Math.floor(cached.observedAt / SAFE_TICK_MS)
     ) {
       return { path, content: cached.content, hash: cached.hash, mtimeMs: info.mtimeMs };
     }
     const observedAt = Date.now();
     const content = await readFile(abs, 'utf8');
     const hash = hashText(content);
-    filesOf(ctx).set(path, { content, hash, mtimeMs: info.mtimeMs, size: info.size, observedAt });
+    filesOf(ctx).set(path, { content, hash, ino: info.ino, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, size: info.size, observedAt });
     return { path, content, hash, mtimeMs: info.mtimeMs };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -162,7 +167,7 @@ export async function writeSpecFile(
   if (baseHash !== null && typeof baseHash !== 'string') throw new HttpError(400, 'baseHash must be a string or null');
 
   const target = await resolveInsideSpec(ctx, path);
-  const current = await readSpecFileAt(ctx, path);
+  const current = await readSpecFileAt(ctx, path, true);
   const currentHash = current ? current.hash : null;
   if (currentHash !== baseHash) {
     throw new HttpError(409, 'The chapter changed on disk', { error: 'conflict', file: current });
@@ -223,7 +228,7 @@ export async function renameChapter(ctx: ServerContext, fromInput: unknown, toIn
 export async function deleteSpecFile(ctx: ServerContext, pathInput: unknown, baseHash: unknown): Promise<void> {
   const path = safeSpecPath(pathInput);
   await resolveInsideSpec(ctx, path);
-  const current = await readSpecFileAt(ctx, path);
+  const current = await readSpecFileAt(ctx, path, true);
   if (!current) throw new HttpError(404, `No chapter at ${path}`);
   if (current.hash !== baseHash) {
     throw new HttpError(409, 'The chapter changed on disk', { error: 'conflict', file: current });

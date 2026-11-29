@@ -10,20 +10,12 @@ import { Button } from '../../ui/Button';
 import { confirm } from '../../ui/confirm';
 import { TextDiff } from '../runs/DiffView';
 
-const KIND: Record<ProposalKind, string> = {
-  change: 'Rewords this section',
-  add: 'Adds a section',
-  remove: 'Removes this section and what is beneath it',
-  'new-chapter': 'Adds a chapter',
-  'remove-chapter': 'Removes this chapter',
-};
-
-const ACCEPT: Record<ProposalKind, string> = {
-  change: 'Accept',
-  add: 'Add it',
-  remove: 'Remove it',
-  'new-chapter': 'Add the chapter',
-  'remove-chapter': 'Remove the chapter',
+const KINDS: Record<ProposalKind, { word: string; accept: string }> = {
+  change: { word: 'Rewords this section', accept: 'Accept' },
+  add: { word: 'Adds a section', accept: 'Add it' },
+  remove: { word: 'Removes this section and what is beneath it', accept: 'Remove it' },
+  'new-chapter': { word: 'Adds a chapter', accept: 'Add the chapter' },
+  'remove-chapter': { word: 'Removes this chapter', accept: 'Remove the chapter' },
 };
 
 interface ProposalActions {
@@ -42,9 +34,9 @@ function ProposalCard({ proposal, readOnly, editedSince, onAccept, onDecide }: P
       destructive &&
       !(await askAboutChapter(chapterKey, () =>
         confirm({
-          title: `${KIND[proposal.kind]}: “${proposal.title}”`,
+          title: `${KINDS[proposal.kind].word}: “${proposal.title}”`,
           body: `The text is removed from ${proposal.path}.`,
-          confirmLabel: ACCEPT[proposal.kind],
+          confirmLabel: KINDS[proposal.kind].accept,
           danger: true,
         })
       ))
@@ -67,7 +59,7 @@ function ProposalCard({ proposal, readOnly, editedSince, onAccept, onDecide }: P
             <span className="block truncate text-[13px] font-medium text-ink">{proposal.title}</span>
           )}
           <p className="text-[11.5px] text-ink-3">
-            {KIND[proposal.kind]} · <span className="num">{proposal.path}</span>
+            {KINDS[proposal.kind].word} · <span className="num">{proposal.path}</span>
           </p>
         </div>
       </header>
@@ -82,7 +74,7 @@ function ProposalCard({ proposal, readOnly, editedSince, onAccept, onDecide }: P
       {!readOnly && (
         <div className="mt-2 flex gap-1.5">
           <Button variant="primary" size="sm" disabled={busy} onClick={() => void accept()}>
-            <Check size={12} /> {ACCEPT[proposal.kind]}
+            <Check size={12} /> {KINDS[proposal.kind].accept}
           </Button>
           <Button size="sm" disabled={busy} title="Leave your text as it is and take this off the list" onClick={() => void onDecide(proposal.key, 'declined')}>
             <X size={12} /> Decline
@@ -176,7 +168,7 @@ export function ProposalList({
             declined.map((proposal) => (
               <div key={proposal.key} className="flex items-center justify-between gap-2 py-0.5 text-[12px] text-ink-2">
                 <span className="min-w-0 truncate">
-                  {proposal.title} <span className="text-ink-3">· {KIND[proposal.kind].toLowerCase()}</span>
+                  {proposal.title} <span className="text-ink-3">· {KINDS[proposal.kind].word.toLowerCase()}</span>
                 </span>
                 {!readOnly && (
                   <Button variant="quiet" size="sm" className="shrink-0" onClick={() => void onDecide(proposal.key, null)}>

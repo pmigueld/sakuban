@@ -12,7 +12,7 @@ export interface SegmentedOption<T extends string> {
   title?: string;
 }
 
-export interface SegmentedProps<T extends string> {
+interface SegmentedProps<T extends string> {
   label: string;
   value: T | null;
   onValueChange: (value: T) => void;

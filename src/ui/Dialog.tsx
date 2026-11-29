@@ -7,7 +7,7 @@ import {
   DialogTitle,
 } from '@ui-sdk/react/dialog';
 
-export interface DialogProps {
+interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;

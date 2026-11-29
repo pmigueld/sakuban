@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Collapsible as CollapsibleRoot, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible';
 
-export interface CollapsibleProps {
+interface CollapsibleProps {
   title: ReactNode;
   defaultOpen?: boolean;
   open?: boolean;

@@ -9,7 +9,7 @@ import {
   createConfirm,
 } from '@ui-sdk/react/alert-dialog';
 
-export interface ConfirmOptions {
+interface ConfirmOptions {
   title: string;
   body?: ReactNode;
   confirmLabel: string;

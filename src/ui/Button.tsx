@@ -5,7 +5,7 @@ import { Tooltip } from './Tooltip';
 type ButtonVariant = 'default' | 'primary' | 'quiet' | 'danger' | 'chip';
 export type ButtonSize = 'md' | 'sm';
 
-export interface ButtonProps extends ComponentProps<typeof SdkButton> {
+interface ButtonProps extends ComponentProps<typeof SdkButton> {
   variant?: ButtonVariant;
   size?: ButtonSize;
 }

@@ -3,7 +3,7 @@ import { Search } from 'lucide-react';
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@ui-sdk/react/command';
 import { Dialog, DialogBackdrop, DialogContent } from '@ui-sdk/react/dialog';
 
-export interface CommandPaletteProps<T> {
+interface CommandPaletteProps<T> {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   label: string;

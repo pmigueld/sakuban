@@ -1,4 +1,4 @@
-import { parseChapter, slugify } from './parse';
+import { chapterKeyOf, parseChapter, slugify } from './parse';
 import { Chapter, LinkTarget, ResolvedLink, Section, SpecFileData } from './types';
 
 export interface SpecWorkspace {
@@ -35,8 +35,15 @@ function compareNatural(a: string, b: string): number {
   return ax.length - bx.length;
 }
 
-export function buildWorkspace(files: SpecFileData[]): SpecWorkspace {
-  const chapters = [...files].sort((a, b) => comparePaths(a.path, b.path)).map((file) => parseChapter(file));
+function unchangedChapter(previous: SpecWorkspace | undefined, file: SpecFileData): Chapter | null {
+  const known = previous?.chapterByKey.get(chapterKeyOf(file.path));
+  return known && known.path === file.path && known.hash === file.hash && known.content === file.content ? known : null;
+}
+
+export function buildWorkspace(files: SpecFileData[], previous?: SpecWorkspace): SpecWorkspace {
+  const chapters = [...files]
+    .sort((a, b) => comparePaths(a.path, b.path))
+    .map((file) => unchangedChapter(previous, file) ?? parseChapter(file));
   const chapterByKey = new Map<string, Chapter>();
   const sectionByRef = new Map<string, Section>();
   const sections: Section[] = [];
@@ -47,7 +54,9 @@ export function buildWorkspace(files: SpecFileData[]): SpecWorkspace {
       sections.push(section);
     }
   }
-  return { chapters, chapterByKey, sectionByRef, sections };
+  const ws = { chapters, chapterByKey, sectionByRef, sections };
+  if (previous) indexWorkspace(ws, previous);
+  return ws;
 }
 
 export function splitRef(ref: string): { chapterKey: string; sectionId: string | null } {
@@ -62,6 +71,86 @@ export function getSection(ws: SpecWorkspace, ref: string | null | undefined): S
 
 export function sectionInChapter(chapter: Chapter, id: string): Section | null {
   return chapter.sections.find((s) => s.id === id) ?? null;
+}
+
+interface Named {
+  ref: string;
+  chapterKey: string;
+  id: string;
+}
+
+interface ChapterNames {
+  signature: string;
+  all: Named[];
+  byId: Map<string, Named>;
+  bySlug: Map<string, Named[]>;
+}
+
+interface LinkIndex {
+  signatures: readonly string[];
+  keyByAlias: Map<string, string>[];
+  chapters: Map<string, ChapterNames>;
+  sectionsById: Map<string, Named[]>;
+}
+
+const namesByChapter = new WeakMap<Chapter, ChapterNames>();
+const linkIndexes = new WeakMap<SpecWorkspace, LinkIndex>();
+const outboundBySection = new WeakMap<Section, { index: LinkIndex; refs: readonly string[] }>();
+
+function appendTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
+function namesOf(chapter: Chapter): ChapterNames {
+  const known = namesByChapter.get(chapter);
+  if (known) return known;
+  const all: Named[] = [];
+  const byId = new Map<string, Named>();
+  const bySlug = new Map<string, Named[]>();
+  const pairs: string[] = [chapter.key];
+  for (const section of chapter.sections) {
+    const named = { ref: section.ref, chapterKey: section.chapterKey, id: section.id };
+    all.push(named);
+    const slug = slugify(section.title);
+    if (!byId.has(section.id)) byId.set(section.id, named);
+    appendTo(bySlug, slug, named);
+    pairs.push(section.id, slug);
+  }
+  const names = { signature: JSON.stringify(pairs), all, byId, bySlug };
+  namesByChapter.set(chapter, names);
+  return names;
+}
+
+function sameNames(index: LinkIndex, names: ChapterNames[]): boolean {
+  return index.signatures.length === names.length && names.every((n, i) => n.signature === index.signatures[i]);
+}
+
+function buildLinkIndex(chapters: Chapter[], names: ChapterNames[]): LinkIndex {
+  const keyByAlias = [new Map<string, string>(), new Map<string, string>(), new Map<string, string>()];
+  const byKey = new Map<string, ChapterNames>();
+  const sectionsById = new Map<string, Named[]>();
+  chapters.forEach((chapter, i) => {
+    chapterAliases(chapter.key).forEach((alias, rank) => {
+      if (!keyByAlias[rank].has(alias)) keyByAlias[rank].set(alias, chapter.key);
+    });
+    byKey.set(chapter.key, names[i]);
+    for (const named of names[i].all) appendTo(sectionsById, named.id, named);
+  });
+  return { signatures: names.map((n) => n.signature), keyByAlias, chapters: byKey, sectionsById };
+}
+
+function indexWorkspace(ws: SpecWorkspace, previous?: SpecWorkspace): LinkIndex {
+  const names = ws.chapters.map(namesOf);
+  const prior = previous && linkIndexes.get(previous);
+  const index = prior && sameNames(prior, names) ? prior : buildLinkIndex(ws.chapters, names);
+  linkIndexes.set(ws, index);
+  return index;
+}
+
+function linkIndexOf(ws: SpecWorkspace): LinkIndex {
+  return linkIndexes.get(ws) ?? indexWorkspace(ws);
 }
 
 export function getAncestors(ws: SpecWorkspace, section: Section): Section[] {
@@ -117,11 +206,13 @@ export function resolveChapterKey(keys: readonly string[], name: string): string
 }
 
 export function resolveChapter(ws: SpecWorkspace, name: string): Chapter | null {
-  const key = resolveChapterKey(
-    ws.chapters.map((chapter) => chapter.key),
-    name
-  );
-  return key === null ? null : (ws.chapterByKey.get(key) ?? null);
+  const wanted = name.trim().replace(/\.md$/i, '').toLowerCase();
+  if (!wanted) return null;
+  for (const aliases of linkIndexOf(ws).keyByAlias) {
+    const key = aliases.get(wanted);
+    if (key !== undefined) return ws.chapterByKey.get(key) ?? null;
+  }
+  return null;
 }
 
 export function renamedChapterName(keys: readonly string[], name: string, fromKey: string, toKey: string): string | null {
@@ -137,21 +228,22 @@ export function renamedChapterName(keys: readonly string[], name: string, fromKe
   return `${lead}${next}${extension}${trail}`;
 }
 
-function toSection(section: Section): ResolvedLink {
+function toSection(section: Named): ResolvedLink {
   return { kind: 'section', ref: section.ref, chapterKey: section.chapterKey, sectionId: section.id };
 }
 
-function pick(matches: Section[]): ResolvedLink | undefined {
+function pick(matches: Named[]): ResolvedLink | undefined {
   if (matches.length === 1) return toSection(matches[0]);
   if (matches.length > 1) return { kind: 'ambiguous', candidates: matches.map((s) => s.ref) };
   return undefined;
 }
 
-function resolveFragment(chapter: Chapter, fragment: string): ResolvedLink | undefined {
-  const byId = sectionInChapter(chapter, fragment);
+function resolveFragment(ws: SpecWorkspace, chapter: Chapter, fragment: string): ResolvedLink | undefined {
+  const index = linkIndexOf(ws).chapters.get(chapter.key);
+  if (!index) return undefined;
+  const byId = index.byId.get(fragment);
   if (byId) return toSection(byId);
-  const slug = slugify(fragment);
-  return pick(chapter.sections.filter((s) => slugify(s.title) === slug));
+  return pick(index.bySlug.get(slugify(fragment)) ?? []);
 }
 
 export function resolveLink(ws: SpecWorkspace, fromChapterKey: string, link: LinkTarget): ResolvedLink {
@@ -159,13 +251,13 @@ export function resolveLink(ws: SpecWorkspace, fromChapterKey: string, link: Lin
     const chapter = resolveChapter(ws, link.chapter);
     if (!chapter) return { kind: 'broken' };
     if (!link.sectionId) return { kind: 'chapter', chapterKey: chapter.key };
-    return resolveFragment(chapter, link.sectionId) ?? { kind: 'broken' };
+    return resolveFragment(ws, chapter, link.sectionId) ?? { kind: 'broken' };
   }
   if (!link.sectionId) return { kind: 'broken' };
   const here = ws.chapterByKey.get(fromChapterKey);
-  const local = here && resolveFragment(here, link.sectionId);
+  const local = here && resolveFragment(ws, here, link.sectionId);
   if (local) return local;
-  return pick(ws.sections.filter((s) => s.id === link.sectionId)) ?? { kind: 'broken' };
+  return pick(linkIndexOf(ws).sectionsById.get(link.sectionId) ?? []) ?? { kind: 'broken' };
 }
 
 export function resolveStoredRef(ws: SpecWorkspace, ref: string): Section | null {
@@ -204,18 +296,29 @@ export function getLineage(ws: SpecWorkspace, section: Section): LineageStep[] {
   return walk(section);
 }
 
+function outboundRefs(ws: SpecWorkspace, index: LinkIndex, section: Section): readonly string[] {
+  const known = outboundBySection.get(section);
+  if (known && known.index === index) return known.refs;
+  const refs: string[] = [];
+  for (const link of section.links) {
+    const resolved = resolveLink(ws, section.chapterKey, link);
+    if (resolved.kind === 'section' && resolved.ref !== section.ref) refs.push(resolved.ref);
+  }
+  outboundBySection.set(section, { index, refs });
+  return refs;
+}
+
 export function computeBacklinks(ws: SpecWorkspace): Map<string, string[]> {
-  const backlinks = new Map<string, string[]>();
+  const index = linkIndexOf(ws);
+  const linkers = new Map<string, Set<string>>();
   for (const section of ws.sections) {
-    for (const link of section.links) {
-      const resolved = resolveLink(ws, section.chapterKey, link);
-      if (resolved.kind !== 'section' || resolved.ref === section.ref) continue;
-      const list = backlinks.get(resolved.ref) ?? [];
-      if (!list.includes(section.ref)) list.push(section.ref);
-      backlinks.set(resolved.ref, list);
+    for (const ref of outboundRefs(ws, index, section)) {
+      const set = linkers.get(ref);
+      if (set) set.add(section.ref);
+      else linkers.set(ref, new Set([section.ref]));
     }
   }
-  return backlinks;
+  return new Map([...linkers].map(([ref, set]) => [ref, [...set]]));
 }
 
 export type NavDirection = 'prev' | 'next' | 'parent' | 'child';

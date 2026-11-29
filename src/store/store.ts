@@ -146,7 +146,7 @@ export function setState(patch: Partial<AppState> | ((current: AppState) => Part
 }
 
 export function setFiles(files: SpecFileData[], renamedRefs?: ReadonlyMap<string, string>): void {
-  const spec = buildWorkspace(files);
+  const spec = buildWorkspace(files, state.spec);
   function retainedRef(ref: string | null): string | null {
     if (!ref) return null;
     const next = renamedRefs?.get(ref) ?? ref;

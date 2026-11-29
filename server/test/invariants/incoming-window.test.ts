@@ -242,71 +242,149 @@ describe('a program that writes while Sakuban saves', () => {
   });
 });
 
-describe('under any interleaving of a save and a program’s write', () => {
+type OutsideAction = 'write' | 'rename' | 'delete';
+
+function outsideChange(action: OutsideAction, target: string, outside: string): void {
+  if (action === 'write') {
+    writeFileSync(target, outside);
+    return;
+  }
+  if (action === 'rename') {
+    const probe = join(dirname(target), '.outside-probe.tmp');
+    writeFileSync(probe, outside);
+    renameSync(probe, target);
+    return;
+  }
+  unlinkSync(target);
+}
+
+describe('the documented residual of a save', () => {
+  let ws: TestWorkspace;
+
+  beforeEach(() => {
+    control.before = null;
+    control.scheduler = null;
+    ws = makeWorkspace();
+  });
+
+  afterEach(() => {
+    control.before = null;
+    control.scheduler = null;
+    ws.cleanup();
+  });
+
+  const realTarget = () => join(realpathSync.native(ws.root), 'spec', CHAPTER);
+
+  for (const action of ['rename', 'delete'] as const) {
+    it(`loses only the ${action} still in flight between the last look and the rename`, async () => {
+      const outside = `${INTRO}A program changed the chapter.\n`;
+      const mine = `${INTRO}The author's save.\n`;
+      let fired = false;
+      control.before = (name, args) => {
+        if (name !== 'rename' || fired) return;
+        fired = true;
+        outsideChange(action, args[1] as string, outside);
+      };
+
+      const written = await writeSpecFile(ws.ctx, CHAPTER, mine, hashText(INTRO));
+
+      expect(written.content).toBe(mine);
+      expect(readFileSync(realTarget(), 'utf8')).toBe(mine);
+      expect(readQueue(ws.ctx)).toEqual([]);
+    });
+  }
+});
+
+describe('under any interleaving of a save and a program’s change', () => {
   let injections = 0;
   let windowHits = 0;
 
-  it('keeps the program’s text on disk or in the queue, wherever its write lands', async () => {
+  it('keeps the program’s change on disk or in the queue, except where the residual says it is lost', async () => {
     injections = 0;
     windowHits = 0;
     await fc.assert(
-      fc.asyncProperty(fc.scheduler(), fc.nat({ max: 20 }), fc.string({ maxLength: 24 }), async (scheduler, injectAt, note) => {
-        const ws = makeWorkspace();
-        const text = note.replace(/[\r\n]/g, ' ');
-        const outside = `${INTRO}Outside ${text}\n`;
-        const mine = `${INTRO}Author ${text}\n`;
-        const target = join(realpathSync.native(ws.root), 'spec', CHAPTER);
-        let calls = 0;
-        let injected = false;
-        try {
-          control.scheduler = scheduler as unknown as SchedulerLike;
-          control.before = () => {
-            const at = calls++;
-            if (at !== injectAt || injected) return;
-            injected = true;
-            control.scheduler?.scheduleFunction(() => {
-              writeFileSync(target, outside);
-            })();
-          };
-          const outcome = await scheduler.waitFor(writeSpecFile(ws.ctx, CHAPTER, mine, hashText(INTRO))).then(
-            (value) => ({ ok: true as const, value }),
-            (error) => ({ ok: false as const, error })
-          );
-          await scheduler.waitIdle();
-          control.before = null;
-          control.scheduler = null;
+      fc.asyncProperty(
+        fc.scheduler(),
+        fc.nat({ max: 20 }),
+        fc.constantFrom<OutsideAction>('write', 'rename', 'delete'),
+        fc.string({ maxLength: 24 }),
+        async (scheduler, injectAt, action, note) => {
+          const ws = makeWorkspace();
+          const text = note.replace(/[\r\n]/g, ' ');
+          const outside = `${INTRO}Outside ${text}\n`;
+          const mine = `${INTRO}Author ${text}\n`;
+          const target = join(realpathSync.native(ws.root), 'spec', CHAPTER);
+          let calls = 0;
+          let injected = false;
+          let injectedAt: string | null = null;
+          try {
+            control.scheduler = scheduler as unknown as SchedulerLike;
+            control.before = (name) => {
+              const at = calls++;
+              if (at !== injectAt || injected) return;
+              injected = true;
+              injectedAt = name;
+              control.scheduler?.scheduleFunction(() => outsideChange(action, target, outside))();
+            };
+            const outcome = await scheduler.waitFor(writeSpecFile(ws.ctx, CHAPTER, mine, hashText(INTRO))).then(
+              (value) => ({ ok: true as const, value }),
+              (error) => ({ ok: false as const, error })
+            );
+            await scheduler.waitIdle();
+            control.before = null;
+            control.scheduler = null;
 
-          const disk = readFileSync(target, 'utf8');
-          const queued = readQueue(ws.ctx);
-          if (!injected) {
-            expect(outcome.ok && outcome.value.content).toBe(mine);
-            expect(disk).toBe(mine);
-            expect(queued).toEqual([]);
+            const queued = readQueue(ws.ctx);
+            const diskText = existsSync(target) ? readFileSync(target, 'utf8') : null;
+            if (!injected) {
+              expect(outcome.ok && outcome.value.content).toBe(mine);
+              expect(diskText).toBe(mine);
+              expect(queued).toEqual([]);
+              return true;
+            }
+            injections += 1;
+            const queuedRemoval = queued.some((entry) => entry.proposed === null);
+            if (queued.some((entry) => entry.proposed === outside)) windowHits += 1;
+            const gap = injectedAt === 'rename';
+            if (action === 'delete') {
+              if (gap) {
+                expect(outcome.ok).toBe(true);
+                expect(diskText).toBe(mine);
+                expect(queuedRemoval).toBe(false);
+              } else {
+                expect(diskText === null || queuedRemoval, `disk: ${JSON.stringify(diskText)}`).toBe(true);
+                if (diskText !== null) expect(diskText).toBe(mine);
+              }
+            } else if (gap) {
+              expect(outcome.ok).toBe(true);
+              expect(diskText).toBe(mine);
+              if (action === 'write') expect(queued.some((entry) => entry.proposed === outside)).toBe(true);
+              else expect(queued.some((entry) => entry.proposed === outside)).toBe(false);
+            } else {
+              const kept = diskText === outside || queued.some((entry) => entry.proposed === outside);
+              expect(kept, `disk: ${JSON.stringify(diskText)}`).toBe(true);
+              if (!outcome.ok) {
+                expect((outcome.error as { status?: number }).status).toBe(409);
+                expect(diskText).toBe(outside);
+              } else if (diskText === mine) {
+                expect(queued.some((entry) => entry.proposed === outside)).toBe(true);
+              }
+            }
+            for (const entry of queued) {
+              expect(entry.base).not.toBe(entry.proposed);
+              expect(entry.who).toBe(WHILE_SAVING);
+            }
             return true;
+          } finally {
+            control.before = null;
+            control.scheduler = null;
+            ws.cleanup();
           }
-          injections += 1;
-          const kept = disk === outside || queued.some((entry) => entry.proposed === outside);
-          if (queued.some((entry) => entry.proposed === outside)) windowHits += 1;
-          expect(kept, `disk: ${JSON.stringify(disk)}`).toBe(true);
-          if (disk === mine) expect(queued.some((entry) => entry.proposed === outside)).toBe(true);
-          for (const entry of queued) {
-            expect(entry.base).not.toBe(entry.proposed);
-            expect(entry.who).toBe(WHILE_SAVING);
-          }
-          if (!outcome.ok) {
-            expect((outcome.error as { status?: number }).status).toBe(409);
-            expect(disk).toBe(outside);
-          }
-          return true;
-        } finally {
-          control.before = null;
-          control.scheduler = null;
-          ws.cleanup();
         }
-      }),
-      { numRuns: 30 }
+      ),
+      { numRuns: 40 }
     );
     expect(injections).toBeGreaterThan(0);
     expect(windowHits).toBeGreaterThan(0);
-  }, 120_000);
+  }, 180_000);
 });

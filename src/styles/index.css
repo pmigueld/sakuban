@@ -1,4 +1,4 @@
-@layer ui-sdk, theme, base, components, looks, utilities;
+@layer ui-sdk, theme, base, components, utilities;
 
 @import "tailwindcss";
 @import "./roles.css";

@@ -27,31 +27,17 @@ function gitEnv(extra?: Record<string, string | undefined>): NodeJS.ProcessEnv {
   return env;
 }
 
-export function git(cwd: string, args: string[], input?: string | GitOptions): Promise<GitResult> {
-  const options: GitOptions = typeof input === 'string' ? { input } : (input ?? {});
+function gitProcess(
+  cwd: string,
+  args: string[],
+  input: string | undefined,
+  env?: Record<string, string | undefined>
+): Promise<{ stdout: Buffer; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       'git',
       args,
-      { cwd, maxBuffer: 256 * 1024 * 1024, env: gitEnv(options.env) },
-      (error, stdout, stderr) => {
-        if (error && typeof (error as NodeJS.ErrnoException).code === 'string') {
-          reject(error);
-          return;
-        }
-        resolve({ stdout, stderr, code: error ? ((error as { code?: number }).code ?? 1) : 0 });
-      }
-    );
-    closeStdin(child.stdin, options.input);
-  });
-}
-
-function gitBuffer(cwd: string, args: string[], input?: string): Promise<{ stdout: Buffer; stderr: string; code: number }> {
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      'git',
-      args,
-      { cwd, maxBuffer: 256 * 1024 * 1024, env: gitEnv(), encoding: 'buffer' },
+      { cwd, maxBuffer: 256 * 1024 * 1024, env: gitEnv(env), encoding: 'buffer' },
       (error, stdout, stderr) => {
         if (error && typeof (error as NodeJS.ErrnoException).code === 'string') {
           reject(error);
@@ -62,6 +48,16 @@ function gitBuffer(cwd: string, args: string[], input?: string): Promise<{ stdou
     );
     closeStdin(child.stdin, input);
   });
+}
+
+export async function git(cwd: string, args: string[], input?: string | GitOptions): Promise<GitResult> {
+  const options: GitOptions = typeof input === 'string' ? { input } : (input ?? {});
+  const result = await gitProcess(cwd, args, options.input, options.env);
+  return { stdout: result.stdout.toString('utf8'), stderr: result.stderr, code: result.code };
+}
+
+function gitBuffer(cwd: string, args: string[], input?: string) {
+  return gitProcess(cwd, args, input);
 }
 
 function closeStdin(stdin: Writable | null | undefined, input: string | undefined): void {

@@ -109,6 +109,10 @@ export async function listSpecFiles(ctx: ServerContext): Promise<SpecFileData[]>
   return files.filter((f): f is SpecFileData => f !== null);
 }
 
+export async function readSpecFile(ctx: ServerContext, path: string): Promise<SpecFileData | null> {
+  return readSpecFileAt(ctx, safeSpecPath(path));
+}
+
 export async function writeSpecFile(
   ctx: ServerContext,
   pathInput: unknown,

@@ -10,6 +10,6 @@
 
 **A counterexample is a test expected to fail** (`it.fails`), shrunk to its shortest input, until the bug is fixed; the fix turns it into a plain test.
 
-**What the models assume.** The page keeps in step with the server because the event stream delivers in order (one EventSource connection); if delivery could reorder, events would need versions. A program outside Sakuban that writes a chapter between a change's read and its rename is overwritten: the base-hash check narrows that window but does not close it.
+**What the models assume.** The page keeps in step with the server because the event stream delivers in order (one EventSource connection); if delivery could reorder, events would need versions. A program outside Sakuban that writes a chapter between a change's read and its rename is queued for review instead of being overwritten (ADR 0025), except for a write still in flight at the instant of the rename. `SpecWrites` is checked with `OutsideAtAnyTime = TRUE` and says so as `NoLostOutsideWrite`.
 
 **A check must be able to fail.** A generator that a filter empties, a walk that drops the transitions a check reads, or a property that draws one branch of a small choice per run shows nothing. Small choices are enumerated inside each run, filters are `fc.pre` so discarded inputs are counted, and each machine's file asserts that every event its checks name was seen on a transition.

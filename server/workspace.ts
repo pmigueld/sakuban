@@ -5,7 +5,7 @@ import { dirname, join, posix, relative, sep } from 'node:path';
 import { rewriteLinkChapters } from '../src/core/edit.ts';
 import { hashText } from '../src/core/hash.ts';
 import { chapterKeyOf } from '../src/core/parse.ts';
-import { renamedChapterName } from '../src/core/workspace.ts';
+import { buildWorkspace, renamedChapterName, type SpecWorkspace } from '../src/core/workspace.ts';
 import type { RepositoryState, SpecFileData } from '../src/core/types.ts';
 import { HttpError, type ServerContext } from './context.ts';
 import { readGitState, repoInfo, repositoryMark, repositoryState, type RepoInfo } from './git.ts';
@@ -77,6 +77,14 @@ async function readSpecFileAt(ctx: ServerContext, path: string): Promise<SpecFil
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
+}
+
+const lastWorkspace = new WeakMap<ServerContext, SpecWorkspace>();
+
+export function workspaceOf(ctx: ServerContext, files: SpecFileData[]): SpecWorkspace {
+  const workspace = buildWorkspace(files, lastWorkspace.get(ctx));
+  lastWorkspace.set(ctx, workspace);
+  return workspace;
 }
 
 export async function listSpecFiles(ctx: ServerContext): Promise<SpecFileData[]> {

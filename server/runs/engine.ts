@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,7 +26,7 @@ import type {
   WorktreeInfo,
 } from '../../src/core/types.ts';
 import { emptyUsage } from '../../src/core/types.ts';
-import { buildWorkspace, resolveStoredRef } from '../../src/core/workspace.ts';
+import { resolveStoredRef } from '../../src/core/workspace.ts';
 import {
   agentEnv,
   agentSpecs,
@@ -67,6 +67,7 @@ import {
 } from './lifecycle.ts';
 import { createParser, type AgentParser, type ParsedEvent } from './parsers.ts';
 import { groupAlive, signalGroup } from './process-group.ts';
+import { workspaceOf } from '../workspace.ts';
 import { collectPlace, leftoversMessage, makePlace, placeExists, placeName, preparePlace, removePlace, stopPlace, type PlaceLaunch } from './places.ts';
 
 export interface PlaceOps {
@@ -138,6 +139,28 @@ export function processStartTime(pid: number, fixedWording = true): string | nul
   } catch {
     return null;
   }
+}
+
+function processStartTimes(pids: number[]): Promise<Map<number, string | null>> {
+  return new Promise((settle) => {
+    execFile(
+      'ps',
+      ['-o', 'pid=', '-o', 'lstart=', '-p', pids.join(',')],
+      { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', LANG: 'C', TZ: 'UTC' } },
+      (error, stdout) => {
+        if (error) {
+          settle(new Map());
+          return;
+        }
+        const found = new Map<number, string | null>();
+        for (const line of stdout.split('\n')) {
+          const match = /^\s*(\d+)\s+(.+?)\s*$/.exec(line);
+          if (match) found.set(Number(match[1]), match[2]);
+        }
+        settle(found);
+      }
+    );
+  });
 }
 
 export function processAlive(pid: number, startTime: string | null): boolean {
@@ -225,6 +248,20 @@ function lastLines(file: string, count: number): string {
 
 function now(): string {
   return new Date().toISOString();
+}
+
+export function branchNameFor(namespace: string, sectionId: string, runId: string): string {
+  const slug =
+    sectionId
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/\.{2,}/g, '.')
+      .replace(/^[-.]+|[-.]+$/g, '')
+      .replace(/\.lock$/, '')
+      .slice(0, 40)
+      .replace(/[-.]+$/, '') || 'section';
+  return `${namespace}${slug}-${runId}`;
 }
 
 function modifiedAt(file: string): number | null {
@@ -352,6 +389,8 @@ export class RunEngine {
     },
   });
   private takeover: Promise<void> | null = null;
+  private startTimeQueue: Array<{ pid: number; settle: (value: string | null) => void }> = [];
+  private startTimesScheduled = false;
   private readonly continuing = new Set<string>();
   private prefix = '';
   private timer: NodeJS.Timeout | null = null;
@@ -591,22 +630,11 @@ export class RunEngine {
     });
   }
 
-  private async branchName(top: string, sectionId: string, runId: string): Promise<string> {
-    const slug =
-      sectionId
-        .toLowerCase()
-        .normalize('NFKD')
-        .replace(/[^a-z0-9._-]+/g, '-')
-        .replace(/\.{2,}/g, '.')
-        .replace(/^[-.]+|[-.]+$/g, '')
-        .replace(/\.lock$/, '')
-        .slice(0, 40)
-        .replace(/[-.]+$/, '') || 'section';
+  private async branchNamespace(top: string): Promise<string> {
     const exists = async (ref: string) => (await git(top, ['rev-parse', '--verify', '--quiet', ref])).code === 0;
-    const namespace = !(await exists('refs/heads/sakuban')) ? 'sakuban/' : !(await exists('refs/heads/sakuban-runs')) ? 'sakuban-runs/' : 'sakuban-run-';
-    const name = `${namespace}${slug}-${runId}`;
-    if ((await git(top, ['check-ref-format', '--branch', name])).code === 0) return name;
-    return `${namespace}run-${runId}`;
+    if (!(await exists('refs/heads/sakuban'))) return 'sakuban/';
+    if (!(await exists('refs/heads/sakuban-runs'))) return 'sakuban-runs/';
+    return 'sakuban-run-';
   }
 
   private publish(run: Run): void {
@@ -627,6 +655,26 @@ export class RunEngine {
 
   private status(id: string, text: string, isError = false): void {
     this.emit(id, [{ kind: isError ? 'error' : 'status', text, ...(isError ? { isError: true } : {}) }]);
+  }
+
+  private startTimeFor(pid: number): Promise<string | null> {
+    return new Promise((settle) => {
+      this.startTimeQueue.push({ pid, settle });
+      if (this.startTimesScheduled) return;
+      this.startTimesScheduled = true;
+      setImmediate(() => {
+        this.startTimesScheduled = false;
+        void this.settleStartTimes();
+      });
+    });
+  }
+
+  private async settleStartTimes(): Promise<void> {
+    const queue = this.startTimeQueue;
+    this.startTimeQueue = [];
+    if (queue.length === 0) return;
+    const found = await processStartTimes(queue.map(({ pid }) => pid));
+    for (const { pid, settle } of queue) settle(found.get(pid) ?? null);
   }
 
   async start(body: unknown): Promise<Run[]> {
@@ -652,7 +700,7 @@ export class RunEngine {
     }
 
     const snapshot = await this.snapshot(repo, true);
-    const ws = buildWorkspace(snapshot.files);
+    const ws = workspaceOf(this.ctx, snapshot.files);
     const compiled = compileContext(ws, sectionRef, scope as RunScope, { specDir: this.ctx.specDir });
     if (!compiled) throw new HttpError(404, `There is no section ${sectionRef} in the specification`);
     if (expected && expected !== compiled.revision) {
@@ -661,10 +709,11 @@ export class RunEngine {
       throw new HttpError(409, message, { error: message, revision: compiled.revision });
     }
     const section = ws.sectionByRef.get(compiled.targetRef)!;
+    const namespace = await this.branchNamespace(repo.toplevel);
 
     const runs: Run[] = [];
     try {
-      for (const target of targets) runs.push(await this.createRun(repo, snapshot, compiled, section, scope as RunScope, target));
+      for (const target of targets) runs.push(await this.createRun(repo, snapshot, compiled, section, scope as RunScope, target, namespace));
     } finally {
       this.pump();
     }
@@ -677,7 +726,8 @@ export class RunEngine {
     compiled: NonNullable<ReturnType<typeof compileContext>>,
     section: { id: string; title: string },
     scope: RunScope,
-    target: { agent: Awaited<ReturnType<typeof getAgent>>; model: string | null; effort: string | null }
+    target: { agent: Awaited<ReturnType<typeof getAgent>>; model: string | null; effort: string | null },
+    namespace: string
   ): Promise<Run> {
     const id = newRunId();
     const run: Run = {
@@ -708,7 +758,7 @@ export class RunEngine {
       startCommit: snapshot.startCommit,
       startBranch: snapshot.startBranch,
       baseCommit: snapshot.baseCommit,
-      branch: await this.branchName(repo.toplevel, section.id, id),
+      branch: branchNameFor(namespace, section.id, id),
       worktreePath: join(this.ctx.worktreeDir, id),
       worktreeRemoved: false,
       usage: emptyUsage(),
@@ -730,6 +780,7 @@ export class RunEngine {
       await life.ended;
     } else if (isolation === 'off') {
       life.actor.send({ type: 'READY' });
+      this.pump();
     } else {
       if (this.ctx.scripts.setup || this.ctx.scripts.check) {
         this.status(id, 'The workspace’s setup and check commands are not run for an isolated run: they would run its code on your machine');
@@ -960,7 +1011,7 @@ export class RunEngine {
     }
     child.unref();
     const pid = child.pid;
-    const startTime = processStartTime(pid);
+    const startTime = await this.startTimeFor(pid);
     const stdoutOffset = existsSync(paths.stdout) ? fstatSize(paths.stdout) : 0;
     const stderrOffset = existsSync(paths.stderr) ? fstatSize(paths.stderr) : 0;
     this.store.writeProc(id, { pid, startTime, spawnedAt: now(), stdoutOffset, stderrOffset });
@@ -1762,7 +1813,7 @@ export class RunEngine {
     parent: Run
   ): Promise<{ section: { id: string; title: string }; compiled: NonNullable<ReturnType<typeof compileContext>> }> {
     const snapshot = await this.snapshot(repo, false);
-    const ws = buildWorkspace(snapshot.files);
+    const ws = workspaceOf(this.ctx, snapshot.files);
     const section = resolveStoredRef(ws, parent.sectionRef);
     if (!section) throw new HttpError(409, 'The section this run implemented is no longer in the specification.');
     const compiled = compileContext(ws, section.ref, parent.scope, { specDir: this.ctx.specDir })!;

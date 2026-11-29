@@ -60,7 +60,7 @@ process.on('SIGTERM', () => stop('SIGTERM'));
 
 async function runFile(file: string): Promise<Result> {
   const started = performance.now();
-  const child = Bun.spawn([process.execPath, 'test', '--no-orphans', ...passed, `./${file}`], {
+  const child = Bun.spawn([process.execPath, 'test', ...passed, `./${file}`], {
     cwd: ROOT,
     env: { ...process.env, ...run.env },
     stdin: 'ignore',

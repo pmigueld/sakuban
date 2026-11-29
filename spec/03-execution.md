@@ -172,12 +172,6 @@ Accepting a proposal writes that one section into the document. Declining takes 
 
 Markers and status belong to the author, so a run that only changes them proposes nothing. Changes that are not a section's own text (front matter, a chapter's opening text, sections moved around) are not offered one by one; the comparison of the whole file shows them.
 
-### From any branch <!-- section:id="branch-proposals" status="done" -->
-
-Specification edits do not only come from runs. An agent in a [[00-vision#alongside-chat|chat harness]] works on a branch of its own, and so does a person. Any local branch that changed the specification can be reviewed the way a run is: its changes to specification files, from where it left the author's current commit (their merge base) to its tip, are listed as proposals, compared with the author's text as it is now, and accepted or declined one by one.
-
-Nothing is checked out and nothing on the branch changes. The decisions are kept in the author's own Sakuban folder, by branch, since a branch name can come from anyone's repository and a decision is the author's alone. A run's own branch is reviewed through its run.
-
 ## Usage <!-- section:id="usage" status="done" -->
 
 Every run reports four token counts, taken from the agent's own accounting and never estimated:
@@ -195,13 +189,7 @@ Cost is what the agent computes from list prices. On a subscription login it is 
 
 ## Verdict <!-- section:id="verdict" status="done" -->
 
-The author can mark a run as adopted or rejected. The verdict is the author's record of what was kept; over time the ledger shows which models' work survives.
-
-## The ledger <!-- section:id="ledger" status="done" -->
-
-The ledger is every run in the workspace. It is stored as plain files under `.sakuban/runs/`: for each run a JSON record, the context it was given, the agent's raw output, and the parsed log. The folder is local to the machine and ignored by git.
-
-The ledger answers, for any run: which revision of which section it implemented, with which model, on which branch and worktree, what it cost in tokens, and what it changed.
+The author can mark a run as adopted or rejected. The verdict is the author's record of what was kept; the section's Runs tab shows the verdict given to each of its runs.
 
 ## History <!-- section:id="history" status="done" -->
 

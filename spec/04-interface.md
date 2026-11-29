@@ -18,7 +18,7 @@ Either side column can be closed, leaving only the document. The centre column n
 
 The centre column shows the specification in one of two ways: as [[#columns-view|columns]], a tree of cards, or as [[#document-view|the document]], the same sections as one flowing page. Columns is what a workspace opens in; the reader's last choice is remembered. The selection carries over when switching, and the margin stays beside either.
 
-The header holds the workspace name, the current git branch with a count of chapters that have uncommitted changes, a count of runs in progress, the switch between the columns, the document and the [[#ledger-view|ledger]], and the quick switcher.
+The header holds the workspace name, the current git branch with a count of chapters that have uncommitted changes, a count of runs in progress, the switch between the columns and the document, and the quick switcher. The count of runs in progress is a way in as well: it opens the run when one is going, and lists them by section and agent when several are, each opening its run.
 
 ## The document <!-- section:id="document-view" status="done" -->
 
@@ -50,9 +50,9 @@ Pressing Enter on the selected section, or double-clicking it, replaces its rend
 
 Cmd or Ctrl + Enter saves. Escape closes an editor in which nothing was changed; once the text has changed it asks first, and a second Escape discards while typing on keeps the text. While a save is under way the text cannot be changed and saving again does nothing, so a draft is written once.
 
-The editor belongs to the workspace, not to the view that shows it. Changing between the columns and the document keeps it open with its text. Everything that leaves it saves the draft first rather than losing it: selecting another section, editing another one, opening the chapter's raw text, the ledger or a comparison, following a run to another section, turning on reading mode, and starting a run, which is then given the text just saved. If the draft cannot be saved, the editor stays open with the text and the reason, the author stays where they were, reading mode stays off, and no run is started.
+The editor belongs to the workspace, not to the view that shows it. Changing between the columns and the document keeps it open with its text. Everything that leaves it saves the draft first rather than losing it: selecting another section, editing another one, opening the chapter's raw text or a comparison, following a run to another section, turning on reading mode, and starting a run, which is then given the text just saved. If the draft cannot be saved, the editor stays open with the text and the reason, the author stays where they were, reading mode stays off, and no run is started.
 
-A chapter can also be opened as raw text and edited whole, under the same rules. It has no box of its own, and its Save and Discard stay in view beneath it however long the file is. Escape asks before changed text is discarded. Everything that leaves it saves first: another chapter's raw text, a section's editor, the columns, the ledger or a comparison, a run followed elsewhere, reading mode, starting a run, renaming the chapter, and its own button pressed again. Selecting a section does not leave it. It is saved against the file as it was when it was opened, so a change made on disk meanwhile is never written over: the editor says so as soon as the file changes, the save is refused, and the text is kept.
+A chapter can also be opened as raw text and edited whole, under the same rules. It has no box of its own, and its Save and Discard stay in view beneath it however long the file is. Escape asks before changed text is discarded. Everything that leaves it saves first: another chapter's raw text, a section's editor, the columns or a comparison, a run followed elsewhere, reading mode, starting a run, renaming the chapter, and its own button pressed again. Selecting a section does not leave it. It is saved against the file as it was when it was opened, so a change made on disk meanwhile is never written over: the editor says so as soon as the file changes, the save is refused, and the text is kept.
 
 A copy open in a browser asks before its page is closed while an editor holds unsaved text.
 
@@ -112,7 +112,7 @@ Each agent says how its runs are [[03-execution#isolation|isolated]], in a word 
 
 In a copy of Sakuban that [[05-server#run-mode|only reads runs]], the launcher is replaced by one line saying that agents run from the desktop app, and nothing that starts, stops or changes a run is offered anywhere. Everything that can be read still can.
 
-Below it are the section's runs, newest first. Each shows the model, status and, for a failed run, [[03-execution#endings|why it failed]], duration, the four token counts as figures, lines added and removed, whether it proposes changes to the specification, whether its check passed, the verdict, and a mark when the specification has changed since. Runs of a chain higher up that cover this section are listed beneath. Ticking two or more runs enables [[#compare|Compare]]. If the record of runs cannot be read, the tab and the ledger say so, with the reason, and do not claim that nothing has been run.
+Below it are the section's runs, newest first. Each shows the model, status and, for a failed run, [[03-execution#endings|why it failed]], duration, the four token counts as figures, lines added and removed, whether it proposes changes to the specification, whether its check passed, the verdict, and a mark when the specification has changed since. Runs of a chain higher up that cover this section are listed beneath. Ticking two or more runs enables [[#compare|Compare]]. This tab is where runs are seen, beside the section they belong to; there is no separate list of every run. If the record of runs cannot be read, the tab says so, with the reason, and does not claim that nothing has been run.
 
 Token counts are shown as figures rather than a proportional bar: cache reads are routinely a hundred times larger than everything else, and a bar would hide the numbers that matter.
 
@@ -135,14 +135,6 @@ The sections this one links to, with broken and ambiguous links called out, and 
 Compare lays runs side by side as columns, with the section's text pinned as the first column: the instruction on the left, the answers to its right. While it is open no view is chosen in the header, and choosing any of them leaves it.
 
 Each run column shows the model, status and why a failed run failed, duration, cost, the four token counts with a bar scaled to the largest among the compared runs, the revision of the specification it was given, files and lines changed, whether its check passed, the verdict, and the closing summary. The first column lists every file changed by any of the runs; choosing a file shows each run's diff of that file in its column, so the same change can be read across models. Runs made against different revisions can be compared; each says so.
-
-## Ledger view <!-- section:id="ledger-view" status="done" -->
-
-The ledger view replaces the document with a table of every run in the workspace: section, model, status with why a failed run failed and whether its check passed, verdict, when, duration, the four token counts, cost, lines changed, revision and branch. It totals the token counts and cost, can be filtered by status and by chapter, and each row opens its run.
-
-Beneath the table, the worktrees currently on disk are listed with their branches and the runs they belong to.
-
-Beneath them are the other branches that [[03-execution#branch-proposals|changed the specification]], such as a chat harness's, each with its tip and how many proposals it has left. Opening one shows its proposals as a run's are shown, each compared with the author's text and accepted or declined on its own. This works in a copy that only reads runs too: accepting a proposal is editing the document.
 
 ## Staying in step <!-- section:id="in-step" status="done" -->
 
@@ -177,7 +169,7 @@ These belong to the document. While a menu, a tab strip, the contents tree, a se
 
 ## Appearance <!-- section:id="appearance" status="done" -->
 
-There is one look, **Modern**: quiet, with hairlines instead of weight and one accent. It comes in three sets of colours, each with a light and a dark side: **Neutral**, its own greys; **Catppuccin**, Latte in light and Mocha in dark; and **Solarized**, Solarized Light and Solarized Dark. It follows the system's light or dark unless the reader pins one. The theme named Retro, a walnut desk and cream index cards, was removed on 2026-11-29; a reader who had chosen it now sees Modern.
+There is one look, **Modern**: quiet, with hairlines instead of weight and one accent. It comes in three sets of colours, each with a light and a dark side: **Neutral**, its own greys; **Catppuccin**, Latte in light and Mocha in dark; and **Solarized**, Solarized Light and Solarized Dark. It follows the system's light or dark unless the reader pins one.
 
 The accent colour is a separate choice and applies to every set of colours. It keeps its name in every set and takes that set's nearest hue: Emerald is Catppuccin's green and Solarized's cyan. The document face is a serif, code and figures a monospace with tabular numerals, and the interface face is the theme's.
 

@@ -18,10 +18,9 @@ Sakuban is the next step after that directory. The files stay. They gain a readi
 
 ## Alongside a chat <!-- section:id="alongside-chat" status="done" -->
 
-Chat harnesses such as T3 Code and Cindy are good at what Sakuban deliberately is not: the back and forth of a thread, steering an agent while it works, reaching the machine from a phone. Sakuban does not try to be one. It keeps the specification, starts runs that can be compared, and takes back what a thread changed in the specification.
+Chat harnesses such as T3 Code and Cindy are good at what Sakuban deliberately is not: the back and forth of a thread, steering an agent while it works, reaching the machine from a phone. Sakuban does not try to be one. It keeps the specification and starts runs that can be compared.
 
 - Any agent can be handed exactly the slice it should read, with the same compiler a run uses: `sakuban context`, see [[02-context]].
-- Specification edits made on any branch, a harness thread's included, come back as [[03-execution#branch-proposals|proposals]] the author accepts or declines one by one.
 - Agents run from the [[06-desktop|desktop app]]. A copy of Sakuban opened in a browser shows the document and the record of runs, and starts nothing, see [[05-server#run-mode|Running agents or only reading]].
 
 A thread outside Sakuban is not a run, and nothing typed into it becomes part of the specification by itself, see [[#author-owns]].
@@ -46,7 +45,7 @@ The document is the centre of the screen and reads like a document: one measure,
 
 ### Nothing is hidden <!-- section:id="nothing-hidden" status="done" -->
 
-Being in the background is not the same as being out of reach. Every run keeps its branch, its worktree, the exact context it was given, the command that started it, its log, its diff and its token counts. All of it is one click from the section it belongs to. See [[03-execution#ledger|The ledger]].
+Being in the background is not the same as being out of reach. Every run keeps its branch, its worktree, the exact context it was given, the command that started it, its log, its diff and its token counts. All of it is one click from the section it belongs to. See [[04-interface#runs-tab|the Runs tab]].
 
 ### Plain files, plain git <!-- section:id="plain-files" status="done" -->
 
@@ -74,4 +73,3 @@ Because a run has no input other than the specification, the same slice can be g
 | Revision | A short hash naming the exact specification text a slice or chain compiles to. |
 | Run | One model implementing one slice or chain, in its own worktree. |
 | Proposal | A change to the specification made by an agent in its worktree, waiting for the author. |
-| Ledger | The record of all runs. |

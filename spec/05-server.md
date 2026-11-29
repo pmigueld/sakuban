@@ -99,7 +99,6 @@ Configuration is split by whether it can run a command.
 | `~/.sakuban/state/<workspace>/<id>.pi/` | The empty folder Pi starts in for a container run | No |
 | `~/.sakuban/state/<workspace>/<id>.stage/` | The copy of a sandbox run's branch that its sandbox is made from | No |
 | `~/.sakuban/state/<workspace>/pi-sessions/` | Pi's sessions for container runs | No |
-| `~/.sakuban/state/<workspace>/branch-decisions.json` | The author's decisions on proposals from branches | No |
 | `~/.sakuban/pi/container-tools-<hash>.ts` | The extension that sends Pi's tools into a run's container | No |
 | Docker volume and container `sakuban-<id>`; sandbox `sakuban-<id>` | An isolated run's copy of its work | No |
 
@@ -111,7 +110,7 @@ Configuration is split by whether it can run a command.
 
 A record is read only if this machine created the run, which Sakuban notes in the author's own folder where a repository cannot write, and only if its worktree and branch are the ones made for that run. Anything else in `.sakuban/runs/` is ignored and reported once in the server's output. The process id of a run in progress is kept in the author's folder for the same reason.
 
-The note is kept per workspace folder. Moving the workspace, or pointing Sakuban at another settings folder, leaves earlier runs out of the ledger; their branches remain in the repository.
+The note is kept per workspace folder. Moving the workspace, or pointing Sakuban at another settings folder, leaves earlier runs unread, so they are not shown; their branches remain in the repository.
 
 ## API <!-- section:id="api" status="done" -->
 
@@ -161,14 +160,6 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 
 A server that only reads runs answers the routes that change a run with 409 and the reason.
 
-### Branches <!-- section:id="api-branches" status="done" -->
-
-| Route | Purpose |
-| --- | --- |
-| `GET /branches` | Local branches, other than runs' own, that changed the specification since they left the author's current commit, with their tip and when it was made. |
-| `GET /branches/proposals?branch=` | Each specification file the branch changed, as it was at the merge base and as the branch has it, with the author's decisions so far. |
-| `POST /branches/proposals` | Record that one of a branch's proposals was accepted or declined, or forget the decision. Body: `branch`, `key`, `decision`. |
-
 ### History <!-- section:id="api-history" status="done" -->
 
 | Route | Purpose |
@@ -176,4 +167,3 @@ A server that only reads runs answers the routes that change a run with 409 and 
 | `GET /history?path=` | Commits touching a chapter, or the whole specification when `path` is omitted. |
 | `GET /history/section?ref=` | The versions of one section, newest first, each with its source text. The working copy is the first entry when it differs from the last commit. |
 | `POST /checkpoint` | Commit the specification folder. Body: `message`. |
-| `GET /git/worktrees` | Worktrees on disk and their branches. |

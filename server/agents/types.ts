@@ -3,7 +3,7 @@ import type { AgentParser } from '../runs/parsers.ts';
 import type { ParserKind, PromptMode } from '../agents.ts';
 import type { AgentConfig } from '../context.ts';
 
-export interface AgentCapabilities {
+interface AgentCapabilities {
   resumeSession: boolean;
   presetSessionId: boolean;
   reportsUsage: boolean;
@@ -44,11 +44,11 @@ export interface LaunchPlan {
   stdin: boolean;
 }
 
-export type RunExecutable = (args: string[], timeoutMs: number) => Promise<string | null>;
+type RunExecutable = (args: string[], timeoutMs: number) => Promise<string | null>;
 
-export type ReadBackOutcome = 'read' | 'unreadable' | 'unparsable' | 'skipped';
+type ReadBackOutcome = 'read' | 'unreadable' | 'unparsable' | 'skipped';
 
-export interface ReadBackInput {
+interface ReadBackInput {
   executable: string;
   cwd: string;
   env: NodeJS.ProcessEnv;

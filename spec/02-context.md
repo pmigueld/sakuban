@@ -73,7 +73,7 @@ The context is one text document: a short fixed brief followed by the parts in t
 </sakuban_run>
 ```
 
-If the specification text itself contains one of the closing tags, as this section does, every tag is given a numeric suffix that the text does not contain, and the brief names the tags actually used. The quoted text is never altered.
+If specification text that the context carries — a quoted block or an outline title — or the specification folder named in the brief contains one of the tags, as this section does, every tag is given a numeric suffix that none of them contains, and the brief names the tags actually used. The quoted text is never altered.
 
 ### The brief <!-- section:id="brief" status="done" -->
 

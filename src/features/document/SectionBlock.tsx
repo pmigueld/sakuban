@@ -19,9 +19,12 @@ import { RUN_STATUS_LABEL } from '../../lib/runs';
 import { IconButton } from '../../ui/Button';
 import { confirm } from '../../ui/confirm';
 import { Menu, type MenuItem } from '../../ui/Menu';
+import { shortcutKey, shortcutKeys } from '../shell/shortcuts';
 import { InlineMarkdown, Markdown } from './Markdown';
 import type { EditSessionActor } from '../../store/editSessionMachine';
+import { SectionIncomingBadge } from '../incoming/Incoming';
 import { DraftEditor } from './DraftEditor';
+import { sectionActionsMenu } from './sectionActions';
 
 export function sectionDomId(ref: string): string {
   return `sec:${ref}`;
@@ -54,7 +57,9 @@ async function confirmRemoveSection(section: Section): Promise<void> {
   const recorded = runs.filter((run) => run.sectionRef === section.ref).length;
   const after = [
     linking > 0 ? `${plural(linking, 'section')} ${linking === 1 ? 'links' : 'link'} to it and will point at nothing.` : null,
-    recorded > 0 ? `Its ${plural(recorded, 'run')} ${recorded === 1 ? 'stays' : 'stay'} in the ledger.` : null,
+    recorded > 0
+      ? `Its ${plural(recorded, 'run')} ${recorded === 1 ? 'stays' : 'stay'} in the record and ${recorded === 1 ? 'is' : 'are'} listed under the section again when Undo brings it back.`
+      : null,
     'Undo brings it back.',
   ]
     .filter((sentence) => sentence !== null)
@@ -73,11 +78,11 @@ async function confirmRemoveSection(section: Section): Promise<void> {
 export function sectionMenu(section: Section): MenuItem[] {
   const ref = section.ref;
   return [
-    { label: 'Add section above', icon: <Plus size={14} />, hint: '⌘ ⇧ Enter', onSelect: () => void addSectionAbove(ref) },
-    { label: 'Add section below', icon: <Plus size={14} />, hint: '⌘ Enter', onSelect: () => void addSection(ref, false) },
-    { label: 'Add subsection', icon: <CornerDownRight size={14} />, hint: '⌘ →', disabled: section.level >= 6, onSelect: () => void addSection(ref, true) },
-    { label: 'Move up', icon: <ArrowUp size={14} />, hint: '⌥ ↑', separated: true, onSelect: () => void reorderSection(ref, 'up') },
-    { label: 'Move down', icon: <ArrowDown size={14} />, hint: '⌥ ↓', onSelect: () => void reorderSection(ref, 'down') },
+    { label: 'Add section above', icon: <Plus size={14} />, hint: shortcutKeys('add-above'), onSelect: () => void addSectionAbove(ref) },
+    { label: 'Add section below', icon: <Plus size={14} />, hint: shortcutKeys('add-below'), onSelect: () => void addSection(ref, false) },
+    { label: 'Add subsection', icon: <CornerDownRight size={14} />, hint: shortcutKeys('add-subsection'), disabled: section.level >= 6, onSelect: () => void addSection(ref, true) },
+    { label: 'Move up', icon: <ArrowUp size={14} />, hint: shortcutKeys('move-up'), separated: true, onSelect: () => void reorderSection(ref, 'up') },
+    { label: 'Move down', icon: <ArrowDown size={14} />, hint: shortcutKeys('move-down'), onSelect: () => void reorderSection(ref, 'down') },
     { label: 'Promote', icon: <IndentDecrease size={14} />, disabled: section.level <= 1, onSelect: () => void shiftLevel(ref, -1) },
     { label: 'Demote', icon: <IndentIncrease size={14} />, disabled: section.level >= 6, onSelect: () => void shiftLevel(ref, 1) },
     ...SECTION_STATUSES.map(
@@ -110,6 +115,7 @@ export const SectionBlock = memo(function SectionBlock({
   runStatus,
 }: SectionBlockProps) {
   const editing = editor !== null;
+  const selected = mark === 'selected';
   const countLabel = plural(runCount, 'run');
   const statusLabel = runStatus && RUN_STATUS_LABEL[runStatus].toLowerCase();
   const Heading = `h${Math.min(section.level, 6)}` as 'h1';
@@ -121,7 +127,9 @@ export const SectionBlock = memo(function SectionBlock({
       data-ref={section.ref}
       data-editing={editing || undefined}
       className={classes}
-      aria-current={mark === 'selected' ? 'true' : undefined}
+      tabIndex={-1}
+      aria-label={selected ? section.title : undefined}
+      aria-current={selected ? 'true' : undefined}
       onClick={(event) => {
         if (isInteractive(event.target) || window.getSelection()?.toString()) return;
         if (mark !== 'selected') select(section.ref);
@@ -141,6 +149,7 @@ export const SectionBlock = memo(function SectionBlock({
               <InlineMarkdown text={section.title} chapterKey={chapter.key} />
             </Heading>
             <div className="sec-meta">
+              <SectionIncomingBadge sectionRef={section.ref} place="page" />
               {section.status && (
                 <span className="inline-flex items-center gap-1.5" title={`Status: ${section.status}`}>
                   <span className="ui-dot" data-status={section.status} />
@@ -161,24 +170,50 @@ export const SectionBlock = memo(function SectionBlock({
                   {countLabel} · {statusLabel}
                 </button>
               )}
-              {!readOnly && (
-                <div className="sec-actions">
-                  <IconButton
-                    label="Run this section"
-                    tooltip="Run this section (R)"
-                    size="sm"
-                    onClick={() => {
-                      select(section.ref);
-                      openMargin('runs');
-                    }}
-                  >
-                    <Play size={14} />
-                  </IconButton>
-                  <IconButton label="Edit this section" tooltip="Edit (Enter)" size="sm" onClick={() => startEditing(section.ref)}>
-                    <Pencil size={14} />
-                  </IconButton>
-                  <Menu label="More actions" trigger={<MoreHorizontal size={15} />} items={sectionMenu(section)} />
-                </div>
+              {selected && !readOnly && (
+                <>
+                  <span className="sec-keys" aria-hidden="true">
+                    <span className="key-hint">
+                      <span className="ui-kbd">{shortcutKey('edit')}</span>Edit
+                    </span>
+                    <span className="key-hint">
+                      <span className="ui-kbd">{shortcutKey('run')}</span>Run
+                    </span>
+                    <span className="key-hint">
+                      <span className="ui-kbd">{shortcutKey('more')}</span>More
+                    </span>
+                  </span>
+                  <div className="sec-actions">
+                    <IconButton
+                      label="Run this section"
+                      tooltip="Run this section (R)"
+                      aria-keyshortcuts={shortcutKey('run')}
+                      size="sm"
+                      onClick={() => {
+                        select(section.ref);
+                        openMargin('runs');
+                      }}
+                    >
+                      <Play size={14} />
+                    </IconButton>
+                    <IconButton
+                      label="Edit this section"
+                      tooltip="Edit (Enter)"
+                      aria-keyshortcuts={shortcutKey('edit')}
+                      size="sm"
+                      onClick={() => startEditing(section.ref)}
+                    >
+                      <Pencil size={14} />
+                    </IconButton>
+                    <Menu
+                      label="More actions"
+                      trigger={<MoreHorizontal size={15} />}
+                      items={sectionMenu(section)}
+                      controller={sectionActionsMenu}
+                      triggerKeyShortcuts={shortcutKey('more')}
+                    />
+                  </div>
+                </>
               )}
             </div>
           </div>

@@ -4,9 +4,9 @@ import { WaitingCard } from './features/columns/WaitingCard';
 import { CompareView } from './features/compare/CompareView';
 import { Contents } from './features/contents/Contents';
 import { DocumentView } from './features/document/DocumentView';
-import { LedgerView } from './features/ledger/LedgerView';
 import { Margin } from './features/margin/Margin';
 import { QuickSwitcher } from './features/shell/QuickSwitcher';
+import { ShortcutSheet } from './features/shell/ShortcutSheet';
 import { Toasts } from './features/shell/Toasts';
 import { TopBar } from './features/shell/TopBar';
 import { Welcome } from './features/shell/Welcome';
@@ -20,7 +20,7 @@ import { Button } from './ui/Button';
 import { ConfirmHost } from './ui/confirm';
 
 export default function App() {
-  const { theme, mode, palette, accent, readOnly, setTheme, setMode, setPalette, setAccent, setReadOnly } = usePreferences();
+  const { mode, palette, accent, readOnly, setMode, setPalette, setAccent, setReadOnly } = usePreferences();
   const phase = useApp((s) => s.phase);
   const error = useApp((s) => s.error);
   const view = useApp((s) => s.view);
@@ -91,11 +91,9 @@ export default function App() {
       <TopBar
         readOnly={readOnly}
         onToggleReadOnly={toggleReading}
-        theme={theme}
         mode={mode}
         palette={palette}
         accent={accent}
-        onTheme={setTheme}
         onMode={setMode}
         onPalette={setPalette}
         onAccent={setAccent}
@@ -103,9 +101,7 @@ export default function App() {
       {phase === 'ready' ? (
         <div className="main">
           {contentsOpen && <Contents readOnly={readOnly} />}
-          {view === 'ledger' ? (
-            <LedgerView readOnly={readOnly} />
-          ) : view === 'compare' ? (
+          {view === 'compare' ? (
             <CompareView readOnly={readOnly} />
           ) : (
             <>
@@ -137,6 +133,7 @@ export default function App() {
         </div>
       )}
       <QuickSwitcher />
+      <ShortcutSheet readOnly={readOnly} />
       <Toasts />
       <ConfirmHost />
     </div>

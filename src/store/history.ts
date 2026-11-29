@@ -12,6 +12,17 @@ export const HISTORY_LIMIT = 100;
 
 let undoStack: HistoryEntry[] = [];
 let redoStack: HistoryEntry[] = [];
+let lastTurn: Promise<unknown> = Promise.resolve();
+
+export function takeHistoryTurn<T>(step: () => Promise<T>): Promise<T> {
+  const turn = lastTurn.then(step);
+  lastTurn = turn.catch(() => undefined);
+  return turn;
+}
+
+export function afterHistoryTurns<T>(work: () => Promise<T>): Promise<T> {
+  return lastTurn.then(work);
+}
 
 function keepLatest(stack: HistoryEntry[]): HistoryEntry[] {
   return stack.length > HISTORY_LIMIT ? stack.slice(stack.length - HISTORY_LIMIT) : stack;

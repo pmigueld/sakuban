@@ -11,9 +11,8 @@ import { HttpError, type AgentConfig, type ServerContext } from './context.ts';
 import { isIsolationMode, isolationProblem } from './isolation.ts';
 import type { IsolationMode } from '../src/core/types.ts';
 
-export { CLAUDE_DEFAULT_DISALLOWED, CLAUDE_EFFORTS, CLAUDE_MODELS } from './agents/claude.ts';
 export { PI_EFFORTS } from './agents/pi.ts';
-export type { AgentAdapter, AgentCapabilities, AgentSpec, LaunchInput, LaunchIsolation, LaunchPlan } from './agents/types.ts';
+export type { AgentAdapter, AgentSpec, LaunchInput, LaunchIsolation } from './agents/types.ts';
 
 function isolationFor(adapter: AgentAdapter, config: AgentConfig): IsolationMode {
   return isIsolationMode(config.isolation) ? config.isolation : adapter.defaultIsolation;
@@ -32,47 +31,32 @@ async function isolationReason(ctx: ServerContext, spec: AgentSpec): Promise<str
 export type ParserKind = 'claude-stream-json' | 'opencode-json' | 'pi-json' | 'text';
 export type PromptMode = 'stdin' | 'arg' | 'file';
 
-const BUILTIN_AGENTS = new Set(['claude', 'pi', 'opencode']);
+const BUILTIN_AGENTS: ReadonlyArray<[string, string, AgentAdapter, PromptMode, string[], string[]]> = [
+  ['claude', 'Claude Code', claudeAdapter, 'stdin', CLAUDE_MODELS, CLAUDE_EFFORTS],
+  ['pi', 'Pi', piAdapter, 'stdin', [], PI_EFFORTS],
+  ['opencode', 'opencode', opencodeAdapter, 'arg', [], []],
+];
+
+const BUILTIN_IDS = new Set(BUILTIN_AGENTS.map(([id]) => id));
 
 export function agentSpecs(ctx: ServerContext): AgentSpec[] {
   const user = ctx.user.agents ?? {};
-  const specs: AgentSpec[] = [
-    {
-      id: 'claude',
-      label: user.claude?.label ?? 'Claude Code',
-      program: 'claude',
-      adapter: claudeAdapter,
-      prompt: 'stdin',
-      staticModels: CLAUDE_MODELS,
-      efforts: CLAUDE_EFFORTS,
-      config: user.claude ?? {},
-      isolation: isolationFor(claudeAdapter, user.claude ?? {}),
-    },
-    {
-      id: 'pi',
-      label: user.pi?.label ?? 'Pi',
-      program: 'pi',
-      adapter: piAdapter,
-      prompt: 'stdin',
-      staticModels: [],
-      efforts: PI_EFFORTS,
-      config: user.pi ?? {},
-      isolation: isolationFor(piAdapter, user.pi ?? {}),
-    },
-    {
-      id: 'opencode',
-      label: user.opencode?.label ?? 'opencode',
-      program: 'opencode',
-      adapter: opencodeAdapter,
-      prompt: 'arg',
-      staticModels: [],
-      efforts: [],
-      config: user.opencode ?? {},
-      isolation: isolationFor(opencodeAdapter, user.opencode ?? {}),
-    },
-  ];
+  const specs = BUILTIN_AGENTS.map(([id, fallback, adapter, prompt, staticModels, efforts]): AgentSpec => {
+    const config = user[id] ?? {};
+    return {
+      id,
+      label: config.label ?? fallback,
+      program: id,
+      adapter,
+      prompt,
+      staticModels,
+      efforts,
+      config,
+      isolation: isolationFor(adapter, config),
+    };
+  });
   for (const [id, config] of Object.entries(user)) {
-    if (BUILTIN_AGENTS.has(id) || !config || typeof config !== 'object') continue;
+    if (BUILTIN_IDS.has(id) || !config || typeof config !== 'object') continue;
     const command = Array.isArray(config.command) ? config.command.filter((part) => typeof part === 'string') : [];
     if (!/^[a-z0-9][a-z0-9_-]{0,39}$/i.test(id) || command.length === 0) continue;
     const parser: ParserKind =

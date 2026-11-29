@@ -3,16 +3,7 @@ import { useSelector } from '@xstate/react';
 import { hasUnsavedText, type EditSessionActor } from '../../store/editSessionMachine';
 import { Button } from '../../ui/Button';
 
-interface DraftBarProps {
-  actor: EditSessionActor;
-  saveLabel: string;
-  closable: boolean;
-  hints?: ReactNode;
-  children?: ReactNode;
-  onKeep: () => void;
-}
-
-export function DraftBar({ actor, saveLabel, closable, hints, children, onKeep }: DraftBarProps) {
+export function DraftBar({ actor, saveLabel, closable, hints, children, onKeep }: { actor: EditSessionActor; saveLabel: string; closable: boolean; hints?: ReactNode; children?: ReactNode; onKeep: () => void }) {
   const refusal = useSelector(actor, (snapshot) => snapshot.context.refusal);
   const unsaved = useSelector(actor, hasUnsavedText);
   const saving = useSelector(actor, (snapshot) => snapshot.matches('saving'));

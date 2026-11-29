@@ -8,7 +8,7 @@ import type { ServerContext } from '../context.ts';
 import { git, gitOk, withRepoLock, type RepoInfo } from '../git.ts';
 import { dockerProgram, forgetIsolationReadiness, sbxProgram } from '../isolation.ts';
 
-export const CONTAINER_WORKSPACE = '/work/repo';
+const CONTAINER_WORKSPACE = '/work/repo';
 const CONTAINER_USER = '1000:1000';
 const LOCKED_DOWN = ['--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--init'];
 
@@ -154,13 +154,11 @@ export async function landResult(repo: RepoInfo, run: Run, from: { bundle: strin
 
 declare const SAKUBAN_PI_EXTENSION: string | undefined;
 
-function extensionSource(): string {
-  if (typeof SAKUBAN_PI_EXTENSION === 'string') return SAKUBAN_PI_EXTENSION;
-  return readFileSync(join(import.meta.dirname, '..', 'agents', 'pi-container-tools.ts'), 'utf8');
-}
-
-export function piExtensionFile(ctx: ServerContext): string {
-  const source = extensionSource();
+function piExtensionFile(ctx: ServerContext): string {
+  const source =
+    typeof SAKUBAN_PI_EXTENSION === 'string'
+      ? SAKUBAN_PI_EXTENSION
+      : readFileSync(join(import.meta.dirname, '..', 'agents', 'pi-container-tools.ts'), 'utf8');
   const dir = join(ctx.home, 'pi');
   const file = join(dir, `container-tools-${createHash('sha256').update(source).digest('hex').slice(0, 16)}.ts`);
   if (!existsSync(file) || readFileSync(file, 'utf8') !== source) {
@@ -416,7 +414,7 @@ export function denyRules(host: string): string[] {
   return bare.includes('.') ? names.flatMap((name) => [name, `**.${name}`]) : names;
 }
 
-export function stagingFolder(ctx: ServerContext, name: string): string {
+function stagingFolder(ctx: ServerContext, name: string): string {
   return join(ctx.stateDir, `${name}.stage`);
 }
 

@@ -1,8 +1,7 @@
 import type {
   AgentInfo,
-  BranchInfo,
-  BranchProposals,
   Commit,
+  IncomingListing,
   RepositoryState,
   ProposalDecision,
   ProposalFile,
@@ -15,7 +14,6 @@ import type {
   SpecFileData,
   StartRunsRequest,
   WorkspaceSnapshot,
-  WorktreeInfo,
   WriteFileRequest,
 } from '../core';
 import { desktop, isDesktop } from '../desktop/bridge';
@@ -124,19 +122,13 @@ export const api = {
   removeWorktree: (id: string) => request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/remove-worktree`),
   deleteRun: (id: string) => request<{ ok: true }>('DELETE', `/api/runs/${encodeURIComponent(id)}`),
 
-  branches: () => request<BranchInfo[]>('GET', '/api/branches'),
-  branchProposals: (branch: string) => request<BranchProposals>('GET', `/api/branches/proposals${q({ branch })}`),
-  decideBranchProposal: (branch: string, key: string, decision: ProposalDecision | null) =>
-    request<{ branch: string; decisions: Record<string, ProposalDecision> }>('POST', '/api/branches/proposals', {
-      branch,
-      key,
-      decision,
-    }),
+  incoming: () => request<IncomingListing>('GET', '/api/incoming'),
+  decideIncoming: (id: string, key: string, decision: ProposalDecision | null) =>
+    request<IncomingListing>('POST', `/api/incoming/${encodeURIComponent(id)}/proposals`, { key, decision }),
 
   history: (path?: string) => request<Commit[]>('GET', `/api/history${q({ path })}`),
   sectionHistory: (ref: string) => request<SectionVersion[]>('GET', `/api/history/section${q({ ref })}`),
   checkpoint: (message: string) => request<{ commit: Commit } & RepositoryState>('POST', '/api/checkpoint', { message }),
-  worktrees: () => request<WorktreeInfo[]>('GET', '/api/git/worktrees'),
 };
 
 export function subscribeToServer(

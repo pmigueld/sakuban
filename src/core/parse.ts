@@ -14,7 +14,7 @@ const MARKER_RE = /<!--\s*(section|card):id="([^"]*)"((?:\s+[A-Za-z_][\w-]*="[^"
 const ATTR_RE = /([A-Za-z_][\w-]*)="([^"]*)"/g;
 const WIKILINK_RE = /\[\[([^[\]|#]*?)(?:#([^[\]|]*?))?(?:\\?\|([^[\]]*?))?\]\]/g;
 
-export function isSectionStatus(value: unknown): value is SectionStatus {
+function isSectionStatus(value: unknown): value is SectionStatus {
   return typeof value === 'string' && (SECTION_STATUSES as readonly string[]).includes(value);
 }
 
@@ -64,7 +64,7 @@ export function formatMarker(marker: SectionMarker): string {
   return `${out} -->`;
 }
 
-export interface ParsedHeading {
+interface ParsedHeading {
   level: number;
   title: string;
   marker: SectionMarker | null;
@@ -223,19 +223,22 @@ export function parseChapter(file: { path: string; content: string; hash?: strin
     if (heading.marker?.id) explicitIds.set(heading, uniqueId(heading.marker.id, taken));
   }
 
+  const subtreeEndLines = new Array<number>(headings.length);
+  const closers: RawHeading[] = [];
+  for (let index = headings.length - 1; index >= 0; index--) {
+    const heading = headings[index];
+    while (closers.length > 0 && closers[closers.length - 1].level > heading.level) closers.pop();
+    subtreeEndLines[index] = closers.length > 0 ? closers[closers.length - 1].line : lines.length;
+    closers.push(heading);
+  }
+
   const sections: Section[] = [];
   const stack: Section[] = [];
   headings.forEach((heading, index) => {
     const explicit = explicitIds.get(heading);
     const id = explicit ?? uniqueId(slugify(heading.title), taken);
     const ownEndLine = index + 1 < headings.length ? headings[index + 1].line : lines.length;
-    let subtreeEndLine = lines.length;
-    for (let j = index + 1; j < headings.length; j++) {
-      if (headings[j].level <= heading.level) {
-        subtreeEndLine = headings[j].line;
-        break;
-      }
-    }
+    const subtreeEndLine = subtreeEndLines[index];
 
     while (stack.length > 0 && stack[stack.length - 1].level >= heading.level) stack.pop();
     const parent = stack.length > 0 ? stack[stack.length - 1] : null;

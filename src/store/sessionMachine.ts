@@ -10,25 +10,25 @@ export type SessionEvent =
   | { type: 'STREAM_DOWN' }
   | { type: 'SERVER_EVENT'; event: ServerEvent };
 
-export interface SessionContext {
+interface SessionContext {
   replay: ServerEvent[] | null;
   streamUp: boolean;
   missedEvents: boolean;
   loadAgain: boolean;
 }
 
-export interface SnapshotParams {
+interface SnapshotParams {
   snapshot: WorkspaceSnapshot;
   replay: ServerEvent[];
   first: boolean;
 }
 
-export interface RunsParams {
+interface RunsParams {
   runs: Run[];
   replay: ServerEvent[];
 }
 
-export interface AgentsParams {
+interface AgentsParams {
   agents: AgentInfo[];
 }
 
@@ -70,6 +70,7 @@ export const sessionMachine = setup({
       replay: ({ context, event }) => (context.replay === null ? null : [...context.replay, serverEvent(event)]),
     }),
     forgetReplay: assign({ replay: null }),
+    forgetLoad: assign({ loadAgain: false }),
     beginSync: assign({ replay: () => [] }),
     loadAgain: assign({ loadAgain: true }),
     streamUp: assign({ streamUp: true }),
@@ -143,7 +144,7 @@ export const sessionMachine = setup({
           on: { LOAD: { actions: 'loadAgain' } },
         },
         failed: {
-          entry: 'forgetReplay',
+          entry: ['forgetReplay', 'forgetLoad'],
           on: { LOAD: 'opening', STREAM_UP: 'opening' },
         },
         ready: {

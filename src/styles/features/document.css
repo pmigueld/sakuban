@@ -21,8 +21,23 @@
     box-shadow: var(--sheet-shadow);
   }
 
-  .doc-invite-title {
-    font-family: var(--font-display);
+  .doc-list {
+    position: relative;
+  }
+
+  .doc-row {
+    display: flow-root;
+  }
+
+  .doc-list.is-windowed > .doc-row {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+  }
+
+  .doc-row > .draft[data-place='raw'] {
+    margin-top: 0;
   }
 
   .doc-path {
@@ -44,7 +59,7 @@
     color: var(--ink-3);
   }
 
-  .chapter:first-child .chapter-rule {
+  .chapter[data-first] .chapter-rule {
     margin-top: 1rem;
   }
 
@@ -87,6 +102,11 @@
   .sec.is-within::before { background: color-mix(in oklab, var(--accent) 22%, transparent); }
   .sec.is-lineage::before { background: color-mix(in oklab, var(--accent) 42%, transparent); }
   .sec.is-selected::before { background: var(--accent); }
+  .sec:focus-visible {
+    outline-offset: -2px;
+    border-radius: var(--radius-card);
+  }
+
   .sec.is-dim { opacity: 0.28; }
   .sec.is-dim:hover { opacity: 0.6; }
 
@@ -100,10 +120,6 @@
     }
 
     .chapter-rule .chapter-actions {
-      transition: opacity 0.12s;
-    }
-
-    .sec-actions {
       transition: opacity 0.12s;
     }
   }
@@ -173,7 +189,6 @@
   .sec-actions {
     display: flex;
     gap: 1px;
-    opacity: 0;
   }
 
   .sec-actions [data-slot='menu-trigger'] {
@@ -181,10 +196,11 @@
     height: 24px;
   }
 
-  .sec:hover .sec-actions,
-  .sec.is-selected .sec-actions,
-  .sec-actions:focus-within {
-    opacity: 1;
+  .sec-keys {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+    color: var(--ink-3);
   }
 
   .prose {

@@ -1,19 +1,19 @@
 import { execFile } from 'node:child_process';
 import type { Writable } from 'node:stream';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Commit, GitState, RepositoryState } from '../src/core/types.ts';
 import type { ServerContext } from './context.ts';
 import { serial } from './serial.ts';
 
-export interface GitResult {
+interface GitResult {
   stdout: string;
   stderr: string;
   code: number;
 }
 
-export interface GitOptions {
+interface GitOptions {
   input?: string;
   env?: Record<string, string | undefined>;
 }
@@ -27,31 +27,12 @@ function gitEnv(extra?: Record<string, string | undefined>): NodeJS.ProcessEnv {
   return env;
 }
 
-export function git(cwd: string, args: string[], input?: string | GitOptions): Promise<GitResult> {
-  const options: GitOptions = typeof input === 'string' ? { input } : (input ?? {});
+function gitProcess(cwd: string, args: string[], input: string | undefined, env?: Record<string, string | undefined>): Promise<{ stdout: Buffer; stderr: string; code: number }> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       'git',
       args,
-      { cwd, maxBuffer: 256 * 1024 * 1024, env: gitEnv(options.env) },
-      (error, stdout, stderr) => {
-        if (error && typeof (error as NodeJS.ErrnoException).code === 'string') {
-          reject(error);
-          return;
-        }
-        resolve({ stdout, stderr, code: error ? ((error as { code?: number }).code ?? 1) : 0 });
-      }
-    );
-    closeStdin(child.stdin, options.input);
-  });
-}
-
-export function gitBuffer(cwd: string, args: string[], input?: string): Promise<{ stdout: Buffer; stderr: string; code: number }> {
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      'git',
-      args,
-      { cwd, maxBuffer: 256 * 1024 * 1024, env: gitEnv(), encoding: 'buffer' },
+      { cwd, maxBuffer: 256 * 1024 * 1024, env: gitEnv(env), encoding: 'buffer' },
       (error, stdout, stderr) => {
         if (error && typeof (error as NodeJS.ErrnoException).code === 'string') {
           reject(error);
@@ -64,6 +45,12 @@ export function gitBuffer(cwd: string, args: string[], input?: string): Promise<
   });
 }
 
+export async function git(cwd: string, args: string[], input?: string | GitOptions): Promise<GitResult> {
+  const options: GitOptions = typeof input === 'string' ? { input } : (input ?? {});
+  const result = await gitProcess(cwd, args, options.input, options.env);
+  return { stdout: result.stdout.toString('utf8'), stderr: result.stderr, code: result.code };
+}
+
 function closeStdin(stdin: Writable | null | undefined, input: string | undefined): void {
   if (!stdin) return;
   stdin.on('error', () => undefined);
@@ -71,7 +58,7 @@ function closeStdin(stdin: Writable | null | undefined, input: string | undefine
   else stdin.end(input);
 }
 
-export class GitError extends Error {
+class GitError extends Error {
   constructor(
     public args: string[],
     public stderr: string,
@@ -90,7 +77,7 @@ export async function gitOk(cwd: string, args: string[], input?: string | GitOpt
 const LOCK_ERROR =
   /\.lock'?: File exists|Unable to create '[^']*\.lock'|cannot lock ref|could not lock config file|Another git process seems to be running/i;
 
-export function isLockError(error: unknown): boolean {
+function isLockError(error: unknown): boolean {
   return error instanceof GitError && LOCK_ERROR.test(error.stderr);
 }
 
@@ -111,7 +98,7 @@ export function withRepoLock<T>(key: string, task: () => Promise<T>): Promise<T>
   return serial(`repo:${key}`, task);
 }
 
-export type RepoOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert';
+type RepoOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert';
 
 export interface RepoInfo {
   toplevel: string;
@@ -123,7 +110,73 @@ export interface RepoInfo {
   operation: RepoOperation | null;
 }
 
-export async function repoInfo(root: string): Promise<RepoInfo | null> {
+interface RepoPaths {
+  toplevel: string;
+  commonDir: string;
+  gitDir: string;
+  prefix: string;
+}
+
+interface KnownRepoPaths {
+  paths: RepoPaths;
+  absent: string[];
+  marker: string;
+  markerKind: 'dir' | 'file';
+  markerText: string | null;
+}
+
+const REPO_PATHS_LIMIT = 256;
+const repoPaths = new Map<string, KnownRepoPaths>();
+
+function markerState(path: string): { kind: 'dir' | 'file'; text: string | null } | null {
+  try {
+    const info = lstatSync(path);
+    if (info.isDirectory()) return { kind: 'dir', text: null };
+    return { kind: 'file', text: readFileSync(path, 'utf8') };
+  } catch {
+    return null;
+  }
+}
+
+function remember(root: string, paths: RepoPaths): void {
+  let from: string;
+  try {
+    from = realpathSync(root);
+  } catch {
+    return;
+  }
+  const top = paths.toplevel;
+  const below = relative(top, from);
+  if (below.startsWith('..') || isAbsolute(below)) return;
+  const absent: string[] = [];
+  for (let dir = from; dir !== top; dir = dirname(dir)) {
+    if (dirname(dir) === dir) return;
+    absent.push(join(dir, '.git'));
+  }
+  const marker = join(top, '.git');
+  const state = markerState(marker);
+  if (!state) return;
+  if (repoPaths.size >= REPO_PATHS_LIMIT) repoPaths.clear();
+  repoPaths.set(root, { paths, absent, marker, markerKind: state.kind, markerText: state.text });
+}
+
+function knownPaths(root: string): RepoPaths | null {
+  const known = repoPaths.get(root);
+  if (!known) return null;
+  const state = markerState(known.marker);
+  const stands =
+    existsSync(known.paths.gitDir) &&
+    existsSync(known.paths.toplevel) &&
+    state !== null &&
+    state.kind === known.markerKind &&
+    state.text === known.markerText &&
+    known.absent.every((path) => !existsSync(path));
+  if (stands) return known.paths;
+  repoPaths.delete(root);
+  return null;
+}
+
+async function probeRepoPaths(root: string): Promise<RepoPaths | null> {
   let result: GitResult;
   try {
     result = await git(root, ['rev-parse', '--is-inside-work-tree', '--show-toplevel', '--git-common-dir', '--absolute-git-dir', '--show-prefix']);
@@ -133,47 +186,54 @@ export async function repoInfo(root: string): Promise<RepoInfo | null> {
   if (result.code !== 0) return null;
   const [inside, toplevel, common, gitDir, prefix = ''] = result.stdout.split('\n');
   if (inside !== 'true' || !toplevel) return null;
-  const commonDir = isAbsolute(common) ? common : resolve(root, common);
-  const [head, branch] = await Promise.all([
-    git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']),
-    git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
-  ]);
-  let operation: RepoOperation | null = null;
-  if (existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'))) operation = 'rebase';
-  else if (existsSync(join(gitDir, 'MERGE_HEAD'))) operation = 'merge';
-  else if (existsSync(join(gitDir, 'CHERRY_PICK_HEAD'))) operation = 'cherry-pick';
-  else if (existsSync(join(gitDir, 'REVERT_HEAD'))) operation = 'revert';
-  return {
-    toplevel,
-    commonDir,
-    gitDir,
-    prefix,
-    head: head.code === 0 ? head.stdout.trim() : null,
-    branch: branch.code === 0 ? branch.stdout.trim() : null,
-    operation,
-  };
+  return { toplevel, commonDir: isAbsolute(common) ? common : resolve(root, common), gitDir, prefix };
+}
+
+async function headBranchAndOperation(
+  root: string,
+  gitDir: string
+): Promise<Pick<RepoInfo, 'head' | 'branch' | 'operation'> | null> {
+  try {
+    const [head, branch] = await Promise.all([
+      git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']),
+      git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']),
+    ]);
+    let operation: RepoOperation | null = null;
+    if (existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'))) operation = 'rebase';
+    else if (existsSync(join(gitDir, 'MERGE_HEAD'))) operation = 'merge';
+    else if (existsSync(join(gitDir, 'CHERRY_PICK_HEAD'))) operation = 'cherry-pick';
+    else if (existsSync(join(gitDir, 'REVERT_HEAD'))) operation = 'revert';
+    return { head: head.code === 0 ? head.stdout.trim() : null, branch: branch.code === 0 ? branch.stdout.trim() : null, operation };
+  } catch {
+    return null;
+  }
+}
+
+export async function repoInfo(root: string): Promise<RepoInfo | null> {
+  let paths = knownPaths(root);
+  if (!paths) {
+    paths = await probeRepoPaths(root);
+    if (!paths) return null;
+    remember(root, paths);
+  }
+  const state = await headBranchAndOperation(root, paths.gitDir);
+  return state ? { ...paths, ...state } : null;
+}
+
+export async function repoInfoUncached(root: string): Promise<RepoInfo | null> {
+  const paths = await probeRepoPaths(root);
+  if (!paths) return null;
+  const state = await headBranchAndOperation(root, paths.gitDir);
+  return state ? { ...paths, ...state } : null;
 }
 
 export function specRepoPath(ctx: ServerContext, repo: Pick<RepoInfo, 'prefix'>): string {
   return `${repo.prefix}${ctx.specDir}`.replace(/\/+$/, '');
 }
 
-export async function isGitRepo(ctx: ServerContext): Promise<boolean> {
-  try {
-    const result = await git(ctx.root, ['rev-parse', '--is-inside-work-tree']);
-    return result.code === 0 && result.stdout.trim() === 'true';
-  } catch {
-    return false;
-  }
-}
-
 export async function repositoryState(ctx: ServerContext, repo: RepoInfo | null, options: { passive?: boolean } = {}): Promise<RepositoryState> {
   const [git, runs] = await Promise.all([readGitState(ctx, repo), ctx.runsAvailability(repo, options)]);
   return { git, runs };
-}
-
-export async function readRepository(ctx: ServerContext): Promise<RepositoryState> {
-  return repositoryState(ctx, await repoInfo(ctx.root));
 }
 
 const OPERATION_SENTINELS = ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'];
@@ -201,6 +261,68 @@ export async function repositoryMark(root: string, repo: RepoInfo | null): Promi
     ...OPERATION_SENTINELS.map((name) => stamp(join(repo.gitDir, name))),
   ]);
   return [head, ...marks].join('|');
+}
+
+function operationIn(gitDir: string): RepoOperation | null {
+  if (existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'))) return 'rebase';
+  if (existsSync(join(gitDir, 'MERGE_HEAD'))) return 'merge';
+  if (existsSync(join(gitDir, 'CHERRY_PICK_HEAD'))) return 'cherry-pick';
+  if (existsSync(join(gitDir, 'REVERT_HEAD'))) return 'revert';
+  return null;
+}
+
+function repoFromStatus(paths: RepoPaths, status: string): RepoInfo {
+  let head: string | null = null;
+  let branch: string | null = null;
+  for (const record of status.split('\0')) {
+    if (!record.startsWith('# ')) break;
+    const [key, value] = record.slice(2).split(' ');
+    if (key === 'branch.oid') head = value && /^[0-9a-f]{40,64}$/.test(value) ? value : null;
+    else if (key === 'branch.head') branch = value && value !== '(detached)' ? value : null;
+  }
+  return { ...paths, head, branch, operation: operationIn(paths.gitDir) };
+}
+
+const DIRTY_RECORD = {
+  '1': /^1 \S{2} \S+ \S+ \S+ \S+ \S+ \S+ (.*)$/s,
+  '2': /^2 \S{2} \S+ \S+ \S+ \S+ \S+ \S+ \S+ (.*)$/s,
+  u: /^u \S{2} \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ (.*)$/s,
+} as const;
+
+function dirtySpecFilesFrom(status: string, prefix: string): string[] {
+  const dirty = new Set<string>();
+  const add = (path: string | undefined) => {
+    if (path && path.startsWith(prefix) && /\.md$/i.test(path)) dirty.add(path.slice(prefix.length));
+  };
+  const records = status.split('\0');
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i];
+    if (!record || record.startsWith('# ')) continue;
+    if (record.startsWith('2 ')) {
+      add(DIRTY_RECORD['2'].exec(record)?.[1]);
+      add(records[++i]);
+      continue;
+    }
+    const kind = record[0] as keyof typeof DIRTY_RECORD;
+    const pattern = DIRTY_RECORD[kind];
+    if (pattern) add(pattern.exec(record)?.[1]);
+    else if (record.startsWith('? ')) add(record.slice(2));
+  }
+  return [...dirty].sort();
+}
+
+export async function worktreeStatus(ctx: ServerContext): Promise<{ repo: RepoInfo | null; git: GitState | null }> {
+  const root = ctx.root;
+  let paths = knownPaths(root);
+  if (!paths) {
+    paths = await probeRepoPaths(root);
+    if (!paths) return { repo: null, git: null };
+    remember(root, paths);
+  }
+  const status = await git(root, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--', ctx.specDir]).catch(() => null);
+  if (!status || status.code !== 0) return { repo: null, git: null };
+  const repo = repoFromStatus(paths, status.stdout);
+  return { repo, git: { branch: repo.branch, head: repo.head, dirtySpecFiles: dirtySpecFilesFrom(status.stdout, `${specRepoPath(ctx, paths)}/`) } };
 }
 
 export async function readGitState(ctx: ServerContext, repo: RepoInfo | null): Promise<GitState | null> {
@@ -257,7 +379,7 @@ export { COMMIT_FORMAT };
 
 export async function readBlobs(cwd: string, specs: string[]): Promise<Array<string | null>> {
   if (specs.length === 0) return [];
-  const result = await gitBuffer(cwd, ['cat-file', '--batch'], specs.join('\n') + '\n');
+  const result = await gitProcess(cwd, ['cat-file', '--batch'], specs.join('\n') + '\n');
   if (result.code !== 0) throw new GitError(['cat-file', '--batch'], result.stderr, result.code);
   const out: Array<string | null> = [];
   const buffer = result.stdout;

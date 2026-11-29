@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useMachine } from '@xstate/react';
 import { ArrowLeft, CornerDownRight, Download, FolderX, RotateCw, Square, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
 import { FileChange, Run, RunEvent, ScriptResult, shortRevision } from '../../core';
 import { api } from '../../api/client';
 import { applyRunCode, bringOutAgain, cancelRun, continueRun, deleteRun, openRun, removeRunWorktree, resumeRun, setVerdict } from '../../store/actions';
 import { useApp } from '../../store/store';
+import { SpecProvider } from '../../store/specContext';
 import { formatCost, formatDateTime, formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
 import { canResume, checkState, endingLabel, isActive, runDurationMs, runLabel, scriptDurationMs, staleness } from '../../lib/runs';
@@ -102,8 +103,6 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function FileList({ runId, files, scope }: { runId: string; files: FileChange[]; scope: 'code' | 'spec' }) {
   const [open, setOpen] = useState<string | null>(null);
 
-  const toggle = (path: string) => setOpen(open === path ? null : path);
-
   if (files.length === 0) {
     return <p className="text-[12.5px] text-ink-3">{scope === 'spec' ? 'This run did not touch the specification.' : 'No files were changed.'}</p>;
   }
@@ -111,7 +110,7 @@ function FileList({ runId, files, scope }: { runId: string; files: FileChange[];
     <div className="space-y-1">
       {files.map((file) => (
         <div key={file.path}>
-          <button type="button" className="margin-row" data-active={open === file.path} onClick={() => toggle(file.path)}>
+          <button type="button" className="margin-row" data-active={open === file.path} onClick={() => setOpen(open === file.path ? null : file.path)}>
             <span className="num min-w-0 flex-1 truncate text-[11.5px]" title={file.path}>
               {file.path}
             </span>
@@ -136,6 +135,17 @@ function FileList({ runId, files, scope }: { runId: string; files: FileChange[];
     </div>
   );
 }
+
+const LogLine = memo(function LogLine({ event }: { event: RunEvent }) {
+  return (
+    <div className="log-line" data-kind={event.kind} data-error={event.isError ?? false}>
+      <span className="log-kind">{event.kind === 'tool' ? (event.tool ?? 'tool') : event.kind === 'tool-result' ? 'result' : event.kind}</span>
+      <span className="log-text" title={event.detail}>
+        {event.text}
+      </span>
+    </div>
+  );
+});
 
 function Log({ run }: { run: Run }) {
   const live = useApp((s) => s.liveEvents[run.id]);
@@ -163,12 +173,7 @@ function Log({ run }: { run: Run }) {
   return (
     <div className="log">
       {events.map((event) => (
-        <div key={event.seq} className="log-line" data-kind={event.kind} data-error={event.isError ?? false}>
-          <span className="log-kind">{event.kind === 'tool' ? (event.tool ?? 'tool') : event.kind === 'tool-result' ? 'result' : event.kind}</span>
-          <span className="log-text" title={event.detail}>
-            {event.text}
-          </span>
-        </div>
+        <LogLine key={event.seq} event={event} />
       ))}
       <div ref={end} />
     </div>
@@ -246,280 +251,282 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   ];
 
   return (
-    <div className="p-3">
-      <Button variant="quiet" size="sm" className="-ml-1.5 mb-2" onClick={() => openRun(null)}>
-        <ArrowLeft size={13} /> All runs
-      </Button>
+    <SpecProvider spec={spec}>
+      <div className="p-3">
+        <Button variant="quiet" size="sm" className="-ml-1.5 mb-2" onClick={() => openRun(null)}>
+          <ArrowLeft size={13} /> All runs
+        </Button>
 
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="text-[15px] font-semibold leading-snug text-ink">{runLabel(run)}</h3>
-        <RunStatusBadge status={run.status} ending={endingLabel(run)} />
-      </div>
-      <p className="mt-0.5 text-[12px] text-ink-3">
-        {run.scope === 'chain' ? 'Chain' : 'Slice'} · {formatDuration(runDurationMs(run))} · started {formatDateTime(run.startedAt ?? run.createdAt)}
-        {run.resolvedModel && run.resolvedModel !== run.model ? ` · ran as ${run.resolvedModel}` : ''}
-      </p>
-      {(run.error || (run.endReason && END_REASON[run.endReason])) && (
-        <p className="run-note mt-2 text-[12.5px] leading-snug text-bad">{run.error ?? END_REASON[run.endReason ?? '']}</p>
-      )}
-      {run.endReason === 'usage-limit' && (
-        <p className="mt-1 text-[12.5px] leading-snug text-ink-2">
-          {run.resetsAt ? `The limit resets ${formatDateTime(run.resetsAt)}.` : 'The agent did not say when the limit resets.'}
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="text-[15px] font-semibold leading-snug text-ink">{runLabel(run)}</h3>
+          <RunStatusBadge status={run.status} ending={endingLabel(run)} />
+        </div>
+        <p className="mt-0.5 text-[12px] text-ink-3">
+          {run.scope === 'chain' ? 'Chain' : 'Slice'} · {formatDuration(runDurationMs(run))} · started {formatDateTime(run.startedAt ?? run.createdAt)}
+          {run.resolvedModel && run.resolvedModel !== run.model ? ` · ran as ${run.resolvedModel}` : ''}
         </p>
-      )}
-      {mayChange && run.endReason === 'bring-out-failed' && run.isolation && run.agentEnding && !placeHolder && (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant={bringOut.matches('failed') ? 'default' : 'primary'}
-            disabled={bringingOut}
-            title="Reads the work out of its container or sandbox again, keeping what it left there. The run’s own ending comes back when the work does."
-            onClick={() => sendBringOut({ type: 'BRING_OUT' })}
-          >
-            <Download size={12} />{' '}
-            {bringingOut ? 'Bringing the work out…' : bringOut.matches('failed') ? 'Try bringing it out again' : 'Bring the work out again'}
-          </Button>
-          {bringOut.matches('failed') && bringOut.context.error && (
-            <span className="text-[11.5px] leading-snug text-bad">{bringOut.context.error}</span>
-          )}
-        </div>
-      )}
-
-      <div className="ui-card mt-3 p-3">
-        <TokenFigures usage={run.usage} />
-        <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 border-t border-rule pt-2 text-[11.5px] text-ink-3">
-          <span title={run.usage.costIsEstimate ? 'Priced at list rates. On a subscription this is not what you were charged.' : 'As reported by the agent'}>
-            Cost <span className="num text-ink">{formatCost(run.usage.costUsd)}</span>
-            {run.usage.costUsd !== null && run.usage.costIsEstimate ? ' at list price' : ''}
-          </span>
-          <span>
-            Turns <span className="num text-ink">{run.usage.turns ?? '—'}</span>
-          </span>
-          {run.usage.reasoningTokens !== null && (
-            <span title={`Reasoning tokens: ${formatExact(run.usage.reasoningTokens)}`}>
-              Reasoning <span className="num text-ink">{formatTokens(run.usage.reasoningTokens)}</span>
-            </span>
-          )}
-          {!run.usage.complete && <span className="text-warn">{active ? 'counting…' : 'final totals not reported'}</span>}
-        </div>
-        {models.length > 1 && (
-          <div className="mt-2 space-y-0.5 border-t border-rule pt-2">
-            {models.map(([model, counts]) => (
-              <div key={model} className="num flex justify-between gap-2 text-[11px] text-ink-2">
-                <span className="truncate">{model}</span>
-                <span className="shrink-0">
-                  in {formatTokens(counts.inputTokens)} · out {formatTokens(counts.outputTokens)} · cache {formatTokens(counts.cacheReadTokens)}/
-                  {formatTokens(counts.cacheWriteTokens)}
-                </span>
-              </div>
-            ))}
+        {(run.error || (run.endReason && END_REASON[run.endReason])) && (
+          <p className="run-note mt-2 text-[12.5px] leading-snug text-bad">{run.error ?? END_REASON[run.endReason ?? '']}</p>
+        )}
+        {run.endReason === 'usage-limit' && (
+          <p className="mt-1 text-[12.5px] leading-snug text-ink-2">
+            {run.resetsAt ? `The limit resets ${formatDateTime(run.resetsAt)}.` : 'The agent did not say when the limit resets.'}
+          </p>
+        )}
+        {mayChange && run.endReason === 'bring-out-failed' && run.isolation && run.agentEnding && !placeHolder && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant={bringOut.matches('failed') ? 'default' : 'primary'}
+              disabled={bringingOut}
+              title="Reads the work out of its container or sandbox again, keeping what it left there. The run’s own ending comes back when the work does."
+              onClick={() => sendBringOut({ type: 'BRING_OUT' })}
+            >
+              <Download size={12} />{' '}
+              {bringingOut ? 'Bringing the work out…' : bringOut.matches('failed') ? 'Try bringing it out again' : 'Bring the work out again'}
+            </Button>
+            {bringOut.matches('failed') && bringOut.context.error && (
+              <span className="text-[11.5px] leading-snug text-bad">{bringOut.context.error}</span>
+            )}
           </div>
         )}
-      </div>
 
-      <dl className="mt-3">
-        <Row label="Section">
-          <span className="min-w-0 truncate">{section?.title ?? run.sectionTitle}</span>
-        </Row>
-        <Row label="Revision">
-          <span className="min-w-0">
-            <span className="num">{shortRevision(run.revision)}</span>
-            <span className={`ml-2 text-[12px] ${drift.kind === 'current' ? 'text-ink-3' : 'text-warn'}`}>{drift.text}</span>
-          </span>
-        </Row>
-        <Row label="Started from">
-          <span className="num min-w-0 truncate">
-            {run.startBranch ?? 'detached'} @ {run.startCommit?.slice(0, 7) ?? '—'}
-          </span>
-        </Row>
-        {run.branch && (
-          <Row label="Branch">
-            <span className="num min-w-0 flex-1 truncate" title={run.branch}>
-              {run.branch}
+        <div className="ui-card mt-3 p-3">
+          <TokenFigures usage={run.usage} />
+          <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 border-t border-rule pt-2 text-[11.5px] text-ink-3">
+            <span title={run.usage.costIsEstimate ? 'Priced at list rates. On a subscription this is not what you were charged.' : 'As reported by the agent'}>
+              Cost <span className="num text-ink">{formatCost(run.usage.costUsd)}</span>
+              {run.usage.costUsd !== null && run.usage.costIsEstimate ? ' at list price' : ''}
             </span>
-            <CopyButton text={run.branch} label="Copy the branch name" />
-          </Row>
-        )}
-        {run.worktreePath && (
-          <Row label="Worktree">
-            <span
-              className={`num min-w-0 flex-1 truncate text-left text-[11.5px] ${run.worktreeRemoved ? 'text-ink-3 line-through' : ''}`}
-              dir="rtl"
-              title={run.worktreePath}
-            >
-              <bdi>{run.worktreePath}</bdi>
+            <span>
+              Turns <span className="num text-ink">{run.usage.turns ?? '—'}</span>
             </span>
-            {!run.worktreeRemoved && <CopyButton text={run.worktreePath} label="Copy the worktree path" />}
-          </Row>
-        )}
-        <Row label="Isolation">
-          <span className="shrink-0" title={ISOLATION_EXPLAINED[isolationMode]}>
-            {ISOLATION_WORD[isolationMode]}
-          </span>
-          {isolationName && (
-            <>
-              <span className="num min-w-0 flex-1 truncate text-[11.5px] text-ink-2" title={isolationNote}>
-                {isolationName}
+            {run.usage.reasoningTokens !== null && (
+              <span title={`Reasoning tokens: ${formatExact(run.usage.reasoningTokens)}`}>
+                Reasoning <span className="num text-ink">{formatTokens(run.usage.reasoningTokens)}</span>
               </span>
-              <CopyButton text={isolationName} label={isolationMode === 'container' ? 'Copy the volume name' : 'Copy the sandbox name'} />
-            </>
-          )}
-        </Row>
-        {parent && (
-          <Row label={run.continuation === 'resume' ? 'Resumes' : 'Continues'}>
-            <button type="button" className="wikilink text-left" onClick={() => openRun(parent.id)}>
-              {runLabel(parent)}, {formatDateTime(parent.createdAt)}
-            </button>
-          </Row>
-        )}
-        {run.command.length > 0 && (
-          <CommandRow command={run.command.join(' ')} />
-        )}
-        {run.setup && <ScriptRow label="Setup" script={run.setup} />}
-        {run.check && <ScriptRow label="Check" script={run.check} />}
-      </dl>
-
-      {mayChange && (
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {busy && (
-            <Button size="sm" onClick={() => void cancelRun(run.id)}>
-              <Square size={12} /> Stop
-            </Button>
-          )}
-          {showResume && (
-            <Button
-              variant="primary"
-              size="sm"
-              title="Pick up where it stopped, in the same worktree and session. The specification has not changed."
-              onClick={() => void resumeRun(run.id)}
-            >
-              <RotateCw size={12} /> Resume
-            </Button>
-          )}
-          {canContinue && (
-            <Button
-              variant="primary"
-              size="sm"
-              title="Carry on in the same worktree and session, giving the agent only what changed in the specification"
-              onClick={() => void continueRun(run.id)}
-            >
-              <CornerDownRight size={12} /> Continue with spec changes
-            </Button>
-          )}
-          {!busy && (
-            <>
-              <Button
-                size="sm"
-                aria-pressed={run.verdict === 'adopted'}
-                title="Record that you kept this run's work"
-                onClick={() => void setVerdict(run.id, run.verdict === 'adopted' ? null : 'adopted')}
-              >
-                <ThumbsUp size={12} className={run.verdict === 'adopted' ? 'text-ok' : ''} /> Adopted
-              </Button>
-              <Button
-                size="sm"
-                aria-pressed={run.verdict === 'rejected'}
-                title="Record that you set this run's work aside"
-                onClick={() => void setVerdict(run.id, run.verdict === 'rejected' ? null : 'rejected')}
-              >
-                <ThumbsDown size={12} className={run.verdict === 'rejected' ? 'text-bad' : ''} /> Rejected
-              </Button>
-              {!run.worktreeRemoved && run.worktreePath && (
-                <Button
-                  size="sm"
-                  title="Delete the worktree folder. The branch and this record are kept."
-                  onClick={async () => {
-                    const ok = await confirm({
-                      title: 'Remove this run’s worktree?',
-                      body: 'The folder is removed. Its branch and record are kept.',
-                      confirmLabel: 'Remove worktree',
-                    });
-                    if (ok) void removeRunWorktree(run.id);
-                  }}
-                >
-                  <FolderX size={12} /> Remove worktree
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="danger"
-                onClick={async () => {
-                  const ok = await confirm({
-                    title: 'Delete this run?',
-                    body: `Its worktree, its branch${run.branch ? ` ${run.branch}` : ''} and its record are removed; this cannot be undone.`,
-                    confirmLabel: 'Delete run',
-                    danger: true,
-                  });
-                  if (ok) void deleteRun(run.id);
-                }}
-              >
-                <Trash2 size={12} /> Delete
-              </Button>
-            </>
-          )}
-        </div>
-      )}
-
-      <Tabs value={tab} onValueChange={(next) => next && setTab(next as DetailTab)} className="mt-4">
-        <TabsList aria-label="Run" className="run-tabs">
-          {tabs.map(([id, label]) => (
-            <TabsTab key={id} value={id}>
-              {label}
-            </TabsTab>
-          ))}
-        </TabsList>
-
-        <TabsPanel value="summary" className="pt-3">
-          {run.outcome?.summary ? (
-            <Markdown text={run.outcome.summary} chapterKey={section?.chapterKey ?? ''} className="prose prose-ui" />
-          ) : (
-            <p className="text-[12.5px] text-ink-3">{active ? 'The agent has not finished yet. The log shows what it is doing.' : 'The agent left no closing summary.'}</p>
-          )}
-        </TabsPanel>
-        <TabsPanel value="changes" className="pt-3">
-          {run.outcome && (
-            <p className="mb-2 text-[12px] text-ink-3">
-              {plural(run.outcome.commits.length, 'commit')} since <span className="num">{run.baseCommit?.slice(0, 7)}</span>,{' '}
-              <span className="num">
-                <LinesChanged added={run.outcome.added} removed={run.outcome.removed} />
-              </span>
-            </p>
-          )}
-          {mayChange && !busy && files.length > 0 && (
-            <div className="mb-2.5 flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                variant={run.appliedAt ? 'default' : 'primary'}
-                disabled={applying}
-                title="Copies these changes into your own checkout and stages them. Nothing is committed, and nothing is changed unless every file applies."
-                onClick={() => {
-                  setApplying(true);
-                  void applyRunCode(run.id).finally(() => setApplying(false));
-                }}
-              >
-                <Download size={12} /> {run.appliedAt ? 'Apply again' : `Apply to ${branch ?? 'my checkout'}`}
-              </Button>
-              <span className="text-[11.5px] leading-snug text-ink-3">
-                {run.appliedAt ? `Applied and staged ${formatDateTime(run.appliedAt)}.` : 'Stages them in your checkout to review. Nothing is committed.'}
-              </span>
+            )}
+            {!run.usage.complete && <span className="text-warn">{active ? 'counting…' : 'final totals not reported'}</span>}
+          </div>
+          {models.length > 1 && (
+            <div className="mt-2 space-y-0.5 border-t border-rule pt-2">
+              {models.map(([model, counts]) => (
+                <div key={model} className="num flex justify-between gap-2 text-[11px] text-ink-2">
+                  <span className="truncate">{model}</span>
+                  <span className="shrink-0">
+                    in {formatTokens(counts.inputTokens)} · out {formatTokens(counts.outputTokens)} · cache {formatTokens(counts.cacheReadTokens)}/
+                    {formatTokens(counts.cacheWriteTokens)}
+                  </span>
+                </div>
+              ))}
             </div>
           )}
-          {run.outcome ? <FileList runId={run.id} files={files} scope="code" /> : <p className="text-[12.5px] text-ink-3">Changes are measured when the run ends.</p>}
-        </TabsPanel>
-        {specFiles.length > 0 && (
-          <TabsPanel value="proposals" className="pt-3">
-            <Proposals run={run} readOnly={!mayChange} />
-            <h4 className="mb-1 mt-4 border-t border-rule pt-3 text-[12px] text-ink-3">Files the run changed</h4>
-            <FileList runId={run.id} files={specFiles} scope="spec" />
-          </TabsPanel>
+        </div>
+
+        <dl className="mt-3">
+          <Row label="Section">
+            <span className="min-w-0 truncate">{section?.title ?? run.sectionTitle}</span>
+          </Row>
+          <Row label="Revision">
+            <span className="min-w-0">
+              <span className="num">{shortRevision(run.revision)}</span>
+              <span className={`ml-2 text-[12px] ${drift.kind === 'current' ? 'text-ink-3' : 'text-warn'}`}>{drift.text}</span>
+            </span>
+          </Row>
+          <Row label="Started from">
+            <span className="num min-w-0 truncate">
+              {run.startBranch ?? 'detached'} @ {run.startCommit?.slice(0, 7) ?? '—'}
+            </span>
+          </Row>
+          {run.branch && (
+            <Row label="Branch">
+              <span className="num min-w-0 flex-1 truncate" title={run.branch}>
+                {run.branch}
+              </span>
+              <CopyButton text={run.branch} label="Copy the branch name" />
+            </Row>
+          )}
+          {run.worktreePath && (
+            <Row label="Worktree">
+              <span
+                className={`num min-w-0 flex-1 truncate text-left text-[11.5px] ${run.worktreeRemoved ? 'text-ink-3 line-through' : ''}`}
+                dir="rtl"
+                title={run.worktreePath}
+              >
+                <bdi>{run.worktreePath}</bdi>
+              </span>
+              {!run.worktreeRemoved && <CopyButton text={run.worktreePath} label="Copy the worktree path" />}
+            </Row>
+          )}
+          <Row label="Isolation">
+            <span className="shrink-0" title={ISOLATION_EXPLAINED[isolationMode]}>
+              {ISOLATION_WORD[isolationMode]}
+            </span>
+            {isolationName && (
+              <>
+                <span className="num min-w-0 flex-1 truncate text-[11.5px] text-ink-2" title={isolationNote}>
+                  {isolationName}
+                </span>
+                <CopyButton text={isolationName} label={isolationMode === 'container' ? 'Copy the volume name' : 'Copy the sandbox name'} />
+              </>
+            )}
+          </Row>
+          {parent && (
+            <Row label={run.continuation === 'resume' ? 'Resumes' : 'Continues'}>
+              <button type="button" className="wikilink text-left" onClick={() => openRun(parent.id)}>
+                {runLabel(parent)}, {formatDateTime(parent.createdAt)}
+              </button>
+            </Row>
+          )}
+          {run.command.length > 0 && (
+            <CommandRow command={run.command.join(' ')} />
+          )}
+          {run.setup && <ScriptRow label="Setup" script={run.setup} />}
+          {run.check && <ScriptRow label="Check" script={run.check} />}
+        </dl>
+
+        {mayChange && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {busy && (
+              <Button size="sm" onClick={() => void cancelRun(run.id)}>
+                <Square size={12} /> Stop
+              </Button>
+            )}
+            {showResume && (
+              <Button
+                variant="primary"
+                size="sm"
+                title="Pick up where it stopped, in the same worktree and session. The specification has not changed."
+                onClick={() => void resumeRun(run.id)}
+              >
+                <RotateCw size={12} /> Resume
+              </Button>
+            )}
+            {canContinue && (
+              <Button
+                variant="primary"
+                size="sm"
+                title="Carry on in the same worktree and session, giving the agent only what changed in the specification"
+                onClick={() => void continueRun(run.id)}
+              >
+                <CornerDownRight size={12} /> Continue with spec changes
+              </Button>
+            )}
+            {!busy && (
+              <>
+                <Button
+                  size="sm"
+                  aria-pressed={run.verdict === 'adopted'}
+                  title="Record that you kept this run's work"
+                  onClick={() => void setVerdict(run.id, run.verdict === 'adopted' ? null : 'adopted')}
+                >
+                  <ThumbsUp size={12} className={run.verdict === 'adopted' ? 'text-ok' : ''} /> Adopted
+                </Button>
+                <Button
+                  size="sm"
+                  aria-pressed={run.verdict === 'rejected'}
+                  title="Record that you set this run's work aside"
+                  onClick={() => void setVerdict(run.id, run.verdict === 'rejected' ? null : 'rejected')}
+                >
+                  <ThumbsDown size={12} className={run.verdict === 'rejected' ? 'text-bad' : ''} /> Rejected
+                </Button>
+                {!run.worktreeRemoved && run.worktreePath && (
+                  <Button
+                    size="sm"
+                    title="Delete the worktree folder. The branch and this record are kept."
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: 'Remove this run’s worktree?',
+                        body: 'The folder is removed. Its branch and record are kept.',
+                        confirmLabel: 'Remove worktree',
+                      });
+                      if (ok) void removeRunWorktree(run.id);
+                    }}
+                  >
+                    <FolderX size={12} /> Remove worktree
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: 'Delete this run?',
+                      body: `Its worktree, its branch${run.branch ? ` ${run.branch}` : ''} and its record are removed; this cannot be undone.`,
+                      confirmLabel: 'Delete run',
+                      danger: true,
+                    });
+                    if (ok) void deleteRun(run.id);
+                  }}
+                >
+                  <Trash2 size={12} /> Delete
+                </Button>
+              </>
+            )}
+          </div>
         )}
-        <TabsPanel value="log" className="pt-3">
-          <Log run={run} />
-        </TabsPanel>
-        <TabsPanel value="context" className="pt-3">
-          <ContextText runId={run.id} />
-        </TabsPanel>
-      </Tabs>
-    </div>
+
+        <Tabs value={tab} onValueChange={(next) => next && setTab(next as DetailTab)} className="mt-4">
+          <TabsList aria-label="Run" className="run-tabs">
+            {tabs.map(([id, label]) => (
+              <TabsTab key={id} value={id}>
+                {label}
+              </TabsTab>
+            ))}
+          </TabsList>
+
+          <TabsPanel value="summary" className="pt-3">
+            {run.outcome?.summary ? (
+              <Markdown text={run.outcome.summary} chapterKey={section?.chapterKey ?? ''} className="prose prose-ui" />
+            ) : (
+              <p className="text-[12.5px] text-ink-3">{active ? 'The agent has not finished yet. The log shows what it is doing.' : 'The agent left no closing summary.'}</p>
+            )}
+          </TabsPanel>
+          <TabsPanel value="changes" className="pt-3">
+            {run.outcome && (
+              <p className="mb-2 text-[12px] text-ink-3">
+                {plural(run.outcome.commits.length, 'commit')} since <span className="num">{run.baseCommit?.slice(0, 7)}</span>,{' '}
+                <span className="num">
+                  <LinesChanged added={run.outcome.added} removed={run.outcome.removed} />
+                </span>
+              </p>
+            )}
+            {mayChange && !busy && files.length > 0 && (
+              <div className="mb-2.5 flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant={run.appliedAt ? 'default' : 'primary'}
+                  disabled={applying}
+                  title="Copies these changes into your own checkout and stages them. Nothing is committed, and nothing is changed unless every file applies."
+                  onClick={() => {
+                    setApplying(true);
+                    void applyRunCode(run.id).finally(() => setApplying(false));
+                  }}
+                >
+                  <Download size={12} /> {run.appliedAt ? 'Apply again' : `Apply to ${branch ?? 'my checkout'}`}
+                </Button>
+                <span className="text-[11.5px] leading-snug text-ink-3">
+                  {run.appliedAt ? `Applied and staged ${formatDateTime(run.appliedAt)}.` : 'Stages them in your checkout to review. Nothing is committed.'}
+                </span>
+              </div>
+            )}
+            {run.outcome ? <FileList runId={run.id} files={files} scope="code" /> : <p className="text-[12.5px] text-ink-3">Changes are measured when the run ends.</p>}
+          </TabsPanel>
+          {specFiles.length > 0 && (
+            <TabsPanel value="proposals" className="pt-3">
+              <Proposals run={run} readOnly={!mayChange} />
+              <h4 className="mb-1 mt-4 border-t border-rule pt-3 text-[12px] text-ink-3">Files the run changed</h4>
+              <FileList runId={run.id} files={specFiles} scope="spec" />
+            </TabsPanel>
+          )}
+          <TabsPanel value="log" className="pt-3">
+            <Log run={run} />
+          </TabsPanel>
+          <TabsPanel value="context" className="pt-3">
+            <ContextText runId={run.id} />
+          </TabsPanel>
+        </Tabs>
+      </div>
+    </SpecProvider>
   );
 }

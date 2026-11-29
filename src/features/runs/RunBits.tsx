@@ -58,7 +58,7 @@ export function CheckWord({ run }: { run: Run }) {
   return <span className={`text-[11.5px] ${word.className}`}>{word.text}</span>;
 }
 
-const FIGURES: Array<{ key: keyof TokenCounts; label: string; hint: string }> = [
+export const FIGURES: Array<{ key: keyof TokenCounts; label: string; hint: string }> = [
   { key: 'inputTokens', label: 'Input', hint: 'Uncached tokens sent to the model' },
   { key: 'outputTokens', label: 'Output', hint: 'Tokens the model produced' },
   { key: 'cacheReadTokens', label: 'Cache read', hint: 'Input tokens served from the prompt cache' },
@@ -110,7 +110,7 @@ export function costLabel(run: Run): string {
   return `${formatCost(run.usage.costUsd)}${run.usage.costIsEstimate ? ' est.' : ''}`;
 }
 
-export interface Drift {
+interface Drift {
   kind: 'current' | 'stale' | 'orphaned';
   text: string;
 }

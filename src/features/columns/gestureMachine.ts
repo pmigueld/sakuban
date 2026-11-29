@@ -30,7 +30,7 @@ export type GestureEvent =
   | { type: 'ESCAPE' }
   | { type: 'BLUR' };
 
-export interface GestureContext {
+interface GestureContext {
   press: Press | null;
   ref: string | null;
   x: number;
@@ -61,7 +61,6 @@ export const canvasGestureMachine = setup({
     released: ({ event }) => event.type === 'MOVE' && event.buttons === 0,
     pastPan: ({ context, event }) => travel(context, event) >= PAN_THRESHOLD,
     pastDrag: ({ context, event }) => travel(context, event) >= DRAG_THRESHOLD,
-    sectionExists: () => true,
     aimed: ({ event }) => event.type === 'MOVE' && event.aim?.preview.ok === true,
     releasedOnTarget: ({ context, event }) => event.type === 'RELEASE' && (event.aim === undefined ? context.aim : event.aim)?.preview.ok === true,
     refused: ({ event }) => event.type === 'MOVE' && event.aim !== null && event.aim.preview.ok === false,
@@ -73,6 +72,7 @@ export const canvasGestureMachine = setup({
   states: {
     idle: {
       id: 'idle',
+      entry: assign({ press: null, ref: null, aim: null }),
       on: {
         PAN_PRESS: {
           target: 'pressed.pan.pending',
@@ -112,7 +112,7 @@ export const canvasGestureMachine = setup({
               entry: ['clearSelection', 'capturePointer', 'markPanning'],
               exit: 'unmark',
               on: {
-                MOVE: { actions: 'panBy' },
+                MOVE: [{ guard: 'released', target: '#settling' }, { actions: 'panBy' }],
                 RELEASE: '#settling',
                 CANCEL: '#settling',
                 BLUR: '#settling',
@@ -129,21 +129,20 @@ export const canvasGestureMachine = setup({
                 MOVE: [
                   { guard: 'released', target: '#idle' },
                   {
-                    guard: and(['pastDrag', 'sectionExists', 'aimed']),
+                    guard: and(['pastDrag', 'aimed']),
                     target: 'active.aimed',
                     actions: assign({ x: ({ event }) => event.x, y: ({ event }) => event.y, aim: ({ event }) => event.aim }),
                   },
                   {
-                    guard: and(['pastDrag', 'sectionExists', 'refused']),
+                    guard: and(['pastDrag', 'refused']),
                     target: 'active.refused',
                     actions: assign({ x: ({ event }) => event.x, y: ({ event }) => event.y, aim: ({ event }) => event.aim }),
                   },
                   {
-                    guard: and(['pastDrag', 'sectionExists']),
+                    guard: 'pastDrag',
                     target: 'active.nowhere',
                     actions: assign({ x: ({ event }) => event.x, y: ({ event }) => event.y, aim: null }),
                   },
-                  { guard: 'pastDrag', target: '#idle' },
                 ],
                 RELEASE: '#idle',
                 CANCEL: '#idle',

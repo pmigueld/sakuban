@@ -19,20 +19,20 @@ export interface AgentConfig {
   isolation?: IsolationMode;
 }
 
-export interface ContainerConfig {
+interface ContainerConfig {
   image: string;
   docker: string | null;
 }
 
-export interface SandboxConfig {
+interface SandboxConfig {
   memory: string | null;
   cpus: number | null;
   sbx: string | null;
 }
 
-export const DEFAULT_CONTAINER_IMAGE = 'node:24-bookworm';
+const DEFAULT_CONTAINER_IMAGE = 'node:24-bookworm';
 
-export interface WorkspaceConfig {
+interface WorkspaceConfig {
   specDir: string;
   maxParallelRuns: number;
 }
@@ -56,9 +56,9 @@ export interface UserConfig {
   sandbox: SandboxConfig;
 }
 
-export type Listener = (event: ServerEvent) => void;
+type Listener = (event: ServerEvent) => void;
 
-export interface EventBus {
+interface EventBus {
   publish(event: ServerEvent): void;
   subscribe(listener: Listener): () => void;
 }
@@ -311,12 +311,7 @@ export function workspaceFor(folderArg: string): string {
   return names(parent) ? parent : folder;
 }
 
-export interface ContextOptions {
-  home?: string;
-  runMode?: RunMode;
-}
-
-export function createContext(rootArg: string, options: ContextOptions = {}): ServerContext {
+export function createContext(rootArg: string, options: { home?: string; runMode?: RunMode } = {}): ServerContext {
   const root = resolve(rootArg);
   if (!existsSync(root)) throw new Error(`Workspace folder does not exist: ${root}`);
   const home = resolve(options.home ?? process.env.SAKUBAN_HOME ?? join(homedir(), '.sakuban'));

@@ -1,6 +1,6 @@
 import { Section, SpecWorkspace, getAncestors, getDescendants, getSection, getSiblings } from '../core';
 
-export interface ColumnGroup {
+interface ColumnGroup {
   key: string;
   chapterKey: string;
   parentRef: string | null;
@@ -10,7 +10,7 @@ export interface ColumnGroup {
   slot?: string;
 }
 
-export interface Column {
+interface Column {
   depth: number;
   groups: ColumnGroup[];
 }
@@ -51,6 +51,16 @@ export function buildColumns(spec: SpecWorkspace): Column[] {
   return columns;
 }
 
+const ordersBySpec = new WeakMap<SpecWorkspace, Map<string, number>>();
+
+function sectionOrder(spec: SpecWorkspace): Map<string, number> {
+  const known = ordersBySpec.get(spec);
+  if (known) return known;
+  const order = new Map(spec.sections.map((section, index) => [section.ref, index]));
+  ordersBySpec.set(spec, order);
+  return order;
+}
+
 export function withChildSlot(columns: Column[], spec: SpecWorkspace, ref: string | null): Column[] {
   const parent = getSection(spec, ref);
   if (!parent || parent.level >= 6) return columns;
@@ -73,7 +83,7 @@ export function withChildSlot(columns: Column[], spec: SpecWorkspace, ref: strin
     return columns.map((other) => (other === column ? { ...column, groups } : other));
   }
 
-  const order = new Map(spec.sections.map((section, index) => [section.ref, index]));
+  const order = sectionOrder(spec);
   const place = order.get(parent.ref) ?? 0;
   const after = column.groups.findIndex((group) => (order.get(group.sections[0]?.ref ?? '') ?? -1) > place);
   const at = after === -1 ? column.groups.length : after;

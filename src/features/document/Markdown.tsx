@@ -1,10 +1,10 @@
 import { memo, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { LinkTarget, WIKILINK_RE, fencedLines, resolveLink, toLinkTarget } from '../../core';
+import { LinkTarget, SpecWorkspace, WIKILINK_RE, fencedLines, resolveLink, toLinkTarget } from '../../core';
 import { desktop, isDesktop } from '../../desktop/bridge';
 import { notify, select } from '../../store/actions';
-import { useApp } from '../../store/store';
+import { useProvidedSpec, useStoredSpec } from '../../store/specContext';
 
 const WIKI_PREFIX = '#wiki?';
 
@@ -37,8 +37,14 @@ function parseWikiHref(href: string): { target: LinkTarget; auto: boolean } | nu
   return target ? { target, auto: query.get('auto') === '1' } : null;
 }
 
-function WikiLink({ chapterKey, target, auto, children }: { chapterKey: string; target: LinkTarget; auto: boolean; children: ReactNode }) {
-  const spec = useApp((s) => s.spec);
+interface WikiLinkProps {
+  chapterKey: string;
+  target: LinkTarget;
+  auto: boolean;
+  children: ReactNode;
+}
+
+function linkMarkup(spec: SpecWorkspace, { chapterKey, target, auto, children }: WikiLinkProps): ReactNode {
   const resolved = resolveLink(spec, chapterKey, target);
 
   if (resolved.kind === 'broken' || resolved.kind === 'ambiguous') {
@@ -69,6 +75,16 @@ function WikiLink({ chapterKey, target, auto, children }: { chapterKey: string; 
       {auto && title ? title : children}
     </a>
   );
+}
+
+function StoredWikiLink(props: WikiLinkProps) {
+  const spec = useStoredSpec();
+  return linkMarkup(spec, props);
+}
+
+function WikiLink(props: WikiLinkProps) {
+  const spec = useProvidedSpec();
+  return spec === null ? <StoredWikiLink {...props} /> : linkMarkup(spec, props);
 }
 
 function components(chapterKey: string): Components {
@@ -107,13 +123,7 @@ function components(chapterKey: string): Components {
   };
 }
 
-interface MarkdownProps {
-  text: string;
-  chapterKey: string;
-  className?: string;
-}
-
-export const Markdown = memo(function Markdown({ text, chapterKey, className = 'prose' }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, chapterKey, className = 'prose' }: { text: string; chapterKey: string; className?: string }) {
   if (!text.trim()) return null;
   return (
     <div className={className}>

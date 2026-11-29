@@ -16,6 +16,7 @@ export interface Proposal {
   path: string;
   sectionId: string | null;
   title: string;
+  base: string;
   current: string;
   proposed: string;
   insert: string | null;
@@ -23,10 +24,18 @@ export interface Proposal {
   edited: boolean;
 }
 
-export interface ProposalSet {
+interface ProposalSet {
   proposals: Proposal[];
   beyond: string[];
 }
+
+const proposalOf = (
+  path: string,
+  kind: ProposalKind,
+  id: string | null,
+  title: string,
+  rest: Pick<Proposal, 'sectionId' | 'base' | 'current' | 'proposed' | 'insert' | 'beforeId' | 'edited'>
+): Proposal => ({ key: id === null ? path : `${path}#${id}`, kind, path, title, ...rest });
 
 const ownText = (chapter: Chapter, section: Section, end = section.ownEndLine): string => {
   let last = end - 1;
@@ -66,34 +75,13 @@ function chapterProposals(file: ProposalFile, now: string, out: Proposal[]): boo
     if (current) {
       const text = sectionSource(mine, current);
       if (text === proposed) return;
-      out.push({
-        key: `${path}#${section.id}`,
-        kind: 'change',
-        path,
-        sectionId: section.id,
-        title: section.title,
-        current: text,
-        proposed,
-        insert: null,
-        beforeId: null,
-        edited: !before || text !== sectionSource(base!, before),
-      });
+      const baseText = before ? sectionSource(base!, before) : '';
+      out.push(proposalOf(path, 'change', section.id, section.title, { sectionId: section.id, base: baseText, current: text, proposed, insert: null, beforeId: null, edited: !before || text !== baseText }));
     } else if (before) {
       beyond = true;
     } else {
       const next = theirs.sections.slice(index + 1).find((s) => mineById.has(s.id));
-      out.push({
-        key: `${path}#${section.id}`,
-        kind: 'add',
-        path,
-        sectionId: null,
-        title: section.title,
-        current: '',
-        proposed,
-        insert: ownText(theirs, section),
-        beforeId: next?.id ?? null,
-        edited: false,
-      });
+      out.push(proposalOf(path, 'add', section.id, section.title, { sectionId: null, base: '', current: '', proposed, insert: ownText(theirs, section), beforeId: next?.id ?? null, edited: false }));
     }
   });
 
@@ -109,18 +97,8 @@ function chapterProposals(file: ProposalFile, now: string, out: Proposal[]): boo
       continue;
     }
     const text = subtreeSource(mine, current);
-    out.push({
-      key: `${path}#${section.id}`,
-      kind: 'remove',
-      path,
-      sectionId: section.id,
-      title: section.title,
-      current: text,
-      proposed: '',
-      insert: null,
-      beforeId: null,
-      edited: text !== subtreeSource(base!, section),
-    });
+    const baseText = subtreeSource(base!, section);
+    out.push(proposalOf(path, 'remove', section.id, section.title, { sectionId: section.id, base: baseText, current: text, proposed: '', insert: null, beforeId: null, edited: text !== baseText }));
   }
 
   if (opening(theirs) !== opening(mine) && (!base || opening(theirs) !== opening(base))) beyond = true;
@@ -132,18 +110,17 @@ function chapterProposals(file: ProposalFile, now: string, out: Proposal[]): boo
 export function listProposals(files: ProposalFile[], current: (path: string) => string | null): ProposalSet {
   const proposals: Proposal[] = [];
   const beyond: string[] = [];
-  const whole = { sectionId: null, insert: null, beforeId: null } as const;
   for (const file of files) {
     const { path } = file;
     const now = current(path);
     if (file.proposed === null) {
       if (now !== null) {
-        proposals.push({ ...whole, key: path, kind: 'remove-chapter', path, title: path, current: now, proposed: '', edited: now !== file.base });
+        proposals.push(proposalOf(path, 'remove-chapter', null, path, { sectionId: null, base: file.base ?? '', current: now, proposed: '', insert: null, beforeId: null, edited: now !== file.base }));
       }
     } else if (now === null) {
       if (file.base === null) {
         const title = parseChapter({ path, content: file.proposed }).title;
-        proposals.push({ ...whole, key: path, kind: 'new-chapter', path, title, current: '', proposed: file.proposed, insert: file.proposed, edited: false });
+        proposals.push(proposalOf(path, 'new-chapter', null, title, { sectionId: null, base: '', current: '', proposed: file.proposed, insert: file.proposed, beforeId: null, edited: false }));
       } else {
         beyond.push(path);
       }

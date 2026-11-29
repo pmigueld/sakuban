@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS, THEME_OPTIONS, usePreferences } from '../../features/theme';
+import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS } from '../../features/theme/appearance';
+import { usePreferences } from '../../features/theme';
 import { Segmented } from '../Segmented';
 import { ActionsGallery } from './ActionsGallery';
 import { FormsGallery } from './FormsGallery';
@@ -16,18 +17,13 @@ function Surface({ name, className, children }: { name: string; className: strin
 }
 
 export function Gallery() {
-  const { theme, mode, palette, accent, setTheme, setMode, setPalette, setAccent } = usePreferences();
+  const { mode, palette, accent, setMode, setPalette, setAccent } = usePreferences();
   return (
     <div className="gallery">
       <header className="gallery-bar on-chrome">
         <strong>Kit</strong>
-        <Segmented label="Theme" value={theme} onValueChange={setTheme} options={THEME_OPTIONS.map((o) => ({ value: o.id, label: o.name }))} />
-        {theme === 'modern' && (
-          <>
-            <Segmented label="Colours" value={palette} onValueChange={setPalette} options={PALETTE_OPTIONS.map((o) => ({ value: o.id, label: o.name }))} />
-            <Segmented label="Mode" value={mode} onValueChange={setMode} options={MODE_OPTIONS.map((o) => ({ value: o.id, label: o.name }))} />
-          </>
-        )}
+        <Segmented label="Colours" value={palette} onValueChange={setPalette} options={PALETTE_OPTIONS.map((o) => ({ value: o.id, label: o.name }))} />
+        <Segmented label="Mode" value={mode} onValueChange={setMode} options={MODE_OPTIONS.map((o) => ({ value: o.id, label: o.name }))} />
         <Segmented label="Accent" value={accent} onValueChange={setAccent} options={ACCENT_OPTIONS.map((o) => ({ value: o.id, label: o.name }))} />
       </header>
       <Surface name="On the page" className="is-page">

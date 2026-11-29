@@ -253,6 +253,24 @@ describe('RunsTab run list', () => {
     fireEvent.click(boxes[1]);
     expect(view.getByRole('button', { name: 'Compare 2' })).toBeEnabled();
   });
+
+  it('says a single queued or running run works from the version it started with, and that edits now are kept', () => {
+    setState({ runs: [makeRun('run-1', { status: 'running', finishedAt: null, endReason: null })] });
+    const view = render(<RunsTab section={section()} readOnly={false} />);
+    const note = view.getByText(/works from the version it started with/);
+    expect(note.textContent).toContain('Edits you make now are kept');
+    expect(note.textContent).toContain('only lines you both changed ask you to choose');
+  });
+
+  it('says the same for several runs at once, and nothing once they have stopped', () => {
+    setState({ runs: [makeRun('run-1', { status: 'running', finishedAt: null, endReason: null }), makeRun('run-2', { status: 'queued', startedAt: null, finishedAt: null, endReason: null }) ] });
+    const view = render(<RunsTab section={section()} readOnly={false} />);
+    expect(view.getByText(/2 runs on this section work from the version they started with/)).toBeInTheDocument();
+    cleanup();
+    setState({ runs: [makeRun('run-3')] });
+    const stopped = render(<RunsTab section={section()} readOnly={false} />);
+    expect(stopped.queryByText(/from the version (it|they) started with/)).toBeNull();
+  });
 });
 
 describe('RunDetail', () => {

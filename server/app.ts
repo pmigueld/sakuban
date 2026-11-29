@@ -19,7 +19,7 @@ function hostName(header: string): string {
   return value.split(':')[0];
 }
 
-export function guard(req: Request, res: Response, next: NextFunction): void {
+function guard(req: Request, res: Response, next: NextFunction): void {
   const host = req.headers.host ?? '';
   if (!LOOPBACK_HOSTS.has(hostName(host))) {
     res.status(403).json({ error: 'Sakuban only answers requests addressed to this machine' });
@@ -51,7 +51,7 @@ export const TOKEN_HEADER = 'x-sakuban-token';
 
 const digest = (value: string) => createHash('sha256').update(value).digest();
 
-export function requireToken(token: string) {
+function requireToken(token: string) {
   const expected = digest(token);
   return (req: Request, res: Response, next: NextFunction): void => {
     const given = req.headers[TOKEN_HEADER];
@@ -91,19 +91,9 @@ export function errorHandler(error: unknown, _req: Request, res: Response, _next
   res.status(500).json({ error: error instanceof Error ? error.message : 'Unexpected error' });
 }
 
-export interface SakubanApp {
-  app: Express;
-  watcher: SpecWatcher;
-  close(): void;
-}
-
 export type RouteModule = (app: Express, ctx: ServerContext, helpers: { watcher: SpecWatcher }) => void | Promise<void>;
 
-export interface AppOptions {
-  token?: string;
-}
-
-export async function createApp(ctx: ServerContext, modules: RouteModule[] = [], options: AppOptions = {}): Promise<SakubanApp> {
+export async function createApp(ctx: ServerContext, modules: RouteModule[] = [], options: { token?: string } = {}): Promise<{ app: Express; watcher: SpecWatcher; close(): void }> {
   const app = express();
   app.disable('x-powered-by');
   if (options.token !== undefined) app.use(requireToken(options.token));

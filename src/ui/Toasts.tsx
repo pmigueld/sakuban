@@ -8,12 +8,7 @@ export interface ToastNotice {
   text: string;
 }
 
-export interface ToastsProps {
-  notices: ToastNotice[];
-  onDismiss: (id: number) => void;
-}
-
-export function Toasts({ notices, onDismiss }: ToastsProps): JSX.Element {
+export function Toasts({ notices, onDismiss }: { notices: ToastNotice[]; onDismiss: (id: number) => void }): JSX.Element {
   const [toaster] = useState(() => createToaster());
   const shown = useRef(new Set<number>());
   const onDismissRef = useRef(onDismiss);

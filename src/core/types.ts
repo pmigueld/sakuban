@@ -117,12 +117,10 @@ export interface WorktreeInfo {
   isMain: boolean;
 }
 
-export type RunBlocker = 'read-only' | 'other-server' | 'no-repository' | 'no-commits' | 'operation' | 'unsupported';
-
 export interface RunsAvailability {
   available: boolean;
   reason: string | null;
-  blocker?: RunBlocker;
+  blocker?: 'read-only' | 'other-server' | 'no-repository' | 'no-commits' | 'operation' | 'unsupported';
 }
 
 export interface WorkspaceSnapshot {
@@ -232,16 +230,6 @@ export type RunEndReason =
   | 'spawn-failed'
   | 'bring-out-failed';
 
-export const OUTSIDE_ENDINGS: readonly RunEndReason[] = [
-  'usage-limit',
-  'sign-in',
-  'provider-error',
-  'setup-failed',
-  'interrupted',
-  'spawn-failed',
-  'bring-out-failed',
-];
-
 export interface RunEnding {
   status: RunStatus;
   endReason: RunEndReason | null;
@@ -249,8 +237,6 @@ export interface RunEnding {
   resetsAt?: string | null;
   summary?: string | null;
 }
-
-export type ContinuationKind = 'changes' | 'resume';
 
 export interface ScriptResult {
   command: string[];
@@ -281,7 +267,7 @@ export interface Run {
   sessionId: string | null;
   sessionSaved?: boolean;
   parentRunId: string | null;
-  continuation?: ContinuationKind | null;
+  continuation?: 'changes' | 'resume' | null;
   revision: string;
   contextChars: number;
   contextTokensEstimate: number;
@@ -314,20 +300,20 @@ export interface Run {
 
 export type ProposalDecision = 'accepted' | 'declined';
 
-export interface BranchInfo {
-  name: string;
-  tip: string;
-  tipAt: string;
-  base: string;
-  specFiles: number;
+export const INCOMING_BEYOND = 'beyond';
+
+export interface IncomingEntry {
+  id: string;
+  path: string;
+  base: string | null;
+  proposed: string | null;
+  who: string;
+  when: string;
 }
 
-export interface BranchProposals {
-  branch: string;
-  base: string;
-  tip: string;
-  files: import('./proposals.ts').ProposalFile[];
-  decisions: Record<string, ProposalDecision>;
+export interface IncomingListing {
+  entries: IncomingEntry[];
+  decisions: Record<string, Record<string, ProposalDecision>>;
 }
 
 export type RunEventKind = 'status' | 'text' | 'thinking' | 'tool' | 'tool-result' | 'stderr' | 'error';
@@ -366,7 +352,9 @@ export type ServerEvent =
   | { type: 'git'; git: GitState | null; runs?: WorkspaceSnapshot['runs'] }
   | { type: 'run'; run: Run }
   | { type: 'run-removed'; id: string }
-  | { type: 'run-event'; runId: string; event: RunEvent };
+  | { type: 'run-event'; runId: string; event: RunEvent }
+  | { type: 'incoming' }
+  | { type: 'incoming-lost'; path: string; reason: string; rescuedPath: string | null };
 
 export function emptyTokenCounts(): TokenCounts {
   return {

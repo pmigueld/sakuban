@@ -1,4 +1,5 @@
-import { BookOpen, Check, GitBranch, Palette, PanelLeft, PanelRight, Search, WifiOff } from 'lucide-react';
+import { Fragment } from 'react';
+import { BookOpen, Check, GitBranch, Keyboard, Palette, PanelLeft, PanelRight, Search, WifiOff } from 'lucide-react';
 import {
   Menu,
   MenuContent,
@@ -9,86 +10,63 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from '@ui-sdk/react/menu';
-import { openMargin, setLayout, setSwitcherOpen, setView, toggleContents, toggleMargin } from '../../store/actions';
-import { useApp } from '../../store/store';
-import { isActive } from '../../lib/runs';
+import { openMargin, openRun, select, setLayout, setShortcutSheetOpen, setSwitcherOpen, toggleContents, toggleMargin } from '../../store/actions';
+import { getState, useApp } from '../../store/store';
+import type { Run, SpecWorkspace } from '../../core';
+import { isActive, runLabel } from '../../lib/runs';
 import { plural } from '../../lib/format';
-import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS, THEME_OPTIONS } from '../theme/themeConstants';
+import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS, type Palette as PaletteId } from '../theme/appearance';
+import type { Accent, Mode } from '../theme/types';
 import { Button, IconButton } from '../../ui/Button';
+import { Menu as OptionsMenu, type MenuItem } from '../../ui/Menu';
 import { Segmented, type SegmentedOption } from '../../ui/Segmented';
 import { Seal } from './Seal';
-import type { Accent, Mode, Palette as PaletteId, Theme } from '../theme/types';
 
 interface AppearanceProps {
-  theme: Theme;
   mode: Mode;
   palette: PaletteId;
   accent: Accent;
-  onTheme: (theme: Theme) => void;
   onMode: (mode: Mode) => void;
   onPalette: (palette: PaletteId) => void;
   onAccent: (accent: Accent) => void;
 }
 
-function AppearanceMenu({ theme, mode, palette, accent, onTheme, onMode, onPalette, onAccent }: AppearanceProps) {
+export function AppearanceMenu({ mode, palette, accent, onMode, onPalette, onAccent }: AppearanceProps) {
+  const groups: Array<{
+    name: string;
+    label: string;
+    value: string;
+    onChange: (value: any) => void;
+    options: ReadonlyArray<{ id: string; name: string }>;
+  }> = [
+    { name: 'palette', label: 'Colours', value: palette, onChange: (value: string) => onPalette(value as PaletteId), options: PALETTE_OPTIONS },
+    { name: 'mode', label: 'Mode', value: mode, onChange: (value: string) => onMode(value as Mode), options: MODE_OPTIONS },
+    { name: 'accent', label: 'Accent', value: accent, onChange: (value: string) => onAccent(value as Accent), options: ACCENT_OPTIONS },
+  ];
+
   return (
     <Menu>
       <MenuTrigger aria-label="Appearance" title="Appearance" data-variant="icon">
         <Palette size={15} />
       </MenuTrigger>
       <MenuContent className="on-page" align="end" sideOffset={4}>
-        <MenuRadioGroup name="theme" value={theme} onValueChange={(value) => onTheme(value)}>
-          <MenuGroupLabel>Theme</MenuGroupLabel>
-          {THEME_OPTIONS.map((option) => (
-            <MenuRadioItem key={option.id} value={option.id}>
-              <MenuItemIndicator keepMounted>
-                <Check size={14} />
-              </MenuItemIndicator>
-              {option.name}
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
-        {theme === 'modern' && (
-          <>
-            <MenuSeparator />
-            <MenuRadioGroup name="palette" value={palette} onValueChange={(value) => onPalette(value)}>
-              <MenuGroupLabel>Colours</MenuGroupLabel>
-              {PALETTE_OPTIONS.map((option) => (
+        {groups.map((group, index) => (
+          <Fragment key={group.name}>
+            {index > 0 && <MenuSeparator />}
+            <MenuRadioGroup name={group.name} value={group.value} onValueChange={group.onChange}>
+              <MenuGroupLabel>{group.label}</MenuGroupLabel>
+              {group.options.map((option) => (
                 <MenuRadioItem key={option.id} value={option.id}>
                   <MenuItemIndicator keepMounted>
                     <Check size={14} />
                   </MenuItemIndicator>
+                  {group.name === 'accent' && <span className="accent-swatch" data-accent={option.id} aria-hidden="true" />}
                   {option.name}
                 </MenuRadioItem>
               ))}
             </MenuRadioGroup>
-            <MenuSeparator />
-            <MenuRadioGroup name="mode" value={mode} onValueChange={(value) => onMode(value)}>
-              <MenuGroupLabel>Mode</MenuGroupLabel>
-              {MODE_OPTIONS.map((option) => (
-                <MenuRadioItem key={option.id} value={option.id}>
-                  <MenuItemIndicator keepMounted>
-                    <Check size={14} />
-                  </MenuItemIndicator>
-                  {option.name}
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </>
-        )}
-        <MenuSeparator />
-        <MenuRadioGroup name="accent" value={accent} onValueChange={(value) => onAccent(value)}>
-          <MenuGroupLabel>Accent</MenuGroupLabel>
-          {ACCENT_OPTIONS.map((option) => (
-            <MenuRadioItem key={option.id} value={option.id}>
-              <MenuItemIndicator keepMounted>
-                <Check size={14} />
-              </MenuItemIndicator>
-              <span className="accent-swatch" data-accent={option.id} aria-hidden="true" />
-              {option.name}
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
+          </Fragment>
+        ))}
       </MenuContent>
     </Menu>
   );
@@ -99,31 +77,46 @@ interface TopBarProps extends AppearanceProps {
   onToggleReadOnly: () => void;
 }
 
-type ViewChoice = 'columns' | 'page' | 'ledger';
+type ViewChoice = 'columns' | 'page';
 
 const VIEW_OPTIONS: SegmentedOption<ViewChoice>[] = [
   { value: 'columns', label: 'Columns', title: 'The same sections as a tree of cards in columns' },
   { value: 'page', label: 'Document', title: 'One flowing page' },
-  { value: 'ledger', label: 'Ledger' },
 ];
+
+function openActiveRun(run: Run): void {
+  if (getState().spec.sectionByRef.has(run.sectionRef)) select(run.sectionRef, { scroll: true });
+  openMargin('runs');
+  openRun(run.id);
+}
+
+function activeRunItems(active: Run[], spec: SpecWorkspace): MenuItem[] {
+  const seen = new Map<string, number>();
+  return active.map((run) => {
+    const title = spec.sectionByRef.get(run.sectionRef)?.title ?? run.sectionTitle;
+    const base = `${title} · ${runLabel(run)}`;
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    return { label: count === 1 ? base : `${base} (${count})`, onSelect: () => openActiveRun(run) };
+  });
+}
 
 export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProps) {
   const info = useApp((s) => s.info);
   const git = useApp((s) => s.git);
   const view = useApp((s) => s.view);
   const layout = useApp((s) => s.layout);
+  const spec = useApp((s) => s.spec);
   const runs = useApp((s) => s.runs);
   const connected = useApp((s) => s.connected);
   const phase = useApp((s) => s.phase);
   const contentsOpen = useApp((s) => s.contentsOpen);
   const marginOpen = useApp((s) => s.marginOpen);
-  const active = runs.filter(isActive).length;
+  const activeRuns = runs.filter(isActive);
+  const onlyActive = activeRuns.length === 1 ? activeRuns[0] : null;
   const dirty = git?.dirtySpecFiles.length ?? 0;
 
-  const chooseView = (next: ViewChoice) => {
-    if (next === 'ledger') setView('ledger');
-    else setLayout(next);
-  };
+  const chooseView = (next: ViewChoice) => setLayout(next);
 
   return (
     <header className="topbar on-chrome">
@@ -141,7 +134,7 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
       <Segmented<ViewChoice>
         label="View"
         className="ml-3"
-        value={view === 'compare' ? null : view === 'ledger' ? 'ledger' : layout}
+        value={view === 'compare' ? null : layout}
         onValueChange={chooseView}
         options={VIEW_OPTIONS}
       />
@@ -152,11 +145,24 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
             <WifiOff size={12} /> Reconnecting
           </span>
         )}
-        {active > 0 && (
-          <Button variant="chip" title="Open the ledger" onClick={() => setView('ledger')}>
+        {onlyActive && (
+          <Button variant="chip" title="Open the run in progress" onClick={() => openActiveRun(onlyActive)}>
             <span className="ui-dot" data-run="running" />
-            {plural(active, 'run')} in progress
+            {plural(activeRuns.length, 'run')} in progress
           </Button>
+        )}
+        {activeRuns.length > 1 && (
+          <OptionsMenu
+            label={`${plural(activeRuns.length, 'run')} in progress`}
+            trigger={
+              <>
+                <span className="ui-dot" data-run="running" />
+                <span>{plural(activeRuns.length, 'run')} in progress</span>
+              </>
+            }
+            items={activeRunItems(activeRuns, spec)}
+            triggerVariant="chip"
+          />
         )}
         {git && (
           <Button
@@ -179,6 +185,9 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
           <span className="hidden md:inline">Find</span>
           <span className="num text-[10.5px]">⌘K</span>
         </Button>
+        <IconButton label="Keyboard shortcuts" tooltip="Keyboard shortcuts ( ? )" onClick={() => setShortcutSheetOpen(true)}>
+          <Keyboard size={15} />
+        </IconButton>
         <IconButton
           label="Reading mode"
           tooltip={readOnly ? 'Reading mode is on: the document cannot be changed' : 'Reading mode'}

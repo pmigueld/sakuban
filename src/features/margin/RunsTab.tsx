@@ -1,8 +1,8 @@
 import { useMachine } from '@xstate/react';
 import { fromPromise } from 'xstate';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Columns3, Play } from 'lucide-react';
-import { AgentInfo, Run, RunTarget, Section, compileContext, getDescendants } from '../../core';
+import { AgentInfo, Run, RunTarget, Section, SpecWorkspace, compileContext, getDescendants } from '../../core';
 import { loadRunsAndAgents, openRun, setMarginTab, setScope, setView, startRuns, toggleCompare } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { formatAgo, formatDuration, formatTokens, plural } from '../../lib/format';
@@ -14,6 +14,7 @@ import { Input } from '../../ui/Input';
 import { Segmented } from '../../ui/Segmented';
 import { Select } from '../../ui/Select';
 import { ToggleChip } from '../../ui/Toggle';
+import { IncomingSection } from '../incoming/Incoming';
 import { CheckWord, costLabel, LinesChanged, RunStatusBadge, TokenLine } from '../runs/RunBits';
 import { runLaunchMachine } from './runLaunchMachine';
 
@@ -241,8 +242,7 @@ function Launcher({ section }: { section: Section }) {
   );
 }
 
-function RunRow({ run, ticked, covering }: { run: Run; ticked: boolean; covering?: string }) {
-  const spec = useApp((s) => s.spec);
+const RunRow = memo(function RunRow({ run, spec, ticked, covering }: { run: Run; spec: SpecWorkspace; ticked: boolean; covering?: string }) {
   const stale = staleness(spec, run);
   const duration = runDurationMs(run);
   const files = run.outcome?.files.length ?? 0;
@@ -283,7 +283,7 @@ function RunRow({ run, ticked, covering }: { run: Run; ticked: boolean; covering
       </div>
     </div>
   );
-}
+});
 
 export function RunsTab({ section, readOnly }: { section: Section; readOnly: boolean }) {
   const runs = useApp((s) => s.runs);
@@ -301,9 +301,11 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
     };
   }, [runs, section.ref]);
   const totals = useMemo(() => sumTokens(direct), [direct]);
+  const working = useMemo(() => [...direct, ...covering].filter(isActive), [direct, covering]);
 
   return (
     <div className="space-y-4 p-3">
+      <IncomingSection sectionRef={section.ref} readOnly={readOnly} />
       {runMode === 'execute' ? (
         readOnly ? (
           <p className="run-note text-[12.5px] leading-snug text-ink-2">
@@ -320,6 +322,13 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
       {runRecord.status === 'unread' && (
         <p className="run-note text-[12.5px] leading-snug text-ink-2" role="alert">
           The record of runs could not be read: {runRecord.reason} It is read again when the server answers.
+        </p>
+      )}
+      {working.length > 0 && (
+        <p className="run-note text-[12.5px] leading-snug text-ink-2" data-working-note>
+          {working.length === 1
+            ? `The run on this section works from the version it started with. Edits you make now are kept: when its changes come back, they are merged with yours, and only lines you both changed ask you to choose.`
+            : `${working.length} runs on this section work from the version they started with. Edits you make now are kept: when their changes come back, they are merged with yours, and only lines you both changed ask you to choose.`}
         </p>
       )}
 
@@ -341,7 +350,7 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
           ) : (
             <div className="space-y-2">
               {direct.map((run) => (
-                <RunRow key={run.id} run={run} ticked={compareIds.includes(run.id)} />
+                <RunRow key={run.id} run={run} spec={spec} ticked={compareIds.includes(run.id)} />
               ))}
               {direct.length > 1 && (
                 <div className="px-1 pt-1 text-[11.5px] text-ink-3">
@@ -358,7 +367,7 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
           <div className="ui-label mb-2">Covered by chains above</div>
           <div className="space-y-2">
             {covering.map((run) => (
-              <RunRow key={run.id} run={run} ticked={compareIds.includes(run.id)} covering={spec.sectionByRef.get(run.sectionRef)?.title ?? run.sectionTitle} />
+              <RunRow key={run.id} run={run} spec={spec} ticked={compareIds.includes(run.id)} covering={spec.sectionByRef.get(run.sectionRef)?.title ?? run.sectionTitle} />
             ))}
           </div>
         </div>

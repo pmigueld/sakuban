@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SpecFileData, buildWorkspace, hashText } from '../../core';
+import { Run, SpecFileData, buildWorkspace, emptyUsage, hashText } from '../../core';
 import App from '../../App';
 import { QuickSwitcher } from '../../features/shell/QuickSwitcher';
 import { TopBar } from '../../features/shell/TopBar';
@@ -23,11 +23,9 @@ const FILES = [
 ];
 
 const appearance = () => ({
-  theme: 'modern' as const,
   mode: 'system' as const,
   palette: 'neutral' as const,
   accent: 'blue' as const,
-  onTheme: vi.fn(),
   onMode: vi.fn(),
   onPalette: vi.fn(),
   onAccent: vi.fn(),
@@ -35,6 +33,46 @@ const appearance = () => ({
 
 const FIXTURE = { phase: 'ready', connected: true, layout: 'columns', view: 'document', contentsOpen: false, marginOpen: false } as const;
 const setStore = (patch: Parameters<typeof resetState>[0]) => act(() => resetState({ ...FIXTURE, spec: buildWorkspace(FILES), ...patch }));
+
+function runOf(id: string, overrides: Partial<Run> = {}): Run {
+  return {
+    id,
+    sectionRef: '01-engine#runs',
+    sectionTitle: 'Runs',
+    scope: 'slice',
+    coveredRefs: [],
+    agentId: 'claude',
+    agentLabel: 'Claude Code',
+    agentVersion: null,
+    model: null,
+    resolvedModel: null,
+    effort: null,
+    command: [],
+    sessionId: null,
+    parentRunId: null,
+    revision: 'rev-a',
+    contextChars: 0,
+    contextTokensEstimate: 0,
+    contextParts: [],
+    status: 'running',
+    endReason: null,
+    createdAt: '2026-11-29T01:00:00.000Z',
+    startedAt: '2026-11-29T01:00:01.000Z',
+    finishedAt: null,
+    startCommit: null,
+    startBranch: 'main',
+    baseCommit: null,
+    branch: `sakuban/${id}`,
+    worktreePath: `/tmp/wt/${id}`,
+    worktreeRemoved: false,
+    usage: emptyUsage(),
+    outcome: null,
+    verdict: null,
+    error: null,
+    exitCode: null,
+    ...overrides,
+  } as Run;
+}
 
 beforeEach(() => {
   localStorage.clear();
@@ -50,7 +88,6 @@ describe('the view switch', () => {
   it.each([
     ['Columns', 'document', 'columns'],
     ['Document', 'document', 'page'],
-    ['Ledger', 'ledger', 'columns'],
   ] as const)('leaves every view unselected in Compare until %s is clicked', async (label, view, layout) => {
     const user = userEvent.setup();
     render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
@@ -62,26 +99,22 @@ describe('the view switch', () => {
     expect(getState()).toMatchObject({ view, layout });
   });
 
-  it('shows the layout in use, and Ledger when the ledger is open', async () => {
+  it('shows the layout in use', async () => {
     render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
     const group = screen.getByRole('radiogroup', { name: 'View' });
     expect(within(group).getByRole('radio', { name: 'Columns' })).toHaveAttribute('aria-checked', 'true');
 
-    setStore({ view: 'ledger' });
-    expect(within(group).getByRole('radio', { name: 'Ledger' })).toHaveAttribute('aria-checked', 'true');
+    setStore({ layout: 'page' });
+    expect(within(group).getByRole('radio', { name: 'Document' })).toHaveAttribute('aria-checked', 'true');
     expect(within(group).getByRole('radio', { name: 'Columns' })).toHaveAttribute('aria-checked', 'false');
   });
 
-  it('chooses the layout for Columns and Document, and the ledger for Ledger', async () => {
+  it('chooses the layout for Columns and Document', async () => {
     const user = userEvent.setup();
     render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
 
     await user.click(screen.getByRole('radio', { name: 'Document' }));
     expect(getState()).toMatchObject({ layout: 'page', view: 'document' });
-
-    await user.click(screen.getByRole('radio', { name: 'Ledger' }));
-    expect(getState().view).toBe('ledger');
-    expect(getState().layout).toBe('page');
 
     await user.click(screen.getByRole('radio', { name: 'Columns' }));
     expect(getState()).toMatchObject({ layout: 'columns', view: 'document' });
@@ -109,7 +142,7 @@ describe('the toggles in the header', () => {
     expect(contents).toHaveAttribute('aria-pressed', 'true');
     expect(margin).toHaveAttribute('aria-pressed', 'true');
 
-    setStore({ view: 'ledger' });
+    setStore({ view: 'compare' });
     expect(margin).toHaveAttribute('aria-pressed', 'false');
 
     rerender(<TopBar readOnly onToggleReadOnly={vi.fn()} {...appearance()} />);
@@ -125,34 +158,85 @@ describe('the toggles in the header', () => {
   });
 });
 
-describe('the Appearance menu', () => {
-  it('lists the themes, and offers modes only for the modern theme', async () => {
+describe('the runs in progress in the header', () => {
+  it('opens the only run in progress: its section selected, the margin on its Runs tab, and that run open', async () => {
     const user = userEvent.setup();
-    const props = appearance();
-    const { rerender } = render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} />);
+    setStore({ runs: [runOf('one')], selectedRef: '02-interface#margin' });
+    render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
 
-    await user.click(screen.getByRole('button', { name: 'Appearance' }));
-    expect(screen.getByRole('menuitemradio', { name: 'Modern' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitemradio', { name: 'Retro' })).toBeInTheDocument();
-    expect(screen.getByText('Mode')).toBeInTheDocument();
-
-    rerender(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} theme="retro" />);
-    expect(screen.queryByText('Mode')).not.toBeInTheDocument();
-    expect(screen.getByText('Accent')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '1 run in progress' }));
+    expect(getState()).toMatchObject({
+      view: 'document',
+      selectedRef: '01-engine#runs',
+      marginOpen: true,
+      marginTab: 'runs',
+      openRunId: 'one',
+    });
   });
 
-  it('chooses a theme, a mode and an accent, and stays open for each', async () => {
+  it('offers each run in progress in a menu by section title and agent, and opens the one chosen', async () => {
+    const user = userEvent.setup();
+    setStore({
+      runs: [
+        runOf('one'),
+        runOf('two', { sectionRef: '02-interface#margin', sectionTitle: 'Margin', status: 'queued', agentId: 'pi', agentLabel: 'Pi' }),
+        runOf('done', { sectionRef: '01-engine#agents', sectionTitle: 'Agents', status: 'succeeded', finishedAt: '2026-11-29T02:00:00.000Z' }),
+      ],
+    });
+    render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
+
+    expect(screen.queryByRole('button', { name: '1 run in progress' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '2 runs in progress' }));
+    expect(screen.queryByRole('menuitem', { name: /Agents/ })).toBeNull();
+
+    await user.click(await screen.findByRole('menuitem', { name: /Margin · Pi/ }));
+    expect(getState()).toMatchObject({
+      view: 'document',
+      selectedRef: '02-interface#margin',
+      marginOpen: true,
+      marginTab: 'runs',
+      openRunId: 'two',
+    });
+  });
+
+  it('opens a run whose section is no longer in the document, leaving the selection where it was', async () => {
+    const user = userEvent.setup();
+    setStore({ runs: [runOf('gone', { sectionRef: '09-retired#old', sectionTitle: 'The old plan' })], selectedRef: '01-engine#runs' });
+    render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
+
+    await user.click(screen.getByRole('button', { name: '1 run in progress' }));
+    expect(getState()).toMatchObject({
+      view: 'document',
+      selectedRef: '01-engine#runs',
+      marginOpen: true,
+      marginTab: 'runs',
+      openRunId: 'gone',
+    });
+  });
+});
+
+describe('the Appearance menu', () => {
+  it('offers the colour sets, the modes and the accents, and no theme choice', async () => {
+    const user = userEvent.setup();
+    render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Appearance' }));
+    expect(screen.getByText('Colours')).toBeInTheDocument();
+    expect(screen.getByText('Mode')).toBeInTheDocument();
+    expect(screen.getByText('Accent')).toBeInTheDocument();
+    expect(screen.queryByText('Theme')).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitemradio', { name: 'Retro' })).not.toBeInTheDocument();
+  });
+
+  it('chooses a mode and an accent, and stays open for each', async () => {
     const user = userEvent.setup();
     const props = appearance();
     render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} />);
 
     await user.click(screen.getByRole('button', { name: 'Appearance' }));
-    await user.click(screen.getByRole('menuitemradio', { name: 'Retro' }));
-    expect(props.onTheme).toHaveBeenCalledWith('retro');
-    expect(screen.getByRole('menuitemradio', { name: 'Retro' })).toBeInTheDocument();
-
     await user.click(screen.getByRole('menuitemradio', { name: 'Dark' }));
     expect(props.onMode).toHaveBeenCalledWith('dark');
+    expect(screen.getByRole('menuitemradio', { name: 'Dark' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('menuitemradio', { name: 'Violet' }));
     expect(props.onAccent).toHaveBeenCalledWith('violet');
@@ -161,20 +245,15 @@ describe('the Appearance menu', () => {
 });
 
 describe('the Appearance menu colours', () => {
-  it('offers the three colour sets under Colours in modern only', async () => {
+  it('offers the three colour sets under Colours', async () => {
     const user = userEvent.setup();
-    const props = appearance();
-    const { rerender } = render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} />);
+    render(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...appearance()} />);
 
     await user.click(screen.getByRole('button', { name: 'Appearance' }));
     expect(screen.getByText('Colours')).toBeInTheDocument();
     expect(screen.getByRole('menuitemradio', { name: 'Neutral' })).toBeInTheDocument();
     expect(screen.getByRole('menuitemradio', { name: 'Catppuccin' })).toBeInTheDocument();
     expect(screen.getByRole('menuitemradio', { name: 'Solarized' })).toBeInTheDocument();
-
-    rerender(<TopBar readOnly={false} onToggleReadOnly={vi.fn()} {...props} theme="retro" />);
-    expect(screen.queryByText('Colours')).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitemradio', { name: 'Catppuccin' })).not.toBeInTheDocument();
   });
 
   it('chooses a colour set and stays open', async () => {

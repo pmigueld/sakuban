@@ -4,11 +4,14 @@ import { ApiError, api, subscribeToServer } from '../api/client';
 import {
   Chapter,
   HeadingDepthError,
+  IncomingListing,
   InsertOptions,
+  MergeChoice,
   NavDirection,
   Placement,
   Proposal,
   ProposalDecision,
+  Run,
   RunScope,
   RunTarget,
   REFUSAL_TEXT,
@@ -29,6 +32,8 @@ import {
   insertSection,
   insertSource,
   keepsItsSections,
+  merge,
+  resolveMerge,
   moveSection,
   navigate,
   newChapterContent,
@@ -48,8 +53,8 @@ import { LEGACY_HANDLED_KEY, legacyToMarkdown, pendingLegacy } from '../lib/lega
 import { columnNeighbor } from '../lib/columns';
 import { SectionDraft, draftSource, firstChapterSource, openSection, titleText } from '../lib/sectionDraft';
 import { Destination, EditSessionActor, SaveOutcome, editSessionMachine, hasUnsavedText } from './editSessionMachine';
-import { sessionMachine } from './sessionMachine';
-import { clearHistory, pushRedo, pushUndo, recordEdit, takeRedo, takeUndo } from './history';
+import { sessionMachine, type SessionEvent } from './sessionMachine';
+import { afterHistoryTurns, clearHistory, pushRedo, pushUndo, recordEdit, takeHistoryTurn, takeRedo, takeUndo } from './history';
 import type { HistoryEntry } from './history';
 import { EditSession, Layout, MarginTab, View, getState, setFiles, setState } from './store';
 
@@ -67,6 +72,26 @@ export function dismissNotice(id: number): void {
 
 function reportError(error: unknown, fallback: string): void {
   notify('error', error instanceof Error && error.message ? error.message : fallback);
+}
+
+async function attempt<T>(fallback: string, work: () => Promise<T>): Promise<T | null> {
+  try {
+    return await work();
+  } catch (error) {
+    reportError(error, fallback);
+    return null;
+  }
+}
+
+async function changeRun(id: string, change: () => Promise<Run>, fallback: string): Promise<Run | null> {
+  const run = await attempt(fallback, change);
+  if (run) setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
+  return run;
+}
+
+async function startRun(id: string, start: () => Promise<Run>, fallback: string): Promise<void> {
+  const run = await attempt(fallback, start);
+  if (run) setState((s) => ({ runs: s.runs.some((r) => r.id === run.id) ? s.runs : [run, ...s.runs], openRunId: run.id }));
 }
 
 interface SectionRename {
@@ -143,7 +168,26 @@ function handleServerEvent(event: ServerEvent): void {
         return { liveEvents: { ...s.liveEvents, [event.runId]: [...existing, event.event] } };
       });
       break;
+    case 'incoming':
+      void loadIncoming();
+      break;
+    case 'incoming-lost':
+      notify(
+        'error',
+        `A program changed ${event.path} while Sakuban saved, and the queue could not keep it: ${event.reason}${event.rescuedPath ? ` Its text is in ${event.rescuedPath}.` : ''}`
+      );
+      break;
   }
+}
+
+function applyIncoming(listing: IncomingListing): void {
+  setState({ incoming: listing.entries, incomingDecisions: listing.decisions });
+}
+
+export async function loadIncoming(): Promise<void> {
+  try {
+    applyIncoming(await api.incoming());
+  } catch {}
 }
 
 function forgetRun(id: string): void {
@@ -198,6 +242,7 @@ const sessionLogic = sessionMachine.provide({
         ...(first && files.size === 0 ? { contentsOpen: false, marginOpen: false } : {}),
       });
       if (first) restoreFromHash();
+      void loadIncoming();
     },
     applyRuns: (_args, { runs, replay }) => {
       setState((s) => ({ runs, runsRead: s.runsRead + 1, runRecord: { status: 'read' } }));
@@ -242,7 +287,9 @@ export function resetSession(): void {
   sessionActor = null;
 }
 
-function whenSettled(actor: SessionActor): Promise<void> {
+function ask(event: SessionEvent): Promise<void> {
+  const actor = session();
+  actor.send(event);
   return waitFor(
     actor,
     (snapshot) =>
@@ -254,15 +301,11 @@ function whenSettled(actor: SessionActor): Promise<void> {
 }
 
 export function loadRunsAndAgents(): Promise<void> {
-  const actor = session();
-  actor.send({ type: 'SYNC_RUNS' });
-  return whenSettled(actor);
+  return ask({ type: 'SYNC_RUNS' });
 }
 
 export function loadWorkspace(): Promise<void> {
-  const actor = session();
-  actor.send({ type: 'LOAD' });
-  return whenSettled(actor);
+  return ask({ type: 'LOAD' });
 }
 
 export function connect(): () => void {
@@ -272,21 +315,21 @@ export function connect(): () => void {
 }
 
 function writeHash(): void {
-  const { view, selectedRef } = getState();
-  const hash = view === 'ledger' ? '#/ledger' : selectedRef ? `#/s/${selectedRef}` : '#/';
+  const { selectedRef } = getState();
+  const hash = selectedRef ? `#/s/${selectedRef}` : '#/';
   if (window.location.hash !== hash) window.history.replaceState(null, '', hash);
 }
 
-export function restoreFromHash(): void {
+function restoreFromHash(): void {
   let hash = window.location.hash;
   try {
     hash = decodeURIComponent(hash);
   } catch {}
-  if (hash.startsWith('#/ledger')) {
-    setState({ view: 'ledger' });
-  } else if (hash.startsWith('#/s/')) {
+  if (hash.startsWith('#/s/')) {
     const ref = hash.slice(4);
     if (getState().spec.sectionByRef.has(ref)) select(ref, { scroll: true });
+  } else if (hash.startsWith('#/ledger')) {
+    writeHash();
   }
 }
 
@@ -401,6 +444,10 @@ export function setSwitcherOpen(open: boolean): void {
   setState({ switcherOpen: open });
 }
 
+export function setShortcutSheetOpen(open: boolean): void {
+  setState({ shortcutSheetOpen: open });
+}
+
 type EditResult = string | SectionRename | null;
 type Edit = (chapter: Chapter) => EditResult;
 
@@ -457,13 +504,8 @@ const chapterQueues = new Map<string, Promise<unknown>>();
 function editChapter(key: string, edit: Edit, stale: string, options: { history?: boolean; refuse?: Refuse } = {}): Promise<boolean> {
   const refuse = options.refuse ?? sayRefusal;
   const recording: Recording | null = options.history === false ? null : { seq: ++editsAsked, selectedBefore: getState().selectedRef };
-  if (recording && historyDone < historyAsked) {
-    const waitFor = historyAsked;
-    return new Promise((resolve, reject) => {
-      waitingEdits.push({ waitFor, admit: () => queueChapterEdit(key, edit, stale, recording, refuse).then(resolve, reject) });
-    });
-  }
-  return queueChapterEdit(key, edit, stale, recording, refuse);
+  const queued = () => queueChapterEdit(key, edit, stale, recording, refuse);
+  return recording ? afterHistoryTurns(queued) : queued();
 }
 
 function queueChapterEdit(key: string, edit: Edit, stale: string, recording: Recording | null, refuse: Refuse): Promise<boolean> {
@@ -566,10 +608,8 @@ export async function saveSectionSource(ref: string, baseSource: string, source:
   if (firstLine === undefined) return { saved: false, reason: 'A section needs its heading. To remove the section, use Delete.' };
   if (!parseHeadingLine(firstLine)) return { saved: false, reason: 'A section needs a heading on its first line.' };
 
-  let savedRef = ref;
   let swallowed: string[] = [];
   const target = onSection(ref, (chapter, section) => {
-    savedRef = ref;
     if (sectionSource(chapter, section) !== baseSource) return null;
     const content = replaceSectionSource(chapter, section, source);
     const next = parseChapter({ path: chapter.path, content });
@@ -578,8 +618,7 @@ export async function saveSectionSource(ref: string, baseSource: string, source:
 
     const index = chapter.sections.indexOf(section);
     const renamed = next.sections[index];
-    savedRef = renamed?.ref ?? ref;
-    if (savedRef === ref) return content;
+    if (!renamed || renamed.ref === ref) return content;
     const refs = new Map([[ref, renamed.ref]]);
     const added = next.sections.length - chapter.sections.length;
     for (let i = index + 1; i < chapter.sections.length; i++) {
@@ -759,7 +798,7 @@ export function openRawChapter(key: string | null): void {
 
 const CHAPTER_CHANGED_MEANWHILE = 'This chapter changed on disk while you were editing. Copy what you wrote, discard, and edit again.';
 
-export async function saveRawChapter(key: string, baseHash: string, content: string): Promise<SaveOutcome> {
+async function saveRawChapter(key: string, baseHash: string, content: string): Promise<SaveOutcome> {
   let reason: string | null = null;
   const ok = await editChapter(key, (chapter) => (chapter.hash === baseHash || chapter.content === content ? content : null), CHAPTER_CHANGED_MEANWHILE, {
     refuse: (said) => {
@@ -771,21 +810,6 @@ export async function saveRawChapter(key: string, baseHash: string, content: str
 
 const STALE_UNDO = 'That chapter has changed since, so the edit was not undone. Nothing was overwritten.';
 const STALE_REDO = 'That chapter has changed since, so the edit was not redone. Nothing was overwritten.';
-
-let historyTurns: Promise<unknown> = Promise.resolve();
-let historyAsked = 0;
-let historyDone = 0;
-const waitingEdits: Array<{ waitFor: number; admit: () => void }> = [];
-
-function takeHistoryTurn(step: () => Promise<boolean>): Promise<boolean> {
-  historyAsked += 1;
-  const next = historyTurns.then(step).finally(() => {
-    historyDone += 1;
-    while (waitingEdits.length > 0 && waitingEdits[0].waitFor <= historyDone) waitingEdits.shift()!.admit();
-  });
-  historyTurns = next.catch(() => undefined);
-  return next;
-}
 
 async function settleChapterEdits(): Promise<void> {
   await Promise.all([...chapterQueues.values()].map((tail) => tail.catch(() => undefined)));
@@ -934,12 +958,8 @@ export async function askAboutChapter(key: string, ask: () => Promise<boolean>):
 
 export async function deleteChapter(key: string): Promise<void> {
   const chapter = getState().spec.chapterByKey.get(key);
-  if (!chapter) return;
-  try {
-    await api.deleteFile(chapter.path, chapter.hash);
+  if (chapter && (await attempt('The chapter could not be deleted', () => api.deleteFile(chapter.path, chapter.hash)))) {
     applyFiles([], [chapter.path]);
-  } catch (error) {
-    reportError(error, 'The chapter could not be deleted');
   }
 }
 
@@ -971,57 +991,41 @@ export async function startRuns(sectionRef: string, scope: RunScope, targets: Ru
   }
 }
 
-export async function continueRun(id: string): Promise<void> {
-  try {
-    const { run } = await api.continueRun(id);
-    setState((s) => ({ runs: s.runs.some((r) => r.id === run.id) ? s.runs : [run, ...s.runs], openRunId: run.id }));
-  } catch (error) {
-    reportError(error, 'The run could not be continued');
-  }
+export function continueRun(id: string): Promise<void> {
+  return startRun(id, () => api.continueRun(id).then((r) => r.run), 'The run could not be continued');
 }
 
-export async function resumeRun(id: string): Promise<void> {
-  try {
-    const { run } = await api.resumeRun(id);
-    setState((s) => ({ runs: s.runs.some((r) => r.id === run.id) ? s.runs : [run, ...s.runs], openRunId: run.id }));
-  } catch (error) {
-    reportError(error, 'The run could not be resumed');
-  }
+export function resumeRun(id: string): Promise<void> {
+  return startRun(id, () => api.resumeRun(id).then((r) => r.run), 'The run could not be resumed');
 }
 
 export async function bringOutAgain(id: string): Promise<boolean> {
-  try {
-    const run = await api.bringOutRun(id);
-    setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
-    return run.endReason !== 'bring-out-failed';
-  } catch (error) {
-    reportError(error, 'The work could not be brought out');
-    return false;
-  }
+  const run = await changeRun(id, () => api.bringOutRun(id), 'The work could not be brought out');
+  return run !== null && run.endReason !== 'bring-out-failed';
 }
 
 export async function setVerdict(id: string, verdict: RunVerdict | null): Promise<void> {
-  try {
-    const run = await api.setVerdict(id, verdict);
-    setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
-  } catch (error) {
-    reportError(error, 'The verdict could not be saved');
-  }
+  await changeRun(id, () => api.setVerdict(id, verdict), 'The verdict could not be saved');
 }
 
 export async function applyRunCode(id: string): Promise<boolean> {
-  try {
-    const { run, files, branch } = await api.applyRun(id);
-    setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
-    notify('info', `${files} changed file${files === 1 ? '' : 's'} applied to ${branch ?? 'your checkout'} and staged. Review them with git before you commit.`);
-    return true;
-  } catch (error) {
-    reportError(error, 'The run’s code could not be applied');
-    return false;
-  }
+  const applied = await attempt('The run’s code could not be applied', () => api.applyRun(id));
+  if (!applied) return false;
+  setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? applied.run : r)) }));
+  notify('info', `${applied.files} changed file${applied.files === 1 ? '' : 's'} applied to ${applied.branch ?? 'your checkout'} and staged. Review them with git before you commit.`);
+  return true;
 }
 
 const PROPOSAL_STALE = 'The text this proposal applies to has changed, so it was not applied. The proposal now shows the difference from the new text.';
+const PROPOSAL_OVERLAPS = 'Your text and the proposed text change the same lines. Choose what to keep for each overlapping part, then accept again.';
+const PROPOSAL_REMOVES_EDITS = 'You changed this text after the change was proposed, so accepting would remove those changes too. Accept only if you mean to lose them.';
+
+export type ProposalApplyOutcome = 'applied' | 'refused' | 'stale';
+
+export interface ProposalApplyOptions {
+  choices?: MergeChoice[];
+  consentToRemoveEdits?: boolean;
+}
 
 function keepsSections(before: Chapter, after: Chapter): boolean {
   let kept = 0;
@@ -1032,27 +1036,53 @@ function keepsSections(before: Chapter, after: Chapter): boolean {
   return kept === before.sections.length;
 }
 
-export async function applyProposal(proposal: Proposal): Promise<boolean> {
+export async function applyProposalOutcome(proposal: Proposal, options: ProposalApplyOptions = {}): Promise<ProposalApplyOutcome> {
   const key = chapterKeyOf(proposal.path);
   const ref = `${key}#${proposal.sectionId ?? ''}`;
+  let stale = false;
   let refused = false;
+  const refuse = (reason: string) => {
+    if (reason === PROPOSAL_STALE) stale = true;
+    else refused = true;
+    notify('error', reason);
+  };
   const swallows = () => {
     refused = true;
     notify('error', 'Accepting this would swallow or change other sections, usually because of a code fence that is not closed. Edit it in by hand instead.');
+  };
+  const stop = (reason: string): ProposalApplyOutcome => {
+    notify('error', reason);
+    return 'refused';
   };
   let ok = false;
   try {
     if (proposal.kind === 'change') {
       const target = onSection(ref, (chapter, section) => {
-        if (sectionSource(chapter, section) !== proposal.current) return null;
-        const content = replaceSectionSource(chapter, section, proposal.proposed);
+        const current = sectionSource(chapter, section);
+        if (current !== proposal.current) return null;
+        let next = proposal.proposed;
+        if (proposal.edited) {
+          const merged = merge(proposal.base, current, proposal.proposed);
+          if (merged.clean) {
+            next = merged.text;
+          } else {
+            const choices = options.choices;
+            if (!choices || choices.length !== merged.conflicts.length) {
+              refused = true;
+              notify('error', PROPOSAL_OVERLAPS);
+              return chapter.content;
+            }
+            next = resolveMerge(proposal.base, current, proposal.proposed, choices);
+          }
+        }
+        const content = replaceSectionSource(chapter, section, next);
         if (structuralDamage(chapter, parseChapter({ path: chapter.path, content }), section.id).length > 0) {
           swallows();
           return chapter.content;
         }
         return content;
       });
-      ok = target ? await editChapter(target[0], target[1], PROPOSAL_STALE) : false;
+      ok = target ? await editChapter(target[0], target[1], PROPOSAL_STALE, { refuse }) : false;
     } else if (proposal.kind === 'add') {
       ok = await editChapter(
         key,
@@ -1065,16 +1095,19 @@ export async function applyProposal(proposal: Proposal): Promise<boolean> {
           }
           return content;
         },
-        PROPOSAL_STALE
+        PROPOSAL_STALE,
+        { refuse }
       );
     } else if (proposal.kind === 'remove') {
+      if (proposal.edited && !options.consentToRemoveEdits) return stop(PROPOSAL_REMOVES_EDITS);
       const target = onSection(ref, (chapter, section) => (subtreeSource(chapter, section) === proposal.current ? deleteSection(chapter, section) : null));
-      ok = target ? await editChapter(target[0], target[1], PROPOSAL_STALE) : false;
+      ok = target ? await editChapter(target[0], target[1], PROPOSAL_STALE, { refuse }) : false;
     } else if (proposal.kind === 'new-chapter') {
       const { file } = await api.writeFile({ path: proposal.path, content: proposal.insert ?? proposal.proposed, baseHash: null });
       applyFiles([file], []);
       ok = true;
     } else {
+      if (proposal.edited && !options.consentToRemoveEdits) return stop(PROPOSAL_REMOVES_EDITS);
       const chapter = getState().spec.chapterByKey.get(key);
       if (chapter && chapter.content === proposal.current) {
         await api.deleteFile(chapter.path, chapter.hash);
@@ -1082,70 +1115,55 @@ export async function applyProposal(proposal: Proposal): Promise<boolean> {
         ok = true;
       } else {
         notify('error', PROPOSAL_STALE);
+        stale = true;
       }
     }
   } catch (error) {
     reportError(error, 'The proposal could not be applied');
-    return false;
+    return 'refused';
   }
-  if (!ok || refused) return false;
+  if (refused) return 'refused';
+  if (!ok) return stale ? 'stale' : 'refused';
+  return 'applied';
+}
+
+export async function applyProposal(proposal: Proposal, options: ProposalApplyOptions = {}): Promise<boolean> {
+  return (await applyProposalOutcome(proposal, options)) === 'applied';
+}
+
+export async function acceptProposal(runId: string, proposal: Proposal, options?: ProposalApplyOptions): Promise<ProposalApplyOutcome> {
+  const outcome = await applyProposalOutcome(proposal, options);
+  if (outcome === 'applied') await decideProposal(runId, proposal.key, 'accepted');
+  return outcome;
+}
+
+export async function acceptIncoming(entryId: string, proposal: Proposal, options?: ProposalApplyOptions): Promise<ProposalApplyOutcome> {
+  const outcome = await applyProposalOutcome(proposal, options);
+  if (outcome === 'applied') await decideIncoming(entryId, proposal.key, 'accepted');
+  return outcome;
+}
+
+export async function decideIncoming(entryId: string, key: string, decision: ProposalDecision | null): Promise<boolean> {
+  const listing = await attempt('The decision could not be saved', () => api.decideIncoming(entryId, key, decision));
+  if (!listing) return false;
+  applyIncoming(listing);
   return true;
 }
 
-export async function acceptProposal(runId: string, proposal: Proposal): Promise<boolean> {
-  if (!(await applyProposal(proposal))) return false;
-  await decideProposal(runId, proposal.key, 'accepted');
-  return true;
-}
-
-export async function acceptBranchProposal(branch: string, proposal: Proposal): Promise<boolean> {
-  if (!(await applyProposal(proposal))) return false;
-  return decideBranchProposal(branch, proposal.key, 'accepted');
-}
-
-export async function decideBranchProposal(branch: string, key: string, decision: ProposalDecision | null): Promise<boolean> {
-  try {
-    await api.decideBranchProposal(branch, key, decision);
-    return true;
-  } catch (error) {
-    reportError(error, 'The decision could not be saved');
-    return false;
-  }
-}
-
-export async function decideProposal(runId: string, key: string, decision: ProposalDecision | null): Promise<void> {
-  try {
-    const run = await api.decideProposal(runId, key, decision);
-    setState((s) => ({ runs: s.runs.map((r) => (r.id === runId ? run : r)) }));
-  } catch (error) {
-    reportError(error, 'The decision could not be saved');
-  }
+export async function decideProposal(runId: string, key: string, decision: ProposalDecision | null): Promise<boolean> {
+  return (await changeRun(runId, () => api.decideProposal(runId, key, decision), 'The decision could not be saved')) !== null;
 }
 
 export async function cancelRun(id: string): Promise<void> {
-  try {
-    await api.cancelRun(id);
-  } catch (error) {
-    reportError(error, 'The run could not be cancelled');
-  }
+  await attempt('The run could not be cancelled', () => api.cancelRun(id));
 }
 
 export async function removeRunWorktree(id: string): Promise<void> {
-  try {
-    const run = await api.removeWorktree(id);
-    setState((s) => ({ runs: s.runs.map((r) => (r.id === id ? run : r)) }));
-  } catch (error) {
-    reportError(error, 'The worktree could not be removed');
-  }
+  await changeRun(id, () => api.removeWorktree(id), 'The worktree could not be removed');
 }
 
 export async function deleteRun(id: string): Promise<void> {
-  try {
-    await api.deleteRun(id);
-    forgetRun(id);
-  } catch (error) {
-    reportError(error, 'The run could not be deleted');
-  }
+  if (await attempt('The run could not be deleted', () => api.deleteRun(id))) forgetRun(id);
 }
 
 export function openRun(id: string | null): void {
@@ -1183,15 +1201,11 @@ function showRun(id: string): void {
 
 export async function checkpoint(message: string): Promise<boolean> {
   const before = getState();
-  try {
-    const { git, runs } = await api.checkpoint(message);
-    const current = getState();
-    if (current.git === before.git && current.runsAvailable === before.runsAvailable) {
-      setState({ git, runsAvailable: runs ?? current.runsAvailable });
-    }
-    return true;
-  } catch (error) {
-    reportError(error, 'The checkpoint could not be made');
-    return false;
+  const made = await attempt('The checkpoint could not be made', () => api.checkpoint(message));
+  if (!made) return false;
+  const current = getState();
+  if (current.git === before.git && current.runsAvailable === before.runsAvailable) {
+    setState({ git: made.git, runsAvailable: made.runs ?? current.runsAvailable });
   }
+  return true;
 }

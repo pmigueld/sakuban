@@ -7,12 +7,7 @@ import { Meter } from '../Meter';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '../Tabs';
 import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel } from '../Tree';
 
-interface Section {
-  id: string;
-  title: string;
-}
-
-const sections: Section[] = [
+const sections: Array<{ id: string; title: string }> = [
   { id: 'overview', title: 'Overview' },
   { id: 'chapter-1', title: 'Chapter 1: Getting started' },
   { id: 'chapter-2', title: 'Chapter 2: Writing scenes' },

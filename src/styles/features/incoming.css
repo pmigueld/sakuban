@@ -1,0 +1,56 @@
+@layer components {
+  .incoming-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 1px 0.4rem;
+    border-radius: var(--radius-pill);
+    font-family: var(--font-code);
+    font-size: 10.5px;
+    color: var(--warn);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .incoming-badge:hover {
+    background: var(--quiet-hover);
+  }
+
+  .chapter-incoming {
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .incoming-review {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    width: min(36rem, calc(100vw - 3rem));
+    max-height: min(70vh, 40rem);
+    padding: 0.25rem;
+    overflow-y: auto;
+  }
+
+  .incoming-entry + .incoming-entry {
+    border-top: 1px solid var(--rule);
+    padding-top: 0.75rem;
+  }
+
+  .incoming-from {
+    margin: 0 0 0.5rem;
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+
+  .incoming-from strong {
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+
+  .gcanvas-incoming {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.5rem 1rem 1.5rem;
+  }
+}

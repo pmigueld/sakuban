@@ -4,6 +4,8 @@ import { clearHistory } from './history';
 import {
   AgentInfo,
   GitState,
+  IncomingEntry,
+  ProposalDecision,
   Run,
   RunEvent,
   RunMode,
@@ -15,23 +17,23 @@ import {
   computeBacklinks,
 } from '../core';
 
-export type View = 'document' | 'ledger' | 'compare';
+export type View = 'document' | 'compare';
 export type Layout = 'page' | 'columns';
 export type MarginTab = 'runs' | 'context' | 'history' | 'links';
 
-export interface Notice {
+interface Notice {
   id: number;
   kind: 'error' | 'info';
   text: string;
 }
 
-export type RunRecord = { status: 'pending' } | { status: 'read' } | { status: 'unread'; reason: string };
+type RunRecord = { status: 'pending' } | { status: 'read' } | { status: 'unread'; reason: string };
 
 export type EditSession =
   | { what: 'section' | 'firstCard'; actor: EditSessionActor }
   | { what: 'chapter'; baseHash: string; actor: EditSessionActor };
 
-export type AgentDiscovery =
+type AgentDiscovery =
   | { status: 'loading' | 'empty' }
   | { status: 'failed'; reason: string }
   | { status: 'ready'; agents: AgentInfo[] };
@@ -48,6 +50,8 @@ export interface AppState {
   runs: Run[];
   runsRead: number;
   runRecord: RunRecord;
+  incoming: IncomingEntry[] | null;
+  incomingDecisions: Record<string, Record<string, ProposalDecision>>;
   agentDiscovery: AgentDiscovery;
   runsAvailable: RunsAvailability;
   runMode: RunMode;
@@ -69,6 +73,7 @@ export interface AppState {
   openRunId: string | null;
   compareIds: string[];
   switcherOpen: boolean;
+  shortcutSheetOpen: boolean;
   notices: Notice[];
 }
 
@@ -107,6 +112,8 @@ export const initialState: AppState = {
   runs: [],
   runsRead: 0,
   runRecord: { status: 'pending' },
+  incoming: null,
+  incomingDecisions: {},
   agentDiscovery: { status: 'loading' },
   runsAvailable: { available: false, reason: null },
   runMode: 'read-only',
@@ -128,6 +135,7 @@ export const initialState: AppState = {
   openRunId: null,
   compareIds: [],
   switcherOpen: false,
+  shortcutSheetOpen: false,
   notices: [],
 };
 
@@ -146,7 +154,7 @@ export function setState(patch: Partial<AppState> | ((current: AppState) => Part
 }
 
 export function setFiles(files: SpecFileData[], renamedRefs?: ReadonlyMap<string, string>): void {
-  const spec = buildWorkspace(files);
+  const spec = buildWorkspace(files, state.spec);
   function retainedRef(ref: string | null): string | null {
     if (!ref) return null;
     const next = renamedRefs?.get(ref) ?? ref;

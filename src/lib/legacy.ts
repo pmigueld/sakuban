@@ -54,26 +54,35 @@ function fingerprint(doc: LegacyDocument): string {
 export function legacyToMarkdown(doc: LegacyDocument): string {
   const children = new Map<string, LegacyCard[]>();
   for (const card of Object.values(doc.cards)) {
-    const key = card.parentId && doc.cards[card.parentId] ? card.parentId : '';
+    const key = card.parentId && Object.hasOwn(doc.cards, card.parentId) ? card.parentId : '';
     children.set(key, [...(children.get(key) ?? []), card]);
   }
-  for (const list of children.values()) list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const byOrder = (a: LegacyCard, b: LegacyCard) => (a.order ?? 0) - (b.order ?? 0);
+  for (const list of children.values()) list.sort(byOrder);
 
   const lines: string[] = [`# ${doc.title}`, ''];
   const seen = new Set<string>();
+  const emit = (card: LegacyCard, depth: number) => {
+    seen.add(card.id);
+    const attrs = [`card:id="${card.id}"`];
+    if (card.status) attrs.push(`status="${card.status}"`);
+    if (card.role) attrs.push(`role="${card.role}"`);
+    lines.push(`${'#'.repeat(Math.min(depth, 6))} ${card.title.trim() || 'Untitled'} <!-- ${attrs.join(' ')} -->`, '');
+    if (card.body.trim()) lines.push(card.body.trim(), '');
+  };
   const walk = (parent: string, depth: number) => {
     for (const card of children.get(parent) ?? []) {
       if (seen.has(card.id)) continue;
-      seen.add(card.id);
-      const attrs = [`card:id="${card.id}"`];
-      if (card.status) attrs.push(`status="${card.status}"`);
-      if (card.role) attrs.push(`role="${card.role}"`);
-      lines.push(`${'#'.repeat(Math.min(depth, 6))} ${card.title.trim() || 'Untitled'} <!-- ${attrs.join(' ')} -->`, '');
-      if (card.body.trim()) lines.push(card.body.trim(), '');
+      emit(card, depth);
       walk(card.id, depth + 1);
     }
   };
   walk('', 2);
+  for (const card of Object.values(doc.cards).sort(byOrder)) {
+    if (seen.has(card.id)) continue;
+    emit(card, 2);
+    walk(card.id, 3);
+  }
   return `${lines.join('\n').trimEnd()}\n`;
 }
 

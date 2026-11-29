@@ -13,7 +13,7 @@ import {
   type WriteOperations,
 } from '@earendil-works/pi-coding-agent';
 
-export interface ContainerToolsConfig {
+interface ContainerToolsConfig {
   container: string;
   workspace: string;
   docker: string;
@@ -60,7 +60,7 @@ export function guestPath(input: string, localCwd: string, workspace: string): s
   return path.posix.resolve('/', target.split(rules.sep).join('/'));
 }
 
-export type StopReason = 'aborted' | 'timed-out';
+type StopReason = 'aborted' | 'timed-out';
 
 export type BashLife =
   | { phase: 'starting' }
@@ -68,7 +68,7 @@ export type BashLife =
   | { phase: 'stopping'; reason: StopReason }
   | { phase: 'ended' };
 
-export type BashLifeEvent = { type: 'SPAWNED' } | { type: 'STOP'; reason: StopReason } | { type: 'EXITED' };
+type BashLifeEvent = { type: 'SPAWNED' } | { type: 'STOP'; reason: StopReason } | { type: 'EXITED' };
 
 export function nextBashLife(life: BashLife, event: BashLifeEvent): BashLife {
   switch (event.type) {
@@ -225,11 +225,11 @@ export const RUN_COMMAND = [
   'exit "$status"',
 ].join('\n');
 
-export const STOP_COMMAND = [
+export const stopCommand = (recordTenths = 100) => [
   'if mkdir "$1.claim" 2>/dev/null; then exit 0; fi',
   '[ -d "$1.claim" ] || { echo "sakuban: cannot claim the command in $1" >&2; exit 1; }',
   'i=0',
-  'while [ ! -s "$1" ] && [ -d "$1.claim" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done',
+  `while [ ! -s "$1" ] && [ -d "$1.claim" ] && [ "$i" -lt ${recordTenths} ]; do sleep 0.1; i=$((i + 1)); done`,
   'if [ ! -s "$1" ]; then',
   '  [ -d "$1.claim" ] || exit 0',
   '  echo "sakuban: the command did not record itself, so it may still be running" >&2',
@@ -257,7 +257,7 @@ export const STOP_COMMAND = [
 
 async function stopInside(sandbox: Sandbox, pidFile: string): Promise<string | undefined> {
   try {
-    const result = await runInContainer(sandbox, ['sh', '-c', STOP_COMMAND, 'sh', pidFile]);
+    const result = await runInContainer(sandbox, ['sh', '-c', stopCommand(), 'sh', pidFile]);
     return result.code === 0 ? undefined : result.stderr.trim() || `exit code ${result.code}`;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
@@ -307,8 +307,7 @@ async function runBash(
   let life: BashLife = { phase: 'starting' };
   let stopping: Promise<string | undefined> | undefined;
   const now = (): BashLife => life;
-  const pendingStop = (): Promise<string | undefined> | undefined => stopping;
-  const started = startDocker(
+  const { child, exchange } = startDocker(
     sandbox.config,
     execArgs(id, ['sh', '-c', RUN_COMMAND, 'sh', pidFile, command], guestCwd),
     {
@@ -318,10 +317,9 @@ async function runBash(
       },
     },
   );
-  const { child, exchange } = started;
 
   const stop = (reason: StopReason): void => {
-    if (now().phase !== 'starting' && now().phase !== 'running') return;
+    if (life.phase !== 'starting' && life.phase !== 'running') return;
     life = nextBashLife(life, { type: 'STOP', reason });
     stopping = stopInside(sandbox, pidFile).finally(() => {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
@@ -336,8 +334,7 @@ async function runBash(
     const before = now();
     const reason = before.phase === 'stopping' ? before.reason : undefined;
     life = nextBashLife(life, { type: 'EXITED' });
-    const pending = pendingStop();
-    const stopFailure = pending ? await pending : undefined;
+    const stopFailure = stopping ? await stopping : undefined;
     if (reason) {
       if (stopFailure) {
         throw new DockerError(

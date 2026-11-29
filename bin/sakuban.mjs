@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const tsx = createRequire(import.meta.url).resolve('tsx/cli');
 const args = process.argv.slice(2);
-const isContext = args[0] === 'context';
-const entry = join(root, 'server', isContext ? 'cli.ts' : 'index.ts');
+const isCommand = args[0] === 'context' || args[0] === 'propose';
+const entry = join(root, 'server', isCommand ? 'cli.ts' : 'index.ts');
 
-const child = spawn(process.execPath, [tsx, entry, ...(isContext ? args.slice(1) : args)], { stdio: 'inherit' });
+const child = spawn(process.execPath, [tsx, entry, ...args], { stdio: 'inherit' });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
 child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));

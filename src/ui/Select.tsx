@@ -13,25 +13,16 @@ export interface SelectOption<T extends string> {
   label: string;
 }
 
-export interface SelectProps<T extends string> {
+interface SelectProps<T extends string> {
   label: string;
   value: T;
   onValueChange: (value: T) => void;
   options: SelectOption<T>[];
   size?: 'md' | 'sm';
   disabled?: boolean;
-  className?: string;
 }
 
-export function Select<T extends string>({
-  label,
-  value,
-  onValueChange,
-  options,
-  size = 'md',
-  disabled,
-  className,
-}: SelectProps<T>) {
+export function Select<T extends string>({ label, value, onValueChange, options, size = 'md', disabled }: SelectProps<T>) {
   return (
     <SdkSelect
       items={options}
@@ -41,11 +32,7 @@ export function Select<T extends string>({
         if (next !== null) onValueChange(next as T);
       }}
     >
-      <SelectTrigger
-        aria-label={label}
-        className={className}
-        data-size={size === 'sm' ? 'sm' : undefined}
-      >
+      <SelectTrigger aria-label={label} data-size={size === 'sm' ? 'sm' : undefined}>
         <SelectValue />
         <ChevronDown size={14} aria-hidden="true" />
       </SelectTrigger>

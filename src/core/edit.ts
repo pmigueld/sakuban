@@ -58,6 +58,16 @@ function toLines(text: string): string[] {
   return lines;
 }
 
+function leadOf(head: string, eol: string): string {
+  if (head.length === 0) return '';
+  const lead = head.endsWith('\n') ? '' : eol;
+  return head.trim() !== '' && !/\n\r?\n$/.test(head + lead) ? lead + eol : lead;
+}
+
+function tailOf(rest: string, eol: string): string {
+  return rest.length > 0 && !/^\r?\n/.test(rest) ? eol + eol : eol;
+}
+
 export function sectionSource(chapter: Chapter, section: Section): string {
   const last = lastContentLine(chapter, section);
   return [stripMarker(chapter.lines[section.headingLine]), ...chapter.lines.slice(section.headingLine + 1, last + 1)].join(
@@ -114,7 +124,7 @@ export interface InsertOptions {
   level?: number;
 }
 
-export interface InsertResult {
+interface InsertResult {
   content: string;
   headingLine: number;
 }
@@ -135,16 +145,8 @@ export function insertSection(chapter: Chapter, options: InsertOptions): InsertR
   const before = chapter.content.slice(0, offset);
   const rest = chapter.content.slice(offset);
 
-  let lead = '';
-  if (before.length > 0) {
-    if (!before.endsWith('\n')) lead += eol;
-    if (!/\n\r?\n$/.test(before + lead) && before.trim() !== '') lead += eol;
-  }
-  const heading = formatHeadingLine(level, title, null);
-  let tail = eol;
-  if (rest.length > 0 && !/^\r?\n/.test(rest)) tail += eol;
-
-  const content = before + lead + heading + tail + rest;
+  const lead = leadOf(before, eol);
+  const content = before + lead + formatHeadingLine(level, title, null) + tailOf(rest, eol) + rest;
   const headingOffset = before.length + lead.length;
   let headingLine = 0;
   for (let i = 0; i < headingOffset; i++) {
@@ -182,7 +184,7 @@ export function moveSection(chapter: Chapter, section: Section, direction: 'up' 
   return splice(chapter.content, aStart, bEnd, b + a);
 }
 
-export function shiftSectionLevel(chapter: Chapter, section: Section, delta: 1 | -1): string | null {
+export function shiftSectionLevel(chapter: Chapter, section: Section, delta: number): string | null {
   const subtree = chapter.sections.filter(
     (s) => s.headingLine >= section.headingLine && s.headingLine < section.subtreeEndLine
   );
@@ -216,7 +218,7 @@ export interface RelocationPlan {
   parentId: string | null;
 }
 
-export interface Relocation extends RelocationPlan {
+interface Relocation extends RelocationPlan {
   content: string;
   headingLine: number;
 }
@@ -246,7 +248,7 @@ export function relocateSection(chapter: Chapter, section: Section, target: Sect
   if ('refused' in plan) return plan;
 
   const eol = chapter.eol;
-  const shifted = plan.delta === 0 ? chapter.content : shiftLevels(chapter, section, plan.delta);
+  const shifted = shiftSectionLevel(chapter, section, plan.delta) ?? chapter.content;
   const starts = lineStarts(shifted);
   const blockStart = starts[section.headingLine];
   const blockEnd = starts[section.subtreeEndLine];
@@ -263,11 +265,7 @@ export function relocateSection(chapter: Chapter, section: Section, target: Sect
   const head = rest.slice(0, offset);
   const tail = rest.slice(offset);
 
-  let lead = '';
-  if (head.length > 0) {
-    if (!head.endsWith('\n')) lead += eol;
-    if (head.trim() !== '' && !/\n\r?\n$/.test(head + lead)) lead += eol;
-  }
+  const lead = leadOf(head, eol);
   let after = '';
   if (tail.length > 0) {
     after = eol;
@@ -284,19 +282,6 @@ export function relocateSection(chapter: Chapter, section: Section, target: Sect
 
   if (!landedAsPlanned(chapter, parseChapter({ path: chapter.path, content }), section, plan, headingLine)) return { refused: 'unsafe' };
   return { ...plan, content, headingLine };
-}
-
-function shiftLevels(chapter: Chapter, section: Section, delta: number): string {
-  const subtree = chapter.sections.filter((s) => s.headingLine >= section.headingLine && s.headingLine < section.subtreeEndLine);
-  const starts = lineStarts(chapter.content);
-  let content = chapter.content;
-  for (const s of [...subtree].reverse()) {
-    const line = chapter.lines[s.headingLine];
-    const shifted = line.replace(/^( {0,3})#{1,6}/, (_m, indent: string) => indent + '#'.repeat(s.level + delta));
-    const start = starts[s.headingLine];
-    content = splice(content, start, start + line.length, shifted);
-  }
-  return content;
 }
 
 function landedAsPlanned(before: Chapter, after: Chapter, section: Section, plan: RelocationPlan, headingLine: number): boolean {
@@ -361,15 +346,8 @@ export function insertSource(chapter: Chapter, before: Section | null, source: s
   const offset = lineStarts(chapter.content)[before ? before.headingLine : chapter.lines.length];
   const head = chapter.content.slice(0, offset);
   const rest = chapter.content.slice(offset);
-  let lead = '';
-  if (head.length > 0) {
-    if (!head.endsWith('\n')) lead += eol;
-    if (!/\n\r?\n$/.test(head + lead) && head.trim() !== '') lead += eol;
-  }
   const text = source.replace(/\s+$/, '').replace(/\r?\n/g, eol);
-  let tail = eol;
-  if (rest.length > 0 && !/^\r?\n/.test(rest)) tail += eol;
-  return head + lead + text + tail + rest;
+  return head + leadOf(head, eol) + text + tailOf(rest, eol) + rest;
 }
 
 export function rewriteLinkChapters(content: string, rename: (chapter: string) => string | null): string {

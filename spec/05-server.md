@@ -30,6 +30,17 @@ The desktop app goes further and opens no port at all: its server listens on a s
 
 Paths in requests are relative to the specification folder, must end in `.md`, may not name hidden files, and may not leave the folder even through a symlink. Git and agents are always started with argument lists, never through a shell.
 
+### The command line <!-- section:id="command-line" status="done" -->
+
+`sakuban` starts the server. Two commands of the same program also work on their own, against the workspace named by `--root` or found from the current folder:
+
+```text
+sakuban context [ref] [--chain] [--root <folder>]
+sakuban propose <chapter.md> [file] [--from <label>] [--root <folder>]
+```
+
+`sakuban context` runs the same compiler a run uses, see [[02-context#cli|Outside Sakuban]]. `sakuban propose` reads the proposed text from the file, or from standard input when no file is named, and queues it for the author's review, see [[03-execution#incoming|Changes queued from outside]]; it never writes a chapter. `--from` labels who queued the change and defaults to `a program`. The chapter path is checked as a write's is: relative to the specification folder, ending in `.md`, and never leaving the folder even through a symlink.
+
 ## Configuration <!-- section:id="config" status="done" -->
 
 Configuration is split by whether it can run a command.
@@ -98,12 +109,15 @@ Configuration is split by whether it can run a command.
 | `~/.sakuban/state/<workspace>/<id>.script.json` | The setup or check command running in a run's worktree | No |
 | `~/.sakuban/state/<workspace>/<id>.pi/` | The empty folder Pi starts in for a container run | No |
 | `~/.sakuban/state/<workspace>/<id>.stage/` | The copy of a sandbox run's branch that its sandbox is made from | No |
+| `~/.sakuban/state/<workspace>/incoming/<id>.json` | A change a program queued for the author's review | No |
+| `~/.sakuban/state/<workspace>/incoming-decisions.json` | The author's decisions on queued changes | No |
 | `~/.sakuban/state/<workspace>/pi-sessions/` | Pi's sessions for container runs | No |
-| `~/.sakuban/state/<workspace>/branch-decisions.json` | The author's decisions on proposals from branches | No |
 | `~/.sakuban/pi/container-tools-<hash>.ts` | The extension that sends Pi's tools into a run's container | No |
 | Docker volume and container `sakuban-<id>`; sandbox `sakuban-<id>` | An isolated run's copy of its work | No |
 
-`.sakuban/` contains its own ignore file so nothing in it is ever staged. Chapters are written through a temporary file, so a reader never sees half a chapter. Changes to the specification folder made through the server take turns: a write is accepted only if the chapter is still what the author saw, and no other change can come between that check and the write.
+`.sakuban/` contains its own ignore file so nothing in it is ever staged. Chapters are written through a temporary file, so a reader never sees half a chapter. Changes to the specification folder made through the server take turns: a write is accepted only if the chapter is still what the author saw. A program outside Sakuban can still write between that check and the rename; what it wrote is queued for the author rather than lost, and Sakuban's text still wins on disk, see [[03-execution#incoming|Changes queued from outside]].
+
+The queue of changes from programs is kept in the author's folder, never inside the workspace: one file per entry, written under a temporary name and renamed into place, so a program queues without a server and a reader never sees half an entry. It holds at most 200 entries and 2 MiB per text, and an unreadable or malformed entry is ignored rather than breaking the queue. The decisions on those entries live beside them and are written atomically.
 
 ### Records are not trusted because they are there <!-- section:id="record-trust" status="done" -->
 
@@ -111,7 +125,7 @@ Configuration is split by whether it can run a command.
 
 A record is read only if this machine created the run, which Sakuban notes in the author's own folder where a repository cannot write, and only if its worktree and branch are the ones made for that run. Anything else in `.sakuban/runs/` is ignored and reported once in the server's output. The process id of a run in progress is kept in the author's folder for the same reason.
 
-The note is kept per workspace folder. Moving the workspace, or pointing Sakuban at another settings folder, leaves earlier runs out of the ledger; their branches remain in the repository.
+The note is kept per workspace folder. Moving the workspace, or pointing Sakuban at another settings folder, leaves earlier runs unread, so they are not shown; their branches remain in the repository.
 
 ## API <!-- section:id="api" status="done" -->
 
@@ -126,6 +140,15 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 | `POST /files/rename` | Rename a chapter, rewrite the links that named it, and update the refs stored in run records. |
 | `DELETE /files` | Delete a chapter. Body: `path`, `baseHash`. |
 
+### Changes queued from outside <!-- section:id="api-incoming" status="done" -->
+
+| Route | Purpose |
+| --- | --- |
+| `GET /incoming` | Every change a program has queued and the decisions recorded for it. |
+| `POST /incoming/:id/proposals` | Record that an entry's proposal was accepted or declined, or forget the decision. Body: `key`, `decision`; the part that is not a section's own text is reviewed under the key `beyond`. |
+
+The full paths are `GET /api/incoming` and `POST /api/incoming/:id/proposals`. They are document work and answer the same whether the server runs agents or only reads runs.
+
 ### Events <!-- section:id="api-events" status="done" -->
 
 `GET /events` is a server-sent event stream. The server watches the specification folder and the state of the repository, and pushes:
@@ -137,6 +160,7 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 | `run` | A run was created or changed. Carries the run. |
 | `run-removed` | A run was deleted. |
 | `run-event` | A line was appended to a run's log. |
+| `incoming` | A program queued a change, a decision was recorded, or an entry stopped differing from the chapter. Carries nothing; the page reads the queue again. |
 
 ### Runs <!-- section:id="api-runs" status="done" -->
 
@@ -161,14 +185,6 @@ All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` 
 
 A server that only reads runs answers the routes that change a run with 409 and the reason.
 
-### Branches <!-- section:id="api-branches" status="done" -->
-
-| Route | Purpose |
-| --- | --- |
-| `GET /branches` | Local branches, other than runs' own, that changed the specification since they left the author's current commit, with their tip and when it was made. |
-| `GET /branches/proposals?branch=` | Each specification file the branch changed, as it was at the merge base and as the branch has it, with the author's decisions so far. |
-| `POST /branches/proposals` | Record that one of a branch's proposals was accepted or declined, or forget the decision. Body: `branch`, `key`, `decision`. |
-
 ### History <!-- section:id="api-history" status="done" -->
 
 | Route | Purpose |
@@ -176,4 +192,3 @@ A server that only reads runs answers the routes that change a run with 409 and 
 | `GET /history?path=` | Commits touching a chapter, or the whole specification when `path` is omitted. |
 | `GET /history/section?ref=` | The versions of one section, newest first, each with its source text. The working copy is the first entry when it differs from the last commit. |
 | `POST /checkpoint` | Commit the specification folder. Body: `message`. |
-| `GET /git/worktrees` | Worktrees on disk and their branches. |

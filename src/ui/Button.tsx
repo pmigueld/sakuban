@@ -2,10 +2,10 @@ import type { ComponentProps } from 'react';
 import { Button as SdkButton } from '@ui-sdk/react/button';
 import { Tooltip } from './Tooltip';
 
-export type ButtonVariant = 'default' | 'primary' | 'quiet' | 'danger' | 'chip';
+type ButtonVariant = 'default' | 'primary' | 'quiet' | 'danger' | 'chip';
 export type ButtonSize = 'md' | 'sm';
 
-export interface ButtonProps extends ComponentProps<typeof SdkButton> {
+interface ButtonProps extends ComponentProps<typeof SdkButton> {
   variant?: ButtonVariant;
   size?: ButtonSize;
 }
@@ -20,13 +20,7 @@ export function Button({ variant = 'default', size = 'md', ...props }: ButtonPro
   );
 }
 
-export interface IconButtonProps extends Omit<ButtonProps, 'aria-label' | 'variant'> {
-  label: string;
-  tooltip?: string;
-  pressed?: boolean;
-}
-
-export function IconButton({ label, tooltip, pressed, size = 'md', children, ...props }: IconButtonProps) {
+export function IconButton({ label, tooltip, pressed, size = 'md', children, ...props }: Omit<ButtonProps, 'aria-label' | 'variant'> & { label: string; tooltip?: string; pressed?: boolean }) {
   return (
     <Tooltip content={tooltip ?? label} side="bottom">
       <Button

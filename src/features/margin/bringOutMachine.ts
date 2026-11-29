@@ -1,15 +1,15 @@
 import { assign, fromPromise, setup } from 'xstate';
 
-export interface BringOutInput {
+interface BringOutInput {
   bring: () => Promise<boolean>;
 }
 
-export interface BringOutContext {
+interface BringOutContext {
   bring: () => Promise<boolean>;
   error: string | null;
 }
 
-export type BringOutEvent =
+type BringOutEvent =
   | { type: 'BRING_OUT' }
   | { type: 'RESET' };
 

@@ -1,11 +1,11 @@
 import { sectionSource } from '../src/core/edit.ts';
 import { parseChapter, slugify } from '../src/core/parse.ts';
 import type { Chapter, Commit, RepositoryState, Section, SectionVersion } from '../src/core/types.ts';
-import { buildWorkspace, getSection, resolveStoredRef } from '../src/core/workspace.ts';
+import { getSection, resolveStoredRef } from '../src/core/workspace.ts';
 import { route, type RouteModule } from './app.ts';
 import { HttpError, type ServerContext } from './context.ts';
-import { COMMIT_FORMAT, git, readRepository, parseCommitLine, readBlobs, repoInfo, specRepoPath, withRepoLock } from './git.ts';
-import { listSpecFiles, safeSpecPath } from './workspace.ts';
+import { COMMIT_FORMAT, git, parseCommitLine, readBlobs, repositoryState, repoInfo, specRepoPath, withRepoLock } from './git.ts';
+import { listSpecFiles, safeSpecPath, workspaceOf } from './workspace.ts';
 
 const LOG_LIMIT = 200;
 const SECTION_LOG_LIMIT = 150;
@@ -40,7 +40,7 @@ export async function sectionHistory(ctx: ServerContext, refInput: unknown): Pro
   if (typeof refInput !== 'string' || !refInput.includes('#') || refInput.length > 1000) {
     throw new HttpError(400, 'ref must be a section ref such as 03-execution#runs');
   }
-  const ws = buildWorkspace(await listSpecFiles(ctx));
+  const ws = workspaceOf(ctx, await listSpecFiles(ctx));
   const section = getSection(ws, refInput) ?? resolveStoredRef(ws, refInput);
   if (!section) throw new HttpError(404, `There is no section ${refInput} in the specification`);
   const chapter = ws.chapterByKey.get(section.chapterKey)!;
@@ -101,7 +101,7 @@ export async function sectionHistory(ctx: ServerContext, refInput: unknown): Pro
 export async function checkpoint(
   ctx: ServerContext,
   messageInput: unknown,
-  readState = () => readRepository(ctx)
+  readState = async () => repositoryState(ctx, await repoInfo(ctx.root))
 ): Promise<{ commit: Commit } & RepositoryState> {
   if (typeof messageInput !== 'string' || !messageInput.trim()) throw new HttpError(400, 'A checkpoint needs a message');
   if (messageInput.length > 10_000) throw new HttpError(400, 'The message is too long');

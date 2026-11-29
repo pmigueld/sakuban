@@ -17,7 +17,7 @@ async function setup(): Promise<{ ws: TestWorkspace; engine: RunEngine }> {
   const ws = makeWorkspace();
   cleanups.push(ws.cleanup);
   cleanups.push(installFakeClaude());
-  const engine = await createRunEngine(ws.ctx, { pollMs: 40, killGraceMs: 800 });
+  const engine = await createRunEngine(ws.ctx, { pollMs: 10, killGraceMs: 800 });
   cleanups.push(() => engine.close());
   return { ws, engine };
 }
@@ -77,7 +77,7 @@ describe('continuing a run', () => {
     expect((await done(engine, continuations[0].id)).status).toBe('succeeded');
 
     engine.close();
-    const restarted = await createRunEngine(ws.newContext(), { pollMs: 40, killGraceMs: 800 });
+    const restarted = await createRunEngine(ws.newContext(), { pollMs: 10, killGraceMs: 800 });
     cleanups.push(() => restarted.close());
     expect(restarted.list().map((r) => r.id).sort()).toEqual([run.id, continuations[0].id].sort());
   });

@@ -1,11 +1,11 @@
 import { assign, fromPromise, setup } from 'xstate';
 
-export interface ResourceInput {
+interface ResourceInput {
   key: string;
   load: () => Promise<unknown>;
 }
 
-export interface ResourceContext {
+interface ResourceContext {
   key: string;
   load: () => Promise<unknown>;
   data: unknown;
@@ -13,9 +13,9 @@ export interface ResourceContext {
   error: string | null;
 }
 
-export type ResourceEvent = { type: 'RESET'; key: string } | { type: 'REFRESH' };
+type ResourceEvent = { type: 'RESET'; key: string } | { type: 'REFRESH' };
 
-export function resourceErrorMessage(error: unknown): string {
+function resourceErrorMessage(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'The request failed';
 }
 
@@ -34,8 +34,8 @@ export const resourceMachine = setup({
       actions: assign({ key: ({ event }) => event.key, data: undefined, loaded: false, error: null }),
     },
     REFRESH: [
-      { guard: 'loaded', target: '.refreshing', reenter: true },
-      { target: '.loading', reenter: true },
+      { guard: 'loaded', target: '.refreshing', reenter: true, actions: assign({ error: null }) },
+      { target: '.loading', reenter: true, actions: assign({ error: null }) },
     ],
   },
   states: {

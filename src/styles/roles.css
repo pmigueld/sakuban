@@ -1,32 +1,13 @@
-@custom-variant dark (&:where(.dark, .dark *));
-
 @theme inline {
   --font-sans: var(--font-ui);
   --font-serif: var(--font-doc);
   --font-mono: var(--font-code);
 
-  --color-desk: var(--desk);
-  --color-page: var(--page);
-  --color-panel: var(--panel);
-  --color-raised: var(--raised);
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
   --color-rule: var(--rule);
-  --color-rule-strong: var(--rule-strong);
-  --color-accent: var(--accent);
-  --color-accent-ink: var(--accent-ink);
-  --color-accent-wash: var(--accent-wash);
-  --color-on-accent: var(--on-accent);
-  --color-chrome: var(--chrome);
-  --color-chrome-ink: var(--chrome-ink);
-  --color-chrome-ink-2: var(--chrome-ink-2);
-  --color-chrome-ink-3: var(--chrome-ink-3);
-  --color-chrome-rule: var(--chrome-rule);
-  --color-code: var(--code-bg);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
-  --color-info: var(--info);
-  --color-viz: var(--viz);
 }

@@ -540,6 +540,18 @@ describe('the session the store keeps', () => {
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 
+  it('opens the document for an old ledger address, and puts the address back to the document’s', async () => {
+    window.history.replaceState(null, '', '#/ledger');
+    mocks.workspace.mockResolvedValueOnce(SNAPSHOT);
+    mocks.runs.mockResolvedValue([]);
+    mocks.agents.mockResolvedValue([]);
+
+    await loadWorkspace();
+
+    expect(getState()).toMatchObject({ phase: 'ready', view: 'document', selectedRef: null });
+    expect(window.location.hash).toBe('#/');
+  });
+
   it('keeps a run event that arrived while the runs list was on its way', async () => {
     const answer = deferred<Run[]>();
     mocks.workspace.mockResolvedValueOnce(SNAPSHOT);

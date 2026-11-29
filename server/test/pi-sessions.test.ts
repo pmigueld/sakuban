@@ -29,7 +29,7 @@ async function setup(): Promise<{ ws: TestWorkspace; engine: RunEngine }> {
   const ws = makeWorkspace({ agents: { pi: { isolation: 'off' } } });
   cleanups.push(ws.cleanup);
   cleanups.push(installFakePi());
-  const engine = await createRunEngine(ws.ctx, { pollMs: 40, killGraceMs: 800 });
+  const engine = await createRunEngine(ws.ctx, { pollMs: 10, killGraceMs: 800 });
   cleanups.push(() => engine.close());
   return { ws, engine };
 }

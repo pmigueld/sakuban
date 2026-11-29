@@ -10,6 +10,11 @@
     color: var(--ink);
   }
 
+  [data-slot='dialog-content']:focus-visible,
+  [data-slot='alert-dialog-content']:focus-visible {
+    outline: none;
+  }
+
   [data-slot='menu-content'],
   [data-slot='popover-content'] {
     box-sizing: border-box;
@@ -72,8 +77,28 @@
     color: var(--control-ink);
   }
 
-  [data-slot='menu-trigger'][data-disabled] {
-    opacity: 0.5;
+  [data-slot='menu-trigger'][data-variant='chip'] {
+    width: auto;
+    height: 26px;
+    padding: 0 0.5rem;
+    border-color: var(--rule);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    box-shadow: none;
+    color: var(--ink-2);
+    font-size: 11.5px;
+    text-shadow: none;
+    white-space: nowrap;
+  }
+
+  [data-slot='menu-trigger'][data-variant='chip']:hover:not([data-disabled], [data-open]) {
+    background: var(--quiet-hover);
+    color: var(--ink-2);
+  }
+
+  [data-slot='menu-trigger'][data-variant='chip'][data-open] {
+    background: var(--quiet-active);
+    color: var(--ink-2);
   }
 
   [data-slot='menu-content'] {
@@ -295,11 +320,6 @@
     background: color-mix(in oklab, var(--bad) 88%, var(--ink));
   }
 
-  [data-slot='dialog-close']:is([data-pending], [data-disabled]),
-  [data-slot='alert-dialog-close']:is([data-pending], [data-disabled]) {
-    opacity: 0.5;
-  }
-
   [data-slot='toast-region'] {
     inset: auto;
     bottom: 1.25rem;
@@ -375,10 +395,6 @@
   [data-slot='toast-close']:hover {
     background: var(--quiet-hover);
     color: var(--ink);
-  }
-
-  [data-slot='toast-close'][data-pending] {
-    opacity: 0.5;
   }
 
   @media (prefers-reduced-motion: no-preference) {

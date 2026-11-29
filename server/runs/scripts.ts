@@ -4,6 +4,7 @@ import { assertEvent, assign, createActor, fromCallback, setup } from 'xstate';
 import type { ScriptResult } from '../../src/core/types.ts';
 import type { ScriptConfig } from '../context.ts';
 import { quietClock } from './lifecycle.ts';
+import { groupAlive, signalGroup } from './process-group.ts';
 
 export type ScriptStopReason = 'cancelled' | 'shutdown';
 
@@ -85,16 +86,6 @@ const spawnScript = fromCallback<ScriptEvent, ScriptOptions>(({ input, sendBack 
   }
 });
 
-function groupAlive(pid: number | null): boolean {
-  if (pid === null) return false;
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
 const watchGroup = fromCallback<ScriptEvent, { pid: number | null }>(({ input, sendBack }) => {
   if (!groupAlive(input.pid)) {
     sendBack({ type: 'GROUP_GONE' });
@@ -119,35 +110,17 @@ export const scriptLifecycle = setup({
     kill: () => {},
     leftBehind: assign({ leftBehind: true }),
     finish: () => {},
-    started: assign({
-      pid: ({ event }) => {
-        assertEvent(event, 'STARTED');
-        return event.pid;
-      },
-      outputOffset: ({ event }) => {
-        assertEvent(event, 'STARTED');
-        return event.outputOffset;
-      },
+    started: assign(({ event }) => {
+      assertEvent(event, 'STARTED');
+      return { pid: event.pid, outputOffset: event.outputOffset };
     }),
-    exited: assign({
-      exitCode: ({ event }) => {
-        assertEvent(event, 'EXITED');
-        return event.code;
-      },
-      signal: ({ event }) => {
-        assertEvent(event, 'EXITED');
-        return event.signal;
-      },
+    exited: assign(({ event }) => {
+      assertEvent(event, 'EXITED');
+      return { exitCode: event.code, signal: event.signal };
     }),
-    failed: assign({
-      failure: ({ event }) => {
-        assertEvent(event, 'FAILED');
-        return event.error;
-      },
-      outputOffset: ({ event }) => {
-        assertEvent(event, 'FAILED');
-        return event.outputOffset;
-      },
+    failed: assign(({ event }) => {
+      assertEvent(event, 'FAILED');
+      return { failure: event.error, outputOffset: event.outputOffset };
     }),
     stopBy: assign({
       stopBecause: ({ event }) => {
@@ -159,6 +132,7 @@ export const scriptLifecycle = setup({
   },
   guards: {
     stopAsked: ({ context }) => context.stopBecause !== null,
+    firstStop: ({ context }) => context.stopBecause === null,
   },
   delays: {
     killGrace: ({ context }) => context.options.killGraceMs,
@@ -190,7 +164,7 @@ export const scriptLifecycle = setup({
           { target: 'running', actions: 'started' },
         ],
         FAILED: { target: 'ended', actions: 'failed' },
-        STOP: { actions: 'stopBy' },
+        STOP: { guard: 'firstStop', actions: 'stopBy' },
       },
     },
 
@@ -241,17 +215,6 @@ function stopMessage(because: StopBecause | null, timeoutMinutes: number): strin
   if (because === 'cancelled') return 'Stopped';
   if (because === 'shutdown') return 'Sakuban stopped while it was running';
   return null;
-}
-
-function signalGroup(pid: number | null, signal: NodeJS.Signals): void {
-  if (pid === null) return;
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    try {
-      process.kill(pid, signal);
-    } catch {}
-  }
 }
 
 function killGroup(pid: number | null): void {

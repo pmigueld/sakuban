@@ -6,7 +6,7 @@ import type { Run } from '../../src/core/types.ts';
 import { createRunEngine, processAlive, type RunEngine } from '../runs/engine.ts';
 import { finished, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
 
-const OPTIONS = { pollMs: 40, killGraceMs: 800 };
+const OPTIONS = { pollMs: 10, killGraceMs: 800 };
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {

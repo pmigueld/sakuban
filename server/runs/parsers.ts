@@ -9,12 +9,12 @@ export interface ParsedEvent {
   isError?: boolean;
 }
 
-export interface Terminal {
+interface Terminal {
   ok: boolean;
   message: string | null;
 }
 
-export interface RunFailure {
+interface RunFailure {
   kind: 'usage-limit' | 'sign-in' | 'provider-error';
   message: string;
   resetsAt: string | null;
@@ -24,7 +24,6 @@ export interface AgentParser {
   readonly kind: ParserKind;
   readonly expectsTerminal: boolean;
   feed(line: string): ParsedEvent[];
-  finish(): ParsedEvent[];
   usage(): RunUsage;
   readonly sessionId: string | null;
   readonly sessionSaved: boolean | null;
@@ -37,7 +36,7 @@ export interface AgentParser {
 const DETAIL_LIMIT = 4000;
 const LINE_LIMIT = 300;
 
-export function truncate(text: string, limit = DETAIL_LIMIT): string {
+function truncate(text: string, limit = DETAIL_LIMIT): string {
   return text.length > limit ? `${text.slice(0, limit)}\n… (${text.length - limit} more characters)` : text;
 }
 
@@ -149,7 +148,7 @@ function addCounts(into: TokenCounts, from: TokenCounts): void {
   into.costUsd = add(into.costUsd, from.costUsd);
 }
 
-export function describeToolInput(tool: string, input: unknown): string {
+function describeToolInput(tool: string, input: unknown): string {
   if (input && typeof input === 'object') {
     const o = input as Record<string, unknown>;
     for (const key of ['command', 'file_path', 'filePath', 'path', 'pattern', 'url', 'query', 'description', 'prompt']) {
@@ -157,6 +156,14 @@ export function describeToolInput(tool: string, input: unknown): string {
     }
   }
   return tool;
+}
+
+function toolEvent(tool: string, input: unknown, detail: string = stringify(input)): ParsedEvent {
+  return { kind: 'tool', tool, text: describeToolInput(tool, input), detail: truncate(detail) };
+}
+
+function toolResultEvent(text: string, isError: boolean): ParsedEvent {
+  return { kind: 'tool-result', text: firstLine(text) || '(no output)', detail: truncate(text), ...(isError ? { isError: true } : {}) };
 }
 
 function toolResultText(content: unknown): string {
@@ -294,7 +301,7 @@ export function createClaudeParser(): AgentParser {
         out.push({ kind: 'thinking', text: block.thinking });
       } else if (block.type === 'tool_use') {
         const tool = typeof block.name === 'string' ? block.name : 'tool';
-        out.push({ kind: 'tool', tool, text: describeToolInput(tool, block.input), detail: truncate(stringify(block.input)) });
+        out.push(toolEvent(tool, block.input));
       }
     }
     return out;
@@ -306,13 +313,7 @@ export function createClaudeParser(): AgentParser {
     const out: ParsedEvent[] = [];
     for (const block of content as Array<Record<string, unknown>>) {
       if (block.type !== 'tool_result') continue;
-      const text = toolResultText(block.content);
-      out.push({
-        kind: 'tool-result',
-        text: firstLine(text) || '(no output)',
-        detail: truncate(text),
-        ...(block.is_error === true ? { isError: true } : {}),
-      });
+      out.push(toolResultEvent(toolResultText(block.content), block.is_error === true));
     }
     return out;
   }
@@ -442,7 +443,6 @@ export function createClaudeParser(): AgentParser {
           return [];
       }
     },
-    finish: () => [],
     usage: () => final ?? liveUsage(),
     get sessionId() {
       return sessionId;
@@ -518,17 +518,10 @@ export function createOpencodeParser(): OpencodeParser {
         case 'tool_use': {
           const tool = typeof part.tool === 'string' ? part.tool : 'tool';
           const state = (part.state ?? {}) as Record<string, unknown>;
-          const out: ParsedEvent[] = [
-            { kind: 'tool', tool, text: describeToolInput(tool, state.input), detail: truncate(stringify(state.input ?? '')) },
-          ];
+          const out: ParsedEvent[] = [toolEvent(tool, state.input, stringify(state.input ?? ''))];
           if (state.status === 'completed' || state.status === 'error') {
             const result = stringify(state.status === 'error' ? (state.error ?? state.output ?? '') : (state.output ?? ''));
-            out.push({
-              kind: 'tool-result',
-              text: firstLine(result) || '(no output)',
-              detail: truncate(result),
-              ...(state.status === 'error' ? { isError: true } : {}),
-            });
+            out.push(toolResultEvent(result, state.status === 'error'));
           }
           return out;
         }
@@ -583,7 +576,6 @@ export function createOpencodeParser(): OpencodeParser {
           return [];
       }
     },
-    finish: () => [],
     usage,
     applyExport(exported, sinceMs) {
       if (!exported || typeof exported !== 'object') return false;
@@ -828,28 +820,14 @@ export function createPiParser(): AgentParser {
         }
         case 'tool_execution_start': {
           const tool = typeof event.toolName === 'string' ? event.toolName : 'tool';
-          return [
-            {
-              kind: 'tool',
-              tool,
-              text: describeToolInput(tool, event.args),
-              detail: truncate(stringify(event.args ?? '')),
-            },
-          ];
+          return [toolEvent(tool, event.args, stringify(event.args ?? ''))];
         }
         case 'tool_execution_end': {
           const result = event.result;
           const text = toolResultText(
             result && typeof result === 'object' ? ((result as Record<string, unknown>).content ?? '') : (result ?? '')
           );
-          return [
-            {
-              kind: 'tool-result',
-              text: firstLine(text) || '(no output)',
-              detail: truncate(text),
-              ...(event.isError === true ? { isError: true } : {}),
-            },
-          ];
+          return [toolResultEvent(text, event.isError === true)];
         }
         case 'agent_settled':
           return onSettled(event);
@@ -877,7 +855,6 @@ export function createPiParser(): AgentParser {
           return [];
       }
     },
-    finish: () => [],
     usage,
     get sessionId() {
       return sessionId;
@@ -913,7 +890,6 @@ export function createTextParser(): AgentParser {
       if (tail.length > 200) tail.shift();
       return clean.trim() ? [{ kind: 'text', text: clean }] : [];
     },
-    finish: () => [],
     usage: () => emptyUsage(),
     sessionId: null,
     sessionSaved: null,
@@ -947,6 +923,5 @@ export function parseAll(kind: ParserKind, output: string): { parser: AgentParse
   const parser = createParser(kind);
   const events: ParsedEvent[] = [];
   for (const line of output.split('\n')) events.push(...parser.feed(line));
-  events.push(...parser.finish());
   return { parser, events };
 }

@@ -3,13 +3,13 @@ import { formatHeadingLine } from './parse';
 import { Chapter, CompiledContext, ContextPart, ContextRole, RunScope, Section } from './types';
 import { SpecWorkspace, getChildren, getDescendants, getLineage, getSection, getSiblings, resolveLink } from './workspace';
 
-export interface CompileOptions {
+interface CompileOptions {
   specDir?: string;
 }
 
 const BLOCK_TAGS = ['sakuban_run', 'brief', 'pinned', 'lineage', 'references', 'outline', 'target', 'section', 'chapter', 'preamble'];
 
-export function buildBrief(specDir = 'spec', tag: (name: string) => string = (name) => name): string {
+function buildBrief(specDir = 'spec', tag: (name: string) => string = (name) => name): string {
   return [
     'You are implementing one part of a living specification.',
     '',
@@ -49,6 +49,36 @@ interface Block {
   text: string;
 }
 
+function sectionBlock(role: ContextRole, section: Section, text: string, tag = 'section', extra = ''): Block {
+  return {
+    role,
+    ref: section.ref,
+    title: section.title,
+    open: [tag, `ref="${attr(section.ref)}" title="${attr(section.title)}"${extra}`],
+    text,
+  };
+}
+
+function chapterBlock(role: ContextRole, chapter: Chapter, text: string): Block {
+  return {
+    role,
+    ref: chapter.key,
+    title: chapter.title,
+    open: ['chapter', `key="${attr(chapter.key)}" title="${attr(chapter.title)}"`],
+    text,
+  };
+}
+
+function preambleBlock(chapter: Chapter): Block {
+  return {
+    role: 'preamble',
+    ref: chapter.key,
+    title: chapter.title,
+    open: ['preamble', `chapter="${attr(chapter.key)}" title="${attr(chapter.title)}"`],
+    text: chapter.preamble,
+  };
+}
+
 export function compileContext(
   ws: SpecWorkspace,
   targetRef: string,
@@ -75,14 +105,7 @@ export function compileContext(
     if (candidate.pinned && !lineageChapters.has(candidate.key)) {
       pinnedChapters.add(candidate.key);
       pinnedSections.push(...candidate.sections);
-      const text = [candidate.preamble, subtreeMarkdown(candidate.sections)].filter(Boolean).join('\n\n');
-      pinned.push({
-        role: 'pinned',
-        ref: candidate.key,
-        title: candidate.title,
-        open: ['chapter', `key="${attr(candidate.key)}" title="${attr(candidate.title)}"`],
-        text,
-      });
+      pinned.push(chapterBlock('pinned', candidate, [candidate.preamble, subtreeMarkdown(candidate.sections)].filter(Boolean).join('\n\n')));
       continue;
     }
     for (const section of candidate.sections) {
@@ -90,33 +113,13 @@ export function compileContext(
       const subtree = [section, ...getDescendants(ws, section)];
       if (subtree.some((s) => present.has(s.ref))) continue;
       pinnedSections.push(...subtree);
-      pinned.push({
-        role: 'pinned',
-        ref: section.ref,
-        title: section.title,
-        open: ['section', `ref="${attr(section.ref)}" title="${attr(section.title)}"`],
-        text: subtreeMarkdown(subtree),
-      });
+      pinned.push(sectionBlock('pinned', section, subtreeMarkdown(subtree)));
     }
   }
   for (const section of pinnedSections) present.add(section.ref);
 
   const lineageBlocks: Block[] = lineage.map((step) =>
-    step.kind === 'preamble'
-      ? {
-          role: 'preamble',
-          ref: step.chapter.key,
-          title: step.chapter.title,
-          open: ['preamble', `chapter="${attr(step.chapter.key)}" title="${attr(step.chapter.title)}"`],
-          text: step.chapter.preamble,
-        }
-      : {
-          role: 'lineage',
-          ref: step.section.ref,
-          title: step.section.title,
-          open: ['section', `ref="${attr(step.section.ref)}" title="${attr(step.section.title)}"`],
-          text: step.section.body,
-        }
+    step.kind === 'preamble' ? preambleBlock(step.chapter) : sectionBlock('lineage', step.section, step.section.body)
   );
 
   const referencedSections = new Map<string, Section>();
@@ -135,36 +138,20 @@ export function compileContext(
   }
   const referenceBlocks: Block[] = [];
   for (const linked of [...referencedChapters.values()].sort((a, b) => chapterOrder.get(a.key)! - chapterOrder.get(b.key)!)) {
-    const top = linked.sections.filter((s) => s.depth <= 1);
-    const outline = outlineOf(top, 0);
-    referenceBlocks.push({
-      role: 'reference',
-      ref: linked.key,
-      title: linked.title,
-      open: ['chapter', `key="${attr(linked.key)}" title="${attr(linked.title)}"`],
-      text: [linked.preamble, outline ? `Sections:\n${outline}` : ''].filter(Boolean).join('\n\n'),
-    });
+    const outline = outlineOf(
+      linked.sections.filter((s) => s.depth <= 1),
+      0
+    );
+    referenceBlocks.push(chapterBlock('reference', linked, [linked.preamble, outline ? `Sections:\n${outline}` : ''].filter(Boolean).join('\n\n')));
   }
   const sortedReferences = [...referencedSections.values()].sort((a, b) => order.get(a.ref)! - order.get(b.ref)!);
   for (const section of sortedReferences) {
     const children = getChildren(ws, section);
     const outline = children.length > 0 ? `Subsections, not included here:\n${outlineOf(children, children[0].depth)}` : '';
-    referenceBlocks.push({
-      role: 'reference',
-      ref: section.ref,
-      title: section.title,
-      open: ['section', `ref="${attr(section.ref)}" title="${attr(section.title)}"`],
-      text: [section.body, outline].filter(Boolean).join('\n\n'),
-    });
+    referenceBlocks.push(sectionBlock('reference', section, [section.body, outline].filter(Boolean).join('\n\n')));
   }
 
-  const targetBlock: Block = {
-    role: 'target',
-    ref: target.ref,
-    title: target.title,
-    open: ['target', `ref="${attr(target.ref)}" title="${attr(target.title)}" scope="${scope}"`],
-    text: subtreeMarkdown(targetSections),
-  };
+  const targetBlock = sectionBlock('target', target, subtreeMarkdown(targetSections), 'target', ` scope="${scope}"`);
 
   const parent = lineageSections.filter((s) => s.chapterKey === target.chapterKey).pop() ?? null;
   const outlineLines: string[] = [];
@@ -188,9 +175,15 @@ export function compileContext(
   ].join('\n');
 
   const blocks = [...pinned, ...lineageBlocks, ...referenceBlocks, targetBlock];
-  const quoted = blocks.map((b) => b.text).join('\n');
+  const briefProbe = buildBrief(options.specDir, (name) => `${name}\u0000`);
+  const quoted = [...blocks.map((b) => b.text), outlineText, briefProbe].join('\n');
   let suffix = '';
-  for (let n = 2; BLOCK_TAGS.some((name) => quoted.includes(`</${name}${suffix}>`)); n++) suffix = `-${n}`;
+  const clashes = () =>
+    BLOCK_TAGS.some(
+      (name) =>
+        quoted.includes(`</${name}${suffix}>`) || quoted.includes(`<${name}${suffix}>`) || quoted.includes(`<${name}${suffix} `)
+    );
+  for (let n = 2; clashes(); n++) suffix = `-${n}`;
   const tag = (name: string) => `${name}${suffix}`;
   const render = (block: Block) => `<${tag(block.open[0])} ${block.open[1]}>\n${block.text}\n</${tag(block.open[0])}>`;
   const group = (name: string, items: Block[]) =>

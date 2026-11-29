@@ -11,7 +11,7 @@ import { createRunEngine, processAlive, processStartTime, type RunEngine } from 
 import { newRunId, recordProblem } from '../runs/store.ts';
 import { FAKE_AGENT, INTRO, finished, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
 
-const OPTIONS = { pollMs: 40, killGraceMs: 800 };
+const OPTIONS = { pollMs: 10, killGraceMs: 800 };
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -158,6 +158,44 @@ describe('starting runs', () => {
     const ends = await Promise.all([one, ...six].map((r) => done(engine, r.id)));
     expect(ends.map((r) => r.error)).toEqual(Array(7).fill(null));
     expect(ends.every((r) => r.status === 'succeeded')).toBe(true);
+  });
+
+  it('writes its own start time into the workspace lock, so a later process with the same id is not taken for it', async () => {
+    const ws = setup();
+    await engineOf(ws);
+    const lock = JSON.parse(readFileSync(join(ws.ctx.dataDir, 'server.lock'), 'utf8')) as { pid: number; startTime: string | null };
+    expect(lock.pid).toBe(process.pid);
+    expect(lock.startTime).toBe(processStartTime(process.pid));
+    expect(lock.startTime).not.toBeNull();
+    expect(processAlive(lock.pid, 'Thu Jan  1 00:00:00 1970')).toBe(false);
+  });
+
+  it('keeps everything an agent wrote before the engine looked at it, and ends its run', async () => {
+    const ws = setup({
+      agents: {
+        quick: { label: 'Quick agent', command: ['/bin/sh', '-c', 'echo hello-from-a-quick-agent; exit 0'], prompt: 'stdin', parser: 'text' },
+        failing: { label: 'Failing agent', command: ['/bin/sh', '-c', 'echo goodbye-from-a-quick-agent; exit 3'], prompt: 'stdin', parser: 'text' },
+      },
+    });
+    const quickWrapper = [
+      '/bin/sh',
+      '-c',
+      'exit_file="$1"; shift; "$@"; code=$?; printf \'{"code":%d,"signal":null}\' "$code" > "$exit_file.tmp"; mv "$exit_file.tmp" "$exit_file"; exit "$code"',
+      'sakuban-wrapper',
+    ];
+    const engine = await createRunEngine(ws.ctx, { ...OPTIONS, wrapper: quickWrapper });
+    cleanups.push(() => engine.close());
+    const runs = await engine.start({
+      sectionRef: '01-intro#goals',
+      scope: 'slice',
+      targets: [{ agentId: 'quick' }, { agentId: 'failing' }, { agentId: 'quick' }],
+    });
+    const ends = await Promise.all(runs.map((run) => done(engine, run.id)));
+    expect(ends.map((run) => run.status)).toEqual(['succeeded', 'failed', 'succeeded']);
+    const said = runs.map((run) => engine.events(run.id).map((event) => event.text).join('\n'));
+    expect(said[0]).toContain('hello-from-a-quick-agent');
+    expect(said[1]).toContain('goodbye-from-a-quick-agent');
+    expect(said[2]).toContain('hello-from-a-quick-agent');
   });
 
   it('gives the slot of a run that could not start to the next one', async () => {

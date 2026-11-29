@@ -49,7 +49,7 @@ export function scriptDurationMs(script: ScriptResult, now = Date.now()): number
   return Number.isNaN(start) || Number.isNaN(end) ? null : Math.max(0, end - start);
 }
 
-export type CheckState = 'none' | 'running' | 'passed' | 'failed';
+type CheckState = 'none' | 'running' | 'passed' | 'failed';
 
 export function checkState(run: Run): CheckState {
   const check = run.check;
@@ -73,6 +73,38 @@ export function sectionRunStatus(runs: readonly Run[]): RunStatus | null {
   if (runs.some((run) => run.status === 'running')) return 'running';
   if (runs.some((run) => run.status === 'queued')) return 'queued';
   return runs[0]?.status ?? null;
+}
+
+export interface SectionRunDots {
+  count: number;
+  status: RunStatus | null;
+}
+
+interface DotsEntry {
+  signature: string;
+  dots: Map<string, SectionRunDots>;
+  runs: Run[];
+}
+
+let lastDots: DotsEntry | null = null;
+
+function signatureOf(runs: Run[]): string {
+  let signature = '';
+  for (const run of runs) signature += `${run.sectionRef}\u0000${run.status}\u0000${run.createdAt}\u0000${run.id}\u0001`;
+  return signature;
+}
+
+export function sectionRunDots(runs: Run[]): Map<string, SectionRunDots> {
+  if (lastDots && lastDots.runs === runs) return lastDots.dots;
+  const signature = signatureOf(runs);
+  if (lastDots && lastDots.signature === signature) {
+    lastDots = { signature, dots: lastDots.dots, runs };
+    return lastDots.dots;
+  }
+  const dots = new Map<string, SectionRunDots>();
+  for (const [ref, group] of groupRunsByRef(runs)) dots.set(ref, { count: group.length, status: sectionRunStatus(group) });
+  lastDots = { signature, dots, runs };
+  return dots;
 }
 
 export function groupRunsByRef(runs: Run[]): Map<string, Run[]> {

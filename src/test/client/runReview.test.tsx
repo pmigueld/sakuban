@@ -3,17 +3,17 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { api, subscribeToServer } from '../../api/client';
 import { type Run, type RunEvent, emptyUsage, hashText } from '../../core';
 import { CompareView } from '../../features/compare/CompareView';
-import { LedgerView } from '../../features/ledger/LedgerView';
 import { Margin } from '../../features/margin/Margin';
 import { RunDetail } from '../../features/margin/RunDetail';
+import { RunsTab } from '../../features/margin/RunsTab';
 import { connect, loadWorkspace, openRun, resetSession } from '../../store/actions';
-import { resetState, setFiles, setState, useApp } from '../../store/store';
+import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
 vi.mock('../../api/client', async (original) => {
   const actual = await original<typeof import('../../api/client')>();
   return {
     ...actual,
-    api: { workspace: vi.fn(), agents: vi.fn(), runs: vi.fn(), worktrees: vi.fn(), branches: vi.fn(), runEvents: vi.fn(), writeFile: vi.fn(), decideProposal: vi.fn() },
+    api: { workspace: vi.fn(), agents: vi.fn(), runs: vi.fn(), runEvents: vi.fn(), writeFile: vi.fn(), decideProposal: vi.fn() },
     subscribeToServer: vi.fn(() => () => {}),
   };
 });
@@ -43,8 +43,6 @@ beforeEach(() => {
     runs: { available: false, reason: null },
   });
   vi.mocked(api.agents).mockResolvedValue([]);
-  vi.mocked(api.worktrees).mockResolvedValue([]);
-  vi.mocked(api.branches).mockResolvedValue([]);
   vi.mocked(api.runs).mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); resetSession(); vi.restoreAllMocks(); });
@@ -52,14 +50,17 @@ afterEach(() => { cleanup(); resetSession(); vi.restoreAllMocks(); });
 it('a failed run history read never says nothing has been run', async () => {
   vi.mocked(api.runs).mockRejectedValueOnce(new Error('Run records unavailable'));
   await loadWorkspace();
-  await act(async () => { render(<LedgerView readOnly />); });
+  const section = getState().spec.sectionByRef.get(ref)!;
+  await act(async () => { render(<RunsTab section={section} readOnly />); });
   expect(screen.queryByText(/Nothing has been run yet/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Nothing has been run against this section/)).not.toBeInTheDocument();
 });
 
-it('a failed run history read leaves no empty-list wording in the ledger', async () => {
+it('a failed run history read leaves no empty-list wording in the Runs tab', async () => {
   vi.mocked(api.runs).mockRejectedValueOnce(new Error('Run records unavailable'));
   await loadWorkspace();
-  await act(async () => { render(<LedgerView readOnly />); });
+  const section = getState().spec.sectionByRef.get(ref)!;
+  await act(async () => { render(<RunsTab section={section} readOnly />); });
   expect(screen.getByText(/The record of runs could not be read: Run records unavailable/)).toBeInTheDocument();
   expect(screen.queryByText(/start a run from its margin|Runs are not available/)).not.toBeInTheDocument();
 });

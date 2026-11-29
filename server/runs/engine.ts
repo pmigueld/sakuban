@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,7 @@ import type {
   FileChange,
   Run,
   RunDiff,
+  RunEnding,
   RunEndReason,
   RunEvent,
   RunIsolation,
@@ -25,7 +26,7 @@ import type {
   WorktreeInfo,
 } from '../../src/core/types.ts';
 import { emptyUsage } from '../../src/core/types.ts';
-import { buildWorkspace, resolveStoredRef } from '../../src/core/workspace.ts';
+import { resolveStoredRef } from '../../src/core/workspace.ts';
 import {
   agentEnv,
   agentSpecs,
@@ -65,7 +66,9 @@ import {
   type Unstarted,
 } from './lifecycle.ts';
 import { createParser, type AgentParser, type ParsedEvent } from './parsers.ts';
-import { collectPlace, makePlace, placeExists, placeName, preparePlace, removePlace, stopPlace, type PlaceLaunch } from './places.ts';
+import { groupAlive, signalGroup } from './process-group.ts';
+import { workspaceOf } from '../workspace.ts';
+import { collectPlace, leftoversMessage, makePlace, placeExists, placeName, preparePlace, removePlace, stopPlace, type PlaceLaunch } from './places.ts';
 
 export interface PlaceOps {
   makePlace: typeof makePlace;
@@ -78,7 +81,7 @@ export interface PlaceOps {
 
 const REAL_PLACES: PlaceOps = { makePlace, preparePlace, collectPlace, placeExists, removePlace, stopPlace };
 import { startScript, type ScriptHandle } from './scripts.ts';
-import { RunStore, assertRunId, newRunId, type ExitInfo } from './store.ts';
+import { RunStore, newRunId, type ExitInfo } from './store.ts';
 
 const WRAPPER = resolve(import.meta.dirname, 'wrapper.mjs');
 const STDERR_EVENT_LIMIT = 400;
@@ -108,7 +111,6 @@ interface Active {
   deadline: number;
   identityCheckedAt: number;
   lastSaved: number;
-  dirty: boolean;
 }
 
 interface Life {
@@ -124,7 +126,7 @@ function pause(ms: number): { done: Promise<void>; cancel: () => void } {
   return { done, cancel: () => clearTimeout(timer) };
 }
 
-export const isActive = (run: Pick<Run, 'status'>) => run.status === 'queued' || run.status === 'running';
+const isActive = (run: Pick<Run, 'status'>) => run.status === 'queued' || run.status === 'running';
 
 export function processStartTime(pid: number, fixedWording = true): string | null {
   try {
@@ -151,26 +153,6 @@ export function processAlive(pid: number, startTime: string | null): boolean {
     if (now !== null && now !== startTime && processStartTime(pid, false) !== startTime) return false;
   }
   return true;
-}
-
-function signalGroup(pid: number, signal: NodeJS.Signals): void {
-  if (!Number.isInteger(pid) || pid <= 0) return;
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    try {
-      process.kill(pid, signal);
-    } catch {}
-  }
-}
-
-function groupAlive(pid: number): boolean {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }
 
 function readFrom(file: string, offset: number): Buffer {
@@ -246,6 +228,20 @@ function now(): string {
   return new Date().toISOString();
 }
 
+export function branchNameFor(namespace: string, sectionId: string, runId: string): string {
+  const slug =
+    sectionId
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/\.{2,}/g, '.')
+      .replace(/^[-.]+|[-.]+$/g, '')
+      .replace(/\.lock$/, '')
+      .slice(0, 40)
+      .replace(/[-.]+$/, '') || 'section';
+  return `${namespace}${slug}-${runId}`;
+}
+
 function modifiedAt(file: string): number | null {
   try {
     return statSync(file).mtimeMs;
@@ -311,12 +307,63 @@ export async function diffFiles(cwd: string, base: string, head: string | null, 
   return files;
 }
 
-function inSpec(file: FileChange, specPath: string): boolean {
-  const prefix = `${specPath}/`;
-  return file.path.startsWith(prefix) || (file.status === 'deleted' && file.path.startsWith(prefix));
+interface DiffBundle {
+  diff: string;
+  files: FileChange[];
 }
 
-export function validateRepoPath(input: unknown): string | null {
+export function parseDiffBundle(output: string): DiffBundle {
+  const tokens = output.split('\0');
+  const counts = new Map<string, { added: number; removed: number; binary: boolean }>();
+  const changes: Array<{ code: string; path: string; oldPath?: string }> = [];
+  let index = 0;
+  const raw = /^:\d+ \d+ [0-9a-f]+ [0-9a-f]+ ([A-Z][0-9]*)$/;
+  while (index < tokens.length && tokens[index].startsWith(':')) {
+    const match = raw.exec(tokens[index++]);
+    const first = tokens[index++];
+    if (!match || first === undefined) break;
+    const code = match[1];
+    if (code.startsWith('R') || code.startsWith('C')) {
+      const second = tokens[index++];
+      if (second === undefined) break;
+      changes.push({ code, oldPath: first, path: second });
+    } else {
+      changes.push({ code, path: first });
+    }
+  }
+  const counted = /^(\d+|-)\t(\d+|-)\t(.*)$/s;
+  for (;;) {
+    const token = tokens[index];
+    if (token === undefined) break;
+    const match = counted.exec(token);
+    if (!match) break;
+    index += 1;
+    let path = match[3];
+    if (path === '') {
+      index += 1;
+      path = tokens[index++] ?? '';
+    }
+    const binary = match[1] === '-' && match[2] === '-';
+    counts.set(path, { added: binary ? 0 : Number(match[1]) || 0, removed: binary ? 0 : Number(match[2]) || 0, binary });
+  }
+  const diff = tokens
+    .slice(index)
+    .filter((token) => token !== '')
+    .join('\0');
+  const files: FileChange[] = changes.map(({ code, path, oldPath }) => {
+    const status: FileChange['status'] =
+      code.startsWith('A') || code.startsWith('C') ? 'added' : code.startsWith('D') ? 'deleted' : code.startsWith('R') ? 'renamed' : 'modified';
+    const c = counts.get(path) ?? { added: 0, removed: 0, binary: false };
+    return { path, ...(oldPath && code.startsWith('R') ? { oldPath } : {}), status, added: c.added, removed: c.removed, binary: c.binary };
+  });
+  return { diff, files };
+}
+
+function inSpec(file: FileChange, specPath: string): boolean {
+  return file.path.startsWith(`${specPath}/`);
+}
+
+function validateRepoPath(input: unknown): string | null {
   if (input === undefined || input === null || input === '') return null;
   if (typeof input !== 'string' || input.length > 1024 || /[\0\r\n]/.test(input)) {
     throw new HttpError(400, 'path must be a file path inside the repository');
@@ -523,6 +570,10 @@ export class RunEngine {
     return repo!;
   }
 
+  private worktreeAt(run: Run): string | null {
+    return run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath) ? run.worktreePath : null;
+  }
+
   private workdir(run: Run): string | null {
     if (!run.worktreePath || run.worktreeRemoved) return null;
     const dir = join(run.worktreePath, this.prefix);
@@ -607,26 +658,20 @@ export class RunEngine {
     });
   }
 
-  private async branchName(top: string, sectionId: string, runId: string): Promise<string> {
-    const slug =
-      sectionId
-        .toLowerCase()
-        .normalize('NFKD')
-        .replace(/[^a-z0-9._-]+/g, '-')
-        .replace(/\.{2,}/g, '.')
-        .replace(/^[-.]+|[-.]+$/g, '')
-        .replace(/\.lock$/, '')
-        .slice(0, 40)
-        .replace(/[-.]+$/, '') || 'section';
+  private async branchNamespace(top: string): Promise<string> {
     const exists = async (ref: string) => (await git(top, ['rev-parse', '--verify', '--quiet', ref])).code === 0;
-    const namespace = !(await exists('refs/heads/sakuban')) ? 'sakuban/' : !(await exists('refs/heads/sakuban-runs')) ? 'sakuban-runs/' : 'sakuban-run-';
-    const name = `${namespace}${slug}-${runId}`;
-    if ((await git(top, ['check-ref-format', '--branch', name])).code === 0) return name;
-    return `${namespace}run-${runId}`;
+    if (!(await exists('refs/heads/sakuban'))) return 'sakuban/';
+    if (!(await exists('refs/heads/sakuban-runs'))) return 'sakuban-runs/';
+    return 'sakuban-run-';
   }
 
   private publish(run: Run): void {
     this.ctx.bus.publish({ type: 'run', run });
+  }
+
+  private keep(run: Run): void {
+    this.store.save(run);
+    this.publish(run);
   }
 
   private emit(id: string, events: ParsedEvent[]): void {
@@ -663,7 +708,7 @@ export class RunEngine {
     }
 
     const snapshot = await this.snapshot(repo, true);
-    const ws = buildWorkspace(snapshot.files);
+    const ws = workspaceOf(this.ctx, snapshot.files);
     const compiled = compileContext(ws, sectionRef, scope as RunScope, { specDir: this.ctx.specDir });
     if (!compiled) throw new HttpError(404, `There is no section ${sectionRef} in the specification`);
     if (expected && expected !== compiled.revision) {
@@ -672,10 +717,11 @@ export class RunEngine {
       throw new HttpError(409, message, { error: message, revision: compiled.revision });
     }
     const section = ws.sectionByRef.get(compiled.targetRef)!;
+    const namespace = await this.branchNamespace(repo.toplevel);
 
     const runs: Run[] = [];
     try {
-      for (const target of targets) runs.push(await this.createRun(repo, snapshot, compiled, section, scope as RunScope, target));
+      for (const target of targets) runs.push(await this.createRun(repo, snapshot, compiled, section, scope as RunScope, target, namespace));
     } finally {
       this.pump();
     }
@@ -688,7 +734,8 @@ export class RunEngine {
     compiled: NonNullable<ReturnType<typeof compileContext>>,
     section: { id: string; title: string },
     scope: RunScope,
-    target: { agent: Awaited<ReturnType<typeof getAgent>>; model: string | null; effort: string | null }
+    target: { agent: Awaited<ReturnType<typeof getAgent>>; model: string | null; effort: string | null },
+    namespace: string
   ): Promise<Run> {
     const id = newRunId();
     const run: Run = {
@@ -719,7 +766,7 @@ export class RunEngine {
       startCommit: snapshot.startCommit,
       startBranch: snapshot.startBranch,
       baseCommit: snapshot.baseCommit,
-      branch: await this.branchName(repo.toplevel, section.id, id),
+      branch: branchNameFor(namespace, section.id, id),
       worktreePath: join(this.ctx.worktreeDir, id),
       worktreeRemoved: false,
       usage: emptyUsage(),
@@ -729,8 +776,7 @@ export class RunEngine {
       exitCode: null,
     };
     this.store.writeText(id, 'context', compiled.text);
-    this.store.save(run);
-    this.publish(run);
+    this.keep(run);
     const isolation = target.agent.spec.isolation;
     const life = this.begin(id, 'preparing', this.ctx.scripts.setup !== null && isolation === 'off');
     const problem = await this.createWorktree(repo, run);
@@ -742,16 +788,13 @@ export class RunEngine {
       await life.ended;
     } else if (isolation === 'off') {
       life.actor.send({ type: 'READY' });
+      this.pump();
     } else {
       if (this.ctx.scripts.setup || this.ctx.scripts.check) {
         this.status(id, 'The workspace’s setup and check commands are not run for an isolated run: they would run its code on your machine');
       }
-      run.isolation =
-        isolation === 'container'
-          ? { mode: 'container', volume: placeName(id), image: this.ctx.user.container.image }
-          : { mode: 'sandbox', sandbox: placeName(id) };
-      this.store.save(run);
-      this.publish(run);
+      run.isolation = this.placeFor(id, isolation);
+      this.keep(run);
       this.trackInFlight(
         this.making,
         id,
@@ -767,25 +810,25 @@ export class RunEngine {
     return this.store.get(id) ?? run;
   }
 
+  private placeFor(id: string, mode: RunIsolation['mode']): RunIsolation {
+    return mode === 'container'
+      ? { mode: 'container', volume: placeName(id), image: this.ctx.user.container.image }
+      : { mode: 'sandbox', sandbox: placeName(id) };
+  }
+
   private async makeIsolated(repo: RepoInfo, id: string, mode: RunIsolation['mode'], agentProgram: string): Promise<string | null> {
     const run = this.store.get(id);
     if (!run) return 'The run’s record is gone.';
     try {
       run.isolation = await this.places.makePlace(this.ctx, repo, run, mode, agentProgram, (text) => this.status(id, text));
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
       return null;
     } catch (error) {
-      const place: RunIsolation =
-        run.isolation ??
-        (mode === 'container'
-          ? { mode: 'container', volume: placeName(id), image: this.ctx.user.container.image }
-          : { mode: 'sandbox', sandbox: placeName(id) });
+      const place = run.isolation ?? this.placeFor(id, mode);
       try {
         await this.places.removePlace(this.ctx, place);
         run.isolation = null;
-        this.store.save(run);
-        this.publish(run);
+        this.keep(run);
       } catch (removal) {
         this.status(
           id,
@@ -951,6 +994,8 @@ export class RunEngine {
     const agentCwd = place?.cwd ?? cwd;
 
     rmSync(paths.exit, { force: true });
+    const stdoutOffset = existsSync(paths.stdout) ? fstatSize(paths.stdout) : 0;
+    const stderrOffset = existsSync(paths.stderr) ? fstatSize(paths.stderr) : 0;
     const out = openSync(paths.stdout, 'a');
     const err = openSync(paths.stderr, 'a');
     const input = plan.stdin ? openSync(paths.context, 'r') : 'ignore';
@@ -977,8 +1022,6 @@ export class RunEngine {
     child.unref();
     const pid = child.pid;
     const startTime = processStartTime(pid);
-    const stdoutOffset = existsSync(paths.stdout) ? fstatSize(paths.stdout) : 0;
-    const stderrOffset = existsSync(paths.stderr) ? fstatSize(paths.stderr) : 0;
     this.store.writeProc(id, { pid, startTime, spawnedAt: now(), stdoutOffset, stderrOffset });
 
     const active = this.track(id, {
@@ -1018,7 +1061,6 @@ export class RunEngine {
       stderrEvents: 0,
       identityCheckedAt: Date.now(),
       lastSaved: 0,
-      dirty: false,
     };
     this.active.set(id, active);
     return active;
@@ -1086,7 +1128,6 @@ export class RunEngine {
         events.push({ kind: 'status', text: `Further standard error output is only in ${paths.stderr}` });
       }
     }
-    if (flush) events.push(...active.parser.finish());
 
     if (events.length === 0 && outLines.length === 0) return;
     this.emit(active.id, events);
@@ -1095,17 +1136,18 @@ export class RunEngine {
 
     const run = this.store.get(active.id);
     if (!run) return;
-    run.usage = active.parser.usage();
-    run.sessionId ??= active.parser.sessionId;
-    if (active.parser.sessionSaved !== null && run.parentRunId === null) run.sessionSaved = active.parser.sessionSaved;
-    run.resolvedModel = active.parser.resolvedModel ?? run.resolvedModel;
-    active.dirty = true;
+    this.adopt(run, active.parser);
     if (Date.now() - active.lastSaved > 1000 || flush) {
       active.lastSaved = Date.now();
-      active.dirty = false;
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
     }
+  }
+
+  private adopt(run: Run, parser: AgentParser): void {
+    run.usage = parser.usage();
+    run.sessionId ??= parser.sessionId;
+    if (parser.sessionSaved !== null && run.parentRunId === null) run.sessionSaved = parser.sessionSaved;
+    run.resolvedModel = parser.resolvedModel ?? run.resolvedModel;
   }
 
   private announceStop(context: LifecycleContext): void {
@@ -1161,8 +1203,7 @@ export class RunEngine {
     if (!run || !isActive(run)) return;
     Object.assign(run, { status: 'failed' as RunStatus, endReason: 'interrupted' as RunEndReason, error: message, finishedAt: now() });
     try {
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
     } catch {}
   }
 
@@ -1209,10 +1250,7 @@ export class RunEngine {
       }
 
       const parser = active.parser;
-      run.usage = parser.usage();
-      run.sessionId ??= parser.sessionId;
-      if (parser.sessionSaved !== null && run.parentRunId === null) run.sessionSaved = parser.sessionSaved;
-      run.resolvedModel = parser.resolvedModel ?? run.resolvedModel;
+      this.adopt(run, parser);
       run.exitCode = exit?.code ?? null;
       run.agentExitedAt = exit?.at ?? this.lastOutputAt(id);
 
@@ -1276,7 +1314,7 @@ export class RunEngine {
         } else if (run.parentRunId !== null) {
           await this.settleParentBringOut(run);
         }
-      } else if (run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath)) {
+      } else if (this.worktreeAt(run)) {
         try {
           if (await this.commitLeftovers(run)) this.status(id, 'Committed the changes the agent left uncommitted');
         } catch (e) {
@@ -1309,7 +1347,7 @@ export class RunEngine {
     }
   }
 
-  private async bringOut(run: Run): Promise<string | null> {
+  private async bringOutWork(run: Run, again: boolean): Promise<string | null> {
     const isolation = run.isolation!;
     const where = isolation.mode === 'container' ? 'its container' : 'its sandbox';
     try {
@@ -1318,13 +1356,19 @@ export class RunEngine {
       const { head, committed, warning } = await this.places.collectPlace(this.ctx, repo, run, isolation);
       if (committed) this.status(run.id, `Committed the changes the agent left uncommitted, in ${where}`);
       if (warning) this.status(run.id, warning);
-      this.status(run.id, `Brought the work out of ${where}: ${run.branch} is at ${head.slice(0, 8)}`);
+      this.status(run.id, `Brought the work out of ${where}${again ? ' again' : ''}: ${run.branch} is at ${head.slice(0, 8)}`);
       return null;
     } catch (error) {
-      const why = `The work could not be brought out of ${where}: ${(error as Error).message}. It is kept there; continuing the run, or bringing it out again, tries again.`;
-      this.status(run.id, why, true);
-      return why;
+      return `The work could not be brought out of ${where}: ${(error as Error).message}`;
     }
+  }
+
+  private async bringOut(run: Run): Promise<string | null> {
+    const why = await this.bringOutWork(run, false);
+    if (why === null) return null;
+    const message = `${why}. It is kept there; continuing the run, or bringing it out again, tries again.`;
+    this.status(run.id, message, true);
+    return message;
   }
 
   async bringOutAgain(id: unknown): Promise<Run> {
@@ -1351,62 +1395,41 @@ export class RunEngine {
   }
 
   private async collectAgain(run: Run): Promise<Run> {
-    const isolation = run.isolation!;
-    const where = isolation.mode === 'container' ? 'its container' : 'its sandbox';
-    try {
-      const repo = await repoInfo(this.ctx.root);
-      if (!repo) throw new Error('the repository is missing');
-      const { head, committed, warning } = await this.places.collectPlace(this.ctx, repo, run, isolation);
-      if (committed) this.status(run.id, `Committed the changes the agent left uncommitted, in ${where}`);
-      if (warning) this.status(run.id, warning);
-      this.status(run.id, `Brought the work out of ${where} again: ${run.branch} is at ${head.slice(0, 8)}`);
+    const why = await this.bringOutWork(run, true);
+    if (why === null) {
       const ending = run.agentEnding!;
-      try {
-        run.outcome = await this.measure(run, ending.summary ?? null);
-      } catch (error) {
-        run.outcome = null;
-        this.status(run.id, `The changes could not be measured: ${(error as Error).message}`, true);
-      }
-      const restored: Run = {
-        ...run,
-        status: ending.status,
-        endReason: ending.endReason,
-        error: ending.error,
-        resetsAt: ending.resetsAt ?? null,
-        agentEnding: null,
-      };
-      this.store.save(restored);
+      await this.restoreEnding(run, ending);
       this.status(run.id, `The run’s own ending is back: ${ending.status}${ending.endReason ? ` (${ending.endReason})` : ''}`);
-      this.publish(restored);
-      return this.store.get(run.id)!;
-    } catch (error) {
-      const why = `The work could not be brought out of ${where}: ${(error as Error).message}. It is kept there; bringing it out again may work.`;
-      run.status = 'failed';
-      run.endReason = 'bring-out-failed';
-      run.error = why;
-      this.store.save(run);
-      this.status(run.id, why, true);
       this.publish(run);
-      return this.store.get(run.id)!;
+    } else {
+      const message = `${why}. It is kept there; bringing it out again may work.`;
+      Object.assign(run, { status: 'failed' as RunStatus, endReason: 'bring-out-failed' as RunEndReason, error: message });
+      this.store.save(run);
+      this.status(run.id, message, true);
+      this.publish(run);
     }
+    return this.store.get(run.id)!;
+  }
+
+  private async restoreEnding(run: Run, ending: RunEnding): Promise<void> {
+    try {
+      run.outcome = await this.measure(run, ending.summary ?? null);
+    } catch (error) {
+      run.outcome = null;
+      this.status(run.id, `The changes could not be measured: ${(error as Error).message}`, true);
+    }
+    run.status = ending.status;
+    run.endReason = ending.endReason;
+    run.error = ending.error;
+    run.resetsAt = ending.resetsAt ?? null;
+    run.agentEnding = null;
+    this.store.save(run);
   }
 
   private async settleParentBringOut(child: Run): Promise<void> {
     const parent = child.parentRunId ? this.store.get(child.parentRunId) : undefined;
     if (!parent || parent.endReason !== 'bring-out-failed' || !parent.agentEnding) return;
-    const ending = parent.agentEnding;
-    try {
-      parent.outcome = await this.measure(parent, ending.summary ?? null);
-    } catch (error) {
-      parent.outcome = null;
-      this.status(parent.id, `The changes could not be measured: ${(error as Error).message}`, true);
-    }
-    parent.status = ending.status;
-    parent.endReason = ending.endReason;
-    parent.error = ending.error;
-    parent.resetsAt = ending.resetsAt ?? null;
-    parent.agentEnding = null;
-    this.store.save(parent);
+    await this.restoreEnding(parent, parent.agentEnding);
     this.status(parent.id, `Run ${child.id} brought out the work kept in its place, so its own ending is back`);
     this.publish(parent);
   }
@@ -1474,8 +1497,7 @@ export class RunEngine {
     const run = this.store.get(id);
     if (!run) return;
     run[kind] = result;
-    this.store.save(run);
-    this.publish(run);
+    this.keep(run);
   }
 
   private async undoCheck(run: Run, result: ScriptResult): Promise<ScriptResult> {
@@ -1538,20 +1560,10 @@ export class RunEngine {
     if (!status) return false;
     const repo = await repoInfo(wt);
     const key = repo?.commonDir ?? wt;
-    const model = run.resolvedModel ?? run.model ?? 'default';
-    const message = [
-      `Sakuban: work ${run.agentLabel} left uncommitted`,
-      '',
-      `Sakuban-Run: ${run.id}`,
-      `Sakuban-Section: ${run.sectionRef}`,
-      `Sakuban-Revision: ${run.revision}`,
-      `Sakuban-Model: ${model}`,
-      '',
-    ].join('\n');
     await withRepoLock(key, async () => {
       await gitRetry(wt, ['add', '-A']);
       const identity = await commitIdentityEnv(wt);
-      await gitRetry(wt, [...SAKUBAN_COMMIT_CONFIG, 'commit', '--no-verify', '--quiet', '-F', '-'], { input: message, env: identity });
+      await gitRetry(wt, [...SAKUBAN_COMMIT_CONFIG, 'commit', '--no-verify', '--quiet', '-F', '-'], { input: leftoversMessage(run), env: identity });
     });
     return true;
   }
@@ -1561,7 +1573,7 @@ export class RunEngine {
     const repo = await repoInfo(this.ctx.root);
     if (!repo) return null;
     const spec = specRepoPath(this.ctx, repo);
-    const wt = run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath) ? run.worktreePath : null;
+    const wt = this.worktreeAt(run);
     let head: string | null = null;
     if (wt) head = (await git(wt, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).stdout.trim() || null;
     if (!head && run.branch) head = (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).stdout.trim() || null;
@@ -1595,8 +1607,9 @@ export class RunEngine {
 
   private async recover(): Promise<void> {
     this.store.load();
-    this.prefix = (await repoInfo(this.ctx.root).catch(() => null))?.prefix ?? this.prefix;
-    for (const run of this.store.all()) {
+    const runs = this.store.all();
+    if (runs.length > 0) this.prefix = (await repoInfo(this.ctx.root).catch(() => null))?.prefix ?? this.prefix;
+    for (const run of runs) {
       if (this.lives.has(run.id)) continue;
       try {
         await this.settleScripts(run);
@@ -1630,8 +1643,7 @@ export class RunEngine {
       changed = true;
     }
     if (changed) {
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
     }
   }
 
@@ -1652,8 +1664,7 @@ export class RunEngine {
     if (run.status === 'queued' && proc) {
       run.status = 'running';
       run.startedAt ??= proc.spawnedAt;
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
     }
     const parser = createParser(this.parserKind(run.agentId));
     const paths = this.store.paths(run.id);
@@ -1679,15 +1690,7 @@ export class RunEngine {
   }
 
   async cont(id: unknown): Promise<Run> {
-    const repo = await this.requireRepo();
-    const parent = this.store.require(id);
-    if (this.continuing.has(parent.id)) throw new HttpError(409, 'This run is already being continued.');
-    this.continuing.add(parent.id);
-    try {
-      return await this.continueFrom(repo, parent);
-    } finally {
-      this.continuing.delete(parent.id);
-    }
+    return this.nextFrom(id, 'continue');
   }
 
   private async continueFrom(repo: RepoInfo, parent: Run): Promise<Run> {
@@ -1695,31 +1698,12 @@ export class RunEngine {
     if (this.inUse(parent)) throw new HttpError(409, 'This run’s check is still running in its worktree. Let it finish, or stop it, first.');
     const child = this.store.all().find((r) => r.parentRunId === parent.id);
     if (child) throw new HttpError(409, `This run was already continued by run ${child.id}. Continue that one instead.`);
-    if (parent.worktreeRemoved || !parent.worktreePath || !existsSync(parent.worktreePath)) {
-      throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to continue.');
-    }
+    if (!this.worktreeAt(parent)) throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to continue.');
     if (!parent.startedAt || parent.endReason === 'setup-failed' || parent.endReason === 'spawn-failed') {
       throw new HttpError(409, 'This run’s agent never started, so there is no session to continue. Start a new run instead.');
     }
-    if (!parent.sessionId) throw new HttpError(409, 'The agent did not report a session for this run, so it cannot be continued.');
-    if (parent.sessionSaved === false) throw new HttpError(409, 'The agent never saved a session for this run, so it cannot be continued.');
-    if (!SESSION_ID_RE.test(parent.sessionId)) throw new HttpError(409, 'The session this run reported cannot be resumed.');
-    const agent = await getAgent(this.ctx, parent.agentId).catch(() => null);
-    if (!agent) throw new HttpError(409, `${parent.agentLabel} is no longer configured.`);
-    if (!agent.spec.adapter.capabilities.resumeSession) {
-      throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be continued.`);
-    }
-    if (!agent.info.available) throw new HttpError(409, `${agent.info.label} is not available: ${agent.info.reason ?? ''}`.trim());
-    if (this.store.all().some((r) => r.sessionId === parent.sessionId && isActive(r))) {
-      throw new HttpError(409, 'Another run is using this agent session.');
-    }
-    await this.requireSamePlace(parent, agent.spec.isolation, agent.info.label, 'continue');
-
-    const snapshot = await this.snapshot(repo, false);
-    const ws = buildWorkspace(snapshot.files);
-    const section = resolveStoredRef(ws, parent.sectionRef);
-    if (!section) throw new HttpError(409, 'The section this run implemented is no longer in the specification.');
-    const compiled = compileContext(ws, section.ref, parent.scope, { specDir: this.ctx.specDir })!;
+    const agent = await this.resumable(parent, 'continue');
+    const { section, compiled } = await this.recompiled(repo, parent);
     const drift = contextDrift(parent.contextParts, compiled.parts);
     if (compiled.revision === parent.revision || !drift) {
       throw new HttpError(
@@ -1734,35 +1718,11 @@ export class RunEngine {
       drift,
       unfinished: unfinishedReason(parent),
     });
-
-    const runId = newRunId();
-    const run: Run = {
-      ...this.childOf(parent, runId, 'changes'),
-      model: validateModel(parent.model),
-      effort: validateEffort(agent.spec, parent.effort),
-      sectionRef: compiled.targetRef,
-      sectionTitle: section.title,
-      coveredRefs: compiled.coveredRefs,
-      agentLabel: agent.info.label,
-      agentVersion: agent.info.version,
-      resolvedModel: null,
-      command: [],
-      revision: compiled.revision,
-      contextChars: note.length,
-      contextTokensEstimate: Math.ceil(note.length / 4),
-      contextParts: compiled.parts,
-    };
-    this.store.writeText(runId, 'context', note);
-    this.store.writeText(runId, 'compiled', compiled.text);
-    this.store.save(run);
+    const run = this.nextRun(parent, agent, 'changes', note, section, compiled);
     const what = [drift.target ? 'the target' : null, drift.context.length > 0 ? `context (${drift.context.join(', ')})` : null]
       .filter(Boolean)
       .join(' and ');
-    this.status(runId, `Continuing run ${parent.id} because ${what} changed`);
-    this.publish(run);
-    this.begin(runId, 'waiting');
-    this.pump();
-    return this.store.get(runId)!;
+    return this.startNext(run, note, compiled.text, `Continuing run ${parent.id} because ${what} changed`);
   }
 
   private async requireSamePlace(parent: Run, isolation: RunIsolation['mode'] | 'off', label: string, what: 'continue' | 'resume'): Promise<void> {
@@ -1805,15 +1765,7 @@ export class RunEngine {
   }
 
   async resume(id: unknown): Promise<Run> {
-    const repo = await this.requireRepo();
-    const parent = this.store.require(id);
-    if (this.continuing.has(parent.id)) throw new HttpError(409, 'This run is already being continued.');
-    this.continuing.add(parent.id);
-    try {
-      return await this.resumeFrom(repo, parent);
-    } finally {
-      this.continuing.delete(parent.id);
-    }
+    return this.nextFrom(id, 'resume');
   }
 
   private async resumeFrom(repo: RepoInfo, parent: Run): Promise<Run> {
@@ -1826,49 +1778,88 @@ export class RunEngine {
     }
     const child = this.store.all().find((r) => r.parentRunId === parent.id);
     if (child) throw new HttpError(409, `This run was already continued by run ${child.id}. Resume or continue that one instead.`);
-    if (parent.worktreeRemoved || !parent.worktreePath || !existsSync(parent.worktreePath)) {
-      throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to resume.');
-    }
-    if (!parent.sessionId) throw new HttpError(409, 'The agent did not report a session for this run, so it cannot be resumed.');
-    if (parent.sessionSaved === false) throw new HttpError(409, 'The agent never saved a session for this run, so it cannot be resumed.');
-    if (!SESSION_ID_RE.test(parent.sessionId)) throw new HttpError(409, 'The session this run reported cannot be resumed.');
-    const agent = await getAgent(this.ctx, parent.agentId).catch(() => null);
-    if (!agent) throw new HttpError(409, `${parent.agentLabel} is no longer configured.`);
-    if (!agent.spec.adapter.capabilities.resumeSession) throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be resumed.`);
-    if (!agent.info.available) throw new HttpError(409, `${agent.info.label} is not available: ${agent.info.reason ?? ''}`.trim());
-    if (this.store.all().some((r) => r.sessionId === parent.sessionId && isActive(r))) {
-      throw new HttpError(409, 'Another run is using this agent session.');
-    }
-    await this.requireSamePlace(parent, agent.spec.isolation, agent.info.label, 'resume');
-
-    const snapshot = await this.snapshot(repo, false);
-    const ws = buildWorkspace(snapshot.files);
-    const section = resolveStoredRef(ws, parent.sectionRef);
-    if (!section) throw new HttpError(409, 'The section this run implemented is no longer in the specification.');
-    const compiled = compileContext(ws, section.ref, parent.scope, { specDir: this.ctx.specDir })!;
+    if (!this.worktreeAt(parent)) throw new HttpError(409, 'This run’s worktree has been removed, so there is nothing to resume.');
+    const agent = await this.resumable(parent, 'resume');
+    const { compiled } = await this.recompiled(repo, parent);
     if (compiled.revision !== parent.revision && contextDrift(parent.contextParts, compiled.parts)) {
       throw new HttpError(409, 'The specification has changed since this run started. Continue it instead, so the agent is given the change.');
     }
     const note = buildResumeNote({ parentRunId: parent.id, targetRef: compiled.targetRef, scope: parent.scope, revision: parent.revision, unfinished });
+    const run = this.nextRun(parent, agent, 'resume', note, null, null);
+    return this.startNext(run, note, this.store.compiledContext(parent.id) ?? compiled.text, `Resuming run ${parent.id}, which did not finish: ${unfinished}`);
+  }
 
-    const runId = newRunId();
-    const run: Run = {
-      ...this.childOf(parent, runId, 'resume'),
+  private async nextFrom(id: unknown, how: 'continue' | 'resume'): Promise<Run> {
+    const repo = await this.requireRepo();
+    const parent = this.store.require(id);
+    if (this.continuing.has(parent.id)) throw new HttpError(409, 'This run is already being continued.');
+    this.continuing.add(parent.id);
+    try {
+      return how === 'continue' ? await this.continueFrom(repo, parent) : await this.resumeFrom(repo, parent);
+    } finally {
+      this.continuing.delete(parent.id);
+    }
+  }
+
+  private async resumable(parent: Run, what: 'continue' | 'resume'): Promise<Awaited<ReturnType<typeof getAgent>>> {
+    const verb = what === 'continue' ? 'continued' : 'resumed';
+    if (!parent.sessionId) throw new HttpError(409, `The agent did not report a session for this run, so it cannot be ${verb}.`);
+    if (parent.sessionSaved === false) throw new HttpError(409, `The agent never saved a session for this run, so it cannot be ${verb}.`);
+    if (!SESSION_ID_RE.test(parent.sessionId)) throw new HttpError(409, 'The session this run reported cannot be resumed.');
+    const agent = await getAgent(this.ctx, parent.agentId).catch(() => null);
+    if (!agent) throw new HttpError(409, `${parent.agentLabel} is no longer configured.`);
+    if (!agent.spec.adapter.capabilities.resumeSession) throw new HttpError(409, `${agent.info.label} cannot resume a session, so its runs cannot be ${verb}.`);
+    if (!agent.info.available) throw new HttpError(409, `${agent.info.label} is not available: ${agent.info.reason ?? ''}`.trim());
+    if (this.store.all().some((r) => r.sessionId === parent.sessionId && isActive(r))) {
+      throw new HttpError(409, 'Another run is using this agent session.');
+    }
+    await this.requireSamePlace(parent, agent.spec.isolation, agent.info.label, what);
+    return agent;
+  }
+
+  private async recompiled(
+    repo: RepoInfo,
+    parent: Run
+  ): Promise<{ section: { id: string; title: string }; compiled: NonNullable<ReturnType<typeof compileContext>> }> {
+    const snapshot = await this.snapshot(repo, false);
+    const ws = workspaceOf(this.ctx, snapshot.files);
+    const section = resolveStoredRef(ws, parent.sectionRef);
+    if (!section) throw new HttpError(409, 'The section this run implemented is no longer in the specification.');
+    const compiled = compileContext(ws, section.ref, parent.scope, { specDir: this.ctx.specDir })!;
+    return { section, compiled };
+  }
+
+  private nextRun(
+    parent: Run,
+    agent: Awaited<ReturnType<typeof getAgent>>,
+    continuation: 'changes' | 'resume',
+    note: string,
+    section: { id: string; title: string } | null,
+    compiled: NonNullable<ReturnType<typeof compileContext>> | null
+  ): Run {
+    return {
+      ...this.childOf(parent, newRunId(), continuation),
       model: validateModel(parent.model),
       effort: validateEffort(agent.spec, parent.effort),
+      ...(section && compiled
+        ? { sectionRef: compiled.targetRef, sectionTitle: section.title, coveredRefs: compiled.coveredRefs, revision: compiled.revision, contextParts: compiled.parts }
+        : {}),
       agentLabel: agent.info.label,
       agentVersion: agent.info.version,
       contextChars: note.length,
       contextTokensEstimate: Math.ceil(note.length / 4),
     };
-    this.store.writeText(runId, 'context', note);
-    this.store.writeText(runId, 'compiled', this.store.compiledContext(parent.id) ?? compiled.text);
+  }
+
+  private startNext(run: Run, note: string, compiled: string, said: string): Run {
+    this.store.writeText(run.id, 'context', note);
+    this.store.writeText(run.id, 'compiled', compiled);
     this.store.save(run);
-    this.status(runId, `Resuming run ${parent.id}, which did not finish: ${unfinished}`);
+    this.status(run.id, said);
     this.publish(run);
-    this.begin(runId, 'waiting');
+    this.begin(run.id, 'waiting');
     this.pump();
-    return this.store.get(runId)!;
+    return this.store.get(run.id)!;
   }
 
   private async headOf(repo: RepoInfo, run: Run): Promise<string | null> {
@@ -1964,8 +1955,7 @@ export class RunEngine {
     if (decision !== null) kept.push([key, decision]);
     if (kept.length > 5000) throw new HttpError(400, 'Too many decisions are recorded for this run');
     run.proposalDecisions = Object.fromEntries(kept);
-    this.store.save(run);
-    this.publish(run);
+    this.keep(run);
     return run;
   }
 
@@ -1977,8 +1967,7 @@ export class RunEngine {
       throw new HttpError(400, 'verdict must be "adopted", "rejected" or null');
     }
     run.verdict = verdict;
-    this.store.save(run);
-    this.publish(run);
+    this.keep(run);
     return run;
   }
 
@@ -1992,8 +1981,7 @@ export class RunEngine {
       if (run.isolation) {
         await this.places.removePlace(this.ctx, run.isolation);
         run.isolation = null;
-        this.store.save(run);
-        this.publish(run);
+        this.keep(run);
       }
       return run;
     }
@@ -2006,8 +1994,7 @@ export class RunEngine {
     await this.dropWorktree(run.worktreePath);
     for (const r of sharing) {
       r.worktreeRemoved = true;
-      this.store.save(r);
-      this.publish(r);
+      this.keep(r);
     }
     return this.store.get(run.id)!;
   }
@@ -2070,8 +2057,7 @@ export class RunEngine {
         contextParts.some((p, i) => p.ref !== run.contextParts[i].ref);
       if (!changed) continue;
       Object.assign(run, { sectionRef, coveredRefs, contextParts });
-      this.store.save(run);
-      this.publish(run);
+      this.keep(run);
     }
   }
 
@@ -2097,23 +2083,32 @@ export class RunEngine {
       pathspecs = [];
     }
 
-    const wt = run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath) ? run.worktreePath : null;
+    const wt = this.worktreeAt(run);
     let cwd = repo.toplevel;
     let range: string[];
     if (isActive(run) && wt) {
       cwd = wt;
       range = [run.baseCommit];
     } else {
-      const head =
-        run.outcome?.headCommit ??
-        (run.branch ? (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).stdout.trim() : '');
+      const head = await this.headOf(repo, run);
       if (!head) return { diff: '', files: [] };
       range = [run.baseCommit, head];
     }
-    const [diff, files] = await Promise.all([
-      gitOk(cwd, ['diff', ...DIFF_FLAGS, '--src-prefix=a/', '--dst-prefix=b/', ...range, '--', ...pathspecs]),
-      diffFiles(cwd, range[0], range[1] ?? null, pathspecs),
+    const output = await gitOk(cwd, [
+      'diff',
+      ...DIFF_FLAGS,
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      '--raw',
+      '-z',
+      '--numstat',
+      '-z',
+      '--patch',
+      ...range,
+      '--',
+      ...pathspecs,
     ]);
+    const { diff, files } = parseDiffBundle(output);
     return { diff: diff ? `${diff}\n` : '', files };
   }
 
@@ -2168,7 +2163,6 @@ function fstatSize(file: string): number {
   }
 }
 
-export { assertRunId };
 
 export async function createRunEngine(ctx: ServerContext, options: EngineOptions = {}): Promise<RunEngine> {
   const engine = new RunEngine(ctx, options);

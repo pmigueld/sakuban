@@ -15,7 +15,7 @@ function option(name: string): string | undefined {
 
 async function loadModules(): Promise<RouteModule[]> {
   const modules: RouteModule[] = [];
-  for (const file of ['runs/routes.ts', 'history.ts', 'branches.ts']) {
+  for (const file of ['runs/routes.ts', 'history.ts', 'incoming/routes.ts']) {
     if (!existsSync(join(appRoot, 'server', file))) continue;
     const loaded = (await import(`./${file}`)) as { register?: RouteModule };
     if (loaded.register) modules.push(loaded.register);

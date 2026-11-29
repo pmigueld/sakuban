@@ -7,18 +7,18 @@ export type Destination =
   | { to: 'section'; ref: string | null; scroll: boolean }
   | { to: 'edit'; ref: string }
   | { to: 'chapter'; key: string }
-  | { to: 'view'; view: 'ledger' | 'compare' }
+  | { to: 'view'; view: 'compare' }
   | { to: 'layout'; layout: 'columns' }
   | { to: 'run'; id: string }
   | { to: 'rest' };
 
-export interface EditSessionContext extends SectionDraft {
+interface EditSessionContext extends SectionDraft {
   opened: SectionDraft;
   destination: Destination | null;
   refusal: string | null;
 }
 
-export type EditSessionEvent =
+type EditSessionEvent =
   | { type: 'TITLE'; value: string }
   | { type: 'BODY'; value: string }
   | { type: 'SAVE' }
@@ -113,7 +113,7 @@ export const editSessionMachine = setup({
 });
 
 export type EditSessionActor = ActorRefFrom<typeof editSessionMachine>;
-export type EditSessionSnapshot = SnapshotFrom<typeof editSessionMachine>;
+type EditSessionSnapshot = SnapshotFrom<typeof editSessionMachine>;
 
 export function hasUnsavedText(snapshot: EditSessionSnapshot): boolean {
   if (snapshot.matches('closed')) return false;

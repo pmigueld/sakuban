@@ -3,14 +3,14 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import { createApp, errorHandler, type RouteModule } from './app.ts';
-import { register as branches } from './branches.ts';
 import { createContext, workspaceFor } from './context.ts';
 import { register as history } from './history.ts';
+import { register as incoming } from './incoming/routes.ts';
 import { engineFor, registerRuns } from './runs/routes.ts';
 import { runWrapper } from './runs/wrapper-core.mjs';
 import { contextCommandMain } from './cli.ts';
 
-export const WRAPPER_FLAG = '--agent-wrapper';
+const WRAPPER_FLAG = '--agent-wrapper';
 const SECRET_MIN_LENGTH = 32;
 const SECRET_WAIT_MS = 10_000;
 
@@ -69,7 +69,7 @@ function listen(server: Server, socket: string | undefined): Promise<Endpoint> {
   });
 }
 
-function watchShell(): { gone(): boolean; then(action: () => void): void } {
+function watchShell(): { then(action: () => void): void } {
   let gone = false;
   let action: (() => void) | null = null;
   const lost = () => {
@@ -77,11 +77,8 @@ function watchShell(): { gone(): boolean; then(action: () => void): void } {
     gone = true;
     action?.();
   };
-  process.stdin.on('end', lost);
-  process.stdin.on('close', lost);
-  process.stdin.on('error', lost);
+  process.stdin.on('end', lost).on('close', lost).on('error', lost);
   return {
-    gone: () => gone,
     then(next) {
       action = next;
       if (gone) next();
@@ -103,7 +100,7 @@ async function serve(args: string[]): Promise<void> {
   const runs: RouteModule = async (app, context) => {
     await registerRuns(app, context, { wrapper: wrapperCommand() });
   };
-  const { app, close } = await createApp(ctx, [runs, history, branches], { token: secret });
+  const { app, close } = await createApp(ctx, [runs, history, incoming], { token: secret });
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found' });
   });

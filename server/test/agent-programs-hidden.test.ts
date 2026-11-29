@@ -8,7 +8,7 @@ describe('the server tests run with no agent program on the path', () => {
   });
 
   it('still finds the programs the tests need', () => {
-    for (const program of ['git', 'node', 'sh']) expect(findExecutable(program)).not.toBeNull();
+    for (const program of ['bun', 'git', 'sh']) expect(findExecutable(program)).not.toBeNull();
   });
 
   it('lists every built-in agent as not installed, as on a machine without them', async () => {

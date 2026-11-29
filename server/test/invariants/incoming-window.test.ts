@@ -12,23 +12,22 @@ const control = ({
   before: null as null | ((name: string, args: unknown[]) => void),
 });
 
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:fs/promises')>();
-  const wrapped: Record<string, unknown> = { ...actual };
-  const names = ['chmod', 'link', 'mkdir', 'readFile', 'readdir', 'realpath', 'rename', 'rm', 'stat', 'writeFile'] as const;
-  for (const name of names) {
-    const real = actual[name] as unknown as (...args: unknown[]) => Promise<unknown>;
-    wrapped[name] = (...args: unknown[]) => {
-      control.before?.(name, args);
-      const started = real(...args);
-      started.catch(() => {});
-      const scheduler = control.scheduler;
-      if (!scheduler) return started;
-      return scheduler.scheduleFunction(() => started)();
-    };
-  }
-  return wrapped;
-});
+const fsActual = { ...(await import('node:fs/promises')) };
+const fsWrapped: Record<string, unknown> = { ...fsActual };
+const fsNames = ['chmod', 'link', 'mkdir', 'readFile', 'readdir', 'realpath', 'rename', 'rm', 'stat', 'writeFile'] as const;
+for (const name of fsNames) {
+  const real = fsActual[name] as unknown as (...args: unknown[]) => Promise<unknown>;
+  fsWrapped[name] = (...args: unknown[]) => {
+    control.before?.(name, args);
+    const started = real(...args);
+    started.catch(() => {});
+    const scheduler = control.scheduler;
+    if (!scheduler) return started;
+    return scheduler.scheduleFunction(() => started)();
+  };
+}
+
+vi.mock('node:fs/promises', () => fsWrapped);
 
 import { hashText } from '../../../src/core/hash.ts';
 import type { ServerEvent } from '../../../src/core/types.ts';

@@ -3,14 +3,23 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
-import containerTools from '../../agents/pi-container-tools.ts';
 
-vi.mock('@earendil-works/pi-coding-agent', () => ({
-  createReadTool: () => ({}),
-  createWriteTool: () => ({}),
-  createEditTool: () => ({}),
-  createBashTool: (cwd: string, options: { operations?: unknown } = {}) => ({ name: 'bash', cwd, operations: options.operations }),
-}));
+Bun.plugin({
+  name: 'pi-coding-agent',
+  setup(build) {
+    build.module('@earendil-works/pi-coding-agent', () => ({
+      exports: {
+        createReadTool: () => ({}),
+        createWriteTool: () => ({}),
+        createEditTool: () => ({}),
+        createBashTool: (cwd: string, options: { operations?: unknown } = {}) => ({ name: 'bash', cwd, operations: options.operations }),
+      },
+      loader: 'object',
+    }));
+  },
+});
+
+const containerTools = (await import('../../agents/pi-container-tools.ts')).default;
 
 const FAKE_DOCKER = path.join(import.meta.dirname, '..', 'fixtures', 'fake-docker.mjs');
 const FIXTURE_BIN = path.join(import.meta.dirname, '..', 'fixtures', 'bin');

@@ -3,15 +3,19 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import fc from 'fast-check';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'bun:test';
-import { RUN_COMMAND, stopCommand } from '../../agents/pi-container-tools.ts';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
 
-vi.mock('@earendil-works/pi-coding-agent', () => ({
-  createReadTool: () => ({}),
-  createWriteTool: () => ({}),
-  createEditTool: () => ({}),
-  createBashTool: () => ({}),
-}));
+Bun.plugin({
+  name: 'pi-coding-agent',
+  setup(build) {
+    build.module('@earendil-works/pi-coding-agent', () => ({
+      exports: { createReadTool: () => ({}), createWriteTool: () => ({}), createEditTool: () => ({}), createBashTool: () => ({}) },
+      loader: 'object',
+    }));
+  },
+});
+
+const { RUN_COMMAND, stopCommand } = await import('../../agents/pi-container-tools.ts');
 
 const FIXTURE_BIN = path.join(import.meta.dirname, '..', 'fixtures', 'bin');
 const savedPath = process.env.PATH;

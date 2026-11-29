@@ -438,7 +438,7 @@ describe('adopting a run’s work', () => {
     expect(ws.git('status', '--porcelain', '--untracked-files=all').split('\n').sort()).toEqual(['A  notes.txt', 'A  src/feature.txt']);
     expect(ws.read('src/feature.txt')).toBe(ws.git('show', `${end.outcome!.headCommit}:src/feature.txt`) + '\n');
     expect(ws.read('spec/01-intro.md')).toBe(INTRO);
-    expect(ws.git('rev-parse', 'HEAD')).toBe(end.startCommit);
+    expect(end.startCommit).toBe(ws.git('rev-parse', 'HEAD'));
 
     await expect(engine.applyCode(end.id)).rejects.toMatchObject({ status: 409 });
     expect(ws.git('status', '--porcelain', '--untracked-files=all').split('\n').sort()).toEqual(['A  notes.txt', 'A  src/feature.txt']);

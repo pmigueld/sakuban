@@ -13,72 +13,73 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'bun:test';
-import containerTools, {
-  DockerError,
-  guestPath,
-  nextBashLife,
-  readConfig,
-  RUN_COMMAND,
-  stopCommand,
-  type BashLife,
-} from '../agents/pi-container-tools.ts';
+import type { BashLife } from '../agents/pi-container-tools.ts';
 import { dockerProgram } from '../isolation.ts';
 
-vi.mock('@earendil-works/pi-coding-agent', () => {
-  const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/')) || '/';
-  return {
-    createReadTool: (cwd: string, options: { operations?: any } = {}) => ({
-      name: 'read',
-      label: 'read',
-      description: 'read',
-      parameters: {},
-      cwd,
-      operations: options.operations,
-      async execute(_id: string, params: { path: string }) {
-        const chunks: Buffer[] = [];
-        await options.operations.access(params.path);
-        for await (const chunk of options.operations.createReadStream(params.path, {})) chunks.push(Buffer.from(chunk));
-        return { content: [{ type: 'text', text: Buffer.concat(chunks).toString('utf8') }] };
-      },
-    }),
-    createWriteTool: (cwd: string, options: { operations?: any } = {}) => ({
-      name: 'write',
-      label: 'write',
-      description: 'write',
-      parameters: {},
-      cwd,
-      operations: options.operations,
-      async execute(_id: string, params: { path: string; content: string }) {
-        await options.operations.mkdir(dirOf(params.path));
-        await options.operations.writeFile(params.path, params.content);
-        return { content: [{ type: 'text', text: `Successfully wrote to ${params.path}` }] };
-      },
-    }),
-    createEditTool: (cwd: string, options: { operations?: any } = {}) => ({
-      name: 'edit',
-      label: 'edit',
-      description: 'edit',
-      parameters: {},
-      cwd,
-      operations: options.operations,
-      async execute(_id: string, params: { path: string; edits: Array<{ oldText: string; newText: string }> }) {
-        await options.operations.access(params.path);
-        let text = (await options.operations.readFile(params.path)).toString('utf8');
-        for (const edit of params.edits) text = text.replace(edit.oldText, edit.newText);
-        await options.operations.writeFile(params.path, text);
-        return { content: [{ type: 'text', text: `Successfully replaced ${params.edits.length} block(s) in ${params.path}.` }] };
-      },
-    }),
-    createBashTool: (cwd: string, options: { operations?: any } = {}) => ({
-      name: 'bash',
-      label: 'bash',
-      description: 'bash',
-      parameters: {},
-      cwd,
-      operations: options.operations,
-    }),
-  };
+const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/')) || '/';
+const piPackage = {
+  createReadTool: (cwd: string, options: { operations?: any } = {}) => ({
+    name: 'read',
+    label: 'read',
+    description: 'read',
+    parameters: {},
+    cwd,
+    operations: options.operations,
+    async execute(_id: string, params: { path: string }) {
+      const chunks: Buffer[] = [];
+      await options.operations.access(params.path);
+      for await (const chunk of options.operations.createReadStream(params.path, {})) chunks.push(Buffer.from(chunk));
+      return { content: [{ type: 'text', text: Buffer.concat(chunks).toString('utf8') }] };
+    },
+  }),
+  createWriteTool: (cwd: string, options: { operations?: any } = {}) => ({
+    name: 'write',
+    label: 'write',
+    description: 'write',
+    parameters: {},
+    cwd,
+    operations: options.operations,
+    async execute(_id: string, params: { path: string; content: string }) {
+      await options.operations.mkdir(dirOf(params.path));
+      await options.operations.writeFile(params.path, params.content);
+      return { content: [{ type: 'text', text: `Successfully wrote to ${params.path}` }] };
+    },
+  }),
+  createEditTool: (cwd: string, options: { operations?: any } = {}) => ({
+    name: 'edit',
+    label: 'edit',
+    description: 'edit',
+    parameters: {},
+    cwd,
+    operations: options.operations,
+    async execute(_id: string, params: { path: string; edits: Array<{ oldText: string; newText: string }> }) {
+      await options.operations.access(params.path);
+      let text = (await options.operations.readFile(params.path)).toString('utf8');
+      for (const edit of params.edits) text = text.replace(edit.oldText, edit.newText);
+      await options.operations.writeFile(params.path, text);
+      return { content: [{ type: 'text', text: `Successfully replaced ${params.edits.length} block(s) in ${params.path}.` }] };
+    },
+  }),
+  createBashTool: (cwd: string, options: { operations?: any } = {}) => ({
+    name: 'bash',
+    label: 'bash',
+    description: 'bash',
+    parameters: {},
+    cwd,
+    operations: options.operations,
+  }),
+};
+
+Bun.plugin({
+  name: 'pi-coding-agent',
+  setup(build) {
+    build.module('@earendil-works/pi-coding-agent', () => ({ exports: piPackage, loader: 'object' }));
+  },
 });
+
+const containerToolsModule = await import('../agents/pi-container-tools.ts');
+const containerTools = containerToolsModule.default;
+const { DockerError, guestPath, nextBashLife, readConfig, RUN_COMMAND, stopCommand } = containerToolsModule;
 
 const FAKE_DOCKER = path.join(import.meta.dirname, 'fixtures', 'fake-docker.mjs');
 const FAKE_CONTAINER = 'sakuban-test';

@@ -14,20 +14,19 @@ import { engineFor, register as registerRuns } from '../runs/routes.ts';
 import { newRunId } from '../runs/store.ts';
 import { finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
 
-vi.mock('../isolation.ts', async (original) => ({
-  ...(await original<typeof import('../isolation.ts')>()),
+const isolationActual = { ...(await import('../isolation.ts')) };
+vi.mock('../isolation.ts', () => ({
+  ...isolationActual,
   isolationProblem: async () => null,
 }));
 
-const spawnFailure = ({ error: null as NodeJS.ErrnoException | null });
-vi.mock('node:child_process', async (importOriginal) => {
-  const real = await importOriginal<typeof import('node:child_process')>();
-  const execFile = ((...args: unknown[]) => {
-    if (spawnFailure.error) throw spawnFailure.error;
-    return (real.execFile as (...rest: unknown[]) => unknown)(...args);
-  }) as typeof real.execFile;
-  return { ...real, execFile };
-});
+const spawnFailure = { error: null as NodeJS.ErrnoException | null };
+const childProcessActual = { ...(await import('node:child_process')) };
+const execFile = ((...args: unknown[]) => {
+  if (spawnFailure.error) throw spawnFailure.error;
+  return (childProcessActual.execFile as (...rest: unknown[]) => unknown)(...args);
+}) as typeof childProcessActual.execFile;
+vi.mock('node:child_process', () => ({ ...childProcessActual, execFile }));
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {

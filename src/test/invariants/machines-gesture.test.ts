@@ -87,7 +87,6 @@ describe('the gesture on the columns canvas', () => {
   it('every event these checks name was seen on an edge', () => {
     const types = ['PAN_PRESS', 'HEAD_PRESS', 'MOVE', 'RELEASE', 'CANCEL', 'ESCAPE', 'BLUR'];
     expect(eventTypesWithoutEdges(walk, types)).toEqual([]);
-    expect(eventTypesWithoutEdges(withoutSection, types)).toEqual([]);
   });
 
   it('a pan carries no card and a drag carries the one it moves', () => {

@@ -523,6 +523,10 @@ export class RunEngine {
     return repo!;
   }
 
+  private worktreeAt(run: Run): string | null {
+    return run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath) ? run.worktreePath : null;
+  }
+
   private workdir(run: Run): string | null {
     if (!run.worktreePath || run.worktreeRemoved) return null;
     const dir = join(run.worktreePath, this.prefix);
@@ -1276,7 +1280,7 @@ export class RunEngine {
         } else if (run.parentRunId !== null) {
           await this.settleParentBringOut(run);
         }
-      } else if (run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath)) {
+      } else if (this.worktreeAt(run)) {
         try {
           if (await this.commitLeftovers(run)) this.status(id, 'Committed the changes the agent left uncommitted');
         } catch (e) {
@@ -1561,7 +1565,7 @@ export class RunEngine {
     const repo = await repoInfo(this.ctx.root);
     if (!repo) return null;
     const spec = specRepoPath(this.ctx, repo);
-    const wt = run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath) ? run.worktreePath : null;
+    const wt = this.worktreeAt(run);
     let head: string | null = null;
     if (wt) head = (await git(wt, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).stdout.trim() || null;
     if (!head && run.branch) head = (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).stdout.trim() || null;
@@ -2097,16 +2101,14 @@ export class RunEngine {
       pathspecs = [];
     }
 
-    const wt = run.worktreePath && !run.worktreeRemoved && existsSync(run.worktreePath) ? run.worktreePath : null;
+    const wt = this.worktreeAt(run);
     let cwd = repo.toplevel;
     let range: string[];
     if (isActive(run) && wt) {
       cwd = wt;
       range = [run.baseCommit];
     } else {
-      const head =
-        run.outcome?.headCommit ??
-        (run.branch ? (await git(repo.toplevel, ['rev-parse', '--verify', '--quiet', `refs/heads/${run.branch}`])).stdout.trim() : '');
+      const head = await this.headOf(repo, run);
       if (!head) return { diff: '', files: [] };
       range = [run.baseCommit, head];
     }

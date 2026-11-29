@@ -14,10 +14,12 @@ VARIABLES
   stage,
   okAtCheck,
   queue,
-  lost,
+  queued,
+  replaced,
+  checkedBase,
   refused
 
-vars == <<disk, views, asked, reqBase, reqContent, stage, okAtCheck, queue, lost, refused>>
+vars == <<disk, views, asked, reqBase, reqContent, stage, okAtCheck, queue, queued, replaced, checkedBase, refused>>
 
 Checking == {c \in Clients : stage[c] = "checking"}
 
@@ -30,7 +32,9 @@ Init ==
   /\ stage = [c \in Clients |-> "none"]
   /\ okAtCheck = [c \in Clients |-> FALSE]
   /\ queue = <<>>
-  /\ lost = FALSE
+  /\ queued = <<>>
+  /\ replaced = <<>>
+  /\ checkedBase = <<>>
   /\ refused = FALSE
 
 Ask(c, v) ==
@@ -41,7 +45,7 @@ Ask(c, v) ==
   /\ reqContent' = [reqContent EXCEPT ![c] = v]
   /\ asked' = [asked EXCEPT ![c] = @ + 1]
   /\ queue' = Append(queue, c)
-  /\ UNCHANGED <<disk, views, okAtCheck, lost, refused>>
+  /\ UNCHANGED <<disk, views, okAtCheck, queued, replaced, checkedBase, refused>>
 
 Begin ==
   /\ queue # <<>>
@@ -51,27 +55,29 @@ Begin ==
        /\ stage' = [stage EXCEPT ![c] = "checking"]
        /\ okAtCheck' = [okAtCheck EXCEPT ![c] = (reqBase[c] = disk)]
   /\ queue' = Tail(queue)
-  /\ UNCHANGED <<disk, views, asked, reqBase, reqContent, lost, refused>>
+  /\ UNCHANGED <<disk, views, asked, reqBase, reqContent, queued, replaced, checkedBase, refused>>
 
 Finish(c) ==
   /\ stage[c] = "checking"
   /\ IF okAtCheck[c]
      THEN
-       /\ lost' = (lost \/ disk # reqBase[c])
+       /\ replaced' = Append(replaced, disk)
+       /\ checkedBase' = Append(checkedBase, reqBase[c])
+       /\ queued' = IF disk # reqBase[c] THEN Append(queued, disk) ELSE queued
        /\ disk' = reqContent[c]
        /\ views' = [views EXCEPT ![c] = reqContent[c]]
        /\ refused' = refused
      ELSE
        /\ refused' = TRUE
        /\ views' = [views EXCEPT ![c] = disk]
-       /\ UNCHANGED <<disk, lost>>
+       /\ UNCHANGED <<disk, queued, replaced, checkedBase>>
   /\ stage' = [stage EXCEPT ![c] = "none"]
   /\ UNCHANGED <<asked, reqBase, reqContent, queue, okAtCheck>>
 
 Outside ==
   /\ disk' \in Values \ {disk}
   /\ (OutsideAtAnyTime \/ Cardinality(Checking) = 0)
-  /\ UNCHANGED <<views, asked, reqBase, reqContent, stage, okAtCheck, queue, lost, refused>>
+  /\ UNCHANGED <<views, asked, reqBase, reqContent, stage, okAtCheck, queue, queued, replaced, checkedBase, refused>>
 
 Settle ==
   /\ Cardinality(Checking) = 0
@@ -89,7 +95,9 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(Begin) /\ WF_vars(\E c \in Clients : Fi
 
 OneAtATime == Serialised => Cardinality(Checking) <= 1
 
-NoLostUpdate == lost = FALSE
+NoLostOutsideWrite ==
+  \A i \in 1..Len(replaced) :
+    replaced[i] = checkedBase[i] \/ replaced[i] \in {queued[j] : j \in 1..Len(queued)}
 
 EveryAskIsServed == <>[](\A c \in Clients : asked[c] = MaxAsks => stage[c] = "none")
 

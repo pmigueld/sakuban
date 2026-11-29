@@ -154,13 +154,11 @@ export async function landResult(repo: RepoInfo, run: Run, from: { bundle: strin
 
 declare const SAKUBAN_PI_EXTENSION: string | undefined;
 
-function extensionSource(): string {
-  if (typeof SAKUBAN_PI_EXTENSION === 'string') return SAKUBAN_PI_EXTENSION;
-  return readFileSync(join(import.meta.dirname, '..', 'agents', 'pi-container-tools.ts'), 'utf8');
-}
-
 function piExtensionFile(ctx: ServerContext): string {
-  const source = extensionSource();
+  const source =
+    typeof SAKUBAN_PI_EXTENSION === 'string'
+      ? SAKUBAN_PI_EXTENSION
+      : readFileSync(join(import.meta.dirname, '..', 'agents', 'pi-container-tools.ts'), 'utf8');
   const dir = join(ctx.home, 'pi');
   const file = join(dir, `container-tools-${createHash('sha256').update(source).digest('hex').slice(0, 16)}.ts`);
   if (!existsSync(file) || readFileSync(file, 'utf8') !== source) {

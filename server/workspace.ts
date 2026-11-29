@@ -90,18 +90,38 @@ interface OutsideWrite {
   text: string | null;
 }
 
+async function readOrGone(target: string, current: SpecFileData | null): Promise<OutsideWrite | null> {
+  let text: string;
+  try {
+    text = await readFile(target, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return current === null ? null : { text: null };
+  }
+  return { text };
+}
+
 async function outsideSince(hold: Hold, target: string, current: SpecFileData | null): Promise<OutsideWrite | null> {
   if (hold.kind === 'unheld') {
-    const text = await readFile(target, 'utf8').catch(() => null);
-    return text !== null && (current === null || hashText(text) !== current.hash) ? { text } : null;
+    let text: string;
+    try {
+      text = await readFile(target, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      return current === null ? null : { text: null };
+    }
+    return current === null || hashText(text) !== current.hash ? { text } : null;
   }
   const before = await stat(target).then(
     (info) => info,
     () => null
   );
-  if (hold.kind === 'absent') return before === null ? null : { text: await readFile(target, 'utf8') };
-  if (before === null) return { text: null };
-  if (before.ino !== hold.ino) return { text: await readFile(target, 'utf8') };
+  if (hold.kind === 'absent') {
+    if (before === null) return current === null ? null : { text: null };
+    return readOrGone(target, current);
+  }
+  if (before === null) return current === null ? null : { text: null };
+  if (before.ino !== hold.ino) return readOrGone(target, current);
   return null;
 }
 

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -125,6 +125,54 @@ describe('a program that writes while Sakuban saves', () => {
 
     expect(existsSync(realTarget())).toBe(false);
     expect(readQueue(ws.ctx)).toEqual([expect.objectContaining({ path: CHAPTER, base: INTRO, proposed: outside, who: WHILE_SAVING })]);
+  });
+
+  it('queues a removal when a program deletes the chapter between the check and holding it', async () => {
+    const mine = `${INTRO}The author's save.\n`;
+    let fired = false;
+    control.before = (name, args) => {
+      if (name !== 'link' || fired) return;
+      fired = true;
+      unlinkSync(args[0] as string);
+    };
+
+    const written = await writeSpecFile(ws.ctx, CHAPTER, mine, hashText(INTRO));
+
+    expect(written.content).toBe(mine);
+    expect(readFileSync(realTarget(), 'utf8')).toBe(mine);
+    expect(readQueue(ws.ctx)).toEqual([expect.objectContaining({ path: CHAPTER, base: INTRO, proposed: null, who: WHILE_SAVING })]);
+  });
+
+  it('queues a removal when the chapter is unlinked between the stat and the read that follows it', async () => {
+    const outside = `${INTRO}A file renamed over the chapter.\n`;
+    const mine = `${INTRO}The author's save.\n`;
+    let linked: string | null = null;
+    let swapped = false;
+    let fired = false;
+    control.before = (name, args) => {
+      if (name === 'link') {
+        linked = args[0] as string;
+        return;
+      }
+      if (linked === null) return;
+      if (name === 'stat' && !swapped && args[0] === linked) {
+        swapped = true;
+        const incoming = join(dirname(linked), '.outside-probe.tmp');
+        writeFileSync(incoming, outside);
+        renameSync(incoming, linked);
+        return;
+      }
+      if (name === 'readFile' && swapped && !fired && args[0] === linked) {
+        fired = true;
+        unlinkSync(linked);
+      }
+    };
+
+    const written = await writeSpecFile(ws.ctx, CHAPTER, mine, hashText(INTRO));
+
+    expect(written.content).toBe(mine);
+    expect(readFileSync(realTarget(), 'utf8')).toBe(mine);
+    expect(readQueue(ws.ctx)).toEqual([expect.objectContaining({ path: CHAPTER, base: INTRO, proposed: null, who: WHILE_SAVING })]);
   });
 
   it('leaves a write that lands after Sakuban’s rename on disk, with nothing to queue', async () => {

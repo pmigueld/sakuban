@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem } from '@tanstack/react-virtual';
-import { useActorRef, useSelector } from '@xstate/react';
+import { useActorRef } from '@xstate/react';
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
 import { GripVertical, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';
 import { Chapter, Run, Section, SpecWorkspace } from '../../core';
@@ -445,7 +445,17 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
     })
   );
   const actor = useActorRef(logic);
-  const alignment = useSelector(actor, (snapshot) => (snapshot.value === 'settling' ? 'settling' : 'idle'));
+
+  useEffect(() => {
+    const element = colRef.current;
+    if (!element) return;
+    const show = (snapshot: { value: unknown }) => {
+      element.dataset.align = snapshot.value === 'settling' ? 'settling' : 'idle';
+    };
+    show(actor.getSnapshot());
+    const subscription = actor.subscribe(show);
+    return () => subscription.unsubscribe();
+  }, [actor]);
 
   useEffect(() => {
     const element = colRef.current;
@@ -566,7 +576,6 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
       ref={colRef}
       className={`gcol${mode === 'windowed' ? ' is-windowed' : ''}`}
       data-depth={column.depth}
-      data-align={alignment}
       onFocus={(event) => setFocusRow(focusKeyOf(event.target))}
       onBlur={(event) => {
         const key = focusKeyOf(event.target);

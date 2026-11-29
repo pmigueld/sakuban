@@ -275,3 +275,23 @@ export function diagnostics(output: string): string {
     .filter((line) => !BUN_REPORT.test(line))
     .join('\n');
 }
+
+export const DEFAULT_FILE_MB = 300;
+const MEMORY_SHARE = 0.4;
+
+export function runsAlive(base = tmpdir(), isAlive: Alive = alive, identity: Identity = startOf): number {
+  return Math.max(1, liveRuns(join(base, RUNS), isAlive, identity).length);
+}
+
+export function memoryBudgetMb(raw: string | undefined, totalMb: number, runs: number): number {
+  const value = raw?.trim() ?? '';
+  if (/^[1-9]\d*$/.test(value)) return Number(value);
+  return Math.max(DEFAULT_FILE_MB, Math.floor((totalMb * MEMORY_SHARE) / Math.max(1, runs)));
+}
+
+export function nextAdmitted(queue: string[], inFlightMb: number[], slots: number, budgetMb: number, expectedMb: (file: string) => number): number {
+  if (queue.length === 0 || inFlightMb.length >= slots) return -1;
+  if (inFlightMb.length === 0) return 0;
+  const used = inFlightMb.reduce((sum, mb) => sum + mb, 0);
+  return queue.findIndex((file) => used + expectedMb(file) <= budgetMb);
+}

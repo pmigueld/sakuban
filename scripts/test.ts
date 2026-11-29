@@ -1,29 +1,31 @@
 #!/usr/bin/env bun
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { affectedTests, diagnostics, discoverTests, getsDom, lastCount, openRun, parseTestArgs, selectTests, workerCount, workersFor, workerShare } from './test-run.ts';
+import { DEFAULT_FILE_MB, affectedTests, diagnostics, discoverTests, getsDom, lastCount, memoryBudgetMb, nextAdmitted, openRun, parseTestArgs, runsAlive, selectTests, workerCount, workersFor, workerShare } from './test-run.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
-const TIMINGS = join(ROOT, 'node_modules', '.cache', 'sakuban-test-timings.json');
+const TIMINGS = join(ROOT, 'node_modules', '.cache', 'sakuban-test-records.json');
 const FILE_DEADLINE_MS = Number(process.env.SAKUBAN_TEST_FILE_DEADLINE_MS ?? 600_000);
 const KILL_GRACE_MS = 2_000;
 const DRAIN_AFTER_EXIT_MS = 2_000;
 
-type Result = { file: string; code: number; ms: number; output: string; pass: number; fail: number; hung: boolean };
+type Result = { file: string; code: number; ms: number; mb: number; cpuMs: number; output: string; pass: number; fail: number; hung: boolean };
+type FileRecord = { ms: number; mb: number };
 
-function readTimings(): Record<string, number> {
+function readRecords(): { [file: string]: FileRecord } {
   try {
-    return JSON.parse(readFileSync(TIMINGS, 'utf8')) as Record<string, number>;
+    return JSON.parse(readFileSync(TIMINGS, 'utf8')) as { [file: string]: FileRecord };
   } catch {
     return {};
   }
 }
 
-function saveTimings(measured: Record<string, number>): void {
+function saveRecords(measured: { [file: string]: FileRecord }): void {
   const partial = `${TIMINGS}.${process.pid}`;
   try {
     mkdirSync(dirname(TIMINGS), { recursive: true });
-    writeFileSync(partial, JSON.stringify({ ...readTimings(), ...measured }));
+    writeFileSync(partial, JSON.stringify({ ...readRecords(), ...measured }));
     renameSync(partial, TIMINGS);
   } catch {
     return;
@@ -72,10 +74,13 @@ if (watch) {
   process.exit(code);
 }
 
-const workers = Math.min(files.length, workersFor(workerCount(process.env.SAKUBAN_TEST_WORKERS, workerShare())));
-const known = readTimings();
-const queue = [...files].sort((a, b) => (known[b] ?? Number.MAX_SAFE_INTEGER) - (known[a] ?? Number.MAX_SAFE_INTEGER));
+const slots = Math.min(files.length, workersFor(workerCount(process.env.SAKUBAN_TEST_WORKERS, workerShare())));
+const budgetMb = memoryBudgetMb(process.env.SAKUBAN_TEST_MEMORY_MB, Math.floor(totalmem() / 1048576), runsAlive());
+const known = readRecords();
+const expectedMb = (file: string) => known[file]?.mb ?? DEFAULT_FILE_MB;
+const queue = [...files].sort((a, b) => (known[b]?.ms ?? Number.MAX_SAFE_INTEGER) - (known[a]?.ms ?? Number.MAX_SAFE_INTEGER));
 const running = new Set<number>();
+const inFlight = new Map<string, number>();
 const results: Result[] = [];
 let stopping = false;
 
@@ -103,34 +108,61 @@ async function runFile(file: string): Promise<Result> {
   clearTimeout(deadline);
   killGroup(child.pid, 'SIGKILL');
   running.delete(child.pid);
+  const usage = child.resourceUsage();
   const output = `${stdout}${stderr}`;
-  return { file, code: hung ? 1 : code, ms: Math.round(performance.now() - started), output, pass: lastCount(output, 'pass'), fail: lastCount(output, 'fail') + (hung ? 1 : 0), hung };
+  return {
+    file,
+    code: hung ? 1 : code,
+    ms: Math.round(performance.now() - started),
+    mb: Math.round((usage?.maxRSS ?? 0) / 1048576),
+    cpuMs: Number((usage?.cpuTime.total ?? 0n) / 1000n),
+    output,
+    pass: lastCount(output, 'pass'),
+    fail: lastCount(output, 'fail') + (hung ? 1 : 0),
+    hung,
+  };
+}
+
+function report(result: Result): void {
+  results.push(result);
+  if (result.code !== 0) {
+    process.stderr.write(result.output.endsWith('\n') ? result.output : `${result.output}\n`);
+    if (result.hung) process.stderr.write(`${result.file}: stopped after ${FILE_DEADLINE_MS / 1000}s without finishing\n`);
+    if (bail) stopping = true;
+    return;
+  }
+  const said = diagnostics(result.output).trim();
+  process.stderr.write(`${result.file}: ${result.pass} pass [${(result.ms / 1000).toFixed(1)}s, ${result.mb} MB]\n${said === '' ? '' : `${said}\n`}`);
 }
 
 const wallStarted = performance.now();
-async function worker(): Promise<void> {
-  for (let file = queue.shift(); file !== undefined && !stopping; file = queue.shift()) {
-    const result = await runFile(file);
-    results.push(result);
-    if (result.code !== 0) {
-      process.stderr.write(result.output.endsWith('\n') ? result.output : `${result.output}\n`);
-      if (result.hung) process.stderr.write(`${file}: stopped after ${FILE_DEADLINE_MS / 1000}s without finishing\n`);
-      if (bail) stopping = true;
-    } else {
-      const said = diagnostics(result.output).trim();
-      process.stderr.write(`${file}: ${result.pass} pass [${(result.ms / 1000).toFixed(1)}s]\n${said === '' ? '' : `${said}\n`}`);
+await new Promise<void>((finished) => {
+  const pump = () => {
+    for (;;) {
+      if (stopping) queue.length = 0;
+      const index = nextAdmitted(queue, [...inFlight.values()], slots, budgetMb, expectedMb);
+      if (index === -1) break;
+      const [file] = queue.splice(index, 1);
+      inFlight.set(file, expectedMb(file));
+      void runFile(file).then((result) => {
+        inFlight.delete(file);
+        report(result);
+        pump();
+      });
     }
-  }
-}
-
-await Promise.all(Array.from({ length: workers }, worker));
+    if (queue.length === 0 && inFlight.size === 0) finished();
+  };
+  pump();
+});
 run.remove();
-saveTimings(Object.fromEntries(results.filter((result) => result.code === 0).map((result) => [result.file, result.ms])));
+saveRecords(Object.fromEntries(results.filter((result) => result.code === 0).map((result) => [result.file, { ms: result.ms, mb: result.mb }])));
 
 const failed = results.filter((result) => result.code !== 0);
 const pass = results.reduce((sum, result) => sum + result.pass, 0);
 const fail = results.reduce((sum, result) => sum + result.fail, 0);
+const cpu = (results.reduce((sum, result) => sum + result.cpuMs, 0) / 1000).toFixed(1);
 const wall = ((performance.now() - wallStarted) / 1000).toFixed(1);
-process.stderr.write(`\n${pass} pass, ${fail} fail, in ${results.length} of ${files.length} files on ${workers} workers [${wall}s]\n`);
+const largest = [...results].sort((a, b) => b.mb - a.mb).slice(0, 3).map((result) => `${result.file} ${result.mb} MB`).join(', ');
+process.stderr.write(`\n${pass} pass, ${fail} fail, in ${results.length} of ${files.length} files, at most ${slots} at once within ${budgetMb} MB [${wall}s, ${cpu}s CPU]\nlargest: ${largest}\n`);
 if (failed.length > 0) process.stderr.write(`failed files:\n${failed.map((result) => `  ${result.file}`).join('\n')}\n`);
 process.exit(failed.length > 0 || results.length < files.length ? 1 : 0);

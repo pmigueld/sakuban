@@ -4,7 +4,7 @@ import { basename, delimiter, join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { affectedTests, diagnostics, getsDom, lastCount, liveRuns, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
+import { DEFAULT_FILE_MB, affectedTests, diagnostics, getsDom, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
 
 const made: string[] = [];
 
@@ -247,5 +247,24 @@ describe('what a file’s run reports', () => {
     expect(lastCount(output, 'pass')).toBe(1);
     expect(lastCount(output, 'fail')).toBe(0);
     expect(diagnostics(output).trim()).toBe('12 pass');
+  });
+});
+
+describe('the memory a test run may use', () => {
+  it('gives each live run an equal part of a share of the machine’s memory, and never less than one file’s worth', () => {
+    expect(memoryBudgetMb(undefined, 16_384, 1)).toBe(6553);
+    expect(memoryBudgetMb(undefined, 16_384, 4)).toBe(1638);
+    expect(memoryBudgetMb(undefined, 2_048, 8)).toBe(DEFAULT_FILE_MB);
+    expect(memoryBudgetMb(' 900 ', 16_384, 1)).toBe(900);
+    expect(memoryBudgetMb('lots', 16_384, 2)).toBe(3276);
+  });
+
+  it('starts the next file that fits beside the files running, and always one file when none runs', () => {
+    const expected = (file: string) => ({ big: 2_000, mid: 600, small: 200 })[file] ?? DEFAULT_FILE_MB;
+    expect(nextAdmitted(['big', 'small'], [], 4, 1_000, expected)).toBe(0);
+    expect(nextAdmitted(['big', 'mid', 'small'], [300], 4, 1_000, expected)).toBe(1);
+    expect(nextAdmitted(['big', 'mid'], [600], 4, 1_000, expected)).toBe(-1);
+    expect(nextAdmitted(['small'], [200, 200], 2, 10_000, expected)).toBe(-1);
+    expect(nextAdmitted([], [], 2, 10_000, expected)).toBe(-1);
   });
 });

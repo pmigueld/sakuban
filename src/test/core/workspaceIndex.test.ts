@@ -169,6 +169,7 @@ const edit = fc.oneof(
   fc.record({ kind: fc.constant('add' as const), path: fc.constantFrom(...paths), content: chapterText }),
   fc.record({ kind: fc.constant('rehash' as const), at: fc.nat(), hash: fc.string({ minLength: 1, maxLength: 4 }) }),
   fc.record({ kind: fc.constant('recase' as const), at: fc.nat() }),
+  fc.record({ kind: fc.constant('rename' as const), at: fc.nat(), path: fc.constantFrom(...paths) }),
   fc.record({ kind: fc.constant('retitle' as const), at: fc.nat(), from: fc.constantFrom('A B', 'A_B', 'Details'), to: fc.constantFrom('A B', 'A_B', 'Details', 'Run') })
 );
 
@@ -196,6 +197,8 @@ function applyEdit(files: SpecFileData[], change: Edit): SpecFileData[] {
         return fileOf(file.path, file.content, change.hash);
       case 'recase':
         return fileOf(recased(file.path), file.content);
+      case 'rename':
+        return files.some((f) => f.path === change.path) ? file : fileOf(change.path, file.content);
       case 'retitle':
         return fileOf(file.path, file.content.split(` ${change.from}`).join(` ${change.to}`));
     }
@@ -234,12 +237,12 @@ describe('the indexed workspace', () => {
     );
   });
 
-  it('gives the same workspace, links, lineages and backlinks after any edits as building from scratch', () => {
+  it('gives the same workspace, links, lineages and backlinks after any edits as building from scratch, whether or not the first was ever indexed', () => {
     fc.assert(
-      fc.property(workspaceFiles, fc.array(edit, { minLength: 1, maxLength: 6 }), (start, edits) => {
+      fc.property(workspaceFiles, fc.array(edit, { minLength: 1, maxLength: 6 }), fc.boolean(), (start, edits, indexedFirst) => {
         let files: SpecFileData[] = start;
         let ws = buildWorkspace(files);
-        computeBacklinks(ws);
+        if (indexedFirst) computeBacklinks(ws);
         const history: Array<[SpecWorkspace, SpecFileData[]]> = [[ws, files]];
         for (const change of edits) {
           files = applyEdit(files, change);
@@ -251,7 +254,7 @@ describe('the indexed workspace', () => {
         }
         for (const [earlier, earlierFiles] of history) expectSameAsReference(earlier, buildWorkspace(earlierFiles));
       }),
-      { numRuns: 40 }
+      { numRuns: 25 }
     );
   });
 

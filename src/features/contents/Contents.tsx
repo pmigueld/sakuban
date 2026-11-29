@@ -67,8 +67,8 @@ function ChapterItem({ row, index, tabIndex, readOnly, renaming, setRenaming, on
       aria-expanded={row.branch ? open : undefined}
       aria-selected={selected}
       data-level="1"
-      data-branch=""
-      data-expanded={open ? '' : undefined}
+      data-branch={row.branch ? '' : undefined}
+      data-expanded={row.branch && open ? '' : undefined}
       data-selected={selected || undefined}
       tabIndex={tabIndex}
       className="contents-chapter"
@@ -110,23 +110,25 @@ function ChapterItem({ row, index, tabIndex, readOnly, renaming, setRenaming, on
           data-slot="tree-label"
           id={row.labelId}
           data-level="1"
-          data-branch=""
-          data-expanded={open ? '' : undefined}
+          data-branch={row.branch ? '' : undefined}
+          data-expanded={row.branch && open ? '' : undefined}
           data-selected={selected || undefined}
         >
-          <span
-            data-slot="tree-indicator"
-            aria-hidden="true"
-            data-level="1"
-            data-branch=""
-            data-expanded={open ? '' : undefined}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggle(chapter.key, !open);
-            }}
-          >
-            <ChevronRight size={13} aria-hidden="true" />
-          </span>
+          {row.branch && (
+            <span
+              data-slot="tree-indicator"
+              aria-hidden="true"
+              data-level="1"
+              data-branch=""
+              data-expanded={open ? '' : undefined}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggle(chapter.key, !open);
+              }}
+            >
+              <ChevronRight size={13} aria-hidden="true" />
+            </span>
+          )}
           <span className="min-w-0 flex-1 truncate">{chapter.title}</span>
           {row.runs && row.runs.length > 0 && <RunBadge runs={row.runs} />}
           {title?.status && <span className="ui-dot" data-status={title.status} title={title.status} />}
@@ -213,6 +215,7 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
   const [windowed, setWindowed] = useState<boolean | null>(null);
   const focusedRef = useRef<string | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const typing = useRef({ query: '', last: '', stepping: false, timer: 0 });
 
   const runsByRef = useMemo(() => groupRunsByRef(runs), [runs]);
@@ -280,19 +283,26 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
       windowedRef.current = next;
       setWindowed(next);
     };
+    const remeasure = () => {
+      const current = virtualizerRef.current;
+      current.measure();
+      current.getVirtualItems();
+      for (const element of current.elementsCache.values()) current.measureElement(element);
+    };
     const update = () => {
       decide();
       if (windowedRef.current !== true) return;
-      const width = box.clientWidth;
+      const width = (list.current ?? box).clientWidth;
       if (width !== 0 && width !== widthRef.current) {
         widthRef.current = width;
-        virtualizerRef.current.measure();
+        remeasure();
       }
     };
     decide();
-    widthRef.current = box.clientWidth;
+    widthRef.current = (list.current ?? box).clientWidth;
     const observer = new ResizeObserver(update);
     observer.observe(box);
+    if (list.current) observer.observe(list.current);
     return () => observer.disconnect();
   }, []);
 
@@ -416,6 +426,7 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
           const next = modelRef.current.rows[index + 1];
           const child = next?.kind === 'section' && next.level > row.level ? next : null;
           if (row.kind === 'chapter') {
+            if (!row.branch) break;
             if (!row.open) setChapterOpen(row.chapter.key, true);
             else if (child) focusRow(index + 1);
           } else if (row.branch && child) {
@@ -425,7 +436,7 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
         }
         case 'ArrowLeft':
           if (row.kind === 'chapter') {
-            if (row.open) setChapterOpen(row.chapter.key, false);
+            if (row.branch && row.open) setChapterOpen(row.chapter.key, false);
           } else {
             const parent = modelRef.current.parentIndex.get(row.value);
             if (parent !== undefined) focusRow(parent);
@@ -513,6 +524,7 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
 
       <div ref={scroll} className="contents-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         <div
+          ref={list}
           role="tree"
           aria-label="Chapters and sections"
           data-slot="tree"

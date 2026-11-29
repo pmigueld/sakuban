@@ -101,7 +101,7 @@ export function buildContentsRows(
       chapter,
       title,
       open,
-      branch: chapter.sections.length > 0,
+      branch: chapter.sections.some((section) => section !== title),
       here: !titleSelected && ((title !== null && viewRef === title.ref) || (!open && hereChapter === chapter.key)),
       inside: selected?.chapterKey === chapter.key && !titleSelected,
       runs: title ? runs.get(title.ref) : undefined,

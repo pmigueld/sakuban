@@ -34,8 +34,8 @@ describe('four faults between a new card and its first run (9ad3b30)', () => {
       fc.property(title, fc.boolean(), (first, collide) => {
         const slug = slugify(first);
         fc.pre(slug !== 'new-section');
-        const second = collide ? first : `${first} two`;
-        fc.pre(slugify(second) !== slug);
+        const second = collide ? `${first}!` : `${first} two`;
+        fc.pre(collide ? slugify(second) === slug : slugify(second) !== slug);
         const chapter = parse(`# New section\n\n# ${second}`);
         const saved = parse(replaceSectionSource(chapter, chapter.sections[0], `# ${first}`));
         const ids = saved.sections.map((section) => section.id);

@@ -4,17 +4,18 @@ import { mocked } from '../mocks';
 import type { SpecFileData, WriteFileRequest } from '../../core';
 import { hashText } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn(), workspace: vi.fn(), runs: vi.fn(), agents: vi.fn() } };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { ...real.api, writeFile: vi.fn(), workspace: vi.fn(), runs: vi.fn(), agents: vi.fn() },
+}));
 
 import { api } from '../../api/client';
 import { redo, setStatus, undo } from '../../store/actions';
 import { historySize } from '../../store/history';
 import { getState, resetState, setFiles } from '../../store/store';
 
-const { ApiError } = await vi.importActual<typeof import('../../api/client')>('../../api/client');
+const { ApiError } = real;
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 

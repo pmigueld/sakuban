@@ -6,10 +6,11 @@ import { ApiError, api } from '../../api/client';
 import { Proposals } from '../../features/margin/Proposals';
 import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
-  return { ...actual, api: { ...actual.api, runProposals: vi.fn(), decideProposal: vi.fn(), writeFile: vi.fn(), deleteFile: vi.fn() } };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { ...real.api, runProposals: vi.fn(), decideProposal: vi.fn(), writeFile: vi.fn(), deleteFile: vi.fn() },
+}));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 

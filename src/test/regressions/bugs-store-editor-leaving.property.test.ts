@@ -5,10 +5,8 @@ import type { Run, WriteFileRequest } from '../../core';
 import { parseHeadingLine } from '../../core';
 import { draftSource, firstChapterSource, openSection, titleText } from '../../lib/sectionDraft';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn(), startRuns: vi.fn() } };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({ ...real, api: { ...real.api, writeFile: vi.fn(), startRuns: vi.fn() } }));
 
 import { api } from '../../api/client';
 import { openRawChapter, openRun, select, setView, startEditing } from '../../store/actions';

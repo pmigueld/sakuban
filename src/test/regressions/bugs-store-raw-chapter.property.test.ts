@@ -4,13 +4,11 @@ import fc from 'fast-check';
 import type { Run, WriteFileRequest } from '../../core';
 import { hashText } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return {
-    ...original,
-    api: { ...original.api, writeFile: vi.fn(), renameFile: vi.fn(), runs: vi.fn(), agents: vi.fn(), startRuns: vi.fn() },
-  };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { ...real.api, writeFile: vi.fn(), renameFile: vi.fn(), runs: vi.fn(), agents: vi.fn(), startRuns: vi.fn() },
+}));
 
 import { api } from '../../api/client';
 import { openRawChapter, openRun, renameChapter, setLayout, setView, startEditing } from '../../store/actions';

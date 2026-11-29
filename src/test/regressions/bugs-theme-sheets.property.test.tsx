@@ -4,8 +4,9 @@ import { cleanup, render } from '@testing-library/react';
 import { describe, expect, test, vi } from 'bun:test';
 
 
-vi.mock('../../store/actions', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../store/actions')>()),
+const realActions = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => ({
+  ...realActions,
   loadWorkspace: vi.fn(async () => undefined),
   connect: vi.fn(() => () => undefined),
 }));

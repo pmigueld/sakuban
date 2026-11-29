@@ -9,10 +9,8 @@ import { placementAt, previewDrop } from '../../lib/drop';
 import { dropSection } from '../../store/actions';
 import { getState, resetState, setFiles } from '../../store/store';
 
-vi.mock('../../store/actions', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../store/actions')>();
-  return { ...original, dropSection: vi.fn(async () => true) };
-});
+const realActions = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => ({ ...realActions, dropSection: vi.fn(async () => true) }));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 

@@ -3,13 +3,11 @@ import { mocked } from '../mocks';
 import type { SpecFileData, WorkspaceSnapshot, WriteFileRequest } from '../../core';
 import { hashText } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return {
-    ...original,
-    api: { ...original.api, writeFile: vi.fn(), workspace: vi.fn(), runs: vi.fn(), agents: vi.fn() },
-  };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { ...real.api, writeFile: vi.fn(), workspace: vi.fn(), runs: vi.fn(), agents: vi.fn() },
+}));
 
 import { api } from '../../api/client';
 import { dropSection, loadWorkspace, redo, removeSection, reorderSection, resetSession, select, setStatus, shiftLevel, undo } from '../../store/actions';
@@ -189,8 +187,7 @@ describe('undo', () => {
 
   it('keeps the edit when the write fails, so the undo can be tried again', async () => {
     await setStatus('01-one#one', 'ready');
-    const original = await vi.importActual<typeof import('../../api/client')>('../../api/client');
-    mocked(api.writeFile).mockRejectedValueOnce(new original.ApiError(0, 'The server could not be reached', null));
+    mocked(api.writeFile).mockRejectedValueOnce(new real.ApiError(0, 'The server could not be reached', null));
 
     expect(await undo()).toBe(false);
     expect(getState().spec.sectionByRef.get('01-one#one')?.status).toBe('ready');
@@ -203,8 +200,7 @@ describe('undo', () => {
   it('keeps the undone edit when redoing it fails, so the redo can be tried again', async () => {
     await setStatus('01-one#one', 'ready');
     await undo();
-    const original = await vi.importActual<typeof import('../../api/client')>('../../api/client');
-    mocked(api.writeFile).mockRejectedValueOnce(new original.ApiError(0, 'The server could not be reached', null));
+    mocked(api.writeFile).mockRejectedValueOnce(new real.ApiError(0, 'The server could not be reached', null));
 
     expect(await redo()).toBe(false);
     expect(historySize()).toEqual({ undo: 0, redo: 1 });

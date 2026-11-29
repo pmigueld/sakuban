@@ -14,13 +14,13 @@ import { endingLabel, groupRunsByRef, isActive, runDurationMs, runLabel, section
 import { getState, resetState, setFiles, setState } from '../../store/store';
 import { Checkbox } from '../../ui/Checkbox';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
   const never = () => new Promise<never>(() => {});
   return {
-    ...actual,
+    ...real,
     api: {
-      ...actual.api,
+      ...real.api,
       runEvents: vi.fn(never),
       runContext: vi.fn(never),
       runs: vi.fn(never),

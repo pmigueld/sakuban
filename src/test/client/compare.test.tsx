@@ -8,10 +8,8 @@ import { api } from '../../api/client';
 import { CompareView } from '../../features/compare/CompareView';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
-  return { ...actual, api: { ...actual.api, runDiff: vi.fn() } };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({ ...real, api: { ...real.api, runDiff: vi.fn() } }));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 

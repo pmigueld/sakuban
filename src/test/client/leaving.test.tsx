@@ -7,14 +7,12 @@ import App from '../../App';
 import { reorderSection, resetSession, startEditing } from '../../store/actions';
 import { getState, resetState, setFiles } from '../../store/store';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
-  return {
-    ...actual,
-    api: { writeFile: vi.fn(), workspace: vi.fn(), agents: vi.fn(), runs: vi.fn() },
-    subscribeToServer: vi.fn(() => () => {}),
-  };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { writeFile: vi.fn(), workspace: vi.fn(), agents: vi.fn(), runs: vi.fn() },
+  subscribeToServer: vi.fn(() => () => {}),
+}));
 
 const chapter = (content: string): SpecFileData => ({ path: 'notes.md', content, hash: hashText(content), mtimeMs: 0 });
 const initial = chapter('# Notes\n\n## Payment\n\nOriginal terms.');

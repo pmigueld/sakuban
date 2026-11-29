@@ -10,13 +10,11 @@ import { RunsTab } from '../../features/margin/RunsTab';
 import { ISOLATION_EXPLAINED } from '../../lib/isolation';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
-  return {
-    ...actual,
-    api: { ...actual.api, runEvents: vi.fn(), runContext: vi.fn(), runProposals: vi.fn(), runDiff: vi.fn() },
-  };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { ...real.api, runEvents: vi.fn(), runContext: vi.fn(), runProposals: vi.fn(), runDiff: vi.fn() },
+}));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 

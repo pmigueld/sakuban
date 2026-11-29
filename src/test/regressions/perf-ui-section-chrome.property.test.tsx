@@ -17,15 +17,13 @@ import { SHORTCUTS, shortcutKeys, type KeyCombo, type Shortcut } from '../../fea
 import * as actions from '../../store/actions';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.mock('../../store/actions', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../store/actions')>();
-  return {
-    ...original,
-    addSection: vi.fn(async () => undefined),
-    addSectionAbove: vi.fn(async () => undefined),
-    reorderSection: vi.fn(async () => undefined),
-  };
-});
+const realActions = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => ({
+  ...realActions,
+  addSection: vi.fn(async () => undefined),
+  addSectionAbove: vi.fn(async () => undefined),
+  reorderSection: vi.fn(async () => undefined),
+}));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 

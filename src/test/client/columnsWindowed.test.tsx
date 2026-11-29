@@ -9,17 +9,13 @@ import { alignmentTargets } from '../../lib/columns';
 import { move, moveInColumn } from '../../store/actions';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.mock('../../store/actions', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../store/actions')>();
-  return { ...original, dropSection: vi.fn(async () => true) };
-});
+const realActions = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => ({ ...realActions, dropSection: vi.fn(async () => true) }));
 
 import { dropSection } from '../../store/actions';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn() } };
-});
+const realClient = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({ ...realClient, api: { ...realClient.api, writeFile: vi.fn() } }));
 
 import { api } from '../../api/client';
 
@@ -216,6 +212,10 @@ function installViewport(options: { innerHeight?: number } = {}): void {
   SIZED.cardHeights = new Map<string, number>();
   SIZED.laidOut = true;
   override(window, 'innerHeight', { value: SIZED.innerHeight, writable: true });
+  override(window, 'requestAnimationFrame', {
+    value: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 16) as unknown as number,
+  });
+  override(window, 'cancelAnimationFrame', { value: (id: number) => clearTimeout(id) });
   override(globalThis, 'ResizeObserver', { value: FakeResizeObserver as unknown as typeof ResizeObserver });
   override(HTMLElement.prototype, 'offsetHeight', {
     get(this: HTMLElement) {
@@ -224,13 +224,13 @@ function installViewport(options: { innerHeight?: number } = {}): void {
       return contentHeight(this);
     },
   });
-  override(Element.prototype, 'clientHeight', {
+  override(HTMLElement.prototype, 'clientHeight', {
     get(this: Element) {
       if (this === document.documentElement) return SIZED.documentHeight;
       return this.classList.contains('gcol') ? SIZED.columnHeight : 0;
     },
   });
-  override(Element.prototype, 'clientWidth', {
+  override(HTMLElement.prototype, 'clientWidth', {
     get(this: Element) {
       if (this.classList.contains('gcanvas')) return SIZED.canvasWidth;
       return this.classList.contains('gcol') ? SIZED.columnWidth : 0;

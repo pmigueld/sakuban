@@ -3,10 +3,8 @@ import { mocked } from '../mocks';
 import type { SpecFileData } from '../../core';
 import { hashText } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn() } };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({ ...real, api: { ...real.api, writeFile: vi.fn() } }));
 
 import { api } from '../../api/client';
 import { dropSection } from '../../store/actions';

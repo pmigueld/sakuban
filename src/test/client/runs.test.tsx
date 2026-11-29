@@ -11,25 +11,23 @@ import { RunsTab } from '../../features/margin/RunsTab';
 import { RunDetail } from '../../features/margin/RunDetail';
 import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
-  return {
-    ...actual,
-    api: {
-      ...actual.api,
-      agents: vi.fn(),
-      workspace: vi.fn(),
-      runs: vi.fn(),
-      runEvents: vi.fn(),
-      runContext: vi.fn(),
-      deleteRun: vi.fn(),
-      startRuns: vi.fn(),
-      runProposals: vi.fn(),
-      resumeRun: vi.fn(),
-      bringOutRun: vi.fn(),
-    },
-  };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: {
+    ...real.api,
+    agents: vi.fn(),
+    workspace: vi.fn(),
+    runs: vi.fn(),
+    runEvents: vi.fn(),
+    runContext: vi.fn(),
+    deleteRun: vi.fn(),
+    startRuns: vi.fn(),
+    runProposals: vi.fn(),
+    resumeRun: vi.fn(),
+    bringOutRun: vi.fn(),
+  },
+}));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 

@@ -11,15 +11,15 @@ import { openFirstCard, setView, startEditing } from '../../store/actions';
 import { editSessionMachine } from '../../store/editSessionMachine';
 import { getState, resetState, setFiles } from '../../store/store';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn() } };
-});
+const realClient = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({ ...realClient, api: { ...realClient.api, writeFile: vi.fn() } }));
 
-vi.mock('../../store/actions', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../store/actions')>();
-  return { ...actual, loadWorkspace: vi.fn(async () => undefined), connect: vi.fn(() => () => undefined) };
-});
+const realActions = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => ({
+  ...realActions,
+  loadWorkspace: vi.fn(async () => undefined),
+  connect: vi.fn(() => () => undefined),
+}));
 
 import { api } from '../../api/client';
 

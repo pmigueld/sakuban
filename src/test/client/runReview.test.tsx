@@ -10,14 +10,12 @@ import { RunsTab } from '../../features/margin/RunsTab';
 import { connect, loadWorkspace, openRun, resetSession } from '../../store/actions';
 import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
-  return {
-    ...actual,
-    api: { workspace: vi.fn(), agents: vi.fn(), runs: vi.fn(), runEvents: vi.fn(), writeFile: vi.fn(), decideProposal: vi.fn() },
-    subscribeToServer: vi.fn(() => () => {}),
-  };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { workspace: vi.fn(), agents: vi.fn(), runs: vi.fn(), runEvents: vi.fn(), writeFile: vi.fn(), decideProposal: vi.fn() },
+  subscribeToServer: vi.fn(() => () => {}),
+}));
 
 const content = '# Billing\n\n## Terms\n\nOriginal terms.';
 const file = (source: string) => ({ path: 'billing.md', content: source, mtimeMs: 0, hash: hashText(source) });

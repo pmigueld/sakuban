@@ -32,6 +32,19 @@ if (typeof window !== 'undefined') {
   }
 }
 
+if (typeof performance !== 'undefined') {
+  for (const method of ['mark', 'measure', 'clearMarks', 'clearMeasures'] as const) {
+    if (typeof (performance as unknown as Record<string, unknown>)[method] !== 'function') {
+      Object.defineProperty(performance, method, { writable: true, configurable: true, value: () => undefined });
+    }
+  }
+  for (const method of ['getEntries', 'getEntriesByName', 'getEntriesByType'] as const) {
+    if (typeof (performance as unknown as Record<string, unknown>)[method] !== 'function') {
+      Object.defineProperty(performance, method, { writable: true, configurable: true, value: () => [] });
+    }
+  }
+}
+
 if (typeof window !== 'undefined') {
   HTMLElement.prototype.showPopover = function () {};
   HTMLElement.prototype.hidePopover = function () {};

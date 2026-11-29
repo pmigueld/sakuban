@@ -21,9 +21,38 @@ export default defineConfig(() => {
     },
     test: {
       globals: true,
-      environment: 'jsdom',
-      setupFiles: './src/test/setup.ts',
       exclude: ['**/node_modules/**', '**/dist/**', '**/.sakuban/**', '**/.cindy-worktrees/**'],
+      projects: [
+        {
+          extends: true,
+          test: {
+            name: 'server',
+            include: ['server/test/**/*.test.ts'],
+            environment: 'node',
+            setupFiles: [],
+          },
+        },
+        {
+          extends: true,
+          test: {
+            name: 'client',
+            include: ['src/test/**/*.test.ts', 'src/test/**/*.test.tsx'],
+            exclude: ['src/test/regressions/bugs-theme-build.property.test.ts'],
+            environment: 'jsdom',
+            setupFiles: './src/test/setup.ts',
+            pool: 'vmThreads',
+          },
+        },
+        {
+          extends: true,
+          test: {
+            name: 'build',
+            include: ['src/test/regressions/bugs-theme-build.property.test.ts'],
+            environment: 'node',
+            setupFiles: [],
+          },
+        },
+      ],
     },
   };
 });

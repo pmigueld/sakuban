@@ -12,6 +12,7 @@ import type {
   FileChange,
   Run,
   RunDiff,
+  RunEnding,
   RunEndReason,
   RunEvent,
   RunIsolation,
@@ -1309,7 +1310,7 @@ export class RunEngine {
     }
   }
 
-  private async bringOut(run: Run): Promise<string | null> {
+  private async bringOutWork(run: Run, again: boolean): Promise<string | null> {
     const isolation = run.isolation!;
     const where = isolation.mode === 'container' ? 'its container' : 'its sandbox';
     try {
@@ -1318,13 +1319,19 @@ export class RunEngine {
       const { head, committed, warning } = await this.places.collectPlace(this.ctx, repo, run, isolation);
       if (committed) this.status(run.id, `Committed the changes the agent left uncommitted, in ${where}`);
       if (warning) this.status(run.id, warning);
-      this.status(run.id, `Brought the work out of ${where}: ${run.branch} is at ${head.slice(0, 8)}`);
+      this.status(run.id, `Brought the work out of ${where}${again ? ' again' : ''}: ${run.branch} is at ${head.slice(0, 8)}`);
       return null;
     } catch (error) {
-      const why = `The work could not be brought out of ${where}: ${(error as Error).message}. It is kept there; continuing the run, or bringing it out again, tries again.`;
-      this.status(run.id, why, true);
-      return why;
+      return `The work could not be brought out of ${where}: ${(error as Error).message}`;
     }
+  }
+
+  private async bringOut(run: Run): Promise<string | null> {
+    const why = await this.bringOutWork(run, false);
+    if (why === null) return null;
+    const message = `${why}. It is kept there; continuing the run, or bringing it out again, tries again.`;
+    this.status(run.id, message, true);
+    return message;
   }
 
   async bringOutAgain(id: unknown): Promise<Run> {
@@ -1351,62 +1358,41 @@ export class RunEngine {
   }
 
   private async collectAgain(run: Run): Promise<Run> {
-    const isolation = run.isolation!;
-    const where = isolation.mode === 'container' ? 'its container' : 'its sandbox';
-    try {
-      const repo = await repoInfo(this.ctx.root);
-      if (!repo) throw new Error('the repository is missing');
-      const { head, committed, warning } = await this.places.collectPlace(this.ctx, repo, run, isolation);
-      if (committed) this.status(run.id, `Committed the changes the agent left uncommitted, in ${where}`);
-      if (warning) this.status(run.id, warning);
-      this.status(run.id, `Brought the work out of ${where} again: ${run.branch} is at ${head.slice(0, 8)}`);
+    const why = await this.bringOutWork(run, true);
+    if (why === null) {
       const ending = run.agentEnding!;
-      try {
-        run.outcome = await this.measure(run, ending.summary ?? null);
-      } catch (error) {
-        run.outcome = null;
-        this.status(run.id, `The changes could not be measured: ${(error as Error).message}`, true);
-      }
-      const restored: Run = {
-        ...run,
-        status: ending.status,
-        endReason: ending.endReason,
-        error: ending.error,
-        resetsAt: ending.resetsAt ?? null,
-        agentEnding: null,
-      };
-      this.store.save(restored);
+      await this.restoreEnding(run, ending);
       this.status(run.id, `The run’s own ending is back: ${ending.status}${ending.endReason ? ` (${ending.endReason})` : ''}`);
-      this.publish(restored);
-      return this.store.get(run.id)!;
-    } catch (error) {
-      const why = `The work could not be brought out of ${where}: ${(error as Error).message}. It is kept there; bringing it out again may work.`;
-      run.status = 'failed';
-      run.endReason = 'bring-out-failed';
-      run.error = why;
-      this.store.save(run);
-      this.status(run.id, why, true);
       this.publish(run);
-      return this.store.get(run.id)!;
+    } else {
+      const message = `${why}. It is kept there; bringing it out again may work.`;
+      Object.assign(run, { status: 'failed' as RunStatus, endReason: 'bring-out-failed' as RunEndReason, error: message });
+      this.store.save(run);
+      this.status(run.id, message, true);
+      this.publish(run);
     }
+    return this.store.get(run.id)!;
+  }
+
+  private async restoreEnding(run: Run, ending: RunEnding): Promise<void> {
+    try {
+      run.outcome = await this.measure(run, ending.summary ?? null);
+    } catch (error) {
+      run.outcome = null;
+      this.status(run.id, `The changes could not be measured: ${(error as Error).message}`, true);
+    }
+    run.status = ending.status;
+    run.endReason = ending.endReason;
+    run.error = ending.error;
+    run.resetsAt = ending.resetsAt ?? null;
+    run.agentEnding = null;
+    this.store.save(run);
   }
 
   private async settleParentBringOut(child: Run): Promise<void> {
     const parent = child.parentRunId ? this.store.get(child.parentRunId) : undefined;
     if (!parent || parent.endReason !== 'bring-out-failed' || !parent.agentEnding) return;
-    const ending = parent.agentEnding;
-    try {
-      parent.outcome = await this.measure(parent, ending.summary ?? null);
-    } catch (error) {
-      parent.outcome = null;
-      this.status(parent.id, `The changes could not be measured: ${(error as Error).message}`, true);
-    }
-    parent.status = ending.status;
-    parent.endReason = ending.endReason;
-    parent.error = ending.error;
-    parent.resetsAt = ending.resetsAt ?? null;
-    parent.agentEnding = null;
-    this.store.save(parent);
+    await this.restoreEnding(parent, parent.agentEnding);
     this.status(parent.id, `Run ${child.id} brought out the work kept in its place, so its own ending is back`);
     this.publish(parent);
   }

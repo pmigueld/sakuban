@@ -1,11 +1,10 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, extname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { extname, join, resolve } from 'node:path';
 import { parseSync } from 'oxc-parser';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const root = resolve(import.meta.dir, '..');
 export const RATCHET_FILE = join(root, 'scripts', 'comment-ratchet.json');
 
 const SCRIPT = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']);
@@ -14,38 +13,77 @@ const MARKUP = new Set(['.html', '.plist', '.xml']);
 const DIRECTIVES = [
   /^\/ <reference\s/,
   /^\s*@ts-(expect-error|ignore|nocheck|check)\b/,
-  /^\s*@vitest-environment\s/,
   /^\s*@vite-ignore\s*$/,
   /^\s*[#@]__(PURE|NO_SIDE_EFFECTS)__\s*$/,
 ];
 
-export function isDirective(body) {
+export interface FoundComment {
+  line: number;
+  endLine: number;
+  ownLines: boolean;
+  text: string;
+}
+
+export interface FileReport {
+  comments: FoundComment[];
+  lines: number;
+  wholeLines: number;
+}
+
+export interface RatchetChange {
+  file: string;
+  allowed: number;
+  now: number;
+}
+
+export interface SourceComment {
+  start: number;
+  end: number;
+  body: string;
+  holder?: [number, number];
+}
+
+export function isDirective(body: string): boolean {
   return DIRECTIVES.some((pattern) => pattern.test(body));
 }
 
-function scriptComments(path, text) {
+interface AstRecord {
+  type?: string;
+  start?: number;
+  end?: number;
+  expression?: { type?: string } | null;
+  [key: string]: unknown;
+}
+
+function scriptComments(path: string, text: string): SourceComment[] {
   const result = parseSync(path, text);
   if (result.errors.some((error) => error.severity === 'Error')) {
     throw new Error(`${path} does not parse: ${result.errors[0].message}`);
   }
-  const containers = [];
-  const visit = (node) => {
-    if (Array.isArray(node)) return node.forEach(visit);
+  const containers: Array<{ start: number; end: number }> = [];
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+      return;
+    }
     if (!node || typeof node !== 'object') return;
-    if (node.type === 'JSXExpressionContainer' && node.expression?.type === 'JSXEmptyExpression') containers.push(node);
-    for (const key of Object.keys(node)) if (key !== 'parent') visit(node[key]);
+    const record = node as AstRecord;
+    if (record.type === 'JSXExpressionContainer' && record.expression?.type === 'JSXEmptyExpression') {
+      containers.push({ start: record.start ?? 0, end: record.end ?? 0 });
+    }
+    for (const key of Object.keys(record)) if (key !== 'parent') visit(record[key]);
   };
-  if (/\.[jt]sx$/.test(path)) visit(result.program);
+  if (/\.[jt]sx$/.test(path)) visit(result.program as unknown);
   return result.comments
     .filter(({ start }) => !text.startsWith('#!', start))
     .map(({ start, end, value }) => {
       const holder = containers.find((node) => node.start <= start && end <= node.end);
-      return { start, end, body: value, ...(holder ? { holder: [holder.start, holder.end] } : {}) };
+      return { start, end, body: value, ...(holder ? { holder: [holder.start, holder.end] as [number, number] } : {}) };
     });
 }
 
-function cssComments(text) {
-  const found = [];
+function cssComments(text: string): SourceComment[] {
+  const found: SourceComment[] = [];
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (c === '"' || c === "'") {
@@ -62,8 +100,8 @@ function cssComments(text) {
 
 const IDENT = /[A-Za-z0-9_]/;
 
-function rustComments(text) {
-  const found = [];
+function rustComments(text: string): SourceComment[] {
+  const found: SourceComment[] = [];
   let i = 0;
   while (i < text.length) {
     const c = text[i];
@@ -109,8 +147,8 @@ function rustComments(text) {
   return found;
 }
 
-function markupComments(text) {
-  const found = [];
+function markupComments(text: string): SourceComment[] {
+  const found: SourceComment[] = [];
   for (let i = text.indexOf('<!--'); i !== -1; i = text.indexOf('<!--', i + 4)) {
     const close = text.indexOf('-->', i + 4);
     const end = close === -1 ? text.length : close + 3;
@@ -120,11 +158,11 @@ function markupComments(text) {
   return found;
 }
 
-function tomlComments(text) {
-  const found = [];
+function tomlComments(text: string): SourceComment[] {
+  const found: SourceComment[] = [];
   let offset = 0;
   for (const line of text.split('\n')) {
-    let quote = null;
+    let quote: string | null = null;
     for (let i = 0; i < line.length; i++) {
       const c = line[i];
       if (quote) {
@@ -142,7 +180,7 @@ function tomlComments(text) {
   return found;
 }
 
-export function commentsIn(path, text) {
+export function commentsIn(path: string, text: string): SourceComment[] | null {
   const ext = extname(path);
   if (SCRIPT.has(ext)) return scriptComments(path, text);
   if (ext === '.css') return cssComments(text);
@@ -152,13 +190,13 @@ export function commentsIn(path, text) {
   return null;
 }
 
-function lineStarts(text) {
+function lineStarts(text: string): number[] {
   const starts = [0];
   for (let i = 0; i < text.length; i++) if (text[i] === '\n') starts.push(i + 1);
   return starts;
 }
 
-function lineOf(starts, offset) {
+function lineOf(starts: number[], offset: number): number {
   let low = 0;
   let high = starts.length - 1;
   while (low < high) {
@@ -169,12 +207,12 @@ function lineOf(starts, offset) {
   return low;
 }
 
-export function inspect(path, text) {
+export function inspect(path: string, text: string): FileReport | null {
   const comments = commentsIn(path, text);
   if (!comments) return null;
   const starts = lineStarts(text);
   const lines = text.split('\n');
-  const prose = [];
+  const prose: FoundComment[] = [];
   for (const comment of comments) {
     if (isDirective(comment.body)) continue;
     const first = lineOf(starts, comment.start);
@@ -188,8 +226,8 @@ export function inspect(path, text) {
       text: text.slice(comment.start, comment.end),
     });
   }
-  const touched = new Set();
-  const whole = new Set();
+  const touched = new Set<number>();
+  const whole = new Set<number>();
   for (const comment of prose) {
     for (let line = comment.line; line <= comment.endLine; line++) {
       touched.add(line);
@@ -199,22 +237,22 @@ export function inspect(path, text) {
   return { comments: prose, lines: touched.size, wholeLines: whole.size };
 }
 
-function lineBounds(text, start, end) {
+function lineBounds(text: string, start: number, end: number): { from: number; to: number } {
   const from = start === 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1;
   const newline = text.indexOf('\n', end);
   return { from, to: newline === -1 ? text.length : newline };
 }
 
-function lineAt(text, position) {
+function lineAt(text: string, position: number): { from: number; to: number; text: string } {
   const { from, to } = lineBounds(text, position, position);
   return { from, to, text: text.slice(from, to) };
 }
 
-function removeLine(text, line) {
+function removeLine(text: string, line: { from: number; to: number }): string {
   return text.slice(0, line.from) + text.slice(Math.min(text.length, line.to + 1));
 }
 
-function tidyAround(text, at) {
+function tidyAround(text: string, at: number): string {
   if (at === 0) {
     let rest = text;
     while (rest.length > 0 && lineAt(rest, 0).text.trim() === '' && rest.includes('\n')) rest = removeLine(rest, lineAt(rest, 0));
@@ -234,15 +272,17 @@ function tidyAround(text, at) {
   return text;
 }
 
-export function strip(path, text) {
+export function strip(path: string, text: string): string {
   const comments = commentsIn(path, text);
   if (!comments) return text;
   let out = text;
   for (const comment of [...comments].reverse()) {
     if (isDirective(comment.body)) continue;
-    const holderEmpty = comment.holder && comments.filter((other) => other.holder?.[0] === comment.holder[0]).every((other) => !isDirective(other.body));
-    const [start, end] = holderEmpty ? comment.holder : [comment.start, comment.end];
-    if (holderEmpty && comment !== comments.find((other) => other.holder?.[0] === comment.holder[0])) continue;
+    const holder = comment.holder;
+    const holderEmpty =
+      holder !== undefined && comments.filter((other) => other.holder?.[0] === holder[0]).every((other) => !isDirective(other.body));
+    if (holderEmpty && holder !== undefined && comment !== comments.find((other) => other.holder?.[0] === holder[0])) continue;
+    const [start, end] = holderEmpty && holder !== undefined ? holder : [comment.start, comment.end];
     const { from, to } = lineBounds(out, start, end);
     const before = out.slice(from, start);
     const after = out.slice(end, to);
@@ -258,13 +298,13 @@ export function strip(path, text) {
   return out;
 }
 
-function trackedFiles() {
+function trackedFiles(): string[] {
   const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' });
   return out.split('\0').filter((file) => file && existsSync(join(root, file)));
 }
 
-export function survey(files = trackedFiles()) {
-  const report = {};
+export function survey(files: string[] = trackedFiles()): Record<string, FileReport> {
+  const report: Record<string, FileReport> = {};
   for (const file of files) {
     if (commentsIn(file, '') === null) continue;
     const found = inspect(file, readFileSync(join(root, file), 'utf8'));
@@ -273,18 +313,21 @@ export function survey(files = trackedFiles()) {
   return report;
 }
 
-function readRatchet() {
-  return existsSync(RATCHET_FILE) ? JSON.parse(readFileSync(RATCHET_FILE, 'utf8')) : {};
+function readRatchet(): Record<string, number> {
+  return existsSync(RATCHET_FILE) ? (JSON.parse(readFileSync(RATCHET_FILE, 'utf8')) as Record<string, number>) : {};
 }
 
-function writeRatchet(counts) {
+function writeRatchet(counts: Record<string, number>): void {
   const sorted = Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(RATCHET_FILE, `${JSON.stringify(sorted, null, 2)}\n`);
 }
 
-export function compare(report, ratchet) {
-  const worse = [];
-  const better = [];
+export function compare(
+  report: Record<string, FileReport>,
+  ratchet: Record<string, number>
+): { worse: RatchetChange[]; better: RatchetChange[] } {
+  const worse: RatchetChange[] = [];
+  const better: RatchetChange[] = [];
   for (const [file, found] of Object.entries(report)) {
     const allowed = ratchet[file] ?? 0;
     if (found.lines > allowed) worse.push({ file, allowed, now: found.lines });
@@ -296,7 +339,7 @@ export function compare(report, ratchet) {
   return { worse, better };
 }
 
-function printComments(file, found) {
+function printComments(file: string, found: FileReport): void {
   for (const comment of found.comments) {
     const where = comment.line === comment.endLine ? `${comment.line}` : `${comment.line}-${comment.endLine}`;
     console.log(`${file}:${where}`);
@@ -304,9 +347,9 @@ function printComments(file, found) {
   }
 }
 
-function main(args) {
+function main(args: string[]): number {
   const paths = args.filter((arg) => !arg.startsWith('--'));
-  const scope = (file) =>
+  const scope = (file: string): boolean =>
     paths.length === 0 || paths.some((path) => ['.', './'].includes(path) || file === path || file.startsWith(path.replace(/\/?$/, '/')));
   const files = trackedFiles().filter(scope);
   const report = survey(files);
@@ -331,9 +374,9 @@ function main(args) {
   }
 
   if (args.includes('--count')) {
-    const files = Object.values(report);
-    const sum = (key) => files.reduce((total, found) => total + found[key], 0);
-    console.log(`${files.length} files, ${files.reduce((total, found) => total + found.comments.length, 0)} comments`);
+    const reports = Object.values(report);
+    const sum = (key: 'lines' | 'wholeLines'): number => reports.reduce((total, found) => total + found[key], 0);
+    console.log(`${reports.length} files, ${reports.reduce((total, found) => total + found.comments.length, 0)} comments`);
     console.log(`${sum('lines')} lines carry a comment; ${sum('wholeLines')} of them hold nothing else`);
     return 0;
   }
@@ -370,6 +413,6 @@ function main(args) {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.path) {
   process.exitCode = main(process.argv.slice(2));
 }

@@ -1,13 +1,11 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
-const here = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const modelsDir = join(here, 'verify', 'tla');
-const tlc = process.env.TLC ?? 'tlc';
+const here = resolve(import.meta.dir, '..');
+const modelsDir = resolve(process.argv[2] ?? join(here, 'verify', 'tla'));
+const checker = process.env.SAKUBAN_TLA_CHECKER ?? 'tla-mc';
 
 const files = readdirSync(modelsDir).sort();
 const models = files.filter((name) => name.endsWith('.tla'));
@@ -29,23 +27,30 @@ for (const file of models) {
     continue;
   }
   for (const configName of matching) {
-    const config = join(modelsDir, configName);
     checks += 1;
-    const meta = mkdtempSync(join(tmpdir(), 'sakuban-tla-'));
     const started = Date.now();
-    const run = spawnSync(tlc, ['-workers', '2', '-cleanup', '-metadir', meta, '-config', config, file], {
+    const run = spawnSync(checker, ['-workers', '2', '-config', join(modelsDir, configName), file], {
       cwd: modelsDir,
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
     });
-    rmSync(meta, { recursive: true, force: true });
-    const output = `${run.stdout ?? ''}${run.stderr ?? ''}`;
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    const found = [...output.matchAll(/([\d,]+) distinct states found/g)].at(-1)?.[1] ?? '?';
-    const violated = /^Error:/m.test(output) || run.status !== 0;
-    if (violated) {
+    if (run.error) {
+      const code = (run.error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') {
+        console.error(`${checker} was not found on PATH.`);
+        console.error(`Install it with: cargo install tla-mc --locked`);
+        process.exit(1);
+      }
       failed += 1;
-      console.error(`${name} with ${configName}: FAILED in ${seconds}s`);
+      console.error(`${name} with ${configName}: FAILED in ${seconds}s (the checker could not start: ${run.error.message})`);
+      continue;
+    }
+    const output = `${run.stdout ?? ''}${run.stderr ?? ''}`;
+    const found = [...output.matchAll(/([\d,]+) distinct states found/g)].at(-1)?.[1] ?? '?';
+    if (run.status !== 0) {
+      failed += 1;
+      console.error(`${name} with ${configName}: FAILED in ${seconds}s (${found} distinct states)`);
       const lines = output.split('\n').filter((line) => /^(Error|The following|Invariant|Temporal|Deadlock)/.test(line));
       for (const line of lines.slice(0, 6)) console.error(`  ${line}`);
       if (lines.length === 0) console.error(output.split('\n').slice(-12).join('\n'));

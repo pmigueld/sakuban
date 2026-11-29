@@ -44,7 +44,7 @@ interface WikiLinkProps {
   children: ReactNode;
 }
 
-function ResolvedWikiLink({ spec, chapterKey, target, auto, children }: WikiLinkProps & { spec: SpecWorkspace }) {
+function linkMarkup(spec: SpecWorkspace, { chapterKey, target, auto, children }: WikiLinkProps): ReactNode {
   const resolved = resolveLink(spec, chapterKey, target);
 
   if (resolved.kind === 'broken' || resolved.kind === 'ambiguous') {
@@ -79,12 +79,12 @@ function ResolvedWikiLink({ spec, chapterKey, target, auto, children }: WikiLink
 
 function StoredWikiLink(props: WikiLinkProps) {
   const spec = useStoredSpec();
-  return <ResolvedWikiLink spec={spec} {...props} />;
+  return linkMarkup(spec, props);
 }
 
 function WikiLink(props: WikiLinkProps) {
   const spec = useProvidedSpec();
-  return spec === null ? <StoredWikiLink {...props} /> : <ResolvedWikiLink spec={spec} {...props} />;
+  return spec === null ? <StoredWikiLink {...props} /> : linkMarkup(spec, props);
 }
 
 const PLUGINS = [remarkGfm];

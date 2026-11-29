@@ -87,57 +87,6 @@ function WikiLink(props: WikiLinkProps) {
   return spec === null ? <StoredWikiLink {...props} /> : linkMarkup(spec, props);
 }
 
-const PLUGINS = [remarkGfm];
-
-const componentsByChapter = new Map<string, Components>();
-const COMPONENTS_LIMIT = 400;
-
-function componentsFor(chapterKey: string): Components {
-  const known = componentsByChapter.get(chapterKey);
-  if (known) return known;
-  const made = components(chapterKey);
-  if (componentsByChapter.size >= COMPONENTS_LIMIT) componentsByChapter.clear();
-  componentsByChapter.set(chapterKey, made);
-  return made;
-}
-
-const renderedText = new Map<string, ReactNode>();
-const RENDERED_LIMIT = 8000;
-
-function cacheKey(kind: string, chapterKey: string, className: string, text: string): string {
-  return `${kind}\u0000${chapterKey}\u0000${className}\u0000${text}`;
-}
-
-function renderMarkdown(text: string, chapterKey: string, className: string): ReactNode {
-  const key = cacheKey('block', chapterKey, className, text);
-  const known = renderedText.get(key);
-  if (known !== undefined) return known;
-  const element = (
-    <div className={className}>
-      <ReactMarkdown remarkPlugins={PLUGINS} components={componentsFor(chapterKey)}>
-        {wikilinksToMarkdown(text)}
-      </ReactMarkdown>
-    </div>
-  );
-  if (renderedText.size >= RENDERED_LIMIT) renderedText.clear();
-  renderedText.set(key, element);
-  return element;
-}
-
-function renderInline(text: string, chapterKey: string): ReactNode {
-  const key = cacheKey('inline', chapterKey, '', text);
-  const known = renderedText.get(key);
-  if (known !== undefined) return known;
-  const element = (
-    <ReactMarkdown remarkPlugins={PLUGINS} allowedElements={INLINE} unwrapDisallowed components={componentsFor(chapterKey)}>
-      {wikilinksToMarkdown(text)}
-    </ReactMarkdown>
-  );
-  if (renderedText.size >= RENDERED_LIMIT) renderedText.clear();
-  renderedText.set(key, element);
-  return element;
-}
-
 function components(chapterKey: string): Components {
   return {
     a({ href, children }) {
@@ -176,11 +125,21 @@ function components(chapterKey: string): Components {
 
 export const Markdown = memo(function Markdown({ text, chapterKey, className = 'prose' }: { text: string; chapterKey: string; className?: string }) {
   if (!text.trim()) return null;
-  return renderMarkdown(text, chapterKey, className);
+  return (
+    <div className={className}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components(chapterKey)}>
+        {wikilinksToMarkdown(text)}
+      </ReactMarkdown>
+    </div>
+  );
 });
 
 const INLINE = ['em', 'strong', 'code', 'del', 'a'];
 
 export const InlineMarkdown = memo(function InlineMarkdown({ text, chapterKey }: { text: string; chapterKey: string }) {
-  return renderInline(text, chapterKey);
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} allowedElements={INLINE} unwrapDisallowed components={components(chapterKey)}>
+      {wikilinksToMarkdown(text)}
+    </ReactMarkdown>
+  );
 });

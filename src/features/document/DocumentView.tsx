@@ -6,6 +6,7 @@ import { getState, setState, useApp, type EditSession } from '../../store/store'
 import { SpecProvider } from '../../store/specContext';
 import { sectionRunDots } from '../../lib/runs';
 import { Button, IconButton } from '../../ui/Button';
+import { ChapterIncoming, IncomingNewChapters } from '../incoming/Incoming';
 import { Markdown } from './Markdown';
 import { SectionBlock, sectionDomId, type SectionMark } from './SectionBlock';
 import { RawChapterEditor } from './RawChapterEditor';
@@ -15,6 +16,7 @@ function ChapterBlock({ chapter, readOnly, raw, children }: { chapter: Chapter; 
     <article className="chapter" data-chapter={chapter.key}>
       <div className="chapter-rule">
         <span title={`${chapter.path}`}>{chapter.path}</span>
+        <ChapterIncoming path={chapter.path} readOnly={readOnly} />
         {!readOnly && (
           <span className="chapter-actions">
             <IconButton
@@ -155,6 +157,7 @@ export function DocumentView({ readOnly }: { readOnly: boolean }) {
               })}
             </ChapterBlock>
           ))}
+          <IncomingNewChapters readOnly={readOnly} place="page" />
         </div>
       </div>
     </SpecProvider>

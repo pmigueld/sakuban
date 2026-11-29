@@ -4,6 +4,7 @@ import { ApiError, api, subscribeToServer } from '../api/client';
 import {
   Chapter,
   HeadingDepthError,
+  IncomingListing,
   InsertOptions,
   MergeChoice,
   NavDirection,
@@ -167,7 +168,20 @@ function handleServerEvent(event: ServerEvent): void {
         return { liveEvents: { ...s.liveEvents, [event.runId]: [...existing, event.event] } };
       });
       break;
+    case 'incoming':
+      void loadIncoming();
+      break;
   }
+}
+
+function applyIncoming(listing: IncomingListing): void {
+  setState({ incoming: listing.entries, incomingDecisions: listing.decisions });
+}
+
+export async function loadIncoming(): Promise<void> {
+  try {
+    applyIncoming(await api.incoming());
+  } catch {}
 }
 
 function forgetRun(id: string): void {
@@ -222,6 +236,7 @@ const sessionLogic = sessionMachine.provide({
         ...(first && files.size === 0 ? { contentsOpen: false, marginOpen: false } : {}),
       });
       if (first) restoreFromHash();
+      void loadIncoming();
     },
     applyRuns: (_args, { runs, replay }) => {
       setState((s) => ({ runs, runsRead: s.runsRead + 1, runRecord: { status: 'read' } }));
@@ -1114,6 +1129,19 @@ export async function acceptProposal(runId: string, proposal: Proposal, options?
   const outcome = await applyProposalOutcome(proposal, options);
   if (outcome === 'applied') await decideProposal(runId, proposal.key, 'accepted');
   return outcome;
+}
+
+export async function acceptIncoming(entryId: string, proposal: Proposal, options?: ProposalApplyOptions): Promise<ProposalApplyOutcome> {
+  const outcome = await applyProposalOutcome(proposal, options);
+  if (outcome === 'applied') await decideIncoming(entryId, proposal.key, 'accepted');
+  return outcome;
+}
+
+export async function decideIncoming(entryId: string, key: string, decision: ProposalDecision | null): Promise<boolean> {
+  const listing = await attempt('The decision could not be saved', () => api.decideIncoming(entryId, key, decision));
+  if (!listing) return false;
+  applyIncoming(listing);
+  return true;
 }
 
 export async function decideProposal(runId: string, key: string, decision: ProposalDecision | null): Promise<void> {

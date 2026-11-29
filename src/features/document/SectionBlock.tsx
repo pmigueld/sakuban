@@ -22,6 +22,7 @@ import { Menu, type MenuItem } from '../../ui/Menu';
 import { shortcutKey, shortcutKeys } from '../shell/shortcuts';
 import { InlineMarkdown, Markdown } from './Markdown';
 import type { EditSessionActor } from '../../store/editSessionMachine';
+import { SectionIncomingBadge } from '../incoming/Incoming';
 import { DraftEditor } from './DraftEditor';
 import { sectionActionsMenu } from './sectionActions';
 
@@ -148,6 +149,7 @@ export const SectionBlock = memo(function SectionBlock({
               <InlineMarkdown text={section.title} chapterKey={chapter.key} />
             </Heading>
             <div className="sec-meta">
+              <SectionIncomingBadge sectionRef={section.ref} place="page" />
               {section.status && (
                 <span className="inline-flex items-center gap-1.5" title={`Status: ${section.status}`}>
                   <span className="ui-dot" data-status={section.status} />

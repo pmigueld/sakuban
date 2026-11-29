@@ -6,6 +6,7 @@ import { useApp } from '../../store/store';
 import { SpecProvider } from '../../store/specContext';
 import { alignmentTargets, buildColumns, cardLights, withChildSlot } from '../../lib/columns';
 import { groupRunsByRef } from '../../lib/runs';
+import { IncomingNewChapters } from '../incoming/Incoming';
 import { Column, type ColumnHandle } from './Column';
 import { DragGhost } from './DragGhost';
 import { useCanvasGestures } from './useCanvasGestures';
@@ -114,6 +115,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
             />
           ))}
         </div>
+        <IncomingNewChapters readOnly={readOnly} place="card" />
         {dragged && gestures.aimState && (
           <DragGhost
             ref={gestures.ghostRef}

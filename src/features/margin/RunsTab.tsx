@@ -14,6 +14,7 @@ import { Input } from '../../ui/Input';
 import { Segmented } from '../../ui/Segmented';
 import { Select } from '../../ui/Select';
 import { ToggleChip } from '../../ui/Toggle';
+import { IncomingSection } from '../incoming/Incoming';
 import { CheckWord, costLabel, LinesChanged, RunStatusBadge, TokenLine } from '../runs/RunBits';
 import { runLaunchMachine } from './runLaunchMachine';
 
@@ -304,6 +305,7 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
 
   return (
     <div className="space-y-4 p-3">
+      <IncomingSection sectionRef={section.ref} readOnly={readOnly} />
       {runMode === 'execute' ? (
         readOnly ? (
           <p className="run-note text-[12.5px] leading-snug text-ink-2">

@@ -1,6 +1,7 @@
 import type {
   AgentInfo,
   Commit,
+  IncomingListing,
   RepositoryState,
   ProposalDecision,
   ProposalFile,
@@ -120,6 +121,10 @@ export const api = {
     request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/proposals`, { key, decision }),
   removeWorktree: (id: string) => request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/remove-worktree`),
   deleteRun: (id: string) => request<{ ok: true }>('DELETE', `/api/runs/${encodeURIComponent(id)}`),
+
+  incoming: () => request<IncomingListing>('GET', '/api/incoming'),
+  decideIncoming: (id: string, key: string, decision: ProposalDecision | null) =>
+    request<IncomingListing>('POST', `/api/incoming/${encodeURIComponent(id)}/proposals`, { key, decision }),
 
   history: (path?: string) => request<Commit[]>('GET', `/api/history${q({ path })}`),
   sectionHistory: (ref: string) => request<SectionVersion[]>('GET', `/api/history/section${q({ ref })}`),

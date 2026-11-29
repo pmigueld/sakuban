@@ -4,6 +4,8 @@ import { clearHistory } from './history';
 import {
   AgentInfo,
   GitState,
+  IncomingEntry,
+  ProposalDecision,
   Run,
   RunEvent,
   RunMode,
@@ -48,6 +50,8 @@ interface AppState {
   runs: Run[];
   runsRead: number;
   runRecord: RunRecord;
+  incoming: IncomingEntry[] | null;
+  incomingDecisions: Record<string, Record<string, ProposalDecision>>;
   agentDiscovery: AgentDiscovery;
   runsAvailable: RunsAvailability;
   runMode: RunMode;
@@ -108,6 +112,8 @@ export const initialState: AppState = {
   runs: [],
   runsRead: 0,
   runRecord: { status: 'pending' },
+  incoming: null,
+  incomingDecisions: {},
   agentDiscovery: { status: 'loading' },
   runsAvailable: { available: false, reason: null },
   runMode: 'read-only',

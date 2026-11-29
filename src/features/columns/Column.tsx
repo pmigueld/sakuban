@@ -12,6 +12,7 @@ import { Menu } from '../../ui/Menu';
 import { Tooltip } from '../../ui/Tooltip';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { isInteractive, sectionMenu } from '../document/SectionBlock';
+import { ChapterIncoming, SectionIncomingBadge } from '../incoming/Incoming';
 import { DraftEditor } from '../document/DraftEditor';
 import { sectionActionsMenu } from '../document/sectionActions';
 import { shortcutKey, shortcutKeys } from '../shell/shortcuts';
@@ -77,6 +78,7 @@ const Card = memo(function Card({ section, chapter, light, editor, readOnly, run
               <InlineMarkdown text={section.title} chapterKey={chapter.key} />
             </h3>
             <span className="gcard-meta">
+              <SectionIncomingBadge sectionRef={section.ref} place="card" />
               {section.status && <span className="ui-dot" data-status={section.status} title={`Status: ${section.status}`} />}
               {runCount > 0 && (
                 <button
@@ -449,7 +451,12 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
   const rowContent = (row: ColumnRow) => {
     switch (row.kind) {
       case 'label':
-        return <div className="ggroup-label">{row.label}</div>;
+        return (
+          <div className="ggroup-label">
+            {row.label}
+            <ChapterIncoming path={row.label} readOnly={readOnly} />
+          </div>
+        );
       case 'preamble':
         return preambleRow(row.chapterKey, row.text);
       case 'add-first':
@@ -486,7 +493,12 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
         <>
           {column.groups.map((group) => (
             <div key={group.key} className="ggroup">
-              {group.label && <div className="ggroup-label">{group.label}</div>}
+              {group.label && (
+                <div className="ggroup-label">
+                  {group.label}
+                  <ChapterIncoming path={group.label} readOnly={readOnly} />
+                </div>
+              )}
               {group.preamble && preambleRow(group.chapterKey, group.preamble)}
               {group.parentRef === null && group.sections.length === 0 && !readOnly && addFirst(group.chapterKey)}
               {group.sections.map((section) => sectionCard(section))}

@@ -74,13 +74,15 @@ The typefaces are part of the interface, in the app and in the browser version a
 
 ## Opening a workspace <!-- section:id="desktop-workspace" status="done" -->
 
-One workspace is open at a time, in one window. The author opens a folder from the File menu, from the welcome page shown when nothing is open, by dropping a folder on the app's icon, or by naming it when the app is started. The app starts in the folder that was open last.
+One workspace is open at a time, in one window. The author opens a folder from the File menu, from the welcome page shown when nothing is open, or by naming it when the app is started. On macOS a folder can also be dropped on the app's icon. The app starts in the folder that was open last.
 
 Opening a folder starts a helper for it and stops the helper of the folder that was open; runs in that folder carry on, see [[#desktop-lifetime]]. The interface is then loaded afresh: it keeps nothing from one workspace to the next.
 
 Choosing a project's specification folder opens the project, as in [[05-server#process|Process]], and the app says that it did. The project, not the folder chosen, is what is remembered.
 
 If a folder cannot be opened, nothing is open and the welcome page says why. The folders opened recently are kept in `desktop.json` in the author's Sakuban folder; folders that no longer exist are not offered.
+
+On Linux the menu is the one GTK draws, and the File menu holds Quit (Ctrl+Q) and Close Window as the app's own items, because the GTK menu backend does not implement the predefined items for them. Undo and Redo are not in the Linux menu; the page handles those keys itself.
 
 ## Environment <!-- section:id="desktop-environment" status="done" -->
 

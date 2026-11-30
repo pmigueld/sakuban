@@ -18,6 +18,14 @@ const QUIT: &str = "quit";
 const FULLSCREEN: &str = "fullscreen";
 const MINIMIZE: &str = "minimize";
 const MAXIMIZE: &str = "maximize";
+#[cfg(target_os = "linux")]
+const EDIT_CUT: &str = "edit-cut";
+#[cfg(target_os = "linux")]
+const EDIT_COPY: &str = "edit-copy";
+#[cfg(target_os = "linux")]
+const EDIT_PASTE: &str = "edit-paste";
+#[cfg(target_os = "linux")]
+const EDIT_SELECT_ALL: &str = "edit-select-all";
 
 fn dev_url(app: &AppHandle) -> Option<Url> {
     if tauri::is_dev() {
@@ -73,7 +81,15 @@ fn build_menu(app: &AppHandle, recent: &[desk::Recent]) -> tauri::Result<Menu<Wr
     let edit = SubmenuBuilder::new(app, "Edit");
     #[cfg(target_os = "macos")]
     let edit = edit.undo().redo().separator();
-    let edit = edit.cut().copy().paste().select_all().build()?;
+    #[cfg(not(target_os = "linux"))]
+    let edit = edit.cut().copy().paste().select_all();
+    #[cfg(target_os = "linux")]
+    let edit = edit
+        .item(&MenuItemBuilder::with_id(EDIT_CUT, "Cut").build(app)?)
+        .item(&MenuItemBuilder::with_id(EDIT_COPY, "Copy").build(app)?)
+        .item(&MenuItemBuilder::with_id(EDIT_PASTE, "Paste").build(app)?)
+        .item(&MenuItemBuilder::with_id(EDIT_SELECT_ALL, "Select All").build(app)?);
+    let edit = edit.build()?;
 
     let view = SubmenuBuilder::new(app, "View");
     #[cfg(target_os = "macos")]
@@ -128,10 +144,34 @@ pub async fn refresh(app: &AppHandle, reload: bool) {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn edit_command(id: &str) -> Option<&'static str> {
+    match id {
+        EDIT_CUT => Some("Cut"),
+        EDIT_COPY => Some("Copy"),
+        EDIT_PASTE => Some("Paste"),
+        EDIT_SELECT_ALL => Some("SelectAll"),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run_edit(app: &AppHandle, command: &'static str) {
+    use webkit2gtk::WebViewExt;
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.with_webview(move |webview| webview.inner().execute_editing_command(command));
+    }
+}
+
 pub fn on_menu(app: &AppHandle, id: &str) {
     let app = app.clone();
     let id = id.to_string();
     tauri::async_runtime::spawn(async move {
+        #[cfg(target_os = "linux")]
+        if let Some(command) = edit_command(&id) {
+            run_edit(&app, command);
+            return;
+        }
         if id == OPEN_FOLDER {
             let parent = app.get_webview_window(MAIN);
             if let Some(path) = desk::choose_folder(&app, parent.as_ref()).await {

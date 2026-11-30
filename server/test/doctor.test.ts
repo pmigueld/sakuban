@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { compareVersions, diagnose, exitCode, familyOf, immutableHost, inContainer, parseVersion, pinnedBun, render, rustMinimum, type Check, type Facts } from '../../scripts/doctor.ts';
+import { compareVersions, diagnose, exitCode, familyOf, immutableHost, inContainer, parseVersion, pinnedBun, render, rustChannel, rustcCheckFor, rustMinimum, type Check, type Facts, type RustFacts } from '../../scripts/doctor.ts';
 
 const FEDORA = 'NAME="Fedora Linux"\nID=fedora\nVERSION_ID=45\n';
 const BAZZITE = 'NAME="Bazzite"\nID=bazzite\nID_LIKE="fedora"\nVERSION_ID=45\n';
@@ -9,6 +9,8 @@ const NIXOS = 'NAME=NixOS\nID=nixos\n';
 
 const PACKAGE_JSON = JSON.stringify({ packageManager: 'bun@1.4.4' });
 const CARGO_TOML = '[package]\nname = "sakuban"\nrust-version = "1.90"\n';
+const RUST_TOOLCHAIN = '[toolchain]\nchannel = "1.93.1"\nprofile = "minimal"\n';
+const PINNED_LISTING = '1.93.1-x86_64-unknown-linux-gnu (active)\nstable-x86_64-unknown-linux-gnu (default)\n';
 
 const NO_HEADERS = ['webkit2gtk-4.1', 'javascriptcoregtk-4.1', 'libsoup-3.0', 'gtk+-3.0', 'librsvg-2.0'].map((module) => `pkg-config --exists ${module}`);
 
@@ -17,22 +19,29 @@ type Machine = {
   bun?: string;
   packageJson?: string;
   cargoToml?: string;
+  rustToolchain?: string;
   osRelease?: string;
   files?: string[];
   env?: Record<string, string>;
   missing?: string[];
   rustc?: string;
+  rustupList?: string;
+  rustupInitialized?: boolean;
 };
+
+const RUSTUP_HOME = '/rustup-home';
 
 function machine(options: Machine = {}): Facts {
   const missing = new Set(options.missing ?? []);
-  const files = new Set(options.files ?? []);
+  const files = new Set([...(options.rustupInitialized === false ? [] : [`${RUSTUP_HOME}/settings.toml`]), ...(options.files ?? [])]);
   return {
     platform: options.platform ?? 'linux',
     env: options.env ?? {},
     bun: options.bun ?? '1.4.4',
     packageJson: 'packageJson' in options ? options.packageJson : PACKAGE_JSON,
     cargoToml: 'cargoToml' in options ? options.cargoToml : CARGO_TOML,
+    rustToolchain: 'rustToolchain' in options ? options.rustToolchain : RUST_TOOLCHAIN,
+    rustupHome: RUSTUP_HOME,
     osRelease: 'osRelease' in options ? options.osRelease : FEDORA,
     exists: (path) => files.has(path),
     which: (name) => !missing.has(name),
@@ -42,6 +51,7 @@ function machine(options: Machine = {}): Facts {
       if (missing.has(key)) return undefined;
       if (name === 'git') return 'git version 2.45.2';
       if (name === 'rustc') return `rustc ${options.rustc ?? '1.90.0'} (abc 2025-09-14)`;
+      if (key === 'rustup toolchain list') return options.rustupList ?? PINNED_LISTING;
       if (name === 'xcode-select') return '/Library/Developer/CommandLineTools';
       return '';
     },
@@ -157,7 +167,7 @@ describe('the install command for each distro', () => {
   });
 
   it('gives pacman on arch', () => {
-    expect(headersFor(ARCH)).toEqual(['sudo pacman -S --needed webkit2gtk-4.1 base-devel openssl libayatana-appindicator librsvg xdotool']);
+    expect(headersFor(ARCH)).toEqual(['sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool']);
   });
 
   it('names the packages when it does not know the distro', () => {
@@ -194,24 +204,24 @@ describe('the checks and the exit code', () => {
     expect(exitCode(report.checks)).toBe(1);
   });
 
-  it('fails when rustc is older than rust-version and tells the user to update', () => {
-    const report = diagnose(machine({ rustc: '1.89.0' }));
-    const rustc = byName(report.checks, 'rustc');
-    expect(rustc.status).toBe('missing');
-    expect(rustc.fix).toEqual(['rustup update stable']);
-    expect(exitCode(report.checks)).toBe(1);
-  });
-
   it('accepts rustc at exactly rust-version', () => {
     expect(byName(diagnose(machine({ rustc: '1.90.0' })).checks, 'rustc').status).toBe('ok');
   });
 
-  it('fails when tla-mc is not on PATH and gives the cargo install', () => {
+  it('fails when tla-mc is not on PATH and gives the pinned cargo install', () => {
     const report = diagnose(machine({ missing: ['tla-mc'] }));
     const tla = byName(report.checks, 'tla-mc');
     expect(tla.status).toBe('missing');
-    expect(tla.fix).toEqual(['cargo install tla-mc --locked']);
+    expect(tla.fix).toEqual(['cargo install tla-mc --locked --version 0.3.0']);
     expect(exitCode(report.checks)).toBe(1);
+  });
+
+  it('gives the docker desktop docs on macOS and the engine docs on linux when docker is missing', () => {
+    const mac = byName(diagnose(machine({ platform: 'darwin', missing: ['docker'] })).checks, 'docker');
+    expect(mac.status).toBe('warning');
+    expect(mac.fix).toEqual(['install Docker Desktop from https://docs.docker.com/desktop/setup/install/mac-install/']);
+    const linux = byName(diagnose(machine({ missing: ['docker'] })).checks, 'docker');
+    expect(linux.fix).toEqual(['install Docker Engine from https://docs.docker.com/engine/install/']);
   });
 
   it('fails when cargo or rustc is absent', () => {
@@ -274,11 +284,99 @@ describe('the checks and the exit code', () => {
   });
 });
 
+const RUSTUP_INSTALL_LINE = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh";
+
+function rust(over: Partial<RustFacts> = {}): RustFacts {
+  return { rustup: true, rustc: undefined, minimum: '1.90', channel: '1.93.1', listed: ['1.93.1-x86_64-unknown-linux-gnu'], ...over };
+}
+
+describe('the rust toolchain', () => {
+  it('reads the channel from rust-toolchain.toml', () => {
+    expect(rustChannel(RUST_TOOLCHAIN)).toBe('1.93.1');
+    expect(rustChannel('[toolchain]\nprofile = "minimal"\n')).toBeUndefined();
+    expect(rustChannel(undefined)).toBeUndefined();
+  });
+
+  it('is ok when rustc runs and is at rust-version', () => {
+    const check = rustcCheckFor(rust({ rustc: 'rustc 1.93.1 (01f6ddf75 2026-02-11)' }));
+    expect(check.status).toBe('ok');
+    expect(check.fix).toEqual([]);
+  });
+
+  it('says the pinned toolchain is not installed when rustup exists and the pin is not listed', () => {
+    const check = rustcCheckFor(rust({ listed: ['stable-x86_64-unknown-linux-gnu'] }));
+    expect(check.status).toBe('missing');
+    expect(check.detail).toBe('pinned toolchain 1.93.1 is not installed');
+    expect(check.fix).toEqual(['rustup toolchain install 1.93.1 --profile minimal']);
+  });
+
+  it('says rustc did not run through rustup when the pin is listed but rustc still fails', () => {
+    const check = rustcCheckFor(rust());
+    expect(check.status).toBe('missing');
+    expect(check.detail).toBe('rustc did not run through rustup for pinned toolchain 1.93.1');
+    expect(check.fix).toEqual(['rustup toolchain install 1.93.1 --profile minimal']);
+  });
+
+  it('installs stable when there is no pin and rustup has no default', () => {
+    const check = rustcCheckFor(rust({ channel: undefined, listed: [] }));
+    expect(check.fix).toEqual(['rustup toolchain install stable --profile minimal']);
+  });
+
+  it('gives the rustup installer when rustup and rustc are both absent', () => {
+    const check = rustcCheckFor(rust({ rustup: false }));
+    expect(check.status).toBe('missing');
+    expect(check.detail).toBe('rustc not found');
+    expect(check.fix).toEqual([RUSTUP_INSTALL_LINE]);
+  });
+
+  it('installs the pinned toolchain when rustc is older than rust-version and rustup exists', () => {
+    const check = rustcCheckFor(rust({ rustc: 'rustc 1.89.0 (abc 2025-09-14)' }));
+    expect(check.status).toBe('missing');
+    expect(check.detail).toBe('rustc 1.89.0 (abc 2025-09-14) is older than rust-version 1.90');
+    expect(check.fix).toEqual(['rustup toolchain install 1.93.1 --profile minimal']);
+  });
+
+  it('never tells the user to run rustup update stable', () => {
+    const check = rustcCheckFor(rust({ rustup: false, rustc: 'rustc 1.89.0 (abc 2025-09-14)' }));
+    expect(check.fix).toEqual([RUSTUP_INSTALL_LINE]);
+    expect(JSON.stringify(diagnose(machine({ rustc: '1.89.0' })).checks)).not.toContain('rustup update');
+  });
+
+  it('runs no rustup or rustc probe when rustup was never initialized, so RUSTUP_HOME stays untouched', () => {
+    const base = machine({ rustupInitialized: false });
+    const calls: string[] = [];
+    const facts: Facts = { ...base, run: (name, args) => {
+      calls.push([name, ...args].join(' '));
+      return base.run(name, args);
+    } };
+    const check = byName(diagnose(facts).checks, 'rustc');
+    expect(calls.filter((call) => call.startsWith('rustc') || call.startsWith('rustup'))).toEqual([]);
+    expect(check.status).toBe('missing');
+    expect(check.detail).toBe('pinned toolchain 1.93.1 is not installed');
+    expect(check.fix).toEqual(['rustup toolchain install 1.93.1 --profile minimal']);
+  });
+
+  it('still runs rustc when rustup is absent', () => {
+    expect(byName(diagnose(machine({ missing: ['rustup'] })).checks, 'rustc').status).toBe('ok');
+  });
+
+  it('treats a missing pinned toolchain as a failing run', () => {
+    const report = diagnose(machine({ missing: ['rustc'], rustupList: 'stable-x86_64-unknown-linux-gnu (default)\n' }));
+    expect(byName(report.checks, 'rustc').fix).toEqual(['rustup toolchain install 1.93.1 --profile minimal']);
+    expect(exitCode(report.checks)).toBe(1);
+  });
+
+  it('falls back to stable when rust-toolchain.toml pins no channel', () => {
+    expect(byName(diagnose(machine({ rustToolchain: '' })).checks, 'rustc').fix).toEqual([]);
+    expect(byName(diagnose(machine({ rustToolchain: '', missing: ['rustc'], rustupList: '' })).checks, 'rustc').fix).toEqual(['rustup toolchain install stable --profile minimal']);
+  });
+});
+
 describe('the lines doctor prints', () => {
   it('prints one line per check, marks it, and puts the fix under a missing check', () => {
     const text = render(diagnose(machine({ missing: ['tla-mc'] })));
     expect(text).toContain('missing  tla-mc');
-    expect(text).toContain('      fix: cargo install tla-mc --locked\n');
+    expect(text).toContain('      fix: cargo install tla-mc --locked --version 0.3.0\n');
     expect(text).toContain('ok       bun');
     expect(text.split('\n').filter((line) => /^  \S/.test(line)).length).toBe(diagnose(machine({ missing: ['tla-mc'] })).checks.length);
   });

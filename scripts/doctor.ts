@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '..');
@@ -17,7 +18,9 @@ const LINUX_MODULES = ['webkit2gtk-4.1', 'javascriptcoregtk-4.1', 'libsoup-3.0',
 const INDICATOR_MODULES = ['ayatana-appindicator3-0.1', 'appindicator3-0.1'];
 
 const RUSTUP_INSTALL = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh";
-const DOCKER_DOCS = 'install Docker Engine from https://docs.docker.com/engine/install/';
+const TLA_INSTALL = 'cargo install tla-mc --locked --version 0.3.0';
+const DOCKER_ENGINE_DOCS = 'install Docker Engine from https://docs.docker.com/engine/install/';
+const DOCKER_DESKTOP_DOCS = 'install Docker Desktop from https://docs.docker.com/desktop/setup/install/mac-install/';
 const SBX_DOCS = 'install Docker Sandboxes from https://docs.docker.com/ai/sandboxes/';
 
 export type Status = 'ok' | 'missing' | 'warning';
@@ -30,6 +33,8 @@ export type Facts = {
   bun: string;
   packageJson: string | undefined;
   cargoToml: string | undefined;
+  rustToolchain: string | undefined;
+  rustupHome: string;
   osRelease: string | undefined;
   exists: (path: string) => boolean;
   which: (name: string) => boolean;
@@ -39,7 +44,7 @@ export type Facts = {
 const HEADERS: Record<Family, string> = {
   fedora: 'sudo dnf install webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel gcc gcc-c++',
   debian: 'sudo apt install libwebkit2gtk-4.1-dev build-essential libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev',
-  arch: 'sudo pacman -S --needed webkit2gtk-4.1 base-devel openssl libayatana-appindicator librsvg xdotool',
+  arch: 'sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool',
 };
 
 const INSTALL: Record<Family, string> = { fedora: 'sudo dnf install', debian: 'sudo apt install', arch: 'sudo pacman -S --needed' };
@@ -68,6 +73,28 @@ export function pinnedBun(packageJson: string | undefined): string | undefined {
 
 export function rustMinimum(cargoToml: string | undefined): string | undefined {
   return /^\s*rust-version\s*=\s*"([^"]+)"/m.exec(cargoToml ?? '')?.[1];
+}
+
+export function rustChannel(toolchainToml: string | undefined): string | undefined {
+  return /^\s*channel\s*=\s*"([^"]+)"/m.exec(toolchainToml ?? '')?.[1];
+}
+
+export type RustFacts = { rustup: boolean; rustc: string | undefined; minimum: string | undefined; channel: string | undefined; listed: string[] };
+
+export function rustcCheckFor(facts: RustFacts): Check {
+  const base = { group: DESKTOP, name: 'rustc', required: true, status: 'missing' as Status };
+  const target = facts.channel ?? 'stable';
+  const install = [`rustup toolchain install ${target} --profile minimal`];
+  if (facts.rustc === undefined) {
+    if (!facts.rustup) return { ...base, detail: 'rustc not found', fix: [RUSTUP_INSTALL] };
+    const listed = facts.listed.some((name) => name === target || name.startsWith(`${target}-`));
+    return { ...base, detail: listed ? `rustc did not run through rustup for pinned toolchain ${target}` : `pinned toolchain ${target} is not installed`, fix: install };
+  }
+  const installed = parseVersion(facts.rustc);
+  if (facts.minimum !== undefined && (installed === undefined || compareVersions(installed, parseVersion(facts.minimum) ?? []) < 0)) {
+    return { ...base, detail: `${facts.rustc} is older than rust-version ${facts.minimum}`, fix: facts.rustup ? install : [RUSTUP_INSTALL] };
+  }
+  return { ...base, status: 'ok', detail: facts.minimum === undefined ? facts.rustc : `${facts.rustc} (rust-version ${facts.minimum})`, fix: [] };
 }
 
 export function familyOf(osRelease: string | undefined): Family | undefined {
@@ -120,21 +147,22 @@ function gitCheck(facts: Facts, family: Family | undefined): Check {
 
 function toolchainChecks(facts: Facts): Check[] {
   const base = { group: DESKTOP, required: true };
-  const minimum = rustMinimum(facts.cargoToml);
-  const rustc = facts.run('rustc', ['--version']);
-  const installed = rustc === undefined ? undefined : parseVersion(rustc);
-  const rustcCheck: Check =
-    rustc === undefined
-      ? { ...base, name: 'rustc', status: 'missing', detail: 'rustc not found', fix: [RUSTUP_INSTALL] }
-      : minimum !== undefined && (installed === undefined || compareVersions(installed, parseVersion(minimum) ?? []) < 0)
-        ? { ...base, name: 'rustc', status: 'missing', detail: `${rustc} is older than rust-version ${minimum}`, fix: ['rustup update stable'] }
-        : { ...base, name: 'rustc', status: 'ok', detail: minimum === undefined ? rustc : `${rustc} (rust-version ${minimum})`, fix: [] };
+  const rustup = facts.which('rustup');
+  const initialized = rustup && facts.exists(join(facts.rustupHome, 'settings.toml'));
+  const listing = initialized ? facts.run('rustup', ['toolchain', 'list']) : undefined;
+  const rustcCheck = rustcCheckFor({
+    rustup,
+    rustc: rustup && !initialized ? undefined : facts.run('rustc', ['--version']),
+    minimum: rustMinimum(facts.cargoToml),
+    channel: rustChannel(facts.rustToolchain),
+    listed: (listing ?? '').split('\n').map((line) => line.trim().split(/\s+/)[0] ?? ''),
+  });
   const cargo = facts.which('cargo')
     ? { ...base, name: 'cargo', status: 'ok' as const, detail: 'cargo found', fix: [] }
     : { ...base, name: 'cargo', status: 'missing' as const, detail: 'cargo not found', fix: [RUSTUP_INSTALL] };
   const tla = facts.which('tla-mc')
     ? { ...base, name: 'tla-mc', status: 'ok' as const, detail: 'tla-mc found', fix: [] }
-    : { ...base, name: 'tla-mc', status: 'missing' as const, detail: 'tla-mc not found on PATH', fix: ['cargo install tla-mc --locked'] };
+    : { ...base, name: 'tla-mc', status: 'missing' as const, detail: 'tla-mc not found on PATH', fix: [TLA_INSTALL] };
   return [cargo, rustcCheck, tla];
 }
 
@@ -179,7 +207,7 @@ function optionalChecks(facts: Facts): Check[] {
   const base = { group: OPTIONAL, required: false };
   const docker: Check = facts.which('docker')
     ? { ...base, name: 'docker', status: 'ok', detail: 'docker found', fix: [] }
-    : { ...base, name: 'docker', status: 'warning', detail: 'docker not found, container runs are unavailable', fix: [DOCKER_DOCS] };
+    : { ...base, name: 'docker', status: 'warning', detail: 'docker not found, container runs are unavailable', fix: [facts.platform === 'darwin' ? DOCKER_DESKTOP_DOCS : DOCKER_ENGINE_DOCS] };
   const daemon: Check = !facts.which('docker')
     ? { ...base, name: 'docker info', status: 'warning', detail: 'skipped, docker not found', fix: [] }
     : facts.run('docker', ['info']) !== undefined
@@ -232,12 +260,14 @@ export function hostFacts(dir: string): Facts {
     bun: Bun.version,
     packageJson: readText(join(dir, 'package.json')),
     cargoToml: readText(join(dir, 'src-tauri', 'Cargo.toml')),
+    rustToolchain: readText(join(dir, 'rust-toolchain.toml')),
+    rustupHome: process.env.RUSTUP_HOME ?? join(homedir(), '.rustup'),
     osRelease: readText('/etc/os-release'),
     exists: existsSync,
     which: (name) => Bun.which(name) !== null,
     run: (name, args) => {
       try {
-        return execFileSync(name, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim();
+        return execFileSync(name, args, { cwd: dir, encoding: 'utf8', env: { ...process.env, RUSTUP_AUTO_INSTALL: '0' }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim();
       } catch {
         return undefined;
       }

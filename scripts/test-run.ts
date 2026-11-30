@@ -341,6 +341,14 @@ export function memoryBudgetMb(raw: string | undefined, totalMb: number, runs: n
   return Math.max(DEFAULT_FILE_MB, Math.floor((totalMb * MEMORY_SHARE) / Math.max(1, runs)));
 }
 
+export function effectiveMemoryMb(totalMb: number, limits: (string | null | undefined)[]): number {
+  const capped = limits.map((text) => {
+    const value = text?.trim() ?? '';
+    return /^[1-9]\d*$/.test(value) ? Math.floor(Number(value) / 1048576) : Infinity;
+  });
+  return Math.min(totalMb, ...capped);
+}
+
 export function nextAdmitted(queue: string[], inFlightMb: number[], slots: number, budgetMb: number, expectedMb: (file: string) => number): number {
   if (queue.length === 0 || inFlightMb.length >= slots) return -1;
   if (inFlightMb.length === 0) return 0;

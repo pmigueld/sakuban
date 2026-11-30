@@ -4,7 +4,7 @@ import { basename, delimiter, join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { DEFAULT_FILE_MB, affectedTests, diagnostics, domTests, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
+import { DEFAULT_FILE_MB, affectedTests, diagnostics, domTests, effectiveMemoryMb, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
 
 const made: string[] = [];
 
@@ -314,6 +314,23 @@ describe('the memory a test run may use', () => {
     expect(nextAdmitted(['big', 'mid'], [600], 4, 1_000, expected)).toBe(-1);
     expect(nextAdmitted(['small'], [200, 200], 2, 10_000, expected)).toBe(-1);
     expect(nextAdmitted([], [], 2, 10_000, expected)).toBe(-1);
+  });
+
+  it('takes the machine’s memory when no container limit is set, whether cgroup v2 says max or v1 a value beyond any memory', () => {
+    expect(effectiveMemoryMb(16_384, ['max\n', undefined])).toBe(16_384);
+    expect(effectiveMemoryMb(16_384, [undefined, '9223372036854771712\n'])).toBe(16_384);
+  });
+
+  it('takes a container limit below the machine’s memory, in either cgroup version, and sizes the budget from it', () => {
+    expect(effectiveMemoryMb(16_384, ['2147483648\n', undefined])).toBe(2_048);
+    expect(effectiveMemoryMb(16_384, [undefined, '1073741824'])).toBe(1_024);
+    expect(memoryBudgetMb(undefined, effectiveMemoryMb(16_384, ['4294967296\n', undefined]), 1)).toBe(1_638);
+  });
+
+  it('ignores a limit above the machine’s memory, and a file that is unreadable or unparsable', () => {
+    expect(effectiveMemoryMb(2_048, ['17179869184', null])).toBe(2_048);
+    expect(effectiveMemoryMb(4_096, ['garbage', null])).toBe(4_096);
+    expect(effectiveMemoryMb(4_096, [])).toBe(4_096);
   });
 });
 

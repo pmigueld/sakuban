@@ -161,7 +161,7 @@ export function installFakeClaude(): () => void {
 export function writtenPid(path: string): number | undefined {
   try {
     const text = readFileSync(path, 'utf8').trim();
-    return /^[1-9]\d*$/.test(text) ? Number(text) : undefined;
+    return /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : undefined;
   } catch {
     return undefined;
   }

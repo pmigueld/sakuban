@@ -191,7 +191,8 @@ export function importsOf(root: string, file: string): string[] {
   const templated = [...source.matchAll(/\bimport\(\s*`([^`$]+)(\$\{)?/g)].flatMap((match) => {
     if (match[2] === undefined || !match[1].endsWith('/')) return [{ path: match[1] }];
     try {
-      return readdirSync(join(root, dirname(file), match[1])).map((name) => ({ path: `${match[1]}${name}` }));
+      const folder = match[1].startsWith('@/') ? join(root, match[1].slice(2)) : join(root, dirname(file), match[1]);
+      return readdirSync(folder).map((name) => ({ path: `${match[1]}${name}` }));
     } catch {
       return [{ path: match[1] }];
     }
@@ -313,7 +314,10 @@ export function parseTestArgs(args: string[], isRef: (token: string) => boolean 
 }
 
 export function lastCount(output: string, word: 'pass' | 'fail'): number {
-  return Number([...output.matchAll(new RegExp(`^\\s*(\\d+) ${word}$`, 'gm'))].at(-1)?.[1] ?? 0);
+  const total = [...output.matchAll(new RegExp(`^\\s*(\\d+) ${word}$`, 'gm'))].at(-1)?.[1];
+  if (total !== undefined) return Number(total);
+  const bailed = word === 'fail' ? /^Bailed out after (\d+) failures?/m.exec(output)?.[1] : undefined;
+  return bailed === undefined ? 0 : Number(bailed);
 }
 
 export function diagnostics(stderr: string, file: string): string {

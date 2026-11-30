@@ -16,8 +16,10 @@ if (process.env[CHILD_ENV] === undefined) {
   const [requested = 'all', ...rest] = process.argv.slice(2);
   const own = openRun();
   let current: number | undefined;
+  let cancelled = false;
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.on(signal, () => {
+      cancelled = true;
       if (current === undefined) return;
       const pid = current;
       killGroup(pid, signal);
@@ -26,15 +28,16 @@ if (process.env[CHILD_ENV] === undefined) {
   }
   let code = 0;
   for (const part of requested === 'all' ? ['server', 'ui'] : [requested]) {
+    if (cancelled) break;
     const child = Bun.spawn([process.execPath, import.meta.path, part, ...rest], { env: { ...process.env, ...own.env, [CHILD_ENV]: own.root }, stdio: ['inherit', 'inherit', 'inherit'], detached: true });
     current = child.pid;
     code = await child.exited;
     killGroup(child.pid, 'SIGKILL');
     current = undefined;
-    if (code !== 0) break;
+    if (code !== 0 || cancelled) break;
   }
   own.remove();
-  process.exit(code);
+  process.exit(cancelled ? 130 : code);
 }
 
 const [scope = 'all', pattern] = process.argv.slice(2);

@@ -255,6 +255,12 @@ describe('the test files a run selects', () => {
     expect(affectedTests(root, ['src/test/loads.test.ts'], 'HEAD')).toEqual(['src/test/loads.test.ts']);
   });
 
+  it('follows a template import through the @/ alias into the folder it names', () => {
+    const root = repository({ 'src/lib/dep.ts': 'export const x = 1;\n', 'src/test/aliased.test.ts': 'const name = "dep";\nawait import(`@/src/lib/${name}.ts`);\n' });
+    writeFileSync(join(root, 'src/lib/dep.ts'), 'export const x = 2;\n');
+    expect(affectedTests(root, ['src/test/aliased.test.ts'], 'HEAD')).toEqual(['src/test/aliased.test.ts']);
+  });
+
   it('runs a test whose import was deleted, though the import no longer resolves', () => {
     const root = repository({ 'src/gone.ts': 'export const x = 1;\n', 'src/test/uses.test.ts': "import '../gone.ts';\n", 'src/test/other.test.ts': 'export {};\n' });
     rmSync(join(root, 'src/gone.ts'));
@@ -278,6 +284,11 @@ describe('what a file’s run reports', () => {
     expect(lastCount(output, 'pass')).toBe(1);
     expect(lastCount(output, 'fail')).toBe(0);
     expect(diagnostics(output, 'src/test/a.test.ts').trim()).toBe('12 pass');
+  });
+
+  it('counts the failures of a file Bun bailed out of, which prints no fail total', () => {
+    expect(lastCount('src/test/a.test.ts:\n(fail) one [1.00ms]\n(fail) two [1.00ms]\nBailed out after 2 failures\nRan 2 tests across 1 file. [5.00ms]\n', 'fail')).toBe(2);
+    expect(lastCount('Bailed out after 1 failure\n', 'fail')).toBe(1);
   });
 
   it('keeps what a test printed that only looks like Bun’s report', () => {

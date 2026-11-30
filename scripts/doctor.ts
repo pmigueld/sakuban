@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '..');
 
@@ -18,6 +18,7 @@ const LINUX_MODULES = ['webkit2gtk-4.1', 'javascriptcoregtk-4.1', 'libsoup-3.0',
 const INDICATOR_MODULES = ['ayatana-appindicator3-0.1', 'appindicator3-0.1'];
 
 const RUSTUP_INSTALL = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh";
+const RUSTUP_NEEDED = 'rustup not found; the Rust pin in rust-toolchain.toml needs rustup';
 const TLA_INSTALL = 'cargo install tla-mc --locked --version 0.3.0';
 const DOCKER_ENGINE_DOCS = 'install Docker Engine from https://docs.docker.com/engine/install/';
 const DOCKER_DESKTOP_DOCS = 'install Docker Desktop from https://docs.docker.com/desktop/setup/install/mac-install/';
@@ -41,7 +42,6 @@ export type Facts = {
   osRelease: string | undefined;
   exists: (path: string) => boolean;
   readFile: (path: string) => string | undefined;
-  readdir: (path: string) => string[] | undefined;
   which: (name: string) => string | undefined;
   realpath: (path: string) => string | undefined;
   run: (name: string, args: string[]) => string | undefined;
@@ -122,51 +122,57 @@ function inRustupWorld(facts: Facts): boolean {
   return facts.which('rustup') !== undefined || facts.exists(facts.rustupHome) || facts.exists(join(facts.cargoHome, 'bin', 'rustup'));
 }
 
-function pinInstalled(facts: Facts, channel: string, triple: string | undefined): boolean {
-  const names = [channel, ...(triple === undefined ? [] : [`${channel}-${triple}`])];
-  return names.some((name) => facts.readdir(join(facts.rustupHome, 'toolchains', name)) !== undefined);
+type PinDir = { path: string; manifest: boolean };
+
+function pinDirs(facts: Facts, channel: string, triple: string | undefined): PinDir[] {
+  const toolchains = join(facts.rustupHome, 'toolchains');
+  const installed = triple === undefined ? [] : [{ path: join(toolchains, `${channel}-${triple}`), manifest: true }];
+  return [...installed, { path: join(toolchains, channel), manifest: false }];
 }
 
-function coversRoot(facts: Facts, dir: string): boolean {
-  const repo = facts.realpath(facts.root) ?? facts.root;
-  const base = facts.realpath(dir) ?? resolve(dir);
-  const rel = relative(base, repo);
-  return rel === '' || (!isAbsolute(rel) && rel.split(sep)[0] !== '..');
+function isComplete(facts: Facts, pin: PinDir): boolean {
+  const bins = facts.exists(join(pin.path, 'bin', 'rustc')) && facts.exists(join(pin.path, 'bin', 'cargo'));
+  return bins && (!pin.manifest || facts.exists(join(pin.path, 'lib', 'rustlib', 'multirust-channel-manifest.toml')));
 }
 
-function plainRustc(facts: Facts, base: CheckBase, channel: string, minimum: string | undefined): Check {
-  const version = facts.run('rustc', ['--version']);
-  if (version === undefined) return { ...base, status: 'missing', detail: 'rustc not found', fix: [RUSTUP_INSTALL] };
-  const parsed = parseVersion(version);
-  if (minimum !== undefined && (parsed === undefined || compareVersions(parsed, parseVersion(minimum) ?? []) < 0)) {
-    return { ...base, status: 'missing', detail: `${version} is older than rust-version ${minimum}`, fix: [RUSTUP_INSTALL] };
+function pinCheck(facts: Facts, base: CheckBase, channel: string, triple: string | undefined, minimum: string | undefined): Check {
+  const install = `rustup toolchain install ${channel} --profile minimal`;
+  const pins = pinDirs(facts, channel, triple);
+  if (!pins.some((pin) => isComplete(facts, pin))) {
+    const partial = pins.find((pin) => facts.exists(pin.path));
+    return partial === undefined
+      ? { ...base, status: 'missing', detail: `pinned toolchain ${channel} is not installed`, fix: [install] }
+      : { ...base, status: 'missing', detail: `pinned toolchain ${channel} is incomplete at ${partial.path}`, fix: [`${install} --force`] };
+  }
+  const floor = minimum === undefined ? undefined : parseVersion(minimum);
+  if (floor !== undefined && NUMERIC_VERSION.test(channel) && compareVersions(parseVersion(channel) ?? [], floor) < 0) {
+    return { ...base, status: 'missing', detail: `${channel} is older than rust-version ${minimum}`, fix: [`set channel in rust-toolchain.toml to ${minimum} or newer`] };
+  }
+  if (facts.which('rustc') === undefined) {
+    return { ...base, status: 'missing', detail: `${channel} is installed, but rustc is not on PATH`, fix: [`add ${join(facts.cargoHome, 'bin')} to PATH`] };
   }
   const suffix = minimum === undefined ? '' : ` (rust-version ${minimum})`;
-  return { ...base, status: 'warning', detail: `${version} is not the pinned toolchain ${channel}${suffix}`, fix: [RUSTUP_INSTALL] };
+  return { ...base, status: 'ok', detail: `${channel} installed${suffix}`, fix: [] };
+}
+
+function isRepoRoot(facts: Facts, dir: string): boolean {
+  const repo = facts.realpath(facts.root) ?? resolve(facts.root);
+  return (facts.realpath(dir) ?? resolve(dir)) === repo;
 }
 
 function rustChecks(facts: Facts): Check[] {
   const base: CheckBase = { group: DESKTOP, name: 'rustc', required: true };
+  if (!inRustupWorld(facts)) return [{ ...base, status: 'missing', detail: RUSTUP_NEEDED, fix: [RUSTUP_INSTALL] }];
   const channel = rustChannel(facts.rustToolchain) ?? 'stable';
   const minimum = rustMinimum(facts.cargoToml);
-  if (!inRustupWorld(facts)) return [plainRustc(facts, base, channel, minimum)];
   const settings = parseSettings(facts.readFile(join(facts.rustupHome, 'settings.toml')));
-  const triple = hostTripleFor(facts, settings);
-  const floor = minimum === undefined ? undefined : parseVersion(minimum);
-  const suffix = minimum === undefined ? '' : ` (rust-version ${minimum})`;
-  const pinned: Check = !pinInstalled(facts, channel, triple)
-    ? { ...base, status: 'missing', detail: `pinned toolchain ${channel} is not installed`, fix: [`rustup toolchain install ${channel} --profile minimal`] }
-    : floor !== undefined && NUMERIC_VERSION.test(channel) && compareVersions(parseVersion(channel) ?? [], floor) < 0
-      ? { ...base, status: 'missing', detail: `${channel} is older than rust-version ${minimum}`, fix: [`set channel in rust-toolchain.toml to ${minimum} or newer`] }
-      : facts.which('rustc') === undefined
-        ? { ...base, status: 'missing', detail: `${channel} is installed, but rustc is not on PATH`, fix: [`add ${join(facts.cargoHome, 'bin')} to PATH`] }
-        : { ...base, status: 'ok', detail: `${channel} installed${suffix}`, fix: [] };
+  const pinned = pinCheck(facts, base, channel, hostTripleFor(facts, settings), minimum);
   const warnings: Check[] = [];
   const override = nonEmpty(facts.env.RUSTUP_TOOLCHAIN);
   if (override !== undefined) {
     warnings.push({ group: DESKTOP, name: 'RUSTUP_TOOLCHAIN', required: false, status: 'warning', detail: `RUSTUP_TOOLCHAIN=${override} overrides the pinned toolchain ${channel}`, fix: ['unset RUSTUP_TOOLCHAIN'] });
   }
-  for (const dir of settings.overrides.filter((key) => coversRoot(facts, key))) {
+  for (const dir of settings.overrides.filter((key) => isRepoRoot(facts, key))) {
     warnings.push({ group: DESKTOP, name: 'rustup override', required: false, status: 'warning', detail: `${dir} has a rustup override, which replaces the pinned toolchain ${channel} for this repo`, fix: [`rustup override unset --path ${dir}`] });
   }
   return [pinned, ...warnings];
@@ -349,16 +355,9 @@ export function hostFacts(dir: string): Facts {
         return undefined;
       }
     },
-    readdir: (path) => {
-      try {
-        return readdirSync(path);
-      } catch {
-        return undefined;
-      }
-    },
     run: (name, args) => {
       try {
-        return execFileSync(name, args, { cwd: dir, encoding: 'utf8', env: process.env, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim();
+        return execFileSync(name, args, { cwd: dir, encoding: 'utf8', env: { ...process.env, RUSTUP_AUTO_INSTALL: '0' }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim();
       } catch {
         return undefined;
       }

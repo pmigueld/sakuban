@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cargoHomeFor, compareVersions, diagnose, exitCode, familyOf, immutableHost, inContainer, parseVersion, pinnedBun, render, rustChannel, rustMinimum, rustupHomeFor, type Check, type Facts } from '../../scripts/doctor.ts';
 
 const FEDORA = 'NAME="Fedora Linux"\nID=fedora\nVERSION_ID=45\n';
@@ -22,6 +22,19 @@ const PIN_DIR = '1.93.1-x86_64-unknown-linux-gnu';
 const STABLE_DIR = 'stable-x86_64-unknown-linux-gnu';
 const RUSTUP_INSTALL_LINE = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh";
 const PIN_INSTALL_LINE = 'rustup toolchain install 1.93.1 --profile minimal';
+const PIN_FORCE_LINE = 'rustup toolchain install 1.93.1 --profile minimal --force';
+const RUSTUP_NEEDED_DETAIL = 'rustup not found; the Rust pin in rust-toolchain.toml needs rustup';
+
+type Layout = 'complete' | 'linked' | 'partial' | 'empty';
+
+const LAYOUT_FILES: Record<Layout, string[]> = {
+  complete: ['bin/rustc', 'bin/cargo', 'lib/rustlib/multirust-channel-manifest.toml'],
+  linked: ['bin/rustc', 'bin/cargo'],
+  partial: ['bin/rustc'],
+  empty: [],
+};
+
+const DEFAULT_TOOLCHAINS: Record<string, Layout> = { [PIN_DIR]: 'complete', [STABLE_DIR]: 'complete' };
 
 type Machine = {
   platform?: string;
@@ -35,15 +48,21 @@ type Machine = {
   env?: Record<string, string>;
   missing?: string[];
   rustc?: string;
-  toolchains?: string[];
+  toolchains?: Record<string, Layout>;
   settings?: string;
   root?: string;
 };
 
+const calls: string[] = [];
+
 function machine(options: Machine = {}): Facts {
   const missing = new Set(options.missing ?? []);
   const files = new Set(options.files ?? []);
-  const toolchains = new Set((options.toolchains ?? [PIN_DIR, STABLE_DIR]).map((name) => `${RUSTUP_HOME}/toolchains/${name}`));
+  for (const [name, layout] of Object.entries(options.toolchains ?? DEFAULT_TOOLCHAINS)) {
+    const dir = `${RUSTUP_HOME}/toolchains/${name}`;
+    files.add(dir);
+    for (const file of LAYOUT_FILES[layout]) files.add(`${dir}/${file}`);
+  }
   const paths: Record<string, string> = { rustup: `${CARGO_BIN}/rustup` };
   return {
     platform: options.platform ?? 'linux',
@@ -59,32 +78,16 @@ function machine(options: Machine = {}): Facts {
     osRelease: 'osRelease' in options ? options.osRelease : FEDORA,
     exists: (path) => files.has(path),
     readFile: (path) => (path === SETTINGS ? options.settings : undefined),
-    readdir: (path) => (toolchains.has(path) ? [] : undefined),
-    realpath: (path) => path,
     which: (name) => (missing.has(name) ? undefined : (paths[name] ?? `/usr/bin/${name}`)),
+    realpath: (path) => path,
     run: (name, args) => {
-      if (missing.has(name)) return undefined;
       const key = [name, ...args].join(' ');
-      if (missing.has(key)) return undefined;
+      calls.push(key);
+      if (missing.has(name) || missing.has(key)) return undefined;
       if (name === 'git') return 'git version 2.45.2';
       if (name === 'rustc') return `rustc ${options.rustc ?? '1.90.0'} (abc 2025-09-14)`;
       if (name === 'xcode-select') return '/Library/Developer/CommandLineTools';
       return '';
-    },
-  };
-}
-
-function spied(options: Machine = {}): { facts: Facts; calls: string[] } {
-  const base = machine(options);
-  const calls: string[] = [];
-  return {
-    calls,
-    facts: {
-      ...base,
-      run: (name, args) => {
-        calls.push([name, ...args].join(' '));
-        return base.run(name, args);
-      },
     },
   };
 }
@@ -94,6 +97,14 @@ const RUSTUP_MANAGED = ['rustc', 'cargo', 'rustup'];
 function isRustupCall(call: string): boolean {
   return RUSTUP_MANAGED.includes(call.split(' ')[0]);
 }
+
+beforeEach(() => {
+  calls.length = 0;
+});
+
+afterEach(() => {
+  expect(calls.filter(isRustupCall)).toEqual([]);
+});
 
 function byName(checks: Check[], name: string): Check {
   const found = checks.find((check) => check.name === name);
@@ -241,12 +252,6 @@ describe('the checks and the exit code', () => {
     expect(exitCode(report.checks)).toBe(1);
   });
 
-  it('accepts a plain rustc at exactly rust-version, as a warning that the pin is not used', () => {
-    const check = byName(diagnose(machine({ missing: ['rustup'], rustc: '1.90.0' })).checks, 'rustc');
-    expect(check.status).toBe('warning');
-    expect(check.detail).toContain('is not the pinned toolchain 1.93.1');
-  });
-
   it('fails when tla-mc is not on PATH and gives the pinned cargo install', () => {
     const report = diagnose(machine({ missing: ['tla-mc'] }));
     const tla = byName(report.checks, 'tla-mc');
@@ -305,7 +310,7 @@ describe('the checks and the exit code', () => {
     expect(byName(mac.checks, 'xcode-select').fix).toEqual(['xcode-select --install']);
     expect(mac.checks.some((check) => check.group === 'Linux desktop')).toBe(false);
     expect(exitCode(mac.checks)).toBe(1);
-    expect(exitCode(diagnose(machine({ platform: 'darwin', toolchains: ['1.93.1-x86_64-apple-darwin'] })).checks)).toBe(0);
+    expect(exitCode(diagnose(machine({ platform: 'darwin', toolchains: { '1.93.1-x86_64-apple-darwin': 'complete' } })).checks)).toBe(0);
   });
 
   it('on windows checks only bun and git, exits 0 even with the desktop tools gone, and says why', () => {
@@ -338,78 +343,72 @@ describe('the rust toolchain', () => {
     expect(cargoHomeFor({ CARGO_HOME: '/opt/cargo' }, '/home/u')).toBe('/opt/cargo');
   });
 
-  it('accepts the pin installed as <channel>-<host triple> and runs no rustup program', () => {
-    const { facts, calls } = spied();
-    const check = byName(diagnose(facts).checks, 'rustc');
+  it('accepts a complete pin installed as <channel>-<host triple>, and runs no Rust tool', () => {
+    const check = byName(diagnose(machine()).checks, 'rustc');
     expect(check.status).toBe('ok');
     expect(check.detail).toBe('1.93.1 installed (rust-version 1.90)');
-    expect(calls.filter(isRustupCall)).toEqual([]);
   });
 
   it('does not accept the pin installed for another host triple', () => {
-    const { facts, calls } = spied({ toolchains: ['1.93.1-aarch64-apple-darwin'] });
-    const check = byName(diagnose(facts).checks, 'rustc');
+    const check = byName(diagnose(machine({ toolchains: { '1.93.1-aarch64-apple-darwin': 'complete' } })).checks, 'rustc');
     expect(check.status).toBe('missing');
     expect(check.detail).toBe('pinned toolchain 1.93.1 is not installed');
     expect(check.fix).toEqual([PIN_INSTALL_LINE]);
-    expect(calls.filter(isRustupCall)).toEqual([]);
   });
 
   it('does not accept a prefix match such as a custom suffix or a dated nightly', () => {
     for (const dir of ['1.93.1-custom', '1.93.1-2026-11-30']) {
-      const { facts, calls } = spied({ toolchains: [dir] });
-      expect(byName(diagnose(facts).checks, 'rustc').status).toBe('missing');
-      expect(calls.filter(isRustupCall)).toEqual([]);
+      expect(byName(diagnose(machine({ toolchains: { [dir]: 'complete' } })).checks, 'rustc').status).toBe('missing');
     }
   });
 
-  it('accepts a custom or linked toolchain named exactly as the channel', () => {
-    const { facts, calls } = spied({ toolchains: ['1.93.1'] });
-    expect(byName(diagnose(facts).checks, 'rustc').status).toBe('ok');
-    expect(calls.filter(isRustupCall)).toEqual([]);
+  it('accepts a linked custom toolchain named exactly as the channel, with bins and no manifest', () => {
+    expect(byName(diagnose(machine({ toolchains: { '1.93.1': 'linked' } })).checks, 'rustc').status).toBe('ok');
+  });
+
+  it('missing when the pin dir is empty, and says it is incomplete', () => {
+    const check = byName(diagnose(machine({ toolchains: { [PIN_DIR]: 'empty' } })).checks, 'rustc');
+    expect(check.status).toBe('missing');
+    expect(check.detail).toContain('incomplete');
+    expect(check.fix).toEqual([PIN_FORCE_LINE]);
+  });
+
+  it('missing when the pin dir has only bin/rustc, and says it is incomplete', () => {
+    const check = byName(diagnose(machine({ toolchains: { [PIN_DIR]: 'partial' } })).checks, 'rustc');
+    expect(check.status).toBe('missing');
+    expect(check.detail).toContain('incomplete');
+    expect(check.fix).toEqual([PIN_FORCE_LINE]);
   });
 
   it('takes the host triple from settings.toml over the one derived from the platform', () => {
     const settings = 'default_host_triple = "aarch64-unknown-linux-gnu"\n';
-    const derivedOnly = spied({ toolchains: [PIN_DIR], settings });
-    expect(byName(diagnose(derivedOnly.facts).checks, 'rustc').status).toBe('missing');
-    expect(derivedOnly.calls.filter(isRustupCall)).toEqual([]);
-
-    const named = spied({ toolchains: ['1.93.1-aarch64-unknown-linux-gnu'], settings });
-    expect(byName(diagnose(named.facts).checks, 'rustc').status).toBe('ok');
-    expect(named.calls.filter(isRustupCall)).toEqual([]);
+    expect(byName(diagnose(machine({ settings })).checks, 'rustc').status).toBe('missing');
+    expect(byName(diagnose(machine({ settings, toolchains: { '1.93.1-aarch64-unknown-linux-gnu': 'complete' } })).checks, 'rustc').status).toBe('ok');
   });
 
   it('derives the host triple from the platform and arch when settings.toml is absent', () => {
-    const { facts, calls } = spied({ platform: 'darwin', arch: 'arm64', toolchains: ['1.93.1-aarch64-apple-darwin'] });
-    expect(byName(diagnose(facts).checks, 'rustc').status).toBe('ok');
-    expect(calls.filter(isRustupCall)).toEqual([]);
+    const check = byName(diagnose(machine({ platform: 'darwin', arch: 'arm64', toolchains: { '1.93.1-aarch64-apple-darwin': 'complete' } })).checks, 'rustc');
+    expect(check.status).toBe('ok');
   });
 
   it('counts a RUSTUP_HOME folder or a cargo bin rustup as rustup when rustup is not on PATH', () => {
-    const byHome = spied({ missing: ['rustup'], files: [RUSTUP_HOME] });
-    expect(byName(diagnose(byHome.facts).checks, 'rustc').detail).toBe('1.93.1 installed (rust-version 1.90)');
-    expect(byHome.calls.filter(isRustupCall)).toEqual([]);
+    const byHome = diagnose(machine({ missing: ['rustup'], files: [RUSTUP_HOME] }));
+    expect(byName(byHome.checks, 'rustc').detail).toBe('1.93.1 installed (rust-version 1.90)');
 
-    const byCargo = spied({ missing: ['rustup'], files: [`${CARGO_BIN}/rustup`] });
-    expect(byName(diagnose(byCargo.facts).checks, 'rustc').detail).toBe('1.93.1 installed (rust-version 1.90)');
-    expect(byCargo.calls.filter(isRustupCall)).toEqual([]);
+    const byCargo = diagnose(machine({ missing: ['rustup'], files: [`${CARGO_BIN}/rustup`] }));
+    expect(byName(byCargo.checks, 'rustc').detail).toBe('1.93.1 installed (rust-version 1.90)');
   });
 
   it('reports rustc off PATH, without running it, while the pin is installed', () => {
-    const { facts, calls } = spied({ missing: ['rustc'] });
-    const check = byName(diagnose(facts).checks, 'rustc');
+    const check = byName(diagnose(machine({ missing: ['rustc'] })).checks, 'rustc');
     expect(check.status).toBe('missing');
     expect(check.detail).toBe('1.93.1 is installed, but rustc is not on PATH');
     expect(check.fix).toEqual([`add ${CARGO_BIN} to PATH`]);
-    expect(calls.filter(isRustupCall)).toEqual([]);
   });
 
   it('gives the pin install and runs nothing when the pin is not installed', () => {
-    const { facts, calls } = spied({ toolchains: [STABLE_DIR] });
-    const report = diagnose(facts);
+    const report = diagnose(machine({ toolchains: { [STABLE_DIR]: 'complete' } }));
     const check = byName(report.checks, 'rustc');
-    expect(calls.filter(isRustupCall)).toEqual([]);
     expect(check.status).toBe('missing');
     expect(check.detail).toBe('pinned toolchain 1.93.1 is not installed');
     expect(check.fix).toEqual([PIN_INSTALL_LINE]);
@@ -417,75 +416,61 @@ describe('the rust toolchain', () => {
   });
 
   it('reports an installed pin that is older than rust-version, and points at rust-toolchain.toml', () => {
-    const { facts, calls } = spied({ rustToolchain: '[toolchain]\nchannel = "1.89.0"\n', toolchains: ['1.89.0-x86_64-unknown-linux-gnu'] });
-    const check = byName(diagnose(facts).checks, 'rustc');
+    const check = byName(diagnose(machine({ rustToolchain: '[toolchain]\nchannel = "1.89.0"\n', toolchains: { '1.89.0-x86_64-unknown-linux-gnu': 'complete' } })).checks, 'rustc');
     expect(check.status).toBe('missing');
     expect(check.detail).toBe('1.89.0 is older than rust-version 1.90');
     expect(check.fix).toEqual(['set channel in rust-toolchain.toml to 1.90 or newer']);
-    expect(calls.filter(isRustupCall)).toEqual([]);
   });
 
   it('accepts the stable channel without comparing it to rust-version', () => {
-    const check = byName(diagnose(machine({ rustToolchain: '', toolchains: [STABLE_DIR] })).checks, 'rustc');
+    const check = byName(diagnose(machine({ rustToolchain: '', toolchains: { [STABLE_DIR]: 'complete' } })).checks, 'rustc');
     expect(check.status).toBe('ok');
     expect(check.detail).toBe('stable installed (rust-version 1.90)');
   });
 
-  it('warns when RUSTUP_TOOLCHAIN is set, named or as an absolute path, and runs nothing', () => {
+  it('warns when RUSTUP_TOOLCHAIN is set, named or as an absolute path', () => {
     for (const value of ['stable', '/opt/rust/toolchains/custom']) {
-      const { facts, calls } = spied({ env: { RUSTUP_TOOLCHAIN: value } });
-      const report = diagnose(facts);
+      const report = diagnose(machine({ env: { RUSTUP_TOOLCHAIN: value } }));
       const override = byName(report.checks, 'RUSTUP_TOOLCHAIN');
       expect(override.status).toBe('warning');
       expect(override.detail).toBe(`RUSTUP_TOOLCHAIN=${value} overrides the pinned toolchain 1.93.1`);
-      expect(calls.filter(isRustupCall)).toEqual([]);
       expect(exitCode(report.checks)).toBe(0);
     }
   });
 
-  it('warns about a settings.toml override for the repo root or for an ancestor of it', () => {
-    for (const key of [REPO, '/home/u/code']) {
-      const { facts, calls } = spied({ settings: `[overrides]\n"${key}" = "stable-x86_64-unknown-linux-gnu"\n` });
-      const found = diagnose(facts).checks.filter((check) => check.name === 'rustup override');
-      expect(found.map((check) => check.status)).toEqual(['warning']);
-      expect(found[0].detail).toBe(`${key} has a rustup override, which replaces the pinned toolchain 1.93.1 for this repo`);
-      expect(found[0].fix).toEqual([`rustup override unset --path ${key}`]);
-      expect(calls.filter(isRustupCall)).toEqual([]);
-    }
+  it('warns about a settings.toml override keyed on the repo root', () => {
+    const found = diagnose(machine({ settings: `[overrides]\n"${REPO}" = "stable-x86_64-unknown-linux-gnu"\n` })).checks.filter((check) => check.name === 'rustup override');
+    expect(found.map((check) => check.status)).toEqual(['warning']);
+    expect(found[0].detail).toBe(`${REPO} has a rustup override, which replaces the pinned toolchain 1.93.1 for this repo`);
+    expect(found[0].fix).toEqual([`rustup override unset --path ${REPO}`]);
+  });
+
+  it('does not warn about a settings.toml override on an ancestor of the repo root', () => {
+    const report = diagnose(machine({ settings: '[overrides]\n"/home/u/code" = "stable-x86_64-unknown-linux-gnu"\n' }));
+    expect(report.checks.some((check) => check.name === 'rustup override')).toBe(false);
+    expect(byName(report.checks, 'rustc').status).toBe('ok');
   });
 
   it('ignores overrides for unrelated dirs, for a sibling sharing the name prefix, and for a subdir of the repo', () => {
     const settings = `[overrides]\n"/home/u/other" = "stable"\n"${REPO}-old" = "stable"\n"${REPO}/sub" = "stable"\n`;
-    const { facts, calls } = spied({ settings });
-    expect(diagnose(facts).checks.some((check) => check.name === 'rustup override')).toBe(false);
-    expect(calls.filter(isRustupCall)).toEqual([]);
+    expect(diagnose(machine({ settings })).checks.some((check) => check.name === 'rustup override')).toBe(false);
   });
 
-  it('with no rustup at all, runs a plain rustc and warns that the pin is not used when it meets rust-version', () => {
-    const { facts, calls } = spied({ missing: ['rustup'], rustc: '1.93.1' });
-    const report = diagnose(facts);
-    const check = byName(report.checks, 'rustc');
-    expect(check.status).toBe('warning');
-    expect(check.detail).toBe('rustc 1.93.1 (abc 2025-09-14) is not the pinned toolchain 1.93.1 (rust-version 1.90)');
-    expect(check.fix).toEqual([RUSTUP_INSTALL_LINE]);
-    expect(calls).toContain('rustc --version');
-    expect(exitCode(report.checks)).toBe(0);
-  });
-
-  it('with no rustup at all, fails a plain rustc older than rust-version', () => {
-    const report = diagnose(machine({ missing: ['rustup'], rustc: '1.89.0' }));
+  it('with no rustup world, reports missing and never runs rustc even when rustc is on PATH', () => {
+    const report = diagnose(machine({ missing: ['rustup'], rustc: '1.93.1' }));
     const check = byName(report.checks, 'rustc');
     expect(check.status).toBe('missing');
-    expect(check.detail).toBe('rustc 1.89.0 (abc 2025-09-14) is older than rust-version 1.90');
+    expect(check.detail).toBe(RUSTUP_NEEDED_DETAIL);
+    expect(check.fix).toEqual([RUSTUP_INSTALL_LINE]);
+    expect(calls.some((call) => call.startsWith('rustc'))).toBe(false);
     expect(exitCode(report.checks)).toBe(1);
   });
 
-  it('with no rustup and no rustc, fails and gives the rustup installer', () => {
+  it('with no rustup world and no rustc, reports the same missing rustup', () => {
     const report = diagnose(machine({ missing: ['rustup', 'rustc'] }));
     const check = byName(report.checks, 'rustc');
     expect(check.status).toBe('missing');
-    expect(check.detail).toBe('rustc not found');
-    expect(check.fix).toEqual([RUSTUP_INSTALL_LINE]);
+    expect(check.detail).toBe(RUSTUP_NEEDED_DETAIL);
     expect(exitCode(report.checks)).toBe(1);
   });
 });

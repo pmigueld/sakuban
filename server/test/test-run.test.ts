@@ -4,7 +4,7 @@ import { basename, delimiter, join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { DEFAULT_FILE_MB, affectedTests, cgroupLimitPaths, diagnostics, domTests, effectiveMemoryMb, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseMountinfo, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
+import { DEFAULT_FILE_MB, affectedTests, cgroupLimitPaths, diagnostics, domTests, effectiveMemoryMb, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
 
 const made: string[] = [];
 
@@ -340,6 +340,7 @@ describe('the memory a test run may use', () => {
       '/sys/fs/cgroup/user.slice/app.slice/memory.max',
       '/sys/fs/cgroup/user.slice/memory.max',
       '/sys/fs/cgroup/memory.max',
+      '/sys/fs/cgroup/memory/memory.limit_in_bytes',
     ]);
     const files: Record<string, string> = { [paths[0]]: 'max\n', [paths[1]]: '4294967296\n' };
     expect(effectiveMemoryMb(16_384, paths.map((path) => files[path]))).toBe(4_096);
@@ -350,18 +351,26 @@ describe('the memory a test run may use', () => {
       '/sys/fs/cgroup/memory/x/y/memory.limit_in_bytes',
       '/sys/fs/cgroup/memory/x/memory.limit_in_bytes',
       '/sys/fs/cgroup/memory/memory.limit_in_bytes',
+      '/sys/fs/cgroup/memory.max',
     ]);
   });
 
-  it('lists only the root limit file for the root cgroup', () => {
-    expect(cgroupLimitPaths('0::/\n')).toEqual(['/sys/fs/cgroup/memory.max']);
-    expect(cgroupLimitPaths('4:memory:/\n')).toEqual(['/sys/fs/cgroup/memory/memory.limit_in_bytes']);
+  it('lists only the root limit files for the root cgroup', () => {
+    expect(cgroupLimitPaths('0::/\n')).toEqual(['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes']);
+    expect(cgroupLimitPaths('4:memory:/\n')).toEqual(['/sys/fs/cgroup/memory/memory.limit_in_bytes', '/sys/fs/cgroup/memory.max']);
   });
 
-  it('falls back to the two fixed limit files for text it cannot parse', () => {
+  it('falls back to the two root limit files for text it cannot parse', () => {
     const fallback = ['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes'];
     expect(cgroupLimitPaths('')).toEqual(fallback);
     expect(cgroupLimitPaths('garbage\nno colons here\n')).toEqual(fallback);
+  });
+
+  it('always includes the two root limit files, whatever the text', () => {
+    for (const text of ['0::/user.slice/app\n', '4:memory:/x\n', '', 'garbage']) {
+      expect(cgroupLimitPaths(text)).toContain('/sys/fs/cgroup/memory.max');
+      expect(cgroupLimitPaths(text)).toContain('/sys/fs/cgroup/memory/memory.limit_in_bytes');
+    }
   });
 
   it('lists both walks on a hybrid host, which names its v1 controllers and its v2 path together', () => {
@@ -378,133 +387,14 @@ describe('the memory a test run may use', () => {
     expect(effectiveMemoryMb(16_384, paths.map((path) => files[path]))).toBe(2_048);
   });
 
-  it('parses each mount line of mountinfo, with or without optional fields, and decodes the escaped spaces in its paths', () => {
-    const mounts = parseMountinfo(`${HOST_V2_MOUNT}\n${HOST_SD_MOUNT}\n${V1_MEMORY_MOUNT}\nnot a mount line\n`);
-    expect(mounts).toEqual([
-      { root: '/', point: '/sys/fs/cgroup', fstype: 'cgroup2', superOptions: ['rw', 'seclabel', 'nsdelegate', 'memory_recursiveprot', 'memory_hugetlb_accounting'] },
-      { root: '/', point: '/run/media/pmigueld/SD Archive', fstype: 'ext4', superOptions: ['rw', 'lazytime', 'seclabel', 'errors=remount-ro'] },
-      { root: '/', point: '/cgroups/mem', fstype: 'cgroup', superOptions: ['rw', 'memory'] },
-    ]);
-    expect(parseMountinfo(REMAPPED_V2_MOUNT)).toEqual([{ root: '/docker/job', point: '/sys/fs/cgroup', fstype: 'cgroup2', superOptions: ['rw', 'nsdelegate'] }]);
-    expect(parseMountinfo('')).toEqual([]);
-  });
-
-  it('resolves the cgroup of a host through its mount at /sys/fs/cgroup, the same files as without mountinfo', () => {
-    const text = '0::/user.slice/app.slice/scope.scope\n';
-    const expected = ['/sys/fs/cgroup/user.slice/app.slice/scope.scope/memory.max', '/sys/fs/cgroup/user.slice/app.slice/memory.max', '/sys/fs/cgroup/user.slice/memory.max', '/sys/fs/cgroup/memory.max'];
-    expect(cgroupLimitPaths(text, HOST_V2_MOUNT)).toEqual(expected);
-    expect(cgroupLimitPaths(text)).toEqual(expected);
-  });
-
-  it('finds the limit files of a container whose mount shows a sub-hierarchy, at the leaf the mount shows', () => {
-    expect(cgroupLimitPaths('0::/docker/job/worker\n', REMAPPED_V2_MOUNT)).toEqual(['/sys/fs/cgroup/worker/memory.max', '/sys/fs/cgroup/memory.max']);
-    expect(cgroupLimitPaths('0::/docker/job\n', REMAPPED_V2_MOUNT)).toEqual(['/sys/fs/cgroup/memory.max']);
-  });
-
-  it('takes a namespaced process at / as the root of its mount, whether the mount is at / or shows a clamped path', () => {
-    expect(cgroupLimitPaths('0::/\n', HOST_V2_MOUNT)).toEqual(['/sys/fs/cgroup/memory.max']);
-    expect(cgroupLimitPaths('0::/\n', DISTROBOX_V2_MOUNT)).toEqual(['/sys/fs/cgroup/memory.max']);
-  });
-
-  it('takes a cgroup path outside the mount’s root as relative to the mount point, and never walks above the mount point', () => {
-    expect(cgroupLimitPaths('0::/user.slice/scope.scope\n', REMAPPED_V2_MOUNT)).toEqual([
-      '/sys/fs/cgroup/user.slice/scope.scope/memory.max',
-      '/sys/fs/cgroup/user.slice/memory.max',
-      '/sys/fs/cgroup/memory.max',
-    ]);
-    expect(cgroupLimitPaths('0::/docker/jobs/worker\n', REMAPPED_V2_MOUNT)).toEqual([
-      '/sys/fs/cgroup/docker/jobs/worker/memory.max',
-      '/sys/fs/cgroup/docker/jobs/memory.max',
-      '/sys/fs/cgroup/docker/memory.max',
-      '/sys/fs/cgroup/memory.max',
-    ]);
-  });
-
-  it('finds the v1 memory limit files under a memory mount at a nonstandard point, and ignores the other v1 mounts', () => {
-    expect(cgroupLimitPaths('4:cpu,cpuacct:/x\n4:memory:/x/y\n', `${V1_CPU_MOUNT}\n${V1_MEMORY_MOUNT}`)).toEqual([
-      '/cgroups/mem/x/y/memory.limit_in_bytes',
-      '/cgroups/mem/x/memory.limit_in_bytes',
-      '/cgroups/mem/memory.limit_in_bytes',
-    ]);
-  });
-
-  it('reads both limit files of a hybrid host, each under the mount that holds its controller', () => {
-    const paths = cgroupLimitPaths('12:memory:/legacy/app\n0::/user.slice/scope.scope\n', HYBRID_MOUNTS);
-    expect(paths).toEqual([
-      '/sys/fs/cgroup/memory/legacy/app/memory.limit_in_bytes',
-      '/sys/fs/cgroup/memory/legacy/memory.limit_in_bytes',
-      '/sys/fs/cgroup/memory/memory.limit_in_bytes',
-      '/sys/fs/cgroup/unified/user.slice/scope.scope/memory.max',
-      '/sys/fs/cgroup/unified/user.slice/memory.max',
-      '/sys/fs/cgroup/unified/memory.max',
-    ]);
-    const files: Record<string, string> = { '/sys/fs/cgroup/memory/legacy/memory.limit_in_bytes': '2147483648\n', '/sys/fs/cgroup/unified/user.slice/memory.max': '4294967296\n' };
-    expect(effectiveMemoryMb(16_384, paths.map((path) => files[path]))).toBe(2_048);
-  });
-
-  it('falls back to today’s fixed walk when mountinfo is empty, unreadable or holds no matching mount', () => {
-    const text = '0::/user.slice/app.slice/scope.scope\n4:memory:/x\n';
-    const today = ['/sys/fs/cgroup/user.slice/app.slice/scope.scope/memory.max', '/sys/fs/cgroup/user.slice/app.slice/memory.max', '/sys/fs/cgroup/user.slice/memory.max', '/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/x/memory.limit_in_bytes', '/sys/fs/cgroup/memory/memory.limit_in_bytes'];
-    expect(cgroupLimitPaths(text, '')).toEqual(today);
-    expect(cgroupLimitPaths(text, 'garbage\n no mounts here\n')).toEqual(today);
-    expect(cgroupLimitPaths(text, HOST_SD_MOUNT)).toEqual(today);
-  });
-
-  it('reads the mount that shadows an earlier one at its point, and never the copies under /run/host, in the distrobox sample', () => {
-    expect(cgroupLimitPaths('0::/\n', DISTROBOX_OVERMOUNTS)).toEqual(['/sys/fs/cgroup/memory.max']);
-    expect(cgroupLimitPaths('0::/user.slice/app.slice\n', DISTROBOX_OVERMOUNTS)).toEqual([
-      '/sys/fs/cgroup/user.slice/app.slice/memory.max',
-      '/sys/fs/cgroup/user.slice/memory.max',
-      '/sys/fs/cgroup/memory.max',
-    ]);
-  });
-
-  it('takes the mount that shadows another at its point, not the one it covers', () => {
-    const covered = '60 40 0:50 /tenant /mnt/shared rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
-    const shadow = '61 40 0:51 / /mnt/shared rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
-    expect(cgroupLimitPaths('0::/tenant/job\n', `${covered}\n${shadow}`)).toEqual(['/mnt/shared/tenant/job/memory.max', '/mnt/shared/tenant/memory.max', '/mnt/shared/memory.max']);
-  });
-
-  it('drops a copy of the root cgroup under /run/host, or at any point outside /sys/fs/cgroup, when /sys/fs/cgroup has one of its type', () => {
-    const copies = `${HOST_V2_MOUNT}\n${RUN_HOST_V2_MOUNT}\n${OTHER_V2_MOUNT}`;
-    expect(cgroupLimitPaths('0::/user.slice\n', copies)).toEqual(['/sys/fs/cgroup/user.slice/memory.max', '/sys/fs/cgroup/memory.max']);
-  });
-
-  it('takes the sub-hierarchy mount that holds the process, whichever of two sibling mounts comes first', () => {
-    const expected = ['/mnt/tenant/job/memory.max', '/mnt/tenant/memory.max'];
-    expect(cgroupLimitPaths('0::/tenant/job\n', `${SIBLING_V2_MOUNT}\n${TENANT_V2_MOUNT}`)).toEqual(expected);
-    expect(cgroupLimitPaths('0::/tenant/job\n', `${TENANT_V2_MOUNT}\n${SIBLING_V2_MOUNT}`)).toEqual(expected);
-    expect(cgroupLimitPaths('0::/sibling/job\n', `${TENANT_V2_MOUNT}\n${SIBLING_V2_MOUNT}`)).toEqual(['/mnt/sibling/job/memory.max', '/mnt/sibling/memory.max']);
-  });
-
-  it('rejects a candidate whose ".." would leave the mount point, and reads no file outside it', () => {
-    expect(cgroupLimitPaths('0::/../../etc\n', HOST_V2_MOUNT)).toEqual(['/sys/fs/cgroup/memory.max']);
-    expect(cgroupLimitPaths('0::/../../etc\n', REMAPPED_V2_MOUNT)).toEqual(['/sys/fs/cgroup/memory.max']);
-    expect(cgroupLimitPaths('0::/docker/job/../../../../etc/x\n', REMAPPED_V2_MOUNT)).toEqual(['/sys/fs/cgroup/memory.max']);
-    expect(cgroupLimitPaths('4:memory:/../../etc\n', V1_MEMORY_MOUNT)).toEqual(['/cgroups/mem/memory.limit_in_bytes']);
+  it('drops every ".." and "." segment, so no candidate leaves the cgroup root', () => {
+    expect(cgroupLimitPaths('0::/../../etc\n')).toEqual(['/sys/fs/cgroup/etc/memory.max', '/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes']);
+    for (const file of cgroupLimitPaths('0::/docker/../../../x/../y\n4:memory:/../../etc\n')) {
+      expect(file.startsWith('/sys/fs/cgroup/')).toBe(true);
+      expect(file.includes('..')).toBe(false);
+    }
   });
 });
-
-const HOST_V2_MOUNT = '57 55 0:32 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:10 - cgroup2 cgroup2 rw,seclabel,nsdelegate,memory_recursiveprot,memory_hugetlb_accounting';
-const DISTROBOX_V2_MOUNT = '1761 1759 0:32 /../../../../../.. /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:1661 master:10 - cgroup2 cgroup2 rw,seclabel,nsdelegate,memory_recursiveprot,memory_hugetlb_accounting';
-const REMAPPED_V2_MOUNT = '1761 1759 0:32 /docker/job /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
-const HOST_SD_MOUNT = '40 63 179:1 / /run/media/pmigueld/SD\\040Archive rw,nosuid,nodev,noatime shared:1147 - ext4 /dev/mmcblk0p1 rw,lazytime,seclabel,errors=remount-ro';
-const V1_CPU_MOUNT = '36 23 0:31 / /cgroups/cpu rw,nosuid,nodev,noexec,relatime - cgroup cgroup rw,cpu,cpuacct';
-const V1_MEMORY_MOUNT = '35 23 0:31 / /cgroups/mem rw,nosuid,nodev,noexec,relatime shared:15 - cgroup cgroup rw,memory';
-const HYBRID_MOUNTS = [
-  '28 23 0:26 / /sys/fs/cgroup ro,nosuid,nodev,noexec shared:8 - tmpfs tmpfs ro,seclabel,size=4096k,nr_inodes=1024,mode=755,inode64',
-  '29 28 0:27 / /sys/fs/cgroup/unified rw,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup2 rw,nsdelegate',
-  '30 28 0:28 / /sys/fs/cgroup/memory rw,nosuid,nodev,noexec,relatime shared:10 - cgroup cgroup rw,memory',
-].join('\n');
-const DISTROBOX_OVERMOUNTS = [
-  '1761 1759 0:32 /../../../../../.. /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:1661 master:10 - cgroup2 cgroup2 rw,seclabel,nsdelegate,memory_recursiveprot,memory_hugetlb_accounting',
-  '2152 2150 0:32 /../../../../../.. /run/host/sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:1691 master:10 - cgroup2 cgroup2 rw,seclabel,nsdelegate,memory_recursiveprot,memory_hugetlb_accounting',
-  '2438 1761 0:32 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:1662 - cgroup2 cgroup2 rw,seclabel,nsdelegate,memory_recursiveprot,memory_hugetlb_accounting',
-].join('\n');
-const RUN_HOST_V2_MOUNT = '2152 2150 0:32 / /run/host/sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
-const OTHER_V2_MOUNT = '70 57 0:60 / /mnt/other rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
-const SIBLING_V2_MOUNT = '50 40 0:40 /sibling /mnt/sibling rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
-const TENANT_V2_MOUNT = '51 40 0:41 /tenant /mnt/tenant rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
 
 describe('the tests that get a DOM', () => {
   it('gives one to every interface test except those whose imports stay in the platform-neutral core', () => {

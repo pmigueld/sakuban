@@ -352,21 +352,60 @@ export function effectiveMemoryMb(totalMb: number, limits: (string | null | unde
 const CGROUP_ROOT = '/sys/fs/cgroup';
 const CGROUP_FALLBACK = [join(CGROUP_ROOT, 'memory.max'), join(CGROUP_ROOT, 'memory', 'memory.limit_in_bytes')];
 
-function walkUp(base: string, cgroup: string, file: string): string[] {
-  const parts = cgroup.split('/').filter((part) => part !== '');
+export type Mount = { root: string; point: string; fstype: string; superOptions: string[] };
+
+function unescapeMount(text: string): string {
+  return text.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(Number.parseInt(octal, 8)));
+}
+
+export function parseMountinfo(text: string): Mount[] {
+  const mounts: Mount[] = [];
+  for (const line of text.split('\n')) {
+    const fields = line.trim().split(' ');
+    const separator = fields.indexOf('-', 6);
+    if (separator === -1 || fields.length < separator + 3) continue;
+    mounts.push({
+      root: unescapeMount(fields[3]),
+      point: unescapeMount(fields[4]),
+      fstype: fields[separator + 1],
+      superOptions: (fields[separator + 3] ?? '').split(','),
+    });
+  }
+  return mounts;
+}
+
+function segments(path: string): string[] {
+  return path.split('/').filter((part) => part !== '');
+}
+
+function visibleParts(mount: Mount, cgroup: string): string[] {
+  const root = segments(mount.root);
+  const parts = segments(cgroup);
+  const under = root.length <= parts.length && root.every((part, index) => part === parts[index]);
+  return under ? parts.slice(root.length) : parts;
+}
+
+function walkUp(base: string, parts: string[], file: string): string[] {
   const files: string[] = [];
   for (let depth = parts.length; depth >= 0; depth -= 1) files.push(join(base, ...parts.slice(0, depth), file));
   return files;
 }
 
-export function cgroupLimitPaths(text: string): string[] {
+function limitFiles(mount: Mount | undefined, base: string, cgroup: string, file: string): string[] {
+  return mount === undefined ? walkUp(base, segments(cgroup), file) : walkUp(mount.point, visibleParts(mount, cgroup), file);
+}
+
+export function cgroupLimitPaths(text: string, mountinfo = ''): string[] {
+  const mounts = parseMountinfo(mountinfo);
+  const unified = mounts.find((mount) => mount.fstype === 'cgroup2');
+  const memory = mounts.find((mount) => mount.fstype === 'cgroup' && mount.superOptions.includes('memory'));
   const files: string[] = [];
   for (const line of text.split('\n')) {
     const match = /^\d+:([^:]*):(.*)$/.exec(line.trim());
     if (match === null) continue;
     const [, controllers, cgroup] = match;
-    if (controllers === '') files.push(...walkUp(CGROUP_ROOT, cgroup, 'memory.max'));
-    else if (controllers.split(',').includes('memory')) files.push(...walkUp(join(CGROUP_ROOT, 'memory'), cgroup, 'memory.limit_in_bytes'));
+    if (controllers === '') files.push(...limitFiles(unified, CGROUP_ROOT, cgroup, 'memory.max'));
+    else if (controllers.split(',').includes('memory')) files.push(...limitFiles(memory, join(CGROUP_ROOT, 'memory'), cgroup, 'memory.limit_in_bytes'));
   }
   return files.length > 0 ? files : CGROUP_FALLBACK;
 }

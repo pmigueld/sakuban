@@ -104,14 +104,14 @@ If the helper stops without being asked to, the shell starts another for the sam
 
 ## Building <!-- section:id="desktop-building" status="done" -->
 
-Building needs a Rust toolchain and Bun, as well as what the browser version needs.
+Building needs a Rust toolchain and Bun, as well as what the browser version needs. Rust is pinned to 1.93.1 in `rust-toolchain.toml`, and on Linux the window needs WebKitGTK and the related system libraries. `bun run doctor` reports what is missing and changes nothing.
 
 | Command | Result |
 | --- | --- |
 | `bun run desktop:dev` | The app in a window, with the interface reloading as it is edited. |
-| `bun run desktop:build` | The installable app for this machine, under `src-tauri/target/release/bundle/`. |
+| `bun run desktop:build` | The installable app for this machine, under `src-tauri/target/release/bundle/`. On Linux, a `.deb` and an `.rpm`. |
 | `bun run desktop:helper` | The helper alone. |
-| `bun run test:desktop` | The shell's own tests. |
+| `bun run test:desktop` | Builds the helper, then runs the shell's own tests. |
 
 The helper is compiled with Bun, which packs the server and a JavaScript runtime into one file. That file is most of the app's size: about 86 MB of roughly 90 MB on an Apple silicon Mac, where the shell itself is under 5 MB. The server's tests run on Bun, and a further set of tests drives the compiled helper itself.
 
@@ -119,8 +119,8 @@ The helper is compiled with Bun, which packs the server and a JavaScript runtime
 
 What is built so far is an app for the machine it was built on. Still to be designed and done before it is handed to other people:
 
-- **Signing.** A macOS build is signed only for local use. Distribution needs a Developer ID signature and notarisation, and the helper, being a JavaScript runtime that compiles code as it runs, will need the entitlement for that under the hardened runtime. Windows needs its own signing.
-- **Windows and Linux.** The shell is written for all three systems, but has only been built and run on macOS. The loopback port the helper falls back to on Windows has not been exercised in the app.
+- **Signing.** A macOS build is signed only for local use. Distribution needs a Developer ID signature and notarisation, and the helper, being a JavaScript runtime that compiles code as it runs, will need the entitlement for that under the hardened runtime. Windows needs its own signing, and the Linux packages are not signed.
+- **Windows and Linux.** The shell is written for all three systems. Linux builds a `.deb` and an `.rpm`, with no AppImage, and has been run on Fedora 45 in a distrobox; Debian, Ubuntu and Arch have not been tried. Windows has not been built or run, and the loopback port the helper falls back to on Windows has not been exercised in the app.
 - **Updates.** Nothing checks for or installs a new version. Updates should be signed, and refused when the signature does not match.
 - **Building for release.** Builds for every system should come from a clean machine, not from a developer's.
 

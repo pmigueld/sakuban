@@ -4,6 +4,7 @@
   "license": "MIT",
   "private": true,
   "version": "0.0.0",
+  "packageManager": "bun@1.4.4",
   "type": "module",
   "bin": {
     "sakuban": "bin/sakuban.mjs"
@@ -15,13 +16,14 @@
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
     "desktop:helper": "bun scripts/build-helper.ts",
-    "clean": "rm -rf dist",
+    "doctor": "bun scripts/doctor.ts",
+    "clean": "bun -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "lint": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.test.json && bun scripts/comments.ts",
     "lint:comments": "bun scripts/comments.ts",
     "verify:tla": "bun scripts/tla.ts",
     "test": "bun scripts/test.ts",
     "test:changed": "bun scripts/test.ts --changed",
-    "test:desktop": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "test:desktop": "bun run desktop:helper && cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "test:watch": "bun scripts/test.ts --watch",
     "bench": "bun bench/run.ts"
   },

@@ -1,0 +1,4 @@
+[tools]
+bun = "1.4.4"
+rust = "1.93.1"
+"cargo:tla-mc" = "0.3.0"

@@ -45,6 +45,7 @@ type Machine = {
   rustToolchain?: string;
   osRelease?: string;
   files?: string[];
+  dirs?: string[];
   env?: Record<string, string>;
   missing?: string[];
   rustc?: string;
@@ -58,9 +59,10 @@ const calls: string[] = [];
 function machine(options: Machine = {}): Facts {
   const missing = new Set(options.missing ?? []);
   const files = new Set(options.files ?? []);
+  const dirs = new Set(options.dirs ?? []);
   for (const [name, layout] of Object.entries(options.toolchains ?? DEFAULT_TOOLCHAINS)) {
     const dir = `${RUSTUP_HOME}/toolchains/${name}`;
-    files.add(dir);
+    dirs.add(dir);
     for (const file of LAYOUT_FILES[layout]) files.add(`${dir}/${file}`);
   }
   const paths: Record<string, string> = { rustup: `${CARGO_BIN}/rustup` };
@@ -76,7 +78,9 @@ function machine(options: Machine = {}): Facts {
     rustupHome: RUSTUP_HOME,
     cargoHome: CARGO_HOME,
     osRelease: 'osRelease' in options ? options.osRelease : FEDORA,
-    exists: (path) => files.has(path),
+    exists: (path) => files.has(path) || dirs.has(path),
+    isFile: (path) => files.has(path),
+    isDir: (path) => dirs.has(path),
     readFile: (path) => (path === SETTINGS ? options.settings : undefined),
     which: (name) => (missing.has(name) ? undefined : (paths[name] ?? `/usr/bin/${name}`)),
     realpath: (path) => path,
@@ -392,11 +396,26 @@ describe('the rust toolchain', () => {
   });
 
   it('counts a RUSTUP_HOME folder or a cargo bin rustup as rustup when rustup is not on PATH', () => {
-    const byHome = diagnose(machine({ missing: ['rustup'], files: [RUSTUP_HOME] }));
+    const byHome = diagnose(machine({ missing: ['rustup'], dirs: [RUSTUP_HOME] }));
     expect(byName(byHome.checks, 'rustc').detail).toBe('1.93.1 installed (rust-version 1.90)');
 
     const byCargo = diagnose(machine({ missing: ['rustup'], files: [`${CARGO_BIN}/rustup`] }));
     expect(byName(byCargo.checks, 'rustc').detail).toBe('1.93.1 installed (rust-version 1.90)');
+  });
+
+  it('does not take a regular file at RUSTUP_HOME for rustup', () => {
+    const report = diagnose(machine({ missing: ['rustup'], files: [RUSTUP_HOME] }));
+    expect(byName(report.checks, 'rustc').detail).toBe(RUSTUP_NEEDED_DETAIL);
+  });
+
+  it('does not count folders standing where the toolchain files should be', () => {
+    const dir = `${RUSTUP_HOME}/toolchains/${PIN_DIR}`;
+    const fake = ['bin/rustc', 'bin/cargo', 'lib/rustlib/multirust-channel-manifest.toml'].map((file) => `${dir}/${file}`);
+    const report = diagnose(machine({ toolchains: { [PIN_DIR]: 'empty' }, dirs: fake }));
+    expect(byName(report.checks, 'rustc').status).toBe('missing');
+    const linked = `${RUSTUP_HOME}/toolchains/1.93.1`;
+    const linkedReport = diagnose(machine({ toolchains: { '1.93.1': 'empty' }, dirs: [`${linked}/bin/rustc`, `${linked}/bin/cargo`] }));
+    expect(byName(linkedReport.checks, 'rustc').status).toBe('missing');
   });
 
   it('reports rustc off PATH, without running it, while the pin is installed', () => {

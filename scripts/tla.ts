@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const here = resolve(import.meta.dir, '..');
@@ -28,12 +29,14 @@ for (const file of models) {
   }
   for (const configName of matching) {
     checks += 1;
+    const meta = mkdtempSync(join(tmpdir(), 'sakuban-tla-'));
     const started = Date.now();
-    const run = spawnSync(checker, ['-workers', '2', '-config', join(modelsDir, configName), file], {
+    const run = spawnSync(checker, ['-workers', '2', '-metadir', meta, '-config', join(modelsDir, configName), file], {
       cwd: modelsDir,
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
     });
+    rmSync(meta, { recursive: true, force: true });
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
     if (run.error) {
       const code = (run.error as NodeJS.ErrnoException).code;

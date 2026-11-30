@@ -32,7 +32,7 @@ jobs:
 
       - name: Install the pinned Rust toolchain
         run: |
-          rustup show active-toolchain || rustup toolchain install "$(awk -F'"' '/^channel/ {print $2}' rust-toolchain.toml)"
+          rustup show active-toolchain || rustup toolchain install --profile minimal "$(awk -F'"' '/^channel/ {print $2}' rust-toolchain.toml)"
           rustc --version
 
       - uses: Swatinem/rust-cache@v2

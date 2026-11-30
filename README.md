@@ -116,14 +116,17 @@ The desktop app's helper answers the same command, without the source: `Sakuban.
 ## Develop
 
 ```sh
-bun run test           # bun test: core, interface and server, including the compiled desktop helper
-bun run test:changed   # only test files that reach a file changed since the last commit
-bun run test:watch     # bun test in watch mode through the runner
-bun run test:desktop   # cargo: the desktop shell
-bun run lint           # type-check the client, server and tests, and refuse new code comments
-bun run verify:tla     # TLA+ model checks via tla-mc (install with: cargo install tla-mc --locked)
-bun run bench          # mitata benchmarks
+bun run test                          # bun test: core, interface and server, including the compiled desktop helper
+bun run test src/test/ui -t 'Toasts'  # some files, or some tests by name
+bun run test:changed                  # only test files that reach a file changed since the last commit
+bun run test:watch src/test/ui        # watch the files named
+bun run test:desktop                  # cargo: the desktop shell
+bun run lint                          # type-check the client, server and tests, and refuse new code comments
+bun run verify:tla                    # TLA+ model checks with tla-mc (install it with cargo install tla-mc --locked)
+bun run bench server                  # mitata benchmarks: server, ui or all, and an optional name pattern
 ```
+
+Every test file starts through `bun run test`, which gives it a process, a temporary folder and a path without the agent programs of its own; a bare `bun test` is refused.
 
 The code carries no comments. A design decision goes in [`docs/adr/`](docs/adr/). `scripts/comment-ratchet.json` can hold a file that still has comments to the number it has, and `/delete-comment` clears them.
 

@@ -116,17 +116,17 @@ The desktop app's helper answers the same command, without the source: `Sakuban.
 ## Develop
 
 ```sh
-bun run test                          # bun test: core, interface and server, including the compiled desktop helper
-bun run test src/test/ui -t 'Toasts'  # some files, or some tests by name
-bun run test:changed                  # only test files that reach a file changed since the last commit
-bun run test:watch src/test/ui        # watch the files named
-bun run test:desktop                  # cargo: the desktop shell
-bun run lint                          # type-check the client, server and tests, and refuse new code comments
-bun run verify:tla                    # TLA+ model checks with tla-mc (install it with cargo install tla-mc --locked)
-bun run bench server                  # mitata benchmarks: server, ui or all, and an optional name pattern
+bun run test                            # bun test: core, interface and server, including the compiled desktop helper
+bun run test <paths> [-t pattern]       # run matching test files, for example one file
+bun run test:changed                    # only test files that reach a file changed since the last commit
+bun run test:watch <paths>              # watch the named files (pass a path; watching all puts them in one process)
+bun run test:desktop                    # cargo: the desktop shell
+bun run lint                            # type-check the client, server and tests, and refuse new code comments
+bun run verify:tla                      # TLA+ model checks via tla-mc (install with: cargo install tla-mc --locked)
+bun run bench [server|ui|all] [pattern] # mitata benchmarks
 ```
 
-Every test file starts through `bun run test`, which gives it a process, a temporary folder and a path without the agent programs of its own; a bare `bun test` is refused.
+A bare `bun test` is refused: every test file must start through the runner (`bun run test`), which sets up its isolated environment and shares cores and memory.
 
 The code carries no comments. A design decision goes in [`docs/adr/`](docs/adr/). `scripts/comment-ratchet.json` can hold a file that still has comments to the number it has, and `/delete-comment` clears them.
 

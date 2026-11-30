@@ -42,7 +42,7 @@ for (const file of models) {
       const code = (run.error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') {
         console.error(`${checker} was not found on PATH.`);
-        if (checker === 'tla-mc') console.error('Install it with: cargo install tla-mc --locked');
+        if (checker === 'tla-mc') console.error('Install it with: cargo install tla-mc --locked --version 0.3.0');
         process.exit(1);
       }
       failed += 1;

@@ -39,7 +39,7 @@ function writeShim(): void {
   writeFileSync(
     shim,
     [
-      '#!/usr/bin/env node',
+      `#!${process.execPath}`,
       "const fs = require('node:fs')",
       "const { spawnSync } = require('node:child_process')",
       `fs.appendFileSync(${JSON.stringify(record)}, JSON.stringify(process.env) + '\\n')`,

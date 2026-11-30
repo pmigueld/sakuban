@@ -14,7 +14,7 @@
     "start": "bun server/index.ts",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
-    "desktop:helper": "bun scripts/build-helper.mjs",
+    "desktop:helper": "bun scripts/build-helper.ts",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.test.json && bun scripts/comments.ts",
     "lint:comments": "bun scripts/comments.ts",

@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '..');
 
@@ -35,9 +35,13 @@ export type Facts = {
   cargoToml: string | undefined;
   rustToolchain: string | undefined;
   rustupHome: string;
+  cargoHome: string;
   osRelease: string | undefined;
   exists: (path: string) => boolean;
-  which: (name: string) => boolean;
+  which: (name: string) => string | undefined;
+  realpath: (path: string) => string | undefined;
+  stat: (path: string) => { dev: number; ino: number } | undefined;
+  readdir: (path: string) => string[] | undefined;
   run: (name: string, args: string[]) => string | undefined;
 };
 
@@ -79,22 +83,71 @@ export function rustChannel(toolchainToml: string | undefined): string | undefin
   return /^\s*channel\s*=\s*"([^"]+)"/m.exec(toolchainToml ?? '')?.[1];
 }
 
-export type RustFacts = { rustup: boolean; rustc: string | undefined; minimum: string | undefined; channel: string | undefined; listed: string[] };
+export type RustFacts = {
+  rustup: boolean;
+  rustc: string | undefined;
+  proxy: boolean;
+  channel: string;
+  override: string | undefined;
+  installed: string[];
+  minimum: string | undefined;
+  cargoBin: string;
+  version: () => string | undefined;
+};
+
+function installedAs(installed: string[], name: string): boolean {
+  return installed.some((entry) => entry === name || entry.startsWith(`${name}-`));
+}
 
 export function rustcCheckFor(facts: RustFacts): Check {
-  const base = { group: DESKTOP, name: 'rustc', required: true, status: 'missing' as Status };
-  const target = facts.channel ?? 'stable';
-  const install = [`rustup toolchain install ${target} --profile minimal`];
+  const base = { group: DESKTOP, name: 'rustc', required: true };
+  const pin = facts.channel;
+  const install = [`rustup toolchain install ${pin} --profile minimal`];
+  const pinned = installedAs(facts.installed, pin);
   if (facts.rustc === undefined) {
-    if (!facts.rustup) return { ...base, detail: 'rustc not found', fix: [RUSTUP_INSTALL] };
-    const listed = facts.listed.some((name) => name === target || name.startsWith(`${target}-`));
-    return { ...base, detail: listed ? `rustc did not run through rustup for pinned toolchain ${target}` : `pinned toolchain ${target} is not installed`, fix: install };
+    if (!facts.rustup) return { ...base, status: 'missing', detail: 'rustc not found', fix: [RUSTUP_INSTALL] };
+    if (pinned) return { ...base, status: 'missing', detail: 'rustc not found on PATH', fix: [`add ${facts.cargoBin} to PATH`] };
+    return { ...base, status: 'missing', detail: `pinned toolchain ${pin} is not installed`, fix: install };
   }
-  const installed = parseVersion(facts.rustc);
-  if (facts.minimum !== undefined && (installed === undefined || compareVersions(installed, parseVersion(facts.minimum) ?? []) < 0)) {
-    return { ...base, detail: `${facts.rustc} is older than rust-version ${facts.minimum}`, fix: facts.rustup ? install : [RUSTUP_INSTALL] };
+  if (facts.proxy && !pinned) return { ...base, status: 'missing', detail: `pinned toolchain ${pin} is not installed`, fix: install };
+  if (facts.proxy && facts.override !== undefined && !installedAs(facts.installed, facts.override)) {
+    return { ...base, status: 'missing', detail: `RUSTUP_TOOLCHAIN=${facts.override} is not installed`, fix: [`rustup toolchain install ${facts.override} --profile minimal`] };
   }
-  return { ...base, status: 'ok', detail: facts.minimum === undefined ? facts.rustc : `${facts.rustc} (rust-version ${facts.minimum})`, fix: [] };
+  const version = facts.version();
+  if (version === undefined) return { ...base, status: 'missing', detail: 'rustc --version failed', fix: facts.rustup ? install : [RUSTUP_INSTALL] };
+  const minimum = facts.minimum;
+  const parsed = parseVersion(version);
+  if (minimum !== undefined && (parsed === undefined || compareVersions(parsed, parseVersion(minimum) ?? []) < 0)) {
+    return { ...base, status: 'missing', detail: `${version} is older than rust-version ${minimum}`, fix: facts.rustup ? install : [RUSTUP_INSTALL] };
+  }
+  const suffix = minimum === undefined ? '' : ` (rust-version ${minimum})`;
+  if (!facts.proxy) return { ...base, status: 'warning', detail: `${version} is not the pinned toolchain ${pin}${suffix}`, fix: facts.rustup ? install : [RUSTUP_INSTALL] };
+  return { ...base, status: 'ok', detail: `${version}${suffix}`, fix: [] };
+}
+
+function nonEmpty(value: string | undefined): string | undefined {
+  return value === undefined || value === '' ? undefined : value;
+}
+
+export function rustupHomeFor(env: Record<string, string | undefined>, home: string): string {
+  return nonEmpty(env.RUSTUP_HOME) ?? join(home, '.rustup');
+}
+
+export function cargoHomeFor(env: Record<string, string | undefined>, home: string): string {
+  return nonEmpty(env.CARGO_HOME) ?? join(home, '.cargo');
+}
+
+function sameFile(facts: Facts, a: string, b: string): boolean {
+  const resolved = facts.realpath(a);
+  if (resolved !== undefined && resolved === facts.realpath(b)) return true;
+  const left = facts.stat(a);
+  const right = facts.stat(b);
+  return left !== undefined && right !== undefined && left.dev === right.dev && left.ino === right.ino;
+}
+
+export function isRustupProxy(facts: Facts, rustc: string, rustup: string): boolean {
+  const bin = join(facts.cargoHome, 'bin');
+  return sameFile(facts, rustc, rustup) || (dirname(rustc) === bin && dirname(rustup) === bin);
 }
 
 export function familyOf(osRelease: string | undefined): Family | undefined {
@@ -147,23 +200,31 @@ function gitCheck(facts: Facts, family: Family | undefined): Check {
 
 function toolchainChecks(facts: Facts): Check[] {
   const base = { group: DESKTOP, required: true };
-  const rustup = facts.which('rustup');
-  const initialized = rustup && facts.exists(join(facts.rustupHome, 'settings.toml'));
-  const listing = initialized ? facts.run('rustup', ['toolchain', 'list']) : undefined;
+  const rustupPath = facts.which('rustup');
+  const rustcPath = facts.which('rustc');
+  const channel = rustChannel(facts.rustToolchain) ?? 'stable';
+  const override = nonEmpty(facts.env.RUSTUP_TOOLCHAIN);
   const rustcCheck = rustcCheckFor({
-    rustup,
-    rustc: rustup && !initialized ? undefined : facts.run('rustc', ['--version']),
+    rustup: rustupPath !== undefined,
+    rustc: rustcPath,
+    proxy: rustupPath !== undefined && rustcPath !== undefined && isRustupProxy(facts, rustcPath, rustupPath),
+    channel,
+    override,
+    installed: facts.readdir(join(facts.rustupHome, 'toolchains')) ?? [],
     minimum: rustMinimum(facts.cargoToml),
-    channel: rustChannel(facts.rustToolchain),
-    listed: (listing ?? '').split('\n').map((line) => line.trim().split(/\s+/)[0] ?? ''),
+    cargoBin: join(facts.cargoHome, 'bin'),
+    version: () => facts.run('rustc', ['--version']),
   });
+  const overridden: Check[] = rustupPath !== undefined && override !== undefined
+    ? [{ group: DESKTOP, name: 'RUSTUP_TOOLCHAIN', required: false, status: 'warning', detail: `RUSTUP_TOOLCHAIN=${override} overrides the pinned toolchain ${channel}`, fix: ['unset RUSTUP_TOOLCHAIN'] }]
+    : [];
   const cargo = facts.which('cargo')
     ? { ...base, name: 'cargo', status: 'ok' as const, detail: 'cargo found', fix: [] }
     : { ...base, name: 'cargo', status: 'missing' as const, detail: 'cargo not found', fix: [RUSTUP_INSTALL] };
   const tla = facts.which('tla-mc')
     ? { ...base, name: 'tla-mc', status: 'ok' as const, detail: 'tla-mc found', fix: [] }
     : { ...base, name: 'tla-mc', status: 'missing' as const, detail: 'tla-mc not found on PATH', fix: [TLA_INSTALL] };
-  return [cargo, rustcCheck, tla];
+  return [cargo, rustcCheck, ...overridden, tla];
 }
 
 function unixChecks(facts: Facts, family: Family | undefined): Check[] {
@@ -261,10 +322,33 @@ export function hostFacts(dir: string): Facts {
     packageJson: readText(join(dir, 'package.json')),
     cargoToml: readText(join(dir, 'src-tauri', 'Cargo.toml')),
     rustToolchain: readText(join(dir, 'rust-toolchain.toml')),
-    rustupHome: process.env.RUSTUP_HOME ?? join(homedir(), '.rustup'),
+    rustupHome: rustupHomeFor(process.env, homedir()),
+    cargoHome: cargoHomeFor(process.env, homedir()),
     osRelease: readText('/etc/os-release'),
     exists: existsSync,
-    which: (name) => Bun.which(name) !== null,
+    which: (name) => Bun.which(name) ?? undefined,
+    realpath: (path) => {
+      try {
+        return realpathSync(path);
+      } catch {
+        return undefined;
+      }
+    },
+    stat: (path) => {
+      try {
+        const info = statSync(path);
+        return { dev: info.dev, ino: info.ino };
+      } catch {
+        return undefined;
+      }
+    },
+    readdir: (path) => {
+      try {
+        return readdirSync(path);
+      } catch {
+        return undefined;
+      }
+    },
     run: (name, args) => {
       try {
         return execFileSync(name, args, { cwd: dir, encoding: 'utf8', env: { ...process.env, RUSTUP_AUTO_INSTALL: '0' }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).trim();

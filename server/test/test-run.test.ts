@@ -333,6 +333,16 @@ describe('the memory a test run may use', () => {
     expect(effectiveMemoryMb(4_096, [])).toBe(4_096);
   });
 
+  it('counts a zero-byte limit, so the budget falls to its floor', () => {
+    expect(effectiveMemoryMb(16_384, ['0\n', '4294967296\n'])).toBe(0);
+    expect(memoryBudgetMb(undefined, effectiveMemoryMb(16_384, ['0\n', '4294967296\n']), 1)).toBe(DEFAULT_FILE_MB);
+  });
+
+  it('keeps a cgroup name that ends in a space', () => {
+    expect(cgroupLimitPaths('0::/team/worker \n')[0]).toBe('/sys/fs/cgroup/team/worker /memory.max');
+    expect(cgroupLimitPaths('0::/team/worker\r\n')[0]).toBe('/sys/fs/cgroup/team/worker/memory.max');
+  });
+
   it('lists the limit files of a cgroup v2 process and of each ancestor, so a parent’s cap is read past an unlimited leaf', () => {
     const paths = cgroupLimitPaths('0::/user.slice/app.slice/scope.scope\n');
     expect(paths).toEqual([

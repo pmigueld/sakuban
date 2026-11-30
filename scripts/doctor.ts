@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -41,6 +41,8 @@ export type Facts = {
   cargoHome: string;
   osRelease: string | undefined;
   exists: (path: string) => boolean;
+  isFile: (path: string) => boolean;
+  isDir: (path: string) => boolean;
   readFile: (path: string) => string | undefined;
   which: (name: string) => string | undefined;
   realpath: (path: string) => string | undefined;
@@ -119,7 +121,7 @@ function hostTripleFor(facts: Facts, settings: RustupSettings): string | undefin
 }
 
 function inRustupWorld(facts: Facts): boolean {
-  return facts.which('rustup') !== undefined || facts.exists(facts.rustupHome) || facts.exists(join(facts.cargoHome, 'bin', 'rustup'));
+  return facts.which('rustup') !== undefined || facts.isDir(facts.rustupHome) || facts.isFile(join(facts.cargoHome, 'bin', 'rustup'));
 }
 
 type PinDir = { path: string; manifest: boolean };
@@ -131,15 +133,15 @@ function pinDirs(facts: Facts, channel: string, triple: string | undefined): Pin
 }
 
 function isComplete(facts: Facts, pin: PinDir): boolean {
-  const bins = facts.exists(join(pin.path, 'bin', 'rustc')) && facts.exists(join(pin.path, 'bin', 'cargo'));
-  return bins && (!pin.manifest || facts.exists(join(pin.path, 'lib', 'rustlib', 'multirust-channel-manifest.toml')));
+  const bins = facts.isFile(join(pin.path, 'bin', 'rustc')) && facts.isFile(join(pin.path, 'bin', 'cargo'));
+  return bins && (!pin.manifest || facts.isFile(join(pin.path, 'lib', 'rustlib', 'multirust-channel-manifest.toml')));
 }
 
 function pinCheck(facts: Facts, base: CheckBase, channel: string, triple: string | undefined, minimum: string | undefined): Check {
   const install = `rustup toolchain install ${channel} --profile minimal`;
   const pins = pinDirs(facts, channel, triple);
   if (!pins.some((pin) => isComplete(facts, pin))) {
-    const partial = pins.find((pin) => facts.exists(pin.path));
+    const partial = pins.find((pin) => facts.isDir(pin.path));
     return partial === undefined
       ? { ...base, status: 'missing', detail: `pinned toolchain ${channel} is not installed`, fix: [install] }
       : { ...base, status: 'missing', detail: `pinned toolchain ${channel} is incomplete at ${partial.path}`, fix: [`${install} --force`] };
@@ -332,6 +334,15 @@ function readText(path: string): string | undefined {
   }
 }
 
+function kindOf(path: string): 'file' | 'dir' | undefined {
+  try {
+    const stat = statSync(path);
+    return stat.isFile() ? 'file' : stat.isDirectory() ? 'dir' : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function hostFacts(dir: string): Facts {
   return {
     platform: process.platform,
@@ -346,6 +357,8 @@ export function hostFacts(dir: string): Facts {
     cargoHome: cargoHomeFor(process.env, homedir()),
     osRelease: readText('/etc/os-release'),
     exists: existsSync,
+    isFile: (path) => kindOf(path) === 'file',
+    isDir: (path) => kindOf(path) === 'dir',
     readFile: readText,
     which: (name) => Bun.which(name) ?? undefined,
     realpath: (path) => {

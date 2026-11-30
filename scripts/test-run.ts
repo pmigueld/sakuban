@@ -344,7 +344,7 @@ export function memoryBudgetMb(raw: string | undefined, totalMb: number, runs: n
 export function effectiveMemoryMb(totalMb: number, limits: (string | null | undefined)[]): number {
   const capped = limits.map((text) => {
     const value = text?.trim() ?? '';
-    return /^[1-9]\d*$/.test(value) ? Math.floor(Number(value) / 1048576) : Infinity;
+    return /^\d+$/.test(value) ? Math.floor(Number(value) / 1048576) : Infinity;
   });
   return Math.min(totalMb, ...capped);
 }
@@ -362,7 +362,7 @@ function walkUp(base: string, cgroup: string, file: string): string[] {
 export function cgroupLimitPaths(text: string): string[] {
   const files: string[] = [];
   for (const line of text.split('\n')) {
-    const match = /^\d+:([^:]*):(.*)$/.exec(line.trim());
+    const match = /^\d+:([^:]*):(.*)$/.exec(line.replace(/\r$/, ''));
     if (match === null) continue;
     const [, controllers, cgroup] = match;
     if (controllers === '') files.push(...walkUp(CGROUP_ROOT, cgroup, 'memory.max'));

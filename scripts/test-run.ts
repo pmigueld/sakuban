@@ -378,34 +378,71 @@ function segments(path: string): string[] {
   return path.split('/').filter((part) => part !== '');
 }
 
-function visibleParts(mount: Mount, cgroup: string): string[] {
-  const root = segments(mount.root);
-  const parts = segments(cgroup);
-  const under = root.length <= parts.length && root.every((part, index) => part === parts[index]);
-  return under ? parts.slice(root.length) : parts;
+function isUnder(point: string, dir: string): boolean {
+  return point === dir || point.startsWith(`${dir}/`);
+}
+
+function visibleMounts(mounts: Mount[]): Mount[] {
+  const latest = mounts.filter((mount, index) => !mounts.slice(index + 1).some((later) => later.point === mount.point));
+  const atRoot = latest.filter((mount) => mount.point === CGROUP_ROOT);
+  return latest.filter((mount) => {
+    if (isUnder(mount.point, '/run/host')) return false;
+    return isUnder(mount.point, CGROUP_ROOT) || !atRoot.some((home) => home.fstype === mount.fstype);
+  });
+}
+
+function confined(parts: string[]): string[] | undefined {
+  const kept: string[] = [];
+  for (const part of parts) {
+    if (part === '.') continue;
+    if (part !== '..') kept.push(part);
+    else if (kept.length === 0) return undefined;
+    else kept.pop();
+  }
+  return kept;
 }
 
 function walkUp(base: string, parts: string[], file: string): string[] {
   const files: string[] = [];
-  for (let depth = parts.length; depth >= 0; depth -= 1) files.push(join(base, ...parts.slice(0, depth), file));
-  return files;
+  for (let depth = parts.length; depth >= 0; depth -= 1) {
+    const inside = confined(parts.slice(0, depth));
+    if (inside !== undefined) files.push(join(base, ...inside, file));
+  }
+  return [...new Set(files)];
 }
 
-function limitFiles(mount: Mount | undefined, base: string, cgroup: string, file: string): string[] {
-  return mount === undefined ? walkUp(base, segments(cgroup), file) : walkUp(mount.point, visibleParts(mount, cgroup), file);
+function locate(mounts: Mount[], cgroup: string, canonical: string): { base: string; parts: string[] } {
+  const parts = segments(cgroup);
+  let found: Mount | undefined;
+  let depth = -1;
+  for (const mount of mounts) {
+    const root = segments(mount.root);
+    const prefix = root.length <= parts.length && root.every((part, index) => part === parts[index]);
+    if (prefix && root.length >= depth) {
+      found = mount;
+      depth = root.length;
+    }
+  }
+  if (found === undefined) return { base: canonical, parts };
+  return { base: found.point, parts: parts.slice(depth) };
 }
 
 export function cgroupLimitPaths(text: string, mountinfo = ''): string[] {
-  const mounts = parseMountinfo(mountinfo);
-  const unified = mounts.find((mount) => mount.fstype === 'cgroup2');
-  const memory = mounts.find((mount) => mount.fstype === 'cgroup' && mount.superOptions.includes('memory'));
+  const mounts = visibleMounts(parseMountinfo(mountinfo));
+  const unified = mounts.filter((mount) => mount.fstype === 'cgroup2');
+  const memory = mounts.filter((mount) => mount.fstype === 'cgroup' && mount.superOptions.includes('memory'));
   const files: string[] = [];
   for (const line of text.split('\n')) {
     const match = /^\d+:([^:]*):(.*)$/.exec(line.trim());
     if (match === null) continue;
     const [, controllers, cgroup] = match;
-    if (controllers === '') files.push(...limitFiles(unified, CGROUP_ROOT, cgroup, 'memory.max'));
-    else if (controllers.split(',').includes('memory')) files.push(...limitFiles(memory, join(CGROUP_ROOT, 'memory'), cgroup, 'memory.limit_in_bytes'));
+    if (controllers === '') {
+      const { base, parts } = locate(unified, cgroup, CGROUP_ROOT);
+      files.push(...walkUp(base, parts, 'memory.max'));
+    } else if (controllers.split(',').includes('memory')) {
+      const { base, parts } = locate(memory, cgroup, join(CGROUP_ROOT, 'memory'));
+      files.push(...walkUp(base, parts, 'memory.limit_in_bytes'));
+    }
   }
   return files.length > 0 ? files : CGROUP_FALLBACK;
 }

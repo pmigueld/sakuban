@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { totalmem } from 'node:os';
+import { availableParallelism, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { DEFAULT_FILE_MB, affectedTests, diagnostics, discoverTests, getsDom, lastCount, memoryBudgetMb, nextAdmitted, openRun, parseTestArgs, runsAlive, selectTests, workerCount, workersFor, workerShare } from './test-run.ts';
+import { DEFAULT_FILE_MB, DOM_FILES_ENV, affectedTests, diagnostics, discoverTests, domTests, lastCount, memoryBudgetMb, nextAdmitted, openRun, parseTestArgs, runsAlive, selectTests, shareOf, withDefaultTimeout, workerCount, workersFor, workerShare } from './test-run.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const TIMINGS = join(ROOT, 'node_modules', '.cache', 'sakuban-test-records.json');
@@ -55,16 +55,23 @@ async function collect(stream: ReadableStream<Uint8Array>, exited: Promise<unkno
   return text + decoder.decode();
 }
 
-const { filters, passed, changed, bail, watch } = parseTestArgs(process.argv.slice(2));
+const parsed = parseTestArgs(process.argv.slice(2));
+const { filters, changed, bail, watch } = parsed;
+const passed = withDefaultTimeout(parsed.passed);
 let files = selectTests(ROOT, discoverTests(ROOT), filters);
-if (changed !== undefined) files = affectedTests(ROOT, files, changed, getsDom);
 if (files.length === 0) {
-  console.log(changed !== undefined ? 'No test file is affected by the changes.' : 'No test files match.');
+  console.error(`No test file matches ${filters.join(' ')}.`);
+  process.exit(1);
+}
+const dom = domTests(ROOT, files);
+if (changed !== undefined) files = affectedTests(ROOT, files, changed, (test) => dom.has(test));
+if (files.length === 0) {
+  console.log('No test file is affected by the changes.');
   process.exit(0);
 }
 
 const run = openRun();
-const env = { ...process.env, ...run.env };
+const env = { ...process.env, ...run.env, [DOM_FILES_ENV]: [...dom].join('\n') };
 
 if (watch) {
   const child = Bun.spawn([process.execPath, 'test', '--watch', '--isolate', ...passed, ...files.map((file) => `./${file}`)], { cwd: ROOT, env, stdio: ['inherit', 'inherit', 'inherit'] });
@@ -74,8 +81,23 @@ if (watch) {
   process.exit(code);
 }
 
-const slots = Math.min(files.length, workersFor(workerCount(process.env.SAKUBAN_TEST_WORKERS, workerShare())));
-const budgetMb = memoryBudgetMb(process.env.SAKUBAN_TEST_MEMORY_MB, Math.floor(totalmem() / 1048576), runsAlive());
+const SHARE_REFRESH_MS = 2_000;
+const cores = Math.max(1, availableParallelism() - 1);
+workerShare();
+let share = { slots: 1, budgetMb: 0, at: Number.NEGATIVE_INFINITY };
+
+function currentShare(): { slots: number; budgetMb: number } {
+  const now = performance.now();
+  if (now - share.at < SHARE_REFRESH_MS) return share;
+  const runs = runsAlive();
+  share = {
+    slots: Math.min(files.length, workersFor(workerCount(process.env.SAKUBAN_TEST_WORKERS, shareOf(cores, runs)))),
+    budgetMb: memoryBudgetMb(process.env.SAKUBAN_TEST_MEMORY_MB, Math.floor(totalmem() / 1048576), runs),
+    at: now,
+  };
+  return share;
+}
+let mostAtOnce = 0;
 const known = readRecords();
 const expectedMb = (file: string) => known[file]?.mb ?? DEFAULT_FILE_MB;
 const queue = [...files].sort((a, b) => (known[b]?.ms ?? Number.MAX_SAFE_INTEGER) - (known[a]?.ms ?? Number.MAX_SAFE_INTEGER));
@@ -140,10 +162,12 @@ await new Promise<void>((finished) => {
   const pump = () => {
     for (;;) {
       if (stopping) queue.length = 0;
+      const { slots, budgetMb } = currentShare();
       const index = nextAdmitted(queue, [...inFlight.values()], slots, budgetMb, expectedMb);
       if (index === -1) break;
       const [file] = queue.splice(index, 1);
       inFlight.set(file, expectedMb(file));
+      mostAtOnce = Math.max(mostAtOnce, inFlight.size);
       void runFile(file).then((result) => {
         inFlight.delete(file);
         report(result);
@@ -163,6 +187,6 @@ const fail = results.reduce((sum, result) => sum + result.fail, 0);
 const cpu = (results.reduce((sum, result) => sum + result.cpuMs, 0) / 1000).toFixed(1);
 const wall = ((performance.now() - wallStarted) / 1000).toFixed(1);
 const largest = [...results].sort((a, b) => b.mb - a.mb).slice(0, 3).map((result) => `${result.file} ${result.mb} MB`).join(', ');
-process.stderr.write(`\n${pass} pass, ${fail} fail, in ${results.length} of ${files.length} files, at most ${slots} at once within ${budgetMb} MB [${wall}s, ${cpu}s CPU]\nlargest: ${largest}\n`);
+process.stderr.write(`\n${pass} pass, ${fail} fail, in ${results.length} of ${files.length} files, at most ${mostAtOnce} at once within ${currentShare().budgetMb} MB [${wall}s, ${cpu}s CPU]\nlargest: ${largest}\n`);
 if (failed.length > 0) process.stderr.write(`failed files:\n${failed.map((result) => `  ${result.file}`).join('\n')}\n`);
 process.exit(failed.length > 0 || results.length < files.length ? 1 : 0);

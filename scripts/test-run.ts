@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { delimiter, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 
 const RUNS = 'sakuban-test-share';
 const RUN_PREFIX = 'skt-';
@@ -163,8 +163,9 @@ export function selectTests(root: string, tests: string[], filters: string[]): s
   const selected = new Set<string>();
   for (const filter of filters) {
     const exact = relative(root, resolve(root, filter));
+    const part = isAbsolute(filter) ? exact : filter.replace(/^\.\//, '');
     if (tests.includes(exact)) selected.add(exact);
-    else for (const test of tests) if (test.includes(filter.replace(/^\.\//, ''))) selected.add(test);
+    else for (const test of tests) if (test.includes(part)) selected.add(test);
   }
   return tests.filter((test) => selected.has(test));
 }
@@ -176,9 +177,17 @@ export function changedFiles(root: string, ref: string): Set<string> {
   return new Set([...gitFiles(root, ['diff', '--name-only', ref, '--']), ...gitFiles(root, ['ls-files', '--others', '--exclude-standard'])]);
 }
 
-export function importsOf(root: string, file: string, transpiler = new Bun.Transpiler({ loader: 'tsx' })): string[] {
+const LOADERS: { [extension: string]: 'ts' | 'tsx' | 'js' | 'jsx' } = { '.ts': 'ts', '.mts': 'ts', '.cts': 'ts', '.tsx': 'tsx', '.js': 'js', '.mjs': 'js', '.cjs': 'js', '.jsx': 'jsx' };
+const transpilers = new Map<string, InstanceType<typeof Bun.Transpiler>>();
+
+export function importsOf(root: string, file: string): string[] {
+  const loader = LOADERS[extname(file)];
+  if (loader === undefined) return [];
+  if (!transpilers.has(loader)) transpilers.set(loader, new Bun.Transpiler({ loader }));
+  const source = readFileSync(join(root, file), 'utf8').replace(/^#![^\n]*/, '');
   const found: string[] = [];
-  for (const { path } of transpiler.scanImports(readFileSync(join(root, file), 'utf8'))) {
+  for (const scanned of transpilers.get(loader)!.scanImports(source)) {
+    const path = scanned.path.replace(/[?#].*$/, '');
     if (!path.startsWith('.') && !path.startsWith('@/')) continue;
     try {
       const target = relative(root, Bun.resolveSync(path.startsWith('@/') ? join(root, path.slice(2)) : path, join(root, dirname(file))));
@@ -195,12 +204,11 @@ export function affectedTests(given: string, tests: string[], ref: string, getsD
   const changed = changedFiles(root, ref);
   if (EVERY_TEST.some((file) => changed.has(file))) return tests;
   const domChanged = EVERY_DOM_TEST.some((file) => changed.has(file));
-  const transpiler = new Bun.Transpiler({ loader: 'tsx' });
   const importers = new Map<string, Set<string>>();
   const seen = new Set<string>(tests);
   const forward = [...tests];
   for (let file = forward.shift(); file !== undefined; file = forward.shift()) {
-    for (const target of importsOf(root, file, transpiler)) {
+    for (const target of importsOf(root, file)) {
       if (!importers.has(target)) importers.set(target, new Set());
       importers.get(target)!.add(file);
       if (!seen.has(target)) {
@@ -219,7 +227,6 @@ export function affectedTests(given: string, tests: string[], ref: string, getsD
   return tests.filter((test) => reached.has(test) || (domChanged && getsDom(test)));
 }
 
-const DOM_FOLDERS = ['src/test/'];
 const WITHOUT_DOM = new Set([
   'src/test/core/workspace.test.ts',
   'src/test/invariants/history-turns.test.ts',
@@ -235,8 +242,29 @@ const WITHOUT_DOM = new Set([
   'src/test/regressions/bugs-theme-build.property.test.ts',
 ]);
 
-export function getsDom(file: string): boolean {
-  return DOM_FOLDERS.some((folder) => file.startsWith(folder)) && !WITHOUT_DOM.has(file);
+const WITH_DOM = new Set(['src/test/client/layoutDefault.test.ts']);
+const PLATFORM_NEUTRAL = ['src/core/', 'src/test/'];
+export const DOM_FILES_ENV = 'SAKUBAN_TEST_DOM_FILES';
+
+export function domTests(given: string, tests: string[]): Set<string> {
+  const root = realpathSync(given);
+  const imports = new Map<string, string[]>();
+  const importsOfCached = (file: string) => {
+    if (!imports.has(file)) imports.set(file, importsOf(root, file));
+    return imports.get(file)!;
+  };
+  const needsDom = (test: string): boolean => {
+    if (!test.startsWith('src/test/') || WITHOUT_DOM.has(test)) return false;
+    if (test.endsWith('.tsx') || WITH_DOM.has(test)) return true;
+    const seen = new Set([test]);
+    const queue = [test];
+    for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
+      if (!PLATFORM_NEUTRAL.some((folder) => file!.startsWith(folder))) return true;
+      for (const target of importsOfCached(file)) if (!seen.has(target)) seen.add(target), queue.push(target);
+    }
+    return false;
+  };
+  return new Set(tests.filter(needsDom));
 }
 
 const VALUE_FLAGS = new Set(['-t', '--test-name-pattern', '--timeout', '--rerun-each', '--retry', '--seed', '--reporter', '--reporter-outfile', '--coverage-reporter', '--coverage-dir', '--max-concurrency', '--preload', '--define', '-d']);
@@ -294,4 +322,10 @@ export function nextAdmitted(queue: string[], inFlightMb: number[], slots: numbe
   if (inFlightMb.length === 0) return 0;
   const used = inFlightMb.reduce((sum, mb) => sum + mb, 0);
   return queue.findIndex((file) => used + expectedMb(file) <= budgetMb);
+}
+
+export const DEFAULT_TEST_TIMEOUT_MS = 30_000;
+
+export function withDefaultTimeout(passed: string[]): string[] {
+  return passed.some((arg) => arg === '--timeout' || arg.startsWith('--timeout=')) ? passed : [...passed, `--timeout=${DEFAULT_TEST_TIMEOUT_MS}`];
 }

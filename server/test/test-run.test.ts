@@ -4,7 +4,7 @@ import { basename, delimiter, join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { DEFAULT_FILE_MB, affectedTests, diagnostics, getsDom, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
+import { DEFAULT_FILE_MB, affectedTests, diagnostics, domTests, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
 
 const made: string[] = [];
 
@@ -232,12 +232,13 @@ describe('the test files a run selects', () => {
   });
 
   it('runs every test when the runner or its configuration changes, and every DOM test when the DOM setup changes', () => {
-    const root = repository({ 'bunfig.toml': '', 'src/test/setup.ts': '', 'src/test/view.test.ts': 'export {};\n', 'server/test/api.test.ts': 'export {};\n' });
-    const tests = ['server/test/api.test.ts', 'src/test/view.test.ts'];
+    const root = repository({ 'bunfig.toml': '', 'src/test/setup.ts': '', 'src/test/view.test.tsx': 'export {};\n', 'server/test/api.test.ts': 'export {};\n' });
+    const tests = ['server/test/api.test.ts', 'src/test/view.test.tsx'];
+    const dom = domTests(root, tests);
     writeFileSync(join(root, 'src/test/setup.ts'), 'export {};\n');
-    expect(affectedTests(root, tests, 'HEAD', getsDom)).toEqual(['src/test/view.test.ts']);
+    expect(affectedTests(root, tests, 'HEAD', (test) => dom.has(test))).toEqual(['src/test/view.test.tsx']);
     writeFileSync(join(root, 'bunfig.toml'), '[test]\n');
-    expect(affectedTests(root, tests, 'HEAD', getsDom)).toEqual(tests);
+    expect(affectedTests(root, tests, 'HEAD', (test) => dom.has(test))).toEqual(tests);
   });
 });
 
@@ -266,5 +267,21 @@ describe('the memory a test run may use', () => {
     expect(nextAdmitted(['big', 'mid'], [600], 4, 1_000, expected)).toBe(-1);
     expect(nextAdmitted(['small'], [200, 200], 2, 10_000, expected)).toBe(-1);
     expect(nextAdmitted([], [], 2, 10_000, expected)).toBe(-1);
+  });
+});
+
+describe('the tests that get a DOM', () => {
+  it('gives one to every interface test except those whose imports stay in the platform-neutral core', () => {
+    const root = repository({
+      'src/core/parse.ts': 'export const parse = 1;\n',
+      'src/store/store.ts': "import '../core/parse.ts';\nexport const store = 1;\n",
+      'src/test/helper.ts': "import '../store/store.ts';\n",
+      'src/test/core.test.ts': "import '../core/parse.ts';\n",
+      'src/test/store.test.ts': "import './helper.ts';\n",
+      'src/test/view.test.tsx': "import '../core/parse.ts';\n",
+      'server/test/api.test.ts': "import '../../src/store/store.ts';\n",
+      'src/test/shebang.test.ts': "#!/usr/bin/env bun\nconst id = <T,>(value: T): T => value;\nimport '../core/parse.ts';\nexport { id };\n",
+    });
+    expect([...domTests(root, ['src/test/core.test.ts', 'src/test/store.test.ts', 'src/test/view.test.tsx', 'server/test/api.test.ts', 'src/test/shebang.test.ts'])].sort()).toEqual(['src/test/store.test.ts', 'src/test/view.test.tsx']);
   });
 });

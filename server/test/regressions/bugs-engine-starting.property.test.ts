@@ -6,7 +6,7 @@ import type { RepoPaths } from '../../git.ts';
 import { git, gitOk } from '../../git.ts';
 import { createRunEngine, type PlaceOps, type RunEngine } from '../../runs/engine.ts';
 import { placeName, type PlaceLaunch } from '../../runs/places.ts';
-import { FAKE_AGENT, INTRO, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
+import { FAKE_AGENT, INTRO, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace, FAKE_SBX } from '../helpers.ts';
 
 const OPTIONS = { pollMs: 10, killGraceMs: 500 };
 
@@ -137,7 +137,7 @@ describe('give an isolated run its slot once its place is ready (3e77d00)', () =
       fc.asyncProperty(delays, async (delay) => {
         for (const count of [1, 2, 3]) {
           cleanups.push(installFakeClaude());
-          const ws = makeWorkspace({ agents: { claude: { isolation: 'sandbox' } } });
+          const ws = makeWorkspace({ agents: { claude: { isolation: 'sandbox' } }, sandbox: { sbx: FAKE_SBX } });
           cleanups.push(ws.cleanup);
           const engine = await engineOf(ws, { ...OPTIONS, places: standInPlaces(delay) });
           const runs: Run[] = [];

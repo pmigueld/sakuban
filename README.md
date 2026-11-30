@@ -35,7 +35,7 @@ Requires [Bun](https://bun.sh) and git, on macOS or Linux. Windows is not suppor
 | macOS | Xcode Command Line Tools: `xcode-select --install` |
 | Fedora | `sudo dnf install git procps-ng webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel gcc gcc-c++` |
 | Debian, Ubuntu | `sudo apt install git procps build-essential libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev` |
-| Arch | `sudo pacman -S --needed git procps-ng base-devel webkit2gtk-4.1 openssl libappindicator-gtk3 librsvg xdotool` |
+| Arch | `sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool` |
 | Immutable Fedora, such as Bazzite or Silverblue | Nothing on the host but Bun and Rust. The packages go in a distrobox, see [Desktop app](#desktop-app) |
 
 The packages are needed for the desktop app only: `bun run dev` needs Bun and git.
@@ -46,7 +46,7 @@ bun run doctor         # read-only: reports what is missing and changes nothing
 bun run dev            # http://localhost:3000, on this repository's own spec/
 ```
 
-The desktop app and the TLA+ model checks also need [Rust](https://rustup.rs). The toolchain is pinned to 1.93.1 in `rust-toolchain.toml`, so `rustup` installs that version the first time it is needed. `mise install` installs the pinned Bun, Rust and `tla-mc` from `mise.toml`, if you use [mise](https://mise.jdx.dev).
+The desktop app and the TLA+ model checks also need [Rust](https://rustup.rs). The toolchain is pinned to 1.93.1 in `rust-toolchain.toml`, and `rustup` reads that file itself, so it installs that version the first time it is needed. `mise install` installs the pinned Bun and `tla-mc` from `mise.toml`, if you use [mise](https://mise.jdx.dev); Rust is left to `rustup`.
 
 To open another project, point Sakuban at its folder. The project needs a `spec/` folder of markdown files; Sakuban offers to create the first chapter if there is none.
 
@@ -87,7 +87,7 @@ bun run desktop:dev                               # in the repository, from insi
 
 The container shares your home folder, so Bun and Rust are not installed in it: the copies in `~/.bun` and `~/.cargo` on the host are used there. If `bun` or `cargo` is not found inside the container, add `~/.bun/bin` and `~/.cargo/bin` to its `PATH`.
 
-Open a project with File → Open Folder, by dropping its folder on the app's icon, or by naming it: `open -a Sakuban /path/to/project` on macOS, and `sakuban /path/to/project` on Linux, where `sakuban` is the app's binary (`src-tauri/target/release/sakuban` in a build). The app starts in the folder that was open last.
+Open a project with File → Open Folder, or by naming it: `open -a Sakuban /path/to/project` on macOS, and `sakuban /path/to/project` on Linux, where `sakuban` is the app's binary (`src-tauri/target/release/sakuban` in a build). On macOS a folder can also be dropped on the app's icon. The app starts in the folder that was open last.
 
 The build is for the machine it was made on and is not signed for distribution. Signing and updates are not done yet, and neither are Windows builds. How the app is put together, and what the page inside it may and may not do, is in [`spec/06-desktop.md`](spec/06-desktop.md).
 

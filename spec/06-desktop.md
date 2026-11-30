@@ -82,7 +82,7 @@ Choosing a project's specification folder opens the project, as in [[05-server#p
 
 If a folder cannot be opened, nothing is open and the welcome page says why. The folders opened recently are kept in `desktop.json` in the author's Sakuban folder; folders that no longer exist are not offered.
 
-On Linux the menu is the one GTK draws, and the File menu holds Quit (Ctrl+Q) and Close Window as the app's own items, because the GTK menu backend does not implement the predefined items for them. Undo and Redo are not in the Linux menu; the page handles those keys itself.
+On Linux the menu is the one GTK draws, and the File menu holds Quit (Ctrl+Q) and Close Window as the app's own items, because the GTK menu backend does not implement the predefined items for them. Cut, Copy, Paste and Select All run WebKitGTK's own editing commands, because GTK's predefined versions do nothing without libxdo and never on Wayland. Undo and Redo are not in the Linux menu; the page handles those keys itself.
 
 ## Environment <!-- section:id="desktop-environment" status="done" -->
 

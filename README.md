@@ -35,7 +35,7 @@ Requires [Bun](https://bun.sh) and git, on macOS or Linux. Windows is not suppor
 | macOS | Xcode Command Line Tools: `xcode-select --install` |
 | Fedora | `sudo dnf install git procps-ng webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel gcc gcc-c++` |
 | Debian, Ubuntu | `sudo apt install git procps build-essential libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev` |
-| Arch | `sudo pacman -S --needed webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool` |
+| Arch | `sudo pacman -S --needed git procps-ng webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool` |
 | Immutable Fedora, such as Bazzite or Silverblue | Nothing on the host but Bun and Rust. The packages go in a distrobox, see [Desktop app](#desktop-app) |
 
 The packages are needed for the desktop app only: `bun run dev` needs Bun and git.

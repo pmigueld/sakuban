@@ -23,7 +23,7 @@
     "test:changed": "bun scripts/test.ts --changed",
     "test:desktop": "cargo test --manifest-path src-tauri/Cargo.toml",
     "test:watch": "bun scripts/test.ts --watch",
-    "bench": "vitest bench --run"
+    "bench": "bun bench/run.ts"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.0",

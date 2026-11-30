@@ -9,7 +9,8 @@ const { prettyDOM } = await import('@testing-library/dom');
 Object.defineProperty(window.Node.prototype, Bun.inspect.custom, {
   configurable: true,
   value(this: Node) {
-    return prettyDOM(this as Element, 7000, { highlight: false }) || this.nodeName;
+    if (this.nodeType === Node.ELEMENT_NODE || this.nodeType === Node.DOCUMENT_NODE) return prettyDOM(this as Element, 7000, { highlight: false }) || this.nodeName;
+    return this.textContent ? `${this.nodeName} ${JSON.stringify(this.textContent.slice(0, 200))}` : this.nodeName;
   },
 });
 
@@ -33,15 +34,10 @@ if (typeof window !== 'undefined') {
     }),
   });
 
-  if (!window.requestAnimationFrame) {
-    window.requestAnimationFrame = (callback: FrameRequestCallback) => {
-      return setTimeout(() => callback(performance.now()), 16) as unknown as number;
-    };
-  }
-  if (!window.cancelAnimationFrame) {
-    window.cancelAnimationFrame = (id: number) => {
-      clearTimeout(id);
-    };
+  const nextFrame = (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 16) as unknown as number;
+  const cancelFrame = (id: number) => clearTimeout(id);
+  for (const scope of new Set<object>([window, globalThis])) {
+    Object.assign(scope, { requestAnimationFrame: nextFrame, cancelAnimationFrame: cancelFrame });
   }
 }
 

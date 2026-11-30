@@ -212,10 +212,6 @@ function installViewport(options: { innerHeight?: number } = {}): void {
   SIZED.cardHeights = new Map<string, number>();
   SIZED.laidOut = true;
   override(window, 'innerHeight', { value: SIZED.innerHeight, writable: true });
-  override(window, 'requestAnimationFrame', {
-    value: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 16) as unknown as number,
-  });
-  override(window, 'cancelAnimationFrame', { value: (id: number) => clearTimeout(id) });
   override(globalThis, 'ResizeObserver', { value: FakeResizeObserver as unknown as typeof ResizeObserver });
   override(HTMLElement.prototype, 'offsetHeight', {
     get(this: HTMLElement) {

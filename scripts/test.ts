@@ -74,9 +74,11 @@ const run = openRun();
 const env = { ...process.env, ...run.env, [DOM_FILES_ENV]: [...dom].join('\n') };
 
 if (watch) {
-  const child = Bun.spawn([process.execPath, 'test', '--watch', '--isolate', ...passed, ...files.map((file) => `./${file}`)], { cwd: ROOT, env, stdio: ['inherit', 'inherit', 'inherit'] });
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal));
+  workerShare();
+  const child = Bun.spawn([process.execPath, 'test', '--watch', '--isolate', ...passed, ...files.map((file) => `./${file}`)], { cwd: ROOT, env, stdio: ['inherit', 'inherit', 'inherit'], detached: true });
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => killGroup(child.pid, signal));
   const code = await child.exited;
+  killGroup(child.pid, 'SIGKILL');
   run.remove();
   process.exit(code);
 }

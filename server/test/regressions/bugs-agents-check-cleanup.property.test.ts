@@ -252,8 +252,13 @@ describe('wait for a check’s cleanup before letting the workspace go, stop a g
               process.kill(-leaderProc.pid!, 'SIGKILL');
             } catch {}
           });
-          await waitFor(() => existsSync(ready), 'the leader to start its child');
-          const childPid = JSON.parse(readFileSync(ready, 'utf8')) as number;
+          const childPid = await waitFor(() => {
+            try {
+              return JSON.parse(readFileSync(ready, 'utf8')) as number;
+            } catch {
+              return undefined;
+            }
+          }, 'the leader to start its child and write its id');
           await waitFor(() => !alive(leaderProc.pid!), 'the leader to exit');
           expect(alive(childPid)).toBe(true);
 

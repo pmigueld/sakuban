@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { Run } from '../../src/core/types.ts';
 import { createRunEngine, type RunEngine } from '../runs/engine.ts';
-import { FIXTURES, INTRO, OTHER, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
+import { FIXTURES, INTRO, OTHER, finished, installFakeClaude, makeWorkspace, waitFor, writtenPid, type TestWorkspace } from './helpers.ts';
 
 const OPTIONS = { pollMs: 10, killGraceMs: 300 };
 
@@ -305,8 +305,7 @@ describe('the check command', () => {
     host.stdout!.on('data', (chunk) => (output += chunk));
     const id = (await waitFor(() => /ready (\S+)/.exec(output)?.[1], 'the host to run a check', 30_000))!;
     const left = JSON.parse(readFileSync(join(ws.ctx.stateDir, `${id}.script.json`), 'utf8')) as { pid: number };
-    await waitFor(() => existsSync(ready), 'the child to start');
-    orphan = Number(readFileSync(ready, 'utf8'));
+    orphan = await waitFor(() => writtenPid(ready), 'the child to start');
     await waitFor(() => !alive(left.pid), 'the leader to exit');
     host.kill('SIGKILL');
     await new Promise((resolve) => host.once('exit', resolve));

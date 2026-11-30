@@ -19,7 +19,7 @@ function readLimit(path: string): string | undefined {
 }
 
 const totalMb = Math.floor(totalmem() / 1048576);
-const machineMb = process.platform === 'linux' ? effectiveMemoryMb(totalMb, cgroupLimitPaths(readLimit('/proc/self/cgroup') ?? '', readLimit('/proc/self/mountinfo') ?? '').map(readLimit)) : totalMb;
+const machineMb = process.platform === 'linux' ? effectiveMemoryMb(totalMb, cgroupLimitPaths(readLimit('/proc/self/cgroup') ?? '').map(readLimit)) : totalMb;
 
 type Result = { file: string; code: number; ms: number; mb: number; cpuMs: number; stdout: string; stderr: string; output: string; pass: number; fail: number; hung: boolean };
 type FileRecord = { ms: number; mb: number };

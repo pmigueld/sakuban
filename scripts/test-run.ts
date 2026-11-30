@@ -350,101 +350,25 @@ export function effectiveMemoryMb(totalMb: number, limits: (string | null | unde
 }
 
 const CGROUP_ROOT = '/sys/fs/cgroup';
-const CGROUP_FALLBACK = [join(CGROUP_ROOT, 'memory.max'), join(CGROUP_ROOT, 'memory', 'memory.limit_in_bytes')];
+const ROOT_LIMIT_FILES = [join(CGROUP_ROOT, 'memory.max'), join(CGROUP_ROOT, 'memory', 'memory.limit_in_bytes')];
 
-export type Mount = { root: string; point: string; fstype: string; superOptions: string[] };
-
-function unescapeMount(text: string): string {
-  return text.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(Number.parseInt(octal, 8)));
-}
-
-export function parseMountinfo(text: string): Mount[] {
-  const mounts: Mount[] = [];
-  for (const line of text.split('\n')) {
-    const fields = line.trim().split(' ');
-    const separator = fields.indexOf('-', 6);
-    if (separator === -1 || fields.length < separator + 3) continue;
-    mounts.push({
-      root: unescapeMount(fields[3]),
-      point: unescapeMount(fields[4]),
-      fstype: fields[separator + 1],
-      superOptions: (fields[separator + 3] ?? '').split(','),
-    });
-  }
-  return mounts;
-}
-
-function segments(path: string): string[] {
-  return path.split('/').filter((part) => part !== '');
-}
-
-function isUnder(point: string, dir: string): boolean {
-  return point === dir || point.startsWith(`${dir}/`);
-}
-
-function visibleMounts(mounts: Mount[]): Mount[] {
-  const latest = mounts.filter((mount, index) => !mounts.slice(index + 1).some((later) => later.point === mount.point));
-  const atRoot = latest.filter((mount) => mount.point === CGROUP_ROOT);
-  return latest.filter((mount) => {
-    if (isUnder(mount.point, '/run/host')) return false;
-    return isUnder(mount.point, CGROUP_ROOT) || !atRoot.some((home) => home.fstype === mount.fstype);
-  });
-}
-
-function confined(parts: string[]): string[] | undefined {
-  const kept: string[] = [];
-  for (const part of parts) {
-    if (part === '.') continue;
-    if (part !== '..') kept.push(part);
-    else if (kept.length === 0) return undefined;
-    else kept.pop();
-  }
-  return kept;
-}
-
-function walkUp(base: string, parts: string[], file: string): string[] {
+function walkUp(base: string, cgroup: string, file: string): string[] {
+  const parts = cgroup.split('/').filter((part) => part !== '' && part !== '.' && part !== '..');
   const files: string[] = [];
-  for (let depth = parts.length; depth >= 0; depth -= 1) {
-    const inside = confined(parts.slice(0, depth));
-    if (inside !== undefined) files.push(join(base, ...inside, file));
-  }
-  return [...new Set(files)];
+  for (let depth = parts.length; depth >= 0; depth -= 1) files.push(join(base, ...parts.slice(0, depth), file));
+  return files;
 }
 
-function locate(mounts: Mount[], cgroup: string, canonical: string): { base: string; parts: string[] } {
-  const parts = segments(cgroup);
-  let found: Mount | undefined;
-  let depth = -1;
-  for (const mount of mounts) {
-    const root = segments(mount.root);
-    const prefix = root.length <= parts.length && root.every((part, index) => part === parts[index]);
-    if (prefix && root.length >= depth) {
-      found = mount;
-      depth = root.length;
-    }
-  }
-  if (found === undefined) return { base: canonical, parts };
-  return { base: found.point, parts: parts.slice(depth) };
-}
-
-export function cgroupLimitPaths(text: string, mountinfo = ''): string[] {
-  const mounts = visibleMounts(parseMountinfo(mountinfo));
-  const unified = mounts.filter((mount) => mount.fstype === 'cgroup2');
-  const memory = mounts.filter((mount) => mount.fstype === 'cgroup' && mount.superOptions.includes('memory'));
+export function cgroupLimitPaths(text: string): string[] {
   const files: string[] = [];
   for (const line of text.split('\n')) {
     const match = /^\d+:([^:]*):(.*)$/.exec(line.trim());
     if (match === null) continue;
     const [, controllers, cgroup] = match;
-    if (controllers === '') {
-      const { base, parts } = locate(unified, cgroup, CGROUP_ROOT);
-      files.push(...walkUp(base, parts, 'memory.max'));
-    } else if (controllers.split(',').includes('memory')) {
-      const { base, parts } = locate(memory, cgroup, join(CGROUP_ROOT, 'memory'));
-      files.push(...walkUp(base, parts, 'memory.limit_in_bytes'));
-    }
+    if (controllers === '') files.push(...walkUp(CGROUP_ROOT, cgroup, 'memory.max'));
+    else if (controllers.split(',').includes('memory')) files.push(...walkUp(join(CGROUP_ROOT, 'memory'), cgroup, 'memory.limit_in_bytes'));
   }
-  return files.length > 0 ? files : CGROUP_FALLBACK;
+  return [...new Set([...files, ...ROOT_LIMIT_FILES])];
 }
 
 export function nextAdmitted(queue: string[], inFlightMb: number[], slots: number, budgetMb: number, expectedMb: (file: string) => number): number {

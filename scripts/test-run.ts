@@ -349,6 +349,28 @@ export function effectiveMemoryMb(totalMb: number, limits: (string | null | unde
   return Math.min(totalMb, ...capped);
 }
 
+const CGROUP_ROOT = '/sys/fs/cgroup';
+const CGROUP_FALLBACK = [join(CGROUP_ROOT, 'memory.max'), join(CGROUP_ROOT, 'memory', 'memory.limit_in_bytes')];
+
+function walkUp(base: string, cgroup: string, file: string): string[] {
+  const parts = cgroup.split('/').filter((part) => part !== '');
+  const files: string[] = [];
+  for (let depth = parts.length; depth >= 0; depth -= 1) files.push(join(base, ...parts.slice(0, depth), file));
+  return files;
+}
+
+export function cgroupLimitPaths(text: string): string[] {
+  const files: string[] = [];
+  for (const line of text.split('\n')) {
+    const match = /^\d+:([^:]*):(.*)$/.exec(line.trim());
+    if (match === null) continue;
+    const [, controllers, cgroup] = match;
+    if (controllers === '') files.push(...walkUp(CGROUP_ROOT, cgroup, 'memory.max'));
+    else if (controllers.split(',').includes('memory')) files.push(...walkUp(join(CGROUP_ROOT, 'memory'), cgroup, 'memory.limit_in_bytes'));
+  }
+  return files.length > 0 ? files : CGROUP_FALLBACK;
+}
+
 export function nextAdmitted(queue: string[], inFlightMb: number[], slots: number, budgetMb: number, expectedMb: (file: string) => number): number {
   if (queue.length === 0 || inFlightMb.length >= slots) return -1;
   if (inFlightMb.length === 0) return 0;

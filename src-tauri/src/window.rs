@@ -56,7 +56,10 @@ fn build_menu(app: &AppHandle, recent: &[desk::Recent]) -> tauri::Result<Menu<Wr
     let clear = MenuItemBuilder::with_id(CLEAR_RECENT, "Clear Menu").enabled(!recent.is_empty()).build(app)?;
     let recent_menu = recent_menu.item(&clear).build()?;
 
-    let file = SubmenuBuilder::new(app, "File").item(&open).item(&recent_menu).separator().close_window().build()?;
+    let file = SubmenuBuilder::new(app, "File").item(&open).item(&recent_menu).separator().close_window();
+    #[cfg(not(target_os = "macos"))]
+    let file = file.separator().quit();
+    let file = file.build()?;
     let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
     let view = SubmenuBuilder::new(app, "View").fullscreen().build()?;
     let window = SubmenuBuilder::new(app, "Window").minimize().maximize().build()?;

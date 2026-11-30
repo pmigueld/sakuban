@@ -449,6 +449,40 @@ describe('the memory a test run may use', () => {
     expect(cgroupLimitPaths(text, 'garbage\n no mounts here\n')).toEqual(today);
     expect(cgroupLimitPaths(text, HOST_SD_MOUNT)).toEqual(today);
   });
+
+  it('reads the mount that shadows an earlier one at its point, and never the copies under /run/host, in the distrobox sample', () => {
+    expect(cgroupLimitPaths('0::/\n', DISTROBOX_OVERMOUNTS)).toEqual(['/sys/fs/cgroup/memory.max']);
+    expect(cgroupLimitPaths('0::/user.slice/app.slice\n', DISTROBOX_OVERMOUNTS)).toEqual([
+      '/sys/fs/cgroup/user.slice/app.slice/memory.max',
+      '/sys/fs/cgroup/user.slice/memory.max',
+      '/sys/fs/cgroup/memory.max',
+    ]);
+  });
+
+  it('takes the mount that shadows another at its point, not the one it covers', () => {
+    const covered = '60 40 0:50 /tenant /mnt/shared rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
+    const shadow = '61 40 0:51 / /mnt/shared rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
+    expect(cgroupLimitPaths('0::/tenant/job\n', `${covered}\n${shadow}`)).toEqual(['/mnt/shared/tenant/job/memory.max', '/mnt/shared/tenant/memory.max', '/mnt/shared/memory.max']);
+  });
+
+  it('drops a copy of the root cgroup under /run/host, or at any point outside /sys/fs/cgroup, when /sys/fs/cgroup has one of its type', () => {
+    const copies = `${HOST_V2_MOUNT}\n${RUN_HOST_V2_MOUNT}\n${OTHER_V2_MOUNT}`;
+    expect(cgroupLimitPaths('0::/user.slice\n', copies)).toEqual(['/sys/fs/cgroup/user.slice/memory.max', '/sys/fs/cgroup/memory.max']);
+  });
+
+  it('takes the sub-hierarchy mount that holds the process, whichever of two sibling mounts comes first', () => {
+    const expected = ['/mnt/tenant/job/memory.max', '/mnt/tenant/memory.max'];
+    expect(cgroupLimitPaths('0::/tenant/job\n', `${SIBLING_V2_MOUNT}\n${TENANT_V2_MOUNT}`)).toEqual(expected);
+    expect(cgroupLimitPaths('0::/tenant/job\n', `${TENANT_V2_MOUNT}\n${SIBLING_V2_MOUNT}`)).toEqual(expected);
+    expect(cgroupLimitPaths('0::/sibling/job\n', `${TENANT_V2_MOUNT}\n${SIBLING_V2_MOUNT}`)).toEqual(['/mnt/sibling/job/memory.max', '/mnt/sibling/memory.max']);
+  });
+
+  it('rejects a candidate whose ".." would leave the mount point, and reads no file outside it', () => {
+    expect(cgroupLimitPaths('0::/../../etc\n', HOST_V2_MOUNT)).toEqual(['/sys/fs/cgroup/memory.max']);
+    expect(cgroupLimitPaths('0::/../../etc\n', REMAPPED_V2_MOUNT)).toEqual(['/sys/fs/cgroup/memory.max']);
+    expect(cgroupLimitPaths('0::/docker/job/../../../../etc/x\n', REMAPPED_V2_MOUNT)).toEqual(['/sys/fs/cgroup/memory.max']);
+    expect(cgroupLimitPaths('4:memory:/../../etc\n', V1_MEMORY_MOUNT)).toEqual(['/cgroups/mem/memory.limit_in_bytes']);
+  });
 });
 
 const HOST_V2_MOUNT = '57 55 0:32 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:10 - cgroup2 cgroup2 rw,seclabel,nsdelegate,memory_recursiveprot,memory_hugetlb_accounting';
@@ -462,6 +496,15 @@ const HYBRID_MOUNTS = [
   '29 28 0:27 / /sys/fs/cgroup/unified rw,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup2 rw,nsdelegate',
   '30 28 0:28 / /sys/fs/cgroup/memory rw,nosuid,nodev,noexec,relatime shared:10 - cgroup cgroup rw,memory',
 ].join('\n');
+const DISTROBOX_OVERMOUNTS = [
+  '1761 1759 0:32 /../../../../../.. /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:1661 master:10 - cgroup2 cgroup2 rw,seclabel,nsdelegate,memory_recursiveprot,memory_hugetlb_accounting',
+  '2152 2150 0:32 /../../../../../.. /run/host/sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:1691 master:10 - cgroup2 cgroup2 rw,seclabel,nsdelegate,memory_recursiveprot,memory_hugetlb_accounting',
+  '2438 1761 0:32 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:1662 - cgroup2 cgroup2 rw,seclabel,nsdelegate,memory_recursiveprot,memory_hugetlb_accounting',
+].join('\n');
+const RUN_HOST_V2_MOUNT = '2152 2150 0:32 / /run/host/sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
+const OTHER_V2_MOUNT = '70 57 0:60 / /mnt/other rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
+const SIBLING_V2_MOUNT = '50 40 0:40 /sibling /mnt/sibling rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
+const TENANT_V2_MOUNT = '51 40 0:41 /tenant /mnt/tenant rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate';
 
 describe('the tests that get a DOM', () => {
   it('gives one to every interface test except those whose imports stay in the platform-neutral core', () => {

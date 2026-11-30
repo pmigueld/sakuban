@@ -225,10 +225,13 @@ describe('the test files a run selects', () => {
     expect(args.filters).toEqual(['./a.test.ts']);
     expect(args.passed).toEqual(['--test-name-pattern', 'alpha', '-t', 'beta', '--bail']);
     expect(args.changed).toBe('main');
-    expect(args.bail).toBe(true);
+    expect(args.bail).toBe(1);
     const spaced = parseTestArgs(['--changed', 'origin/develop', '--bail', '2', 'server/test/a.test.ts'], (token) => token === 'origin/develop');
     expect(spaced.changed).toBe('origin/develop');
     expect(spaced.passed).toEqual(['--bail=2']);
+    expect(spaced.bail).toBe(2);
+    expect(parseTestArgs(['--bail=3']).bail).toBe(3);
+    expect(parseTestArgs([]).bail).toBeUndefined();
     expect(spaced.filters).toEqual(['server/test/a.test.ts']);
     expect(parseTestArgs(['--changed', 'server/test/a.test.ts']).filters).toEqual(['server/test/a.test.ts']);
   });
@@ -244,6 +247,12 @@ describe('the test files a run selects', () => {
     });
     writeFileSync(join(root, 'src/changed.ts'), 'export const x = 2;\n');
     expect(affectedTests(root, ['src/test/a.test.ts', 'src/test/b.test.ts', 'src/test/other.test.ts'], 'HEAD')).toEqual(['src/test/a.test.ts', 'src/test/b.test.ts']);
+  });
+
+  it('follows an import written as a template into every file of the folder it names', () => {
+    const root = repository({ 'src/lib/dep.ts': 'export const x = 1;\n', 'src/lib/other.ts': 'export const y = 1;\n', 'src/test/loads.test.ts': 'const name = "dep";\nawait import(`../lib/${name}.ts`);\n' });
+    writeFileSync(join(root, 'src/lib/dep.ts'), 'export const x = 2;\n');
+    expect(affectedTests(root, ['src/test/loads.test.ts'], 'HEAD')).toEqual(['src/test/loads.test.ts']);
   });
 
   it('runs a test whose import was deleted, though the import no longer resolves', () => {
@@ -268,7 +277,12 @@ describe('what a file’s run reports', () => {
     const output = 'bun test v1.4.4 (x)\n\nsrc/test/a.test.ts:\n12 pass\n(pass) one [1.00ms]\n\n 1 pass\n 0 fail\nRan 1 test across 1 file. [5.00ms]\n';
     expect(lastCount(output, 'pass')).toBe(1);
     expect(lastCount(output, 'fail')).toBe(0);
-    expect(diagnostics(output).trim()).toBe('12 pass');
+    expect(diagnostics(output, 'src/test/a.test.ts').trim()).toBe('12 pass');
+  });
+
+  it('keeps what a test printed that only looks like Bun’s report', () => {
+    const stderr = 'bun test v1.4.4 (x)\n\nsrc/test/a.test.ts:\nworker.test.ts:\n(pass) true diagnostic\n(pass) one [1.00ms]\n\n 1 pass\n 0 fail\nRan 1 test across 1 file. [5.00ms]\n';
+    expect(diagnostics(stderr, 'src/test/a.test.ts').trim().split('\n')).toEqual(['worker.test.ts:', '(pass) true diagnostic']);
   });
 });
 

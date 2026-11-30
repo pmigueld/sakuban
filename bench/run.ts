@@ -1,9 +1,11 @@
 import { run } from 'mitata';
-import { ROOT_ENV, openRun } from '../scripts/test-run.ts';
+import { openRun } from '../scripts/test-run.ts';
 
-if (process.env[ROOT_ENV] === undefined) {
+const CHILD_ENV = 'SAKUBAN_BENCH_RUN';
+
+if (process.env[CHILD_ENV] === undefined) {
   const own = openRun();
-  const child = Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2)], { env: { ...process.env, ...own.env }, stdio: ['inherit', 'inherit', 'inherit'] });
+  const child = Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2)], { env: { ...process.env, ...own.env, [CHILD_ENV]: own.root }, stdio: ['inherit', 'inherit', 'inherit'] });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal));
   const code = await child.exited;
   own.remove();

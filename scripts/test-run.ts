@@ -188,7 +188,14 @@ export function importsOf(root: string, file: string): string[] {
   if (!transpilers.has(loader)) transpilers.set(loader, new Bun.Transpiler({ loader }));
   const source = readFileSync(join(root, file), 'utf8').replace(/^#![^\n]*/, '');
   const found: string[] = [];
-  const templated = [...source.matchAll(/\bimport\(\s*`([^`$]+)/g)].map((match) => ({ path: match[1] }));
+  const templated = [...source.matchAll(/\bimport\(\s*`([^`$]+)(\$\{)?/g)].flatMap((match) => {
+    if (match[2] === undefined || !match[1].endsWith('/')) return [{ path: match[1] }];
+    try {
+      return readdirSync(join(root, dirname(file), match[1])).map((name) => ({ path: `${match[1]}${name}` }));
+    } catch {
+      return [{ path: match[1] }];
+    }
+  });
   for (const scanned of [...transpilers.get(loader)!.scanImports(source), ...templated]) {
     const path = scanned.path.replace(/[?#].*$/, '');
     if (!path.startsWith('.') && !path.startsWith('@/')) continue;
@@ -273,15 +280,15 @@ export function domTests(given: string, tests: string[]): Set<string> {
 }
 
 const VALUE_FLAGS = new Set(['-t', '--test-name-pattern', '--timeout', '--rerun-each', '--retry', '--seed', '--reporter', '--reporter-outfile', '--coverage-reporter', '--coverage-dir', '--max-concurrency', '--preload', '--define', '-d']);
-const BUN_REPORT = /^(bun test v.*|\S.*\.(test|spec)\.\w+:|\((pass|skip|todo)\) .*|\s+\d+ (pass|fail|skip|todo|error|errors|snapshots?|expect\(\) calls)|Ran \d+ tests? across \d+ files?\..*|\s*)$/;
+const BUN_REPORT = /^(bun test v\d.*|\((pass|skip|todo)\) .* \[\d+(\.\d+)?m?s\]|\s+\d+ (pass|fail|skip|todo|error|errors|snapshots?|expect\(\) calls)|Ran \d+ tests? across \d+ files?\. \[.*\]|\s*)$/;
 
-export type TestArgs = { filters: string[]; passed: string[]; changed: string | undefined; bail: boolean; watch: boolean };
+export type TestArgs = { filters: string[]; passed: string[]; changed: string | undefined; bail: number | undefined; watch: boolean };
 
 export function parseTestArgs(args: string[], isRef: (token: string) => boolean = () => false): TestArgs {
   const filters: string[] = [];
   const passed: string[] = [];
   let changed: string | undefined;
-  let bail = false;
+  let bail: number | undefined;
   let watch = false;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -292,9 +299,14 @@ export function parseTestArgs(args: string[], isRef: (token: string) => boolean 
     else if (arg.startsWith('--parallel') || arg === '--isolate' || arg === '--no-isolate') continue;
     else if (VALUE_FLAGS.has(arg)) passed.push(arg, args[++index] ?? '');
     else if (arg.startsWith('-')) {
-      if (arg === '--bail' || arg.startsWith('--bail=')) bail = true;
-      if (arg === '--bail' && /^[1-9]\d*$/.test(args[index + 1] ?? '')) passed.push(`--bail=${args[++index]}`);
-      else passed.push(arg);
+      if (arg === '--bail' && /^[1-9]\d*$/.test(args[index + 1] ?? '')) {
+        bail = Number(args[++index]);
+        passed.push(`--bail=${bail}`);
+      } else {
+        if (arg === '--bail') bail = 1;
+        else if (arg.startsWith('--bail=')) bail = Math.max(1, Number.parseInt(arg.slice('--bail='.length), 10) || 1);
+        passed.push(arg);
+      }
     } else filters.push(arg);
   }
   return { filters, passed, changed, bail, watch };
@@ -304,10 +316,11 @@ export function lastCount(output: string, word: 'pass' | 'fail'): number {
   return Number([...output.matchAll(new RegExp(`^\\s*(\\d+) ${word}$`, 'gm'))].at(-1)?.[1] ?? 0);
 }
 
-export function diagnostics(output: string): string {
-  return output
+export function diagnostics(stderr: string, file: string): string {
+  const header = new Set([`${file}:`, `./${file}:`]);
+  return stderr
     .split('\n')
-    .filter((line) => !BUN_REPORT.test(line))
+    .filter((line) => !header.has(line) && !BUN_REPORT.test(line))
     .join('\n');
 }
 

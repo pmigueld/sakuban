@@ -149,7 +149,7 @@ async function runFile(file: string): Promise<Result> {
     stderr,
     output,
     pass: lastCount(stderr, 'pass'),
-    fail: lastCount(stderr, 'fail') + (hung ? 1 : 0),
+    fail: hung ? Math.max(1, lastCount(stderr, 'fail')) : Math.max(lastCount(stderr, 'fail'), code === 0 ? 0 : 1),
     hung,
   };
 }
@@ -159,10 +159,10 @@ function report(result: Result): void {
   if (result.code !== 0) {
     process.stderr.write(result.output.endsWith('\n') ? result.output : `${result.output}\n`);
     if (result.hung) process.stderr.write(`${result.file}: stopped after ${FILE_DEADLINE_MS / 1000}s without finishing\n`);
-    if (bail) stopping = true;
+    if (bail !== undefined && results.reduce((sum, each) => sum + each.fail, 0) >= bail) stopping = true;
     return;
   }
-  const said = [result.stdout.trimEnd(), diagnostics(result.stderr).trim()].filter(Boolean).join('\n');
+  const said = [result.stdout.trimEnd(), diagnostics(result.stderr, result.file).trim()].filter(Boolean).join('\n');
   process.stderr.write(`${result.file}: ${result.pass} pass [${(result.ms / 1000).toFixed(1)}s, ${result.mb} MB]\n${said === '' ? '' : `${said}\n`}`);
 }
 

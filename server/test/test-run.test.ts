@@ -4,7 +4,7 @@ import { basename, delimiter, join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { DEFAULT_FILE_MB, affectedTests, diagnostics, domTests, effectiveMemoryMb, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
+import { DEFAULT_FILE_MB, affectedTests, cgroupLimitPaths, diagnostics, domTests, effectiveMemoryMb, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
 
 const made: string[] = [];
 
@@ -331,6 +331,51 @@ describe('the memory a test run may use', () => {
     expect(effectiveMemoryMb(2_048, ['17179869184', null])).toBe(2_048);
     expect(effectiveMemoryMb(4_096, ['garbage', null])).toBe(4_096);
     expect(effectiveMemoryMb(4_096, [])).toBe(4_096);
+  });
+
+  it('lists the limit files of a cgroup v2 process and of each ancestor, so a parent’s cap is read past an unlimited leaf', () => {
+    const paths = cgroupLimitPaths('0::/user.slice/app.slice/scope.scope\n');
+    expect(paths).toEqual([
+      '/sys/fs/cgroup/user.slice/app.slice/scope.scope/memory.max',
+      '/sys/fs/cgroup/user.slice/app.slice/memory.max',
+      '/sys/fs/cgroup/user.slice/memory.max',
+      '/sys/fs/cgroup/memory.max',
+    ]);
+    const files: Record<string, string> = { [paths[0]]: 'max\n', [paths[1]]: '4294967296\n' };
+    expect(effectiveMemoryMb(16_384, paths.map((path) => files[path]))).toBe(4_096);
+  });
+
+  it('lists the limit files of a cgroup v1 process under the memory controller, also when controllers are combined', () => {
+    expect(cgroupLimitPaths('5:cpu,memory:/x/y\n4:cpuset:/\n')).toEqual([
+      '/sys/fs/cgroup/memory/x/y/memory.limit_in_bytes',
+      '/sys/fs/cgroup/memory/x/memory.limit_in_bytes',
+      '/sys/fs/cgroup/memory/memory.limit_in_bytes',
+    ]);
+  });
+
+  it('lists only the root limit file for the root cgroup', () => {
+    expect(cgroupLimitPaths('0::/\n')).toEqual(['/sys/fs/cgroup/memory.max']);
+    expect(cgroupLimitPaths('4:memory:/\n')).toEqual(['/sys/fs/cgroup/memory/memory.limit_in_bytes']);
+  });
+
+  it('falls back to the two fixed limit files for text it cannot parse', () => {
+    const fallback = ['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes'];
+    expect(cgroupLimitPaths('')).toEqual(fallback);
+    expect(cgroupLimitPaths('garbage\nno colons here\n')).toEqual(fallback);
+  });
+
+  it('lists both walks on a hybrid host, which names its v1 controllers and its v2 path together', () => {
+    const paths = cgroupLimitPaths('12:memory:/legacy/app\n0::/user.slice/scope.scope\n');
+    expect(paths).toEqual([
+      '/sys/fs/cgroup/memory/legacy/app/memory.limit_in_bytes',
+      '/sys/fs/cgroup/memory/legacy/memory.limit_in_bytes',
+      '/sys/fs/cgroup/memory/memory.limit_in_bytes',
+      '/sys/fs/cgroup/user.slice/scope.scope/memory.max',
+      '/sys/fs/cgroup/user.slice/memory.max',
+      '/sys/fs/cgroup/memory.max',
+    ]);
+    const files: Record<string, string> = { '/sys/fs/cgroup/memory/legacy/memory.limit_in_bytes': '2147483648\n', '/sys/fs/cgroup/user.slice/memory.max': '4294967296\n' };
+    expect(effectiveMemoryMb(16_384, paths.map((path) => files[path]))).toBe(2_048);
   });
 });
 

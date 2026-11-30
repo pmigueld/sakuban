@@ -289,6 +289,7 @@ describe('what a file’s run reports', () => {
   it('counts the failures of a file Bun bailed out of, which prints no fail total', () => {
     expect(lastCount('src/test/a.test.ts:\n(fail) one [1.00ms]\n(fail) two [1.00ms]\nBailed out after 2 failures\nRan 2 tests across 1 file. [5.00ms]\n', 'fail')).toBe(2);
     expect(lastCount('Bailed out after 1 failure\n', 'fail')).toBe(1);
+    expect(lastCount('src/test/a.test.ts:\n 1 fail\n(fail) one [1.00ms]\n(fail) two [1.00ms]\nBailed out after 2 failures\n', 'fail')).toBe(2);
   });
 
   it('keeps what a test printed that only looks like Bun’s report', () => {

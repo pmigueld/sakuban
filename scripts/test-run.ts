@@ -314,10 +314,10 @@ export function parseTestArgs(args: string[], isRef: (token: string) => boolean 
 }
 
 export function lastCount(output: string, word: 'pass' | 'fail'): number {
+  const bailed = word === 'fail' ? [...output.matchAll(/^Bailed out after (\d+) failures?/gm)].at(-1)?.[1] : undefined;
+  if (bailed !== undefined) return Number(bailed);
   const total = [...output.matchAll(new RegExp(`^\\s*(\\d+) ${word}$`, 'gm'))].at(-1)?.[1];
-  if (total !== undefined) return Number(total);
-  const bailed = word === 'fail' ? /^Bailed out after (\d+) failures?/m.exec(output)?.[1] : undefined;
-  return bailed === undefined ? 0 : Number(bailed);
+  return total === undefined ? 0 : Number(total);
 }
 
 export function diagnostics(stderr: string, file: string): string {

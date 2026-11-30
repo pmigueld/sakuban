@@ -1,4 +1,4 @@
-import { mock, type Mock } from 'bun:test';
+import { spyOn, type Mock } from 'bun:test';
 
 export type Mocked<T> = T extends (...args: never[]) => unknown ? Mock<T> & T : { [K in keyof T]: Mocked<T[K]> };
 
@@ -41,27 +41,38 @@ export function unstubAllGlobals(): void {
 }
 
 type StorageMethod = 'getItem' | 'setItem' | 'removeItem' | 'clear' | 'key';
-const storageSpies = new Map<Storage, Map<StorageMethod, PropertyDescriptor>>();
+type StorageEntry = { original: (...args: unknown[]) => unknown; holder: Partial<Record<StorageMethod, (...args: unknown[]) => unknown>>; method: StorageMethod };
+const storageSpies = new Map<Storage, Map<StorageMethod, StorageEntry>>();
 
 export function spyOnStorage<M extends StorageMethod>(storage: Storage, method: M): Mock<Storage[M]> {
-  let originals = storageSpies.get(storage);
-  if (!originals) {
-    originals = new Map();
-    storageSpies.set(storage, originals);
+  let methods = storageSpies.get(storage);
+  if (!methods) {
+    methods = new Map();
+    storageSpies.set(storage, methods);
   }
-  if (!originals.has(method)) {
-    const value = storage[method];
-    originals.set(method, { value, writable: true, configurable: true, enumerable: true });
+  let entry = methods.get(method);
+  if (!entry) {
+    const original = storage[method] as (...args: unknown[]) => unknown;
+    const holder: StorageEntry['holder'] = { [method]: original };
+    entry = { original, holder, method };
+    methods.set(method, entry);
+    Object.defineProperty(storage, method, { configurable: true, enumerable: true, get: () => holder[method] });
   }
-  const original = originals.get(method)!.value as (...args: unknown[]) => unknown;
-  const spy = mock((...args: unknown[]) => original(...args)) as unknown as Mock<Storage[M]>;
-  Object.defineProperty(storage, method, { value: spy, writable: true, configurable: true, enumerable: true });
-  return spy;
+  const { original, holder } = entry;
+  holder[method] = original;
+  const spy = spyOn(holder as Record<M, (...args: unknown[]) => unknown>, method);
+  spy.mockImplementation(function (...args: unknown[]) {
+    return original.apply(storage, args);
+  });
+  return spy as unknown as Mock<Storage[M]>;
 }
 
 export function restoreStorageSpies(): void {
-  for (const [storage, originals] of storageSpies) {
-    for (const [method, descriptor] of originals) Object.defineProperty(storage, method, descriptor);
+  for (const [storage, methods] of storageSpies) {
+    for (const { original, holder, method } of methods.values()) {
+      holder[method] = original;
+      Object.defineProperty(storage, method, { value: original, writable: true, configurable: true, enumerable: true });
+    }
   }
   storageSpies.clear();
 }

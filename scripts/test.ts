@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { availableParallelism, totalmem } from 'node:os';
+import { availableParallelism, devNull, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DEFAULT_FILE_MB, DOM_BY_IMPORTS_ENV, isCommit, DOM_FILES_ENV, affectedTests, cgroupLimitPaths, diagnostics, discoverTests, domTests, effectiveMemoryMb, lastCount, memoryBudgetMb, nextAdmitted, openRun, parseTestArgs, runsAlive, selectTests, shareOf, withDefaultTimeout, workerCount, workersFor, workerShare } from './test-run.ts';
 
@@ -82,7 +82,7 @@ if (files.length === 0) {
 }
 
 const run = openRun();
-const env = { ...process.env, ...run.env, [DOM_FILES_ENV]: [...dom].join('\n') };
+const env = { ...process.env, ...run.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', [DOM_FILES_ENV]: [...dom].join('\n') };
 
 if (watch) {
   workerShare();

@@ -22,7 +22,7 @@ function git(root: string, args: string[]): void {
   execFileSync('git', args, {
     cwd: root,
     encoding: 'utf8',
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_AUTHOR_NAME: 'A', GIT_AUTHOR_EMAIL: 'a@example.com', GIT_COMMITTER_NAME: 'A', GIT_COMMITTER_EMAIL: 'a@example.com' },
     stdio: ['ignore', 'pipe', 'ignore'],
   });
 }

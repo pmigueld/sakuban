@@ -1,4 +1,3 @@
-import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { fireEvent, render } from '@testing-library/react';

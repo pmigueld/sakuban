@@ -1,4 +1,3 @@
-import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
 import { useEffect, useMemo, useState } from 'react';
 import { afterEach, describe, expect, it } from 'bun:test';

@@ -1,4 +1,3 @@
-import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi, type Mock } from 'bun:test';
 import { cleanup, render, screen, within } from '@testing-library/react';

@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { availableParallelism, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { DEFAULT_FILE_MB, DOM_BY_IMPORTS_ENV, DOM_FILES_ENV, affectedTests, diagnostics, discoverTests, domTests, lastCount, memoryBudgetMb, nextAdmitted, openRun, parseTestArgs, runsAlive, selectTests, shareOf, withDefaultTimeout, workerCount, workersFor, workerShare } from './test-run.ts';
+import { DEFAULT_FILE_MB, DOM_BY_IMPORTS_ENV, isCommit, DOM_FILES_ENV, affectedTests, diagnostics, discoverTests, domTests, lastCount, memoryBudgetMb, nextAdmitted, openRun, parseTestArgs, runsAlive, selectTests, shareOf, withDefaultTimeout, workerCount, workersFor, workerShare } from './test-run.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const TIMINGS = join(ROOT, 'node_modules', '.cache', 'sakuban-test-records.json');
@@ -55,7 +55,7 @@ async function collect(stream: ReadableStream<Uint8Array>, exited: Promise<unkno
   return text + decoder.decode();
 }
 
-const parsed = parseTestArgs(process.argv.slice(2));
+const parsed = parseTestArgs(process.argv.slice(2), (token) => isCommit(ROOT, token));
 const { filters, changed, bail, watch } = parsed;
 const passed = withDefaultTimeout(parsed.passed);
 let files = selectTests(ROOT, discoverTests(ROOT), filters);

@@ -1,4 +1,3 @@
-import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';

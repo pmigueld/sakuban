@@ -1,4 +1,3 @@
-import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
 import { vi } from 'bun:test';
 import { act } from 'react';

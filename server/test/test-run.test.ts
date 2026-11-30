@@ -226,6 +226,11 @@ describe('the test files a run selects', () => {
     expect(args.passed).toEqual(['--test-name-pattern', 'alpha', '-t', 'beta', '--bail']);
     expect(args.changed).toBe('main');
     expect(args.bail).toBe(true);
+    const spaced = parseTestArgs(['--changed', 'origin/develop', '--bail', '2', 'server/test/a.test.ts'], (token) => token === 'origin/develop');
+    expect(spaced.changed).toBe('origin/develop');
+    expect(spaced.passed).toEqual(['--bail=2']);
+    expect(spaced.filters).toEqual(['server/test/a.test.ts']);
+    expect(parseTestArgs(['--changed', 'server/test/a.test.ts']).filters).toEqual(['server/test/a.test.ts']);
   });
 
   it('runs a test that reaches a changed file through an import cycle', () => {

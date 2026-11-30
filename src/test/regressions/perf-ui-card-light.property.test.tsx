@@ -1,4 +1,3 @@
-import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
 import { act, memo, type PointerEvent as ReactPointerEvent } from 'react';
 import { GripVertical, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';

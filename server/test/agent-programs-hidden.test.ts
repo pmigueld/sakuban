@@ -3,8 +3,8 @@ import { findExecutable, listAgents } from '../agents.ts';
 import { makeWorkspace } from './helpers.ts';
 
 describe('the server tests run with no agent program on the path', () => {
-  it('finds no claude, codex, opencode or pi, so no test can start one that is signed in', () => {
-    for (const program of ['claude', 'codex', 'opencode', 'pi']) expect(findExecutable(program)).toBeNull();
+  it('finds no claude, codex, opencode, pi or sbx, so no test can start one that is signed in', () => {
+    for (const program of ['claude', 'codex', 'opencode', 'pi', 'sbx']) expect(findExecutable(program)).toBeNull();
   });
 
   it('still finds the programs the tests need', () => {

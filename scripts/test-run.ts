@@ -9,7 +9,7 @@ const RUN_PREFIX = 'skt-';
 const OLDER_RUN_PREFIXES = ['skr-', 'sakuban-run-'];
 const START_FILE = '.start';
 const UNKNOWN = 'unknown';
-const AGENT_PROGRAMS = new Set(['claude', 'codex', 'opencode', 'pi']);
+const AGENT_PROGRAMS = new Set(['claude', 'codex', 'opencode', 'pi', 'sbx']);
 const START = /^([0-9a-f]{10}|unknown)$/;
 
 export type Alive = (pid: number) => boolean;
@@ -188,7 +188,8 @@ export function importsOf(root: string, file: string): string[] {
   if (!transpilers.has(loader)) transpilers.set(loader, new Bun.Transpiler({ loader }));
   const source = readFileSync(join(root, file), 'utf8').replace(/^#![^\n]*/, '');
   const found: string[] = [];
-  for (const scanned of transpilers.get(loader)!.scanImports(source)) {
+  const templated = [...source.matchAll(/\bimport\(\s*`([^`$]+)/g)].map((match) => ({ path: match[1] }));
+  for (const scanned of [...transpilers.get(loader)!.scanImports(source), ...templated]) {
     const path = scanned.path.replace(/[?#].*$/, '');
     if (!path.startsWith('.') && !path.startsWith('@/')) continue;
     const wanted = path.startsWith('@/') ? join(root, path.slice(2)) : path;
@@ -246,7 +247,6 @@ const WITHOUT_DOM = new Set([
   'src/test/regressions/bugs-theme-build.property.test.ts',
 ]);
 
-const WITH_DOM = new Set(['src/test/client/layoutDefault.test.ts']);
 const PLATFORM_NEUTRAL = ['src/core/', 'src/test/'];
 export const DOM_FILES_ENV = 'SAKUBAN_TEST_DOM_FILES';
 export const DOM_BY_IMPORTS_ENV = 'SAKUBAN_TEST_DOM_BY_IMPORTS';
@@ -260,7 +260,7 @@ export function domTests(given: string, tests: string[]): Set<string> {
   };
   const needsDom = (test: string): boolean => {
     if (!test.startsWith('src/test/') || WITHOUT_DOM.has(test)) return false;
-    if (test.endsWith('.tsx') || WITH_DOM.has(test)) return true;
+    if (test.endsWith('.tsx')) return true;
     const seen = new Set([test]);
     const queue = [test];
     for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
@@ -277,7 +277,7 @@ const BUN_REPORT = /^(bun test v.*|\S.*\.(test|spec)\.\w+:|\((pass|skip|todo)\) 
 
 export type TestArgs = { filters: string[]; passed: string[]; changed: string | undefined; bail: boolean; watch: boolean };
 
-export function parseTestArgs(args: string[]): TestArgs {
+export function parseTestArgs(args: string[], isRef: (token: string) => boolean = () => false): TestArgs {
   const filters: string[] = [];
   const passed: string[] = [];
   let changed: string | undefined;
@@ -286,13 +286,15 @@ export function parseTestArgs(args: string[]): TestArgs {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--') continue;
-    if (arg === '--changed' || arg.startsWith('--changed=')) changed = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : 'HEAD';
+    if (arg === '--changed' && args[index + 1] !== undefined && !args[index + 1].startsWith('-') && isRef(args[index + 1])) changed = args[++index];
+    else if (arg === '--changed' || arg.startsWith('--changed=')) changed = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : 'HEAD';
     else if (arg === '--watch') watch = true;
     else if (arg.startsWith('--parallel') || arg === '--isolate' || arg === '--no-isolate') continue;
     else if (VALUE_FLAGS.has(arg)) passed.push(arg, args[++index] ?? '');
     else if (arg.startsWith('-')) {
       if (arg === '--bail' || arg.startsWith('--bail=')) bail = true;
-      passed.push(arg);
+      if (arg === '--bail' && /^[1-9]\d*$/.test(args[index + 1] ?? '')) passed.push(`--bail=${args[++index]}`);
+      else passed.push(arg);
     } else filters.push(arg);
   }
   return { filters, passed, changed, bail, watch };
@@ -333,4 +335,14 @@ export const DEFAULT_TEST_TIMEOUT_MS = 30_000;
 
 export function withDefaultTimeout(passed: string[]): string[] {
   return passed.some((arg) => arg === '--timeout' || arg.startsWith('--timeout=')) ? passed : [...passed, `--timeout=${DEFAULT_TEST_TIMEOUT_MS}`];
+}
+
+export function isCommit(root: string, token: string): boolean {
+  if (existsSync(resolve(root, token))) return false;
+  try {
+    execFileSync('git', ['rev-parse', '--verify', '--quiet', `${token}^{commit}`], { cwd: root, stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
 }

@@ -21,13 +21,10 @@ Object.defineProperty(window, 'matchMedia', {
   }),
 });
 
-if (!window.requestAnimationFrame) {
-  window.requestAnimationFrame = (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 16) as unknown as number;
-}
-if (!window.cancelAnimationFrame) {
-  window.cancelAnimationFrame = (id: number) => {
-    clearTimeout(id);
-  };
+const nextFrame = (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 16) as unknown as number;
+const cancelFrame = (id: number) => clearTimeout(id);
+for (const scope of new Set<object>([window, globalThis])) {
+  Object.assign(scope, { requestAnimationFrame: nextFrame, cancelAnimationFrame: cancelFrame });
 }
 
 HTMLElement.prototype.showPopover = function () {};

@@ -2,12 +2,37 @@ import { run } from 'mitata';
 import { openRun } from '../scripts/test-run.ts';
 
 const CHILD_ENV = 'SAKUBAN_BENCH_RUN';
+const KILL_GRACE_MS = 2_000;
+
+function killGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    return;
+  }
+}
 
 if (process.env[CHILD_ENV] === undefined) {
+  const [requested = 'all', ...rest] = process.argv.slice(2);
   const own = openRun();
-  const child = Bun.spawn([process.execPath, import.meta.path, ...process.argv.slice(2)], { env: { ...process.env, ...own.env, [CHILD_ENV]: own.root }, stdio: ['inherit', 'inherit', 'inherit'] });
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => child.kill(signal));
-  const code = await child.exited;
+  let current: number | undefined;
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(signal, () => {
+      if (current === undefined) return;
+      const pid = current;
+      killGroup(pid, signal);
+      setTimeout(() => killGroup(pid, 'SIGKILL'), KILL_GRACE_MS).unref();
+    });
+  }
+  let code = 0;
+  for (const part of requested === 'all' ? ['server', 'ui'] : [requested]) {
+    const child = Bun.spawn([process.execPath, import.meta.path, part, ...rest], { env: { ...process.env, ...own.env, [CHILD_ENV]: own.root }, stdio: ['inherit', 'inherit', 'inherit'], detached: true });
+    current = child.pid;
+    code = await child.exited;
+    killGroup(child.pid, 'SIGKILL');
+    current = undefined;
+    if (code !== 0) break;
+  }
   own.remove();
   process.exit(code);
 }

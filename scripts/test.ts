@@ -162,7 +162,7 @@ function report(result: Result): void {
     if (bail !== undefined && results.reduce((sum, each) => sum + each.fail, 0) >= bail) stopping = true;
     return;
   }
-  const said = [result.stdout.trimEnd(), diagnostics(result.stderr, result.file).trim()].filter(Boolean).join('\n');
+  const said = [result.stdout.replace(/^bun test v\d[^\n]*\n/, '').trimEnd(), diagnostics(result.stderr, result.file).trim()].filter(Boolean).join('\n');
   process.stderr.write(`${result.file}: ${result.pass} pass [${(result.ms / 1000).toFixed(1)}s, ${result.mb} MB]\n${said === '' ? '' : `${said}\n`}`);
 }
 

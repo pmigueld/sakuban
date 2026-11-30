@@ -51,7 +51,7 @@ for (const file of models) {
     }
     const output = `${run.stdout ?? ''}${run.stderr ?? ''}`;
     const found = [...output.matchAll(/([\d,]+) distinct states found/g)].at(-1)?.[1] ?? '?';
-    if (run.status !== 0) {
+    if (run.status !== 0 || /^Error:/m.test(output)) {
       failed += 1;
       console.error(`${name} with ${configName}: FAILED in ${seconds}s (${found} distinct states)`);
       const lines = output.split('\n').filter((line) => /^(Error|The following|Invariant|Temporal|Deadlock)/.test(line));

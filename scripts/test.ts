@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { availableParallelism, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { DEFAULT_FILE_MB, DOM_FILES_ENV, affectedTests, diagnostics, discoverTests, domTests, lastCount, memoryBudgetMb, nextAdmitted, openRun, parseTestArgs, runsAlive, selectTests, shareOf, withDefaultTimeout, workerCount, workersFor, workerShare } from './test-run.ts';
+import { DEFAULT_FILE_MB, DOM_BY_IMPORTS_ENV, DOM_FILES_ENV, affectedTests, diagnostics, discoverTests, domTests, lastCount, memoryBudgetMb, nextAdmitted, openRun, parseTestArgs, runsAlive, selectTests, shareOf, withDefaultTimeout, workerCount, workersFor, workerShare } from './test-run.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const TIMINGS = join(ROOT, 'node_modules', '.cache', 'sakuban-test-records.json');
@@ -10,7 +10,7 @@ const FILE_DEADLINE_MS = Number(process.env.SAKUBAN_TEST_FILE_DEADLINE_MS ?? 120
 const KILL_GRACE_MS = 2_000;
 const DRAIN_AFTER_EXIT_MS = 2_000;
 
-type Result = { file: string; code: number; ms: number; mb: number; cpuMs: number; output: string; pass: number; fail: number; hung: boolean };
+type Result = { file: string; code: number; ms: number; mb: number; cpuMs: number; stdout: string; stderr: string; output: string; pass: number; fail: number; hung: boolean };
 type FileRecord = { ms: number; mb: number };
 
 function readRecords(): { [file: string]: FileRecord } {
@@ -75,8 +75,13 @@ const env = { ...process.env, ...run.env, [DOM_FILES_ENV]: [...dom].join('\n') }
 
 if (watch) {
   workerShare();
-  const child = Bun.spawn([process.execPath, 'test', '--watch', '--isolate', ...passed, ...files.map((file) => `./${file}`)], { cwd: ROOT, env, stdio: ['inherit', 'inherit', 'inherit'], detached: true });
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => killGroup(child.pid, signal));
+  const child = Bun.spawn([process.execPath, 'test', '--watch', '--isolate', ...passed, ...files.map((file) => `./${file}`)], { cwd: ROOT, env: { ...env, [DOM_BY_IMPORTS_ENV]: '1' }, stdio: ['inherit', 'inherit', 'inherit'], detached: true });
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(signal, () => {
+      killGroup(child.pid, signal);
+      setTimeout(() => killGroup(child.pid, 'SIGKILL'), KILL_GRACE_MS).unref();
+    });
+  }
   const code = await child.exited;
   killGroup(child.pid, 'SIGKILL');
   run.remove();
@@ -140,9 +145,11 @@ async function runFile(file: string): Promise<Result> {
     ms: Math.round(performance.now() - started),
     mb: Math.round((usage?.maxRSS ?? 0) / 1048576),
     cpuMs: Number((usage?.cpuTime.total ?? 0n) / 1000n),
+    stdout,
+    stderr,
     output,
-    pass: lastCount(output, 'pass'),
-    fail: lastCount(output, 'fail') + (hung ? 1 : 0),
+    pass: lastCount(stderr, 'pass'),
+    fail: lastCount(stderr, 'fail') + (hung ? 1 : 0),
     hung,
   };
 }
@@ -155,7 +162,7 @@ function report(result: Result): void {
     if (bail) stopping = true;
     return;
   }
-  const said = diagnostics(result.output).trim();
+  const said = [result.stdout.trimEnd(), diagnostics(result.stderr).trim()].filter(Boolean).join('\n');
   process.stderr.write(`${result.file}: ${result.pass} pass [${(result.ms / 1000).toFixed(1)}s, ${result.mb} MB]\n${said === '' ? '' : `${said}\n`}`);
 }
 

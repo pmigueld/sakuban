@@ -181,6 +181,16 @@ describe('the programs a test can find', () => {
     expect(existsSync(join(path[1], 'claude'))).toBe(false);
   });
 
+  it('hides an agent program whatever the case of its name, as macOS finds it in any case', () => {
+    const base = scratch();
+    const agents = join(base, 'agents');
+    mkdirSync(agents);
+    for (const name of ['CLAUDE', 'Codex', 'git']) writeFileSync(join(agents, name), '');
+    const [mirror] = pathWithoutAgents(agents, join(base, 'mirrors')).split(delimiter);
+    expect(mirror).not.toBe(agents);
+    expect(readdirSync(mirror)).toEqual(['git']);
+  });
+
   it('drops empty and relative folders, which a shell would search in the folder it runs in', () => {
     const base = scratch();
     const plain = join(base, 'plain');
@@ -229,6 +239,12 @@ describe('the test files a run selects', () => {
     });
     writeFileSync(join(root, 'src/changed.ts'), 'export const x = 2;\n');
     expect(affectedTests(root, ['src/test/a.test.ts', 'src/test/b.test.ts', 'src/test/other.test.ts'], 'HEAD')).toEqual(['src/test/a.test.ts', 'src/test/b.test.ts']);
+  });
+
+  it('runs a test whose import was deleted, though the import no longer resolves', () => {
+    const root = repository({ 'src/gone.ts': 'export const x = 1;\n', 'src/test/uses.test.ts': "import '../gone.ts';\n", 'src/test/other.test.ts': 'export {};\n' });
+    rmSync(join(root, 'src/gone.ts'));
+    expect(affectedTests(root, ['src/test/other.test.ts', 'src/test/uses.test.ts'], 'HEAD')).toEqual(['src/test/uses.test.ts']);
   });
 
   it('runs every test when the runner or its configuration changes, and every DOM test when the DOM setup changes', () => {

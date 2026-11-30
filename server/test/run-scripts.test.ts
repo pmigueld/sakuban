@@ -216,7 +216,7 @@ describe('the check command', () => {
 
   it('left behind by a server that died is stopped by the next one before it tidies the worktree', async () => {
     const ws = setup({ check: stubborn });
-    const host = spawn(process.execPath, ['--import', 'tsx', join(FIXTURES, 'engine-host.ts'), ws.root, ws.home, 'ok'], {
+    const host = spawn(process.execPath, [join(FIXTURES, 'engine-host.ts'), ws.root, ws.home, 'ok'], {
       env: { ...process.env, FAKE_AGENT_LOG: ws.log },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
@@ -292,7 +292,7 @@ describe('the check command', () => {
     settings.workspaces = { [ws.root]: { check: node(leader) } };
     writeFileSync(join(ws.home, 'config.json'), JSON.stringify(settings));
 
-    const host = spawn(process.execPath, ['--import', 'tsx', join(FIXTURES, 'engine-host.ts'), ws.root, ws.home, 'ok'], {
+    const host = spawn(process.execPath, [join(FIXTURES, 'engine-host.ts'), ws.root, ws.home, 'ok'], {
       env: { ...process.env, FAKE_AGENT_LOG: ws.log },
       stdio: ['ignore', 'pipe', 'inherit'],
     });

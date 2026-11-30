@@ -122,11 +122,11 @@ export function pathWithoutAgents(path: string, mirrors: string): string {
       } catch {
         return dir;
       }
-      if (!entries.some((name) => AGENT_PROGRAMS.has(name))) return dir;
+      if (!entries.some((name) => AGENT_PROGRAMS.has(name.toLowerCase()))) return dir;
       const mirror = join(mirrors, String(index));
       mkdirSync(mirror, { recursive: true });
       for (const name of entries) {
-        if (!AGENT_PROGRAMS.has(name)) symlinkSync(join(dir, name), join(mirror, name));
+        if (!AGENT_PROGRAMS.has(name.toLowerCase())) symlinkSync(join(dir, name), join(mirror, name));
       }
       return mirror;
     })
@@ -153,7 +153,7 @@ function gitFiles(root: string, [command, ...args]: string[]): string[] {
 }
 
 export function discoverTests(root: string): string[] {
-  return gitFiles(root, ['ls-files', '--cached', '--others', '--exclude-standard'])
+  return [...new Set(gitFiles(root, ['ls-files', '--cached', '--others', '--exclude-standard']))]
     .filter((file) => TEST_FILE.test(file) && !NOT_TESTED.test(file) && existsSync(join(root, file)))
     .sort();
 }
@@ -180,20 +180,24 @@ export function changedFiles(root: string, ref: string): Set<string> {
 const LOADERS: { [extension: string]: 'ts' | 'tsx' | 'js' | 'jsx' } = { '.ts': 'ts', '.mts': 'ts', '.cts': 'ts', '.tsx': 'tsx', '.js': 'js', '.mjs': 'js', '.cjs': 'js', '.jsx': 'jsx' };
 const transpilers = new Map<string, InstanceType<typeof Bun.Transpiler>>();
 
+const MISSING_IMPORT_SUFFIXES = ['', '.ts', '.tsx', '.mts', '.js', '.mjs', '.jsx', '/index.ts', '/index.tsx', '/index.js'];
+
 export function importsOf(root: string, file: string): string[] {
   const loader = LOADERS[extname(file)];
-  if (loader === undefined) return [];
+  if (loader === undefined || !existsSync(join(root, file))) return [];
   if (!transpilers.has(loader)) transpilers.set(loader, new Bun.Transpiler({ loader }));
   const source = readFileSync(join(root, file), 'utf8').replace(/^#![^\n]*/, '');
   const found: string[] = [];
   for (const scanned of transpilers.get(loader)!.scanImports(source)) {
     const path = scanned.path.replace(/[?#].*$/, '');
     if (!path.startsWith('.') && !path.startsWith('@/')) continue;
+    const wanted = path.startsWith('@/') ? join(root, path.slice(2)) : path;
     try {
-      const target = relative(root, Bun.resolveSync(path.startsWith('@/') ? join(root, path.slice(2)) : path, join(root, dirname(file))));
+      const target = relative(root, Bun.resolveSync(wanted, join(root, dirname(file))));
       if (!target.startsWith('..') && !target.includes('node_modules/')) found.push(target);
     } catch {
-      continue;
+      const missing = relative(root, resolve(join(root, dirname(file)), wanted));
+      if (!missing.startsWith('..')) for (const suffix of MISSING_IMPORT_SUFFIXES) found.push(`${missing}${suffix}`);
     }
   }
   return found;
@@ -245,6 +249,7 @@ const WITHOUT_DOM = new Set([
 const WITH_DOM = new Set(['src/test/client/layoutDefault.test.ts']);
 const PLATFORM_NEUTRAL = ['src/core/', 'src/test/'];
 export const DOM_FILES_ENV = 'SAKUBAN_TEST_DOM_FILES';
+export const DOM_BY_IMPORTS_ENV = 'SAKUBAN_TEST_DOM_BY_IMPORTS';
 
 export function domTests(given: string, tests: string[]): Set<string> {
   const root = realpathSync(given);

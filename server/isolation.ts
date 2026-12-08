@@ -46,18 +46,24 @@ export function forgetIsolationReadiness(): void {
   readyCache.clear();
 }
 
+export function missingDockerMessage(platform: NodeJS.Platform = process.platform): string {
+  const install = platform === 'linux' ? 'Install Docker Engine' : 'Install Docker Desktop';
+  return `Its tools run in a Docker container, and \`docker\` was not found. ${install}, or name the program as \`container.docker\` in your Sakuban settings.`;
+}
+
+export function stoppedDockerMessage(detail: string, platform: NodeJS.Platform = process.platform): string {
+  const start = platform === 'linux' ? 'Start the Docker service (e.g. `sudo systemctl start docker`)' : 'Start Docker Desktop';
+  return `Docker is not running, so its tools have nowhere to run. ${start}.${detail ? ` (${detail})` : ''}`;
+}
+
 export function isolationProblem(ctx: ServerContext, mode: IsolationMode): Promise<string | null> {
   if (mode === 'off') return Promise.resolve(null);
   if (mode === 'container') {
     const docker = dockerProgram(ctx);
-    if (!docker) {
-      return Promise.resolve(
-        'Its tools run in a Docker container, and `docker` was not found. Install Docker Desktop, or name the program as `container.docker` in your Sakuban settings.'
-      );
-    }
+    if (!docker) return Promise.resolve(missingDockerMessage());
     return cached(`container\0${docker}`, async () => {
       const answer = await probe(docker, ['version', '--format', '{{.Server.Version}}'], 10_000);
-      return answer.ok ? null : `Docker is not running, so its tools have nowhere to run. Start Docker Desktop.${answer.message ? ` (${answer.message})` : ''}`;
+      return answer.ok ? null : stoppedDockerMessage(answer.message);
     });
   }
   const sbx = sbxProgram(ctx);

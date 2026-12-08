@@ -341,6 +341,36 @@ export function memoryBudgetMb(raw: string | undefined, totalMb: number, runs: n
   return Math.max(DEFAULT_FILE_MB, Math.floor((totalMb * MEMORY_SHARE) / Math.max(1, runs)));
 }
 
+export function effectiveMemoryMb(totalMb: number, limits: (string | null | undefined)[]): number {
+  const capped = limits.map((text) => {
+    const value = text?.trim() ?? '';
+    return /^\d+$/.test(value) ? Math.floor(Number(value) / 1048576) : Infinity;
+  });
+  return Math.min(totalMb, ...capped);
+}
+
+const CGROUP_ROOT = '/sys/fs/cgroup';
+const ROOT_LIMIT_FILES = [join(CGROUP_ROOT, 'memory.max'), join(CGROUP_ROOT, 'memory', 'memory.limit_in_bytes')];
+
+function walkUp(base: string, cgroup: string, file: string): string[] {
+  const parts = cgroup.split('/').filter((part) => part !== '' && part !== '.' && part !== '..');
+  const files: string[] = [];
+  for (let depth = parts.length; depth >= 0; depth -= 1) files.push(join(base, ...parts.slice(0, depth), file));
+  return files;
+}
+
+export function cgroupLimitPaths(text: string): string[] {
+  const files: string[] = [];
+  for (const line of text.split('\n')) {
+    const match = /^\d+:([^:]*):(.*)$/.exec(line.replace(/\r$/, ''));
+    if (match === null) continue;
+    const [, controllers, cgroup] = match;
+    if (controllers === '') files.push(...walkUp(CGROUP_ROOT, cgroup, 'memory.max'));
+    else if (controllers.split(',').includes('memory')) files.push(...walkUp(join(CGROUP_ROOT, 'memory'), cgroup, 'memory.limit_in_bytes'));
+  }
+  return [...new Set([...files, ...ROOT_LIMIT_FILES])];
+}
+
 export function nextAdmitted(queue: string[], inFlightMb: number[], slots: number, budgetMb: number, expectedMb: (file: string) => number): number {
   if (queue.length === 0 || inFlightMb.length >= slots) return -1;
   if (inFlightMb.length === 0) return 0;

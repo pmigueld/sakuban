@@ -4,7 +4,7 @@ import { basename, delimiter, join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { DEFAULT_FILE_MB, affectedTests, diagnostics, domTests, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
+import { DEFAULT_FILE_MB, affectedTests, cgroupLimitPaths, diagnostics, domTests, effectiveMemoryMb, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
 
 const made: string[] = [];
 
@@ -314,6 +314,95 @@ describe('the memory a test run may use', () => {
     expect(nextAdmitted(['big', 'mid'], [600], 4, 1_000, expected)).toBe(-1);
     expect(nextAdmitted(['small'], [200, 200], 2, 10_000, expected)).toBe(-1);
     expect(nextAdmitted([], [], 2, 10_000, expected)).toBe(-1);
+  });
+
+  it('takes the machine’s memory when no container limit is set, whether cgroup v2 says max or v1 a value beyond any memory', () => {
+    expect(effectiveMemoryMb(16_384, ['max\n', undefined])).toBe(16_384);
+    expect(effectiveMemoryMb(16_384, [undefined, '9223372036854771712\n'])).toBe(16_384);
+  });
+
+  it('takes a container limit below the machine’s memory, in either cgroup version, and sizes the budget from it', () => {
+    expect(effectiveMemoryMb(16_384, ['2147483648\n', undefined])).toBe(2_048);
+    expect(effectiveMemoryMb(16_384, [undefined, '1073741824'])).toBe(1_024);
+    expect(memoryBudgetMb(undefined, effectiveMemoryMb(16_384, ['4294967296\n', undefined]), 1)).toBe(1_638);
+  });
+
+  it('ignores a limit above the machine’s memory, and a file that is unreadable or unparsable', () => {
+    expect(effectiveMemoryMb(2_048, ['17179869184', null])).toBe(2_048);
+    expect(effectiveMemoryMb(4_096, ['garbage', null])).toBe(4_096);
+    expect(effectiveMemoryMb(4_096, [])).toBe(4_096);
+  });
+
+  it('counts a zero-byte limit, so the budget falls to its floor', () => {
+    expect(effectiveMemoryMb(16_384, ['0\n', '4294967296\n'])).toBe(0);
+    expect(memoryBudgetMb(undefined, effectiveMemoryMb(16_384, ['0\n', '4294967296\n']), 1)).toBe(DEFAULT_FILE_MB);
+  });
+
+  it('keeps a cgroup name that ends in a space', () => {
+    expect(cgroupLimitPaths('0::/team/worker \n')[0]).toBe('/sys/fs/cgroup/team/worker /memory.max');
+    expect(cgroupLimitPaths('0::/team/worker\r\n')[0]).toBe('/sys/fs/cgroup/team/worker/memory.max');
+  });
+
+  it('lists the limit files of a cgroup v2 process and of each ancestor, so a parent’s cap is read past an unlimited leaf', () => {
+    const paths = cgroupLimitPaths('0::/user.slice/app.slice/scope.scope\n');
+    expect(paths).toEqual([
+      '/sys/fs/cgroup/user.slice/app.slice/scope.scope/memory.max',
+      '/sys/fs/cgroup/user.slice/app.slice/memory.max',
+      '/sys/fs/cgroup/user.slice/memory.max',
+      '/sys/fs/cgroup/memory.max',
+      '/sys/fs/cgroup/memory/memory.limit_in_bytes',
+    ]);
+    const files: Record<string, string> = { [paths[0]]: 'max\n', [paths[1]]: '4294967296\n' };
+    expect(effectiveMemoryMb(16_384, paths.map((path) => files[path]))).toBe(4_096);
+  });
+
+  it('lists the limit files of a cgroup v1 process under the memory controller, also when controllers are combined', () => {
+    expect(cgroupLimitPaths('5:cpu,memory:/x/y\n4:cpuset:/\n')).toEqual([
+      '/sys/fs/cgroup/memory/x/y/memory.limit_in_bytes',
+      '/sys/fs/cgroup/memory/x/memory.limit_in_bytes',
+      '/sys/fs/cgroup/memory/memory.limit_in_bytes',
+      '/sys/fs/cgroup/memory.max',
+    ]);
+  });
+
+  it('lists only the root limit files for the root cgroup', () => {
+    expect(cgroupLimitPaths('0::/\n')).toEqual(['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes']);
+    expect(cgroupLimitPaths('4:memory:/\n')).toEqual(['/sys/fs/cgroup/memory/memory.limit_in_bytes', '/sys/fs/cgroup/memory.max']);
+  });
+
+  it('falls back to the two root limit files for text it cannot parse', () => {
+    const fallback = ['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes'];
+    expect(cgroupLimitPaths('')).toEqual(fallback);
+    expect(cgroupLimitPaths('garbage\nno colons here\n')).toEqual(fallback);
+  });
+
+  it('always includes the two root limit files, whatever the text', () => {
+    for (const text of ['0::/user.slice/app\n', '4:memory:/x\n', '', 'garbage']) {
+      expect(cgroupLimitPaths(text)).toContain('/sys/fs/cgroup/memory.max');
+      expect(cgroupLimitPaths(text)).toContain('/sys/fs/cgroup/memory/memory.limit_in_bytes');
+    }
+  });
+
+  it('lists both walks on a hybrid host, which names its v1 controllers and its v2 path together', () => {
+    const paths = cgroupLimitPaths('12:memory:/legacy/app\n0::/user.slice/scope.scope\n');
+    expect(paths).toEqual([
+      '/sys/fs/cgroup/memory/legacy/app/memory.limit_in_bytes',
+      '/sys/fs/cgroup/memory/legacy/memory.limit_in_bytes',
+      '/sys/fs/cgroup/memory/memory.limit_in_bytes',
+      '/sys/fs/cgroup/user.slice/scope.scope/memory.max',
+      '/sys/fs/cgroup/user.slice/memory.max',
+      '/sys/fs/cgroup/memory.max',
+    ]);
+    const files: Record<string, string> = { '/sys/fs/cgroup/memory/legacy/memory.limit_in_bytes': '2147483648\n', '/sys/fs/cgroup/user.slice/memory.max': '4294967296\n' };
+    expect(effectiveMemoryMb(16_384, paths.map((path) => files[path]))).toBe(2_048);
+  });
+
+  it('drops every ".." and "." segment, so no candidate leaves the cgroup root', () => {
+    expect(cgroupLimitPaths('0::/../../etc\n')).toEqual(['/sys/fs/cgroup/etc/memory.max', '/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes']);
+    for (const file of cgroupLimitPaths('0::/docker/../../../x/../y\n4:memory:/../../etc\n')) {
+      expect(file.startsWith('/sys/fs/cgroup/')).toBe(true);
+      expect(file.includes('..')).toBe(false);
+    }
   });
 });
 

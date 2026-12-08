@@ -28,12 +28,25 @@ Each view is shown in each of Modern's three sets of colours (Neutral, Catppucci
 
 ## Run it
 
-Requires [Bun](https://bun.sh) 1.4 or later and git. Building the desktop app and running the TLA+ model checks also need a [Rust](https://rustup.rs) toolchain.
+Requires [Bun](https://bun.sh) and git, on macOS or Linux. Windows is not supported yet. The Bun version is pinned to 1.4.4 in `package.json`; use that one, because Bun 1.3.10 rewrites the lockfile.
+
+| System | Install first |
+| --- | --- |
+| macOS | Xcode Command Line Tools: `xcode-select --install` |
+| Fedora | `sudo dnf install git procps-ng webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel gcc gcc-c++` |
+| Debian, Ubuntu | `sudo apt install git procps build-essential libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev` |
+| Arch | `sudo pacman -S --needed git procps-ng webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool` |
+| Immutable Fedora, such as Bazzite or Silverblue | Nothing on the host but Bun and Rust. The packages go in a distrobox, see [Desktop app](#desktop-app) |
+
+The packages are needed for the desktop app only: `bun run dev` needs Bun and git.
 
 ```sh
 bun install
+bun run doctor         # read-only: reports what is missing and changes nothing
 bun run dev            # http://localhost:3000, on this repository's own spec/
 ```
+
+The desktop app and the TLA+ model checks also need [Rust](https://rustup.rs). The toolchain is pinned to 1.93.1 in `rust-toolchain.toml`, and `rustup` reads that file itself, so it installs that version the first time it is needed. `mise install` installs the pinned Bun and `tla-mc` from `mise.toml`, if you use [mise](https://mise.jdx.dev); Rust is left to `rustup`.
 
 To open another project, point Sakuban at its folder. The project needs a `spec/` folder of markdown files; Sakuban offers to create the first chapter if there is none.
 
@@ -53,7 +66,7 @@ bun run start
 
 ## Desktop app
 
-Sakuban can also be built as an app with its own window, using [Tauri 2](https://tauri.app). It is the same interface and the same server; the server runs as a helper process that only the app can reach, with no network port open. This needs a [Rust](https://rustup.rs) toolchain as well as Bun.
+Sakuban can also be built as an app with its own window, using [Tauri 2](https://tauri.app). It is the same interface and the same server; the server runs as a helper process that only the app can reach, with no network port open. This needs the packages in the table above, a [Rust](https://rustup.rs) toolchain and Bun.
 
 ```sh
 bun run desktop:dev      # the app in a window, reloading as the interface is edited
@@ -62,9 +75,21 @@ bun run desktop:build    # the installable app, under src-tauri/target/release/b
 
 On macOS the last step of a build lays out the disk image's window by driving Finder. Where that is not possible, such as a remote or automated session, build with `CI=true bun run desktop:build`, which skips it.
 
-Open a project with File → Open Folder, by dropping its folder on the app's icon, or by naming it: `open -a Sakuban /path/to/project` on macOS. The app starts in the folder that was open last.
+On Linux, `desktop:build` makes a `.deb` and an `.rpm` package, and no AppImage. Linux has been run on Fedora 45 (Bazzite, in a distrobox). Debian, Ubuntu and Arch are listed from Tauri's prerequisites and have not been tried.
 
-The build is for the machine it was made on and is not signed for distribution; signing, updates and builds for Windows and Linux are not done yet. How the app is put together, and what the page inside it may and may not do, is in [`spec/06-desktop.md`](spec/06-desktop.md).
+On an immutable system such as Bazzite or Silverblue, install the packages in a distrobox rather than on the host:
+
+```sh
+distrobox assemble create --file distrobox.ini    # creates sakuban-dev, from Fedora 45
+distrobox enter sakuban-dev
+bun run desktop:dev                               # in the repository, from inside the container
+```
+
+The container shares your home folder, so Bun and Rust are not installed in it: the copies in `~/.bun` and `~/.cargo` on the host are used there. If `bun` or `cargo` is not found inside the container, add `~/.bun/bin` and `~/.cargo/bin` to its `PATH`.
+
+Open a project with File → Open Folder, or by naming it: `open -a Sakuban /path/to/project` on macOS, and `sakuban /path/to/project` on Linux, where `sakuban` is the app's binary (`src-tauri/target/release/sakuban` in a build). On macOS a folder can also be dropped on the app's icon. The app starts in the folder that was open last.
+
+The build is for the machine it was made on and is not signed for distribution. Signing and updates are not done yet, and neither are Windows builds. How the app is put together, and what the page inside it may and may not do, is in [`spec/06-desktop.md`](spec/06-desktop.md).
 
 ## Agents
 
@@ -120,9 +145,9 @@ bun run test                            # bun test: core, interface and server, 
 bun run test <paths> [-t pattern]       # run matching test files, for example one file
 bun run test:changed                    # only test files that reach a file changed since the last commit
 bun run test:watch <paths>              # watch the named files (pass a path; watching all puts them in one process)
-bun run test:desktop                    # cargo: the desktop shell
+bun run test:desktop                    # builds the helper, then runs the desktop shell's cargo tests
 bun run lint                            # type-check the client, server and tests, and refuse new code comments
-bun run verify:tla                      # TLA+ model checks via tla-mc (install with: cargo install tla-mc --locked)
+bun run verify:tla                      # TLA+ model checks via tla-mc (installed by mise, or: cargo install tla-mc --version 0.3.0 --locked)
 bun run bench [server|ui|all] [pattern] # mitata benchmarks
 ```
 

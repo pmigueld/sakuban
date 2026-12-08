@@ -1,14 +1,25 @@
 #!/usr/bin/env bun
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { availableParallelism, totalmem } from 'node:os';
+import { availableParallelism, devNull, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { DEFAULT_FILE_MB, DOM_BY_IMPORTS_ENV, isCommit, DOM_FILES_ENV, affectedTests, diagnostics, discoverTests, domTests, lastCount, memoryBudgetMb, nextAdmitted, openRun, parseTestArgs, runsAlive, selectTests, shareOf, withDefaultTimeout, workerCount, workersFor, workerShare } from './test-run.ts';
+import { DEFAULT_FILE_MB, DOM_BY_IMPORTS_ENV, isCommit, DOM_FILES_ENV, affectedTests, cgroupLimitPaths, diagnostics, discoverTests, domTests, effectiveMemoryMb, lastCount, memoryBudgetMb, nextAdmitted, openRun, parseTestArgs, runsAlive, selectTests, shareOf, withDefaultTimeout, workerCount, workersFor, workerShare } from './test-run.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const TIMINGS = join(ROOT, 'node_modules', '.cache', 'sakuban-test-records.json');
 const FILE_DEADLINE_MS = Number(process.env.SAKUBAN_TEST_FILE_DEADLINE_MS ?? 120_000);
 const KILL_GRACE_MS = 2_000;
 const DRAIN_AFTER_EXIT_MS = 2_000;
+
+function readLimit(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+const totalMb = Math.floor(totalmem() / 1048576);
+const machineMb = process.platform === 'linux' ? effectiveMemoryMb(totalMb, cgroupLimitPaths(readLimit('/proc/self/cgroup') ?? '').map(readLimit)) : totalMb;
 
 type Result = { file: string; code: number; ms: number; mb: number; cpuMs: number; stdout: string; stderr: string; output: string; pass: number; fail: number; hung: boolean };
 type FileRecord = { ms: number; mb: number };
@@ -71,7 +82,7 @@ if (files.length === 0) {
 }
 
 const run = openRun();
-const env = { ...process.env, ...run.env, [DOM_FILES_ENV]: [...dom].join('\n') };
+const env = { ...process.env, ...run.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', [DOM_FILES_ENV]: [...dom].join('\n') };
 
 if (watch) {
   workerShare();
@@ -99,7 +110,7 @@ function currentShare(): { slots: number; budgetMb: number } {
   const runs = runsAlive();
   share = {
     slots: Math.min(files.length, workersFor(workerCount(process.env.SAKUBAN_TEST_WORKERS, shareOf(cores, runs)))),
-    budgetMb: memoryBudgetMb(process.env.SAKUBAN_TEST_MEMORY_MB, Math.floor(totalmem() / 1048576), runs),
+    budgetMb: memoryBudgetMb(process.env.SAKUBAN_TEST_MEMORY_MB, machineMb, runs),
     at: now,
   };
   return share;

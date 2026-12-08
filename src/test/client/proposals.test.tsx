@@ -1,14 +1,16 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { Run, SpecFileData, hashText } from '../../core';
 import { ApiError, api } from '../../api/client';
 import { Proposals } from '../../features/margin/Proposals';
 import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
-  return { ...actual, api: { ...actual.api, runProposals: vi.fn(), decideProposal: vi.fn(), writeFile: vi.fn(), deleteFile: vi.fn() } };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { ...real.api, runProposals: vi.fn(), decideProposal: vi.fn(), writeFile: vi.fn(), deleteFile: vi.fn() },
+}));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
@@ -29,9 +31,9 @@ beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([file('03-engine.md', BASE)]);
   setState({ runs: [RUN] });
-  vi.mocked(api.runProposals).mockResolvedValue({ files: [{ path: '03-engine.md', base: BASE, proposed: THEIRS }] });
-  vi.mocked(api.writeFile).mockImplementation(async ({ path, content }) => ({ file: file(path, content) }));
-  vi.mocked(api.decideProposal).mockImplementation(async (_id, key, decision) => {
+  mocked(api.runProposals).mockResolvedValue({ files: [{ path: '03-engine.md', base: BASE, proposed: THEIRS }] });
+  mocked(api.writeFile).mockImplementation(async ({ path, content }) => ({ file: file(path, content) }));
+  mocked(api.decideProposal).mockImplementation(async (_id, key, decision) => {
     const decisions = { ...(getState().runs[0].proposalDecisions ?? {}) };
     if (decision === null) delete decisions[key];
     else decisions[key] = decision;
@@ -82,7 +84,7 @@ describe('Proposals', () => {
 
   it('does not remove a section whose chapter changed while the question was open', async () => {
     const grown = BASE.replace('To be dropped.', 'To be dropped.\n\n### Kept after all\n\nNot seen yet.');
-    vi.mocked(window.confirm).mockImplementation(() => {
+    mocked(window.confirm).mockImplementation(() => {
       setFiles([file('03-engine.md', grown)]);
       return true;
     });
@@ -98,8 +100,8 @@ describe('Proposals', () => {
 
   it('does not remove a section the author edited after the question, when the write is retried', async () => {
     const edited = BASE.replace('To be dropped.', 'To be dropped, and then kept by the author.');
-    vi.mocked(api.writeFile).mockReset();
-    vi.mocked(api.writeFile).mockRejectedValueOnce(new ApiError(409, 'conflict', { error: 'conflict', file: file('03-engine.md', edited) }));
+    mocked(api.writeFile).mockReset();
+    mocked(api.writeFile).mockRejectedValueOnce(new ApiError(409, 'conflict', { error: 'conflict', file: file('03-engine.md', edited) }));
     const view = render(<Panel />);
     await waitFor(() => expect(titles(view.container)).toHaveLength(3));
     fireEvent.click(view.getByText('Remove it'));

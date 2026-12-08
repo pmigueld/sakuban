@@ -1,11 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import fc from 'fast-check';
 import type { WriteFileRequest } from '../../core';
 import { REFUSAL_TEXT, keepsItsSections, moveSection, parseChapter, shiftSectionLevel } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn() } };
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
+  return { ...real, api: { ...real.api, writeFile: vi.fn() } };
 });
 
 import { api } from '../../api/client';
@@ -18,8 +19,8 @@ const PATH = '01-doc.md';
 function open(content: string): void {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([file(PATH, content)]);
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
+  mocked(api.writeFile).mockReset();
+  mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
 }
 
 const titlesNow = (): string[] => (getState().spec.chapterByKey.get('01-doc')?.sections ?? []).map((section) => section.title).sort();
@@ -43,7 +44,7 @@ describe('a move that would swallow a section is refused (0ecd2fc)', () => {
           expect(api.writeFile).not.toHaveBeenCalled();
           expect(getState().notices.map((notice) => notice.text)).toContain(REFUSAL_TEXT.unsafe);
         } else if (naive !== null && naive !== content) {
-          expect(vi.mocked(api.writeFile).mock.calls[0][0].content).toBe(naive);
+          expect(mocked(api.writeFile).mock.calls[0][0].content).toBe(naive);
         }
         return titlesNow().length === was.length;
       }),
@@ -64,7 +65,7 @@ describe('a move that would swallow a section is refused (0ecd2fc)', () => {
         await flush();
 
         expect(titlesNow()).toEqual(was);
-        if (naive !== null && naive !== content) expect(vi.mocked(api.writeFile).mock.calls[0][0].content).toBe(naive);
+        if (naive !== null && naive !== content) expect(mocked(api.writeFile).mock.calls[0][0].content).toBe(naive);
         return titlesNow().length === was.length;
       }),
       { numRuns: 25 }

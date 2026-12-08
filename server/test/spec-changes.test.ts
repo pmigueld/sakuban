@@ -1,7 +1,6 @@
-// @vitest-environment node
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { hashText } from '../../src/core/hash.ts';
 import type { SpecFileData } from '../../src/core/types.ts';
 import type { HttpError } from '../context.ts';

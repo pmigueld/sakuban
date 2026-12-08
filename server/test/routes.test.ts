@@ -1,9 +1,8 @@
-// @vitest-environment node
 import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { Run } from '../../src/core/types.ts';
 import { createApp } from '../app.ts';
 import { register as registerHistory } from '../history.ts';

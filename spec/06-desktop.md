@@ -113,7 +113,7 @@ Building needs a Rust toolchain and Bun, as well as what the browser version nee
 | `bun run desktop:helper` | The helper alone. |
 | `bun run test:desktop` | The shell's own tests. |
 
-The helper is compiled with Bun, which packs the server and a JavaScript runtime into one file. That file is most of the app's size: about 86 MB of roughly 90 MB on an Apple silicon Mac, where the shell itself is under 5 MB. The server's tests pass on that runtime as well as on Node, and a further set of tests drives the compiled helper itself.
+The helper is compiled with Bun, which packs the server and a JavaScript runtime into one file. That file is most of the app's size: about 86 MB of roughly 90 MB on an Apple silicon Mac, where the shell itself is under 5 MB. The server's tests run on Bun, and a further set of tests drives the compiled helper itself.
 
 ## Releasing <!-- section:id="desktop-releasing" status="draft" -->
 

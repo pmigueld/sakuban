@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import type { Run, RunTarget, SpecFileData, WriteFileRequest } from '../../core';
 import { compileContext, hashText } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn(), startRuns: vi.fn() } };
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
+  return { ...real, api: { ...real.api, writeFile: vi.fn(), startRuns: vi.fn() } };
 });
 
 import { api } from '../../api/client';
@@ -48,18 +49,18 @@ const runOf = (id: string, sectionRef: string) => ({ id, sectionRef, status: 'su
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const editor = () => getState().editSession!.actor;
-const written = () => vi.mocked(api.writeFile).mock.calls.map(([body]) => body as WriteFileRequest);
+const written = () => mocked(api.writeFile).mock.calls.map(([body]) => body as WriteFileRequest);
 const type = (body: string) => editor().send({ type: 'BODY', value: body });
 
 beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([file('01-engine.md', ENGINE)]);
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.writeFile).mockImplementation(async (body) => ({
+  mocked(api.writeFile).mockReset();
+  mocked(api.writeFile).mockImplementation(async (body) => ({
     file: { path: body.path, content: body.content, hash: hashText(body.content), mtimeMs: 0 },
   }));
-  vi.mocked(api.startRuns).mockReset();
-  vi.mocked(api.startRuns).mockResolvedValue({ runs: [] });
+  mocked(api.startRuns).mockReset();
+  mocked(api.startRuns).mockResolvedValue({ runs: [] });
 });
 
 describe('editing a section', () => {
@@ -123,7 +124,7 @@ describe('leaving the editor', () => {
   });
 
   it('stays, with the text and the reason, when the save is refused, and shows the reason in the editor only', async () => {
-    vi.mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
+    mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
     startEditing(RUNS);
     type('Text the disk will not take.');
     select(AGENTS);
@@ -190,7 +191,7 @@ describe('leaving the editor', () => {
     expect(getState().spec.sectionByRef.get('02-motor#runs')?.body).toBe('A longer run.');
 
     renamed.mockClear();
-    vi.mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
+    mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
     startEditing('02-motor#runs');
     type('Text that cannot be saved.');
     await renameChapter('02-motor', '03-drive.md');
@@ -221,7 +222,7 @@ describe('leaving the editor', () => {
     expect(getState()).toMatchObject({ view: 'compare', editingRef: null, editSession: null });
 
     setView('document');
-    vi.mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
+    mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
     startEditing(RUNS);
     type('More.');
     setView('compare');
@@ -263,7 +264,7 @@ describe('leaving the editor', () => {
     expect(getState().editSession).toBeNull();
     expect(getState().selectedRef).toBe(RUNS);
 
-    vi.mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
+    mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
     startEditing(RUNS);
     type('More.');
     expect(await settleEditing()).toBe(false);
@@ -304,7 +305,7 @@ describe('a new section', () => {
     editor().send({ type: 'TITLE', value: 'Saving a link' });
     expect(await startRuns(NEW, 'slice', TARGETS)).toBe(true);
 
-    expect(vi.mocked(api.startRuns).mock.calls[0][0]).toMatchObject({ sectionRef: '01-engine#saving-a-link' });
+    expect(mocked(api.startRuns).mock.calls[0][0]).toMatchObject({ sectionRef: '01-engine#saving-a-link' });
   });
 });
 
@@ -314,11 +315,11 @@ describe('starting a run while a section is open', () => {
     type('A run, rewritten just now.');
     expect(await startRuns(RUNS, 'slice', TARGETS)).toBe(true);
 
-    const [order] = vi.mocked(api.writeFile).mock.invocationCallOrder;
-    const [start] = vi.mocked(api.startRuns).mock.invocationCallOrder;
+    const [order] = mocked(api.writeFile).mock.invocationCallOrder;
+    const [start] = mocked(api.startRuns).mock.invocationCallOrder;
     expect(order).toBeLessThan(start);
     expect(getState().spec.sectionByRef.get(RUNS)?.body).toBe('A run, rewritten just now.');
-    expect(vi.mocked(api.startRuns).mock.calls[0][0]).toMatchObject({
+    expect(mocked(api.startRuns).mock.calls[0][0]).toMatchObject({
       sectionRef: RUNS,
       expectedRevision: compileContext(getState().spec, RUNS, 'slice')!.revision,
     });
@@ -326,7 +327,7 @@ describe('starting a run while a section is open', () => {
   });
 
   it('starts nothing when the text cannot be saved, and says so', async () => {
-    vi.mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
+    mocked(api.writeFile).mockRejectedValue(new Error('The disk is full'));
     startEditing(RUNS);
     type('Text the disk will not take.');
     expect(await startRuns(RUNS, 'slice', TARGETS)).toBe(false);
@@ -390,7 +391,7 @@ describe('the first card of an empty workspace', () => {
   });
 
   it('keeps what was typed when the file cannot be created', async () => {
-    vi.mocked(api.writeFile).mockRejectedValue(new Error('The folder is read-only'));
+    mocked(api.writeFile).mockRejectedValue(new Error('The folder is read-only'));
     openFirstCard();
     editor().send({ type: 'TITLE', value: 'Bookmark shelf' });
     editor().send({ type: 'SAVE' });

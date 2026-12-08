@@ -1,14 +1,13 @@
-// @vitest-environment node
 import { join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { Run, RunIsolation } from '../../../src/core/types.ts';
 import type { ServerContext } from '../../context.ts';
 import { git, gitOk, type RepoPaths } from '../../git.ts';
 import { createRunEngine, type PlaceOps, type RunEngine } from '../../runs/engine.ts';
 import { placeName, type PlaceLaunch } from '../../runs/places.ts';
 import { RunStore, newRunId } from '../../runs/store.ts';
-import { INTRO, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
+import { INTRO, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace, FAKE_SBX } from '../helpers.ts';
 
 const OPTIONS = { pollMs: 10, killGraceMs: 400 };
 
@@ -53,7 +52,7 @@ afterEach(async () => {
 
 async function setUp(change: (places: Partial<PlaceOps>, calls: Calls) => void = () => {}): Promise<{ ws: TestWorkspace; engine: RunEngine; calls: Calls }> {
   cleanups.push(installFakeClaude());
-  const ws = makeWorkspace({ agents: { claude: { isolation: 'sandbox' } } });
+  const ws = makeWorkspace({ agents: { claude: { isolation: 'sandbox' } }, sandbox: { sbx: FAKE_SBX } });
   cleanups.push(ws.cleanup);
   const calls: Calls = { prepared: [], collected: [], removed: [], exists: true };
   const engine = await createRunEngine(ws.ctx, { ...OPTIONS, places: standInPlaces(calls, (places) => change(places, calls)) });

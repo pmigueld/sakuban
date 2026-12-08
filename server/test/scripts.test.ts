@@ -1,12 +1,11 @@
-// @vitest-environment node
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'bun:test';
 import { SimulatedClock, createActor, fromCallback } from 'xstate';
 import { loadUserConfig, scriptsFor, type UserConfig, type WorkspaceScripts } from '../context.ts';
 import { scriptLifecycle, startScript, type ScriptEvent, type ScriptHandle, type ScriptOptions } from '../runs/scripts.ts';
-import { waitFor } from './helpers.ts';
+import { waitFor, writtenPid } from './helpers.ts';
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -163,8 +162,7 @@ describe('stopping a command', () => {
       'setInterval(() => {}, 1000);',
     ].join('\n');
     const { handle } = run([process.execPath, '-e', code]);
-    await waitFor(() => existsSync(pidFile), 'the grandchild’s pid');
-    const grandchild = Number(readFileSync(pidFile, 'utf8'));
+    const grandchild = await waitFor(() => writtenPid(pidFile), 'the grandchild’s pid');
     expect(alive(grandchild)).toBe(true);
 
     handle.stop('cancelled');
@@ -235,8 +233,8 @@ describe('stopping a command', () => {
       'setInterval(() => {}, 1000);',
     ].join('\n');
     const { handle } = run([process.execPath, '-e', code], { killGraceMs: 200 });
-    await waitFor(() => existsSync(pidFile) && existsSync(written), 'the child to start writing');
-    const child = Number(readFileSync(pidFile, 'utf8'));
+    await waitFor(() => existsSync(written), 'the child to start writing');
+    const child = await waitFor(() => writtenPid(pidFile), 'the child to start writing');
 
     handle.stop('cancelled');
     const result = await handle.done;

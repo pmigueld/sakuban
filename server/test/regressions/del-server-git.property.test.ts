@@ -1,10 +1,9 @@
-// @vitest-environment node
 import { execFile } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Writable } from 'node:stream';
 import fc from 'fast-check';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { git } from '../../git.ts';
 import { makeWorkspace, type TestWorkspace } from '../helpers.ts';
 

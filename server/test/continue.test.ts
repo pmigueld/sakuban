@@ -1,7 +1,6 @@
-// @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { buildWorkspace, compileContext, contextDrift } from '../../src/core/index.ts';
 import { buildContinuationNote, contextBlocks } from '../runs/continuation.ts';
 import { createRunEngine, type RunEngine } from '../runs/engine.ts';

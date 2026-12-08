@@ -1,5 +1,4 @@
-// @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { fromCallback } from 'xstate';
 import { ALIGN_PASS_LIMIT, columnAlignMachine, type AlignRequest } from '../../features/columns/alignMachine';
 import {

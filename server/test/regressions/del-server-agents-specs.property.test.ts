@@ -1,6 +1,5 @@
-// @vitest-environment node
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import type { IsolationMode } from '../../../src/core/types.ts';
 import { agentSpecs, type AgentSpec } from '../../agents.ts';
 import { claudeAdapter, CLAUDE_EFFORTS, CLAUDE_MODELS } from '../../agents/claude.ts';

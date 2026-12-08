@@ -1,5 +1,5 @@
-import '@testing-library/jest-dom/vitest';
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SpecFileData, buildWorkspace, hashText } from '../../core';
@@ -8,10 +8,8 @@ import { alignmentTargets, buildColumns, cardLights, columnNeighbor, withChildSl
 import { moveInColumn, setLayout } from '../../store/actions';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn() } };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({ ...real, api: { ...real.api, writeFile: vi.fn() } }));
 
 import { api } from '../../api/client';
 
@@ -145,7 +143,7 @@ describe('ColumnsView', () => {
   beforeEach(() => {
     resetState({ phase: 'ready', layout: 'columns', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
     setFiles(FILES);
-    vi.mocked(api.writeFile).mockClear();
+    mocked(api.writeFile).mockClear();
   });
   afterEach(cleanup);
 
@@ -205,7 +203,7 @@ describe('ColumnsView', () => {
   });
 
   it('adds the subsection when the place is pressed', async () => {
-    vi.mocked(api.writeFile).mockImplementation(async (body) => ({
+    mocked(api.writeFile).mockImplementation(async (body) => ({
       file: { path: body.path, content: body.content, hash: hashText(body.content), mtimeMs: 0 },
     }));
     setState({ selectedRef: '01-engine#agents' });
@@ -313,7 +311,7 @@ describe('ColumnsView', () => {
   });
 
   it('adds a section below the selected card when its button is pressed', async () => {
-    vi.mocked(api.writeFile).mockImplementation(async (body) => ({
+    mocked(api.writeFile).mockImplementation(async (body) => ({
       file: { path: body.path, content: body.content, hash: hashText(body.content), mtimeMs: 0 },
     }));
     setState({ selectedRef: '01-engine#runs' });

@@ -1,20 +1,20 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'bun:test';
 import { createActor, fromCallback, fromPromise } from 'xstate';
 import type { AgentInfo, Run, ServerEvent, SpecFileData, WorkspaceSnapshot } from '../../core';
 import { emptyUsage, hashText } from '../../core';
 import { sessionMachine } from '../../store/sessionMachine';
 import type { SessionEvent } from '../../store/sessionMachine';
 
-const mocks = vi.hoisted(() => ({
+const mocks = ({
   workspace: vi.fn(),
   checkpoint: vi.fn(),
   runs: vi.fn(),
   agents: vi.fn(),
   subscribe: vi.fn(),
-}));
+});
 
-vi.mock('../../api/client', async (original) => {
-  const real = await original<typeof import('../../api/client')>();
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
   return {
     ...real,
     api: { ...real.api, workspace: mocks.workspace, checkpoint: mocks.checkpoint, runs: mocks.runs, agents: mocks.agents },

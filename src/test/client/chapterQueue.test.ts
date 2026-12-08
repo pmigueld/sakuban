@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import type { SpecFileData, WriteFileRequest } from '../../core';
 import { hashText, sectionSource } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn() } };
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
+  return { ...real, api: { ...real.api, writeFile: vi.fn() } };
 });
 
 import { api } from '../../api/client';
@@ -29,8 +30,8 @@ beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([file('01-one.md', ONE), file('02-other.md', OTHER)]);
   pending = [];
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.writeFile).mockImplementation(
+  mocked(api.writeFile).mockReset();
+  mocked(api.writeFile).mockImplementation(
     (body) =>
       new Promise((resolve) => {
         pending.push({
@@ -75,7 +76,7 @@ describe('edits to a chapter', () => {
     const ref = '01-one#new-section';
     setState({ selectedRef: ref, editingRef: ref, viewRef: ref });
     window.history.replaceState(null, '', `#/s/${ref}`);
-    vi.mocked(api.writeFile).mockRejectedValue(new Error('Permission denied'));
+    mocked(api.writeFile).mockRejectedValue(new Error('Permission denied'));
     expect(await saveSectionSource(ref, '# New section', '# Saving a link')).toEqual({ saved: false, reason: 'Permission denied' });
     expect(getState().notices).toEqual([]);
     expect(getState()).toMatchObject({ selectedRef: ref, editingRef: ref, viewRef: ref });
@@ -84,7 +85,7 @@ describe('edits to a chapter', () => {
 
   it('explains the heading limit without writing a sibling', async () => {
     setFiles([file('01-one.md', '###### Deep')]);
-    vi.mocked(api.writeFile).mockRejectedValue(new Error('unexpected write'));
+    mocked(api.writeFile).mockRejectedValue(new Error('unexpected write'));
     await addSection('01-one#deep', true);
     expect(api.writeFile).not.toHaveBeenCalled();
     expect(getState().notices.at(-1)?.text).toMatch(/six heading levels/i);

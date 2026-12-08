@@ -1,13 +1,12 @@
-// @vitest-environment node
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
 import { createActor, fromCallback } from 'xstate';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { Run } from '../../../src/core/types.ts';
 import { quietClock, runLifecycle, type LifecycleEvent } from '../../runs/lifecycle.ts';
 import { createRunEngine, type RunEngine } from '../../runs/engine.ts';
-import { finished, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
+import { finished, makeWorkspace, waitFor, type TestWorkspace, writtenPid } from '../helpers.ts';
 
 const OPTIONS = { pollMs: 10, killGraceMs: 400 };
 
@@ -186,8 +185,7 @@ describe('the run engine', () => {
     const engine = await engineOf(ws);
     const [run] = await start(engine, 'ok');
     const worktree = run.worktreePath!;
-    await waitFor(() => existsSync(join(worktree, 'setup.pid')), 'the setup command to start');
-    const pid = Number(readFileSync(join(worktree, 'setup.pid'), 'utf8'));
+    const pid = await waitFor(() => writtenPid(join(worktree, 'setup.pid')), 'the setup command to start');
     expect(groupAlive(pid)).toBe(true);
 
     await engine.close();

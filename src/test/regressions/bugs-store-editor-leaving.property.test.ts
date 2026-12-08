@@ -1,13 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import fc from 'fast-check';
 import type { Run, WriteFileRequest } from '../../core';
 import { parseHeadingLine } from '../../core';
 import { draftSource, firstChapterSource, openSection, titleText } from '../../lib/sectionDraft';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn(), startRuns: vi.fn() } };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({ ...real, api: { ...real.api, writeFile: vi.fn(), startRuns: vi.fn() } }));
 
 import { api } from '../../api/client';
 import { openRawChapter, openRun, select, setView, startEditing } from '../../store/actions';
@@ -44,8 +43,8 @@ function open(): void {
   setFiles([file('01-doc.md', DOC), file('02-other.md', OTHER)]);
   setState({ runs: [runOf('run-two', AGENTS)] });
   window.history.replaceState(null, '', '#/');
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.startRuns).mockReset();
+  mocked(api.writeFile).mockReset();
+  mocked(api.startRuns).mockReset();
 }
 
 const DESTINATIONS = fc.constantFrom<Destination>('compare', 'select', 'edit', 'raw', 'run');
@@ -59,7 +58,7 @@ describe('nothing leaves the editor behind, and a refusal gives its reason (ec8a
         const actor = getState().editSession!.actor;
         actor.send({ type: 'BODY', value: 'A longer run.' });
         let release!: () => void;
-        vi.mocked(api.writeFile).mockImplementationOnce(
+        mocked(api.writeFile).mockImplementationOnce(
           (body: WriteFileRequest) =>
             new Promise((resolve) => {
               release = () => resolve({ file: file(body.path, body.content) });
@@ -76,7 +75,7 @@ describe('nothing leaves the editor behind, and a refusal gives its reason (ec8a
         await flush();
         await flush();
         expect(api.writeFile).toHaveBeenCalledTimes(1);
-        expect(vi.mocked(api.writeFile).mock.calls[0][0].content).toContain('A longer run.');
+        expect(mocked(api.writeFile).mock.calls[0][0].content).toContain('A longer run.');
         expect(actor.getSnapshot().matches('closed')).toBe(true);
         expect(arrived(destination)).toBe(true);
         return true;
@@ -92,7 +91,7 @@ describe('nothing leaves the editor behind, and a refusal gives its reason (ec8a
         startEditing(RUNS);
         const actor = getState().editSession!.actor;
         actor.send({ type: 'BODY', value: 'Text the disk will not take.' });
-        vi.mocked(api.writeFile).mockRejectedValue(new Error(reason));
+        mocked(api.writeFile).mockRejectedValue(new Error(reason));
 
         go(destination);
         await flush();
@@ -116,7 +115,7 @@ describe('nothing leaves the editor behind, and a refusal gives its reason (ec8a
         open();
         startEditing(RUNS);
         getState().editSession!.actor.send({ type: 'BODY', value: text });
-        vi.mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
+        mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
 
         startEditing(AGENTS);
         await flush();

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'bun:test';
 import type { Run, RunIsolation } from '../../src/core/types.ts';
 import { createApp } from '../app.ts';
 import { createContext, type ServerContext } from '../context.ts';
@@ -14,20 +14,19 @@ import { engineFor, register as registerRuns } from '../runs/routes.ts';
 import { newRunId } from '../runs/store.ts';
 import { finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
 
-vi.mock('../isolation.ts', async (original) => ({
-  ...(await original<typeof import('../isolation.ts')>()),
+const isolationActual = { ...(await import('../isolation.ts')) };
+vi.mock('../isolation.ts', () => ({
+  ...isolationActual,
   isolationProblem: async () => null,
 }));
 
-const spawnFailure = vi.hoisted(() => ({ error: null as NodeJS.ErrnoException | null }));
-vi.mock('node:child_process', async (importOriginal) => {
-  const real = await importOriginal<typeof import('node:child_process')>();
-  const execFile = ((...args: unknown[]) => {
-    if (spawnFailure.error) throw spawnFailure.error;
-    return (real.execFile as (...rest: unknown[]) => unknown)(...args);
-  }) as typeof real.execFile;
-  return { ...real, execFile };
-});
+const spawnFailure = { error: null as NodeJS.ErrnoException | null };
+const childProcessActual = { ...(await import('node:child_process')) };
+const execFile = ((...args: unknown[]) => {
+  if (spawnFailure.error) throw spawnFailure.error;
+  return (childProcessActual.execFile as (...rest: unknown[]) => unknown)(...args);
+}) as typeof childProcessActual.execFile;
+vi.mock('node:child_process', () => ({ ...childProcessActual, execFile }));
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {

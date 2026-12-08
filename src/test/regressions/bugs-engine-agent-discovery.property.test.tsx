@@ -1,19 +1,18 @@
-import '@testing-library/jest-dom/vitest';
 import { cleanup, render } from '@testing-library/react';
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
 import type { AgentInfo, RunsAvailability, SpecFileData } from '../../core';
 import { hashText } from '../../core';
 
-const mocks = vi.hoisted(() => ({
+const mocks = ({
   workspace: vi.fn(),
   runs: vi.fn(),
   agents: vi.fn(),
   subscribe: vi.fn(),
-}));
+});
 
-vi.mock('../../api/client', async (original) => {
-  const real = await original<typeof import('../../api/client')>();
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
   return {
     ...real,
     api: { ...real.api, workspace: mocks.workspace, runs: mocks.runs, agents: mocks.agents },

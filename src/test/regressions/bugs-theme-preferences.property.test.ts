@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { createActor } from 'xstate';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'bun:test';
 
 import { isDark, preferencesMachine, type PreferencesContext, type PreferencesEvent } from '../../features/theme/preferencesMachine';
 import { paletteColor } from '../../features/theme/appearance';
@@ -16,6 +16,7 @@ import {
   putStored,
   type Stored,
 } from './bugs-theme-arbitraries';
+import { restoreStorageSpies, spyOnStorage } from '../mocks';
 
 type ChangeListener = (event: MediaQueryListEvent) => void;
 
@@ -136,6 +137,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+    restoreStorageSpies();
   clearStored();
   meta?.remove();
   meta = null;
@@ -152,8 +154,8 @@ describe('make the preferences machine survive broken storage and own the system
         localStorage.clear();
         putStored(stored);
         const unreadableKeys = new Set(unreadable);
-        const original = Storage.prototype.getItem;
-        const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key: string) {
+        const original = localStorage.getItem;
+        const getItem = spyOnStorage(localStorage, 'getItem').mockImplementation(function (this: Storage, key: string) {
           if (unreadableKeys.has(key)) throw new Error('storage is blocked');
           return original.call(this, key);
         });
@@ -167,7 +169,7 @@ describe('make the preferences machine survive broken storage and own the system
           expect(rootClasses()).toEqual(expectedClasses(context));
           actor.stop();
         } finally {
-          getItem.mockRestore();
+          restoreStorageSpies();
         }
       }),
       { numRuns: 30 }
@@ -188,8 +190,8 @@ describe('make the preferences machine survive broken storage and own the system
         localStorage.clear();
         putStored(stored);
         const unwritableKeys = new Set(unwritable);
-        const original = Storage.prototype.setItem;
-        const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+        const original = localStorage.setItem;
+        const setItem = spyOnStorage(localStorage, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
           if (unwritableKeys.has(key)) throw new Error('quota exceeded');
           original.call(this, key, value);
         });
@@ -200,7 +202,7 @@ describe('make the preferences machine survive broken storage and own the system
           expect(actor.getSnapshot().context).toEqual(expected);
           actor.stop();
         } finally {
-          setItem.mockRestore();
+          restoreStorageSpies();
         }
       }),
       { numRuns: 30 }
@@ -212,7 +214,7 @@ describe('make the preferences machine survive broken storage and own the system
       fc.property(arbitraryStored, arbitraryEvents, (stored, events) => {
         localStorage.clear();
         putStored(stored);
-        const setItem = vi.spyOn(Storage.prototype, 'setItem');
+        const setItem = spyOnStorage(localStorage, 'setItem');
         try {
           const actor = createActor(preferencesMachine).start();
           expect(setItem, 'reading the preferences writes nothing back').not.toHaveBeenCalled();
@@ -226,7 +228,7 @@ describe('make the preferences machine survive broken storage and own the system
           }
           actor.stop();
         } finally {
-          setItem.mockRestore();
+          restoreStorageSpies();
         }
       }),
       { numRuns: 30 }

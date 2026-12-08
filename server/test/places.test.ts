@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'bun:test';
 import type { Run, RunIsolation } from '../../src/core/types.ts';
 import { emptyUsage } from '../../src/core/types.ts';
 import { repoInfo } from '../git.ts';

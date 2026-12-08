@@ -1,14 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import type { SpecFileData, WorkspaceSnapshot, WriteFileRequest } from '../../core';
 import { hashText } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return {
-    ...original,
-    api: { ...original.api, writeFile: vi.fn(), workspace: vi.fn(), runs: vi.fn(), agents: vi.fn() },
-  };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { ...real.api, writeFile: vi.fn(), workspace: vi.fn(), runs: vi.fn(), agents: vi.fn() },
+}));
 
 import { api } from '../../api/client';
 import { dropSection, loadWorkspace, redo, removeSection, reorderSection, resetSession, select, setStatus, shiftLevel, undo } from '../../store/actions';
@@ -40,21 +39,21 @@ const content = () => getState().spec.chapterByKey.get('01-one')?.content;
 beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([file('01-one.md', THREE)]);
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
+  mocked(api.writeFile).mockReset();
+  mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
 });
 
 describe('undo', () => {
   it('restores the exact text before a level change, and selects the section that was selected before', async () => {
     select('01-one#two');
     await shiftLevel('01-one#two', -1);
-    const shifted = vi.mocked(api.writeFile).mock.calls[0][0].content;
+    const shifted = mocked(api.writeFile).mock.calls[0][0].content;
     select('01-one#three');
 
     expect(await undo()).toBe(true);
 
     expect(content()).toBe(THREE);
-    expect(vi.mocked(api.writeFile).mock.calls[1][0].baseHash).toBe(hashText(shifted));
+    expect(mocked(api.writeFile).mock.calls[1][0].baseHash).toBe(hashText(shifted));
     expect(getState().selectedRef).toBe('01-one#two');
   });
 
@@ -96,7 +95,7 @@ describe('undo', () => {
 
   it('waits for an edit still being written, then undoes that edit', async () => {
     let release!: () => void;
-    vi.mocked(api.writeFile).mockImplementationOnce(
+    mocked(api.writeFile).mockImplementationOnce(
       (body: WriteFileRequest) =>
         new Promise((resolve) => {
           release = () => resolve({ file: file(body.path, body.content) });
@@ -118,7 +117,7 @@ describe('undo', () => {
 
   it('goes before an edit asked for after it, so neither is lost', async () => {
     let release!: () => void;
-    vi.mocked(api.writeFile).mockImplementationOnce(
+    mocked(api.writeFile).mockImplementationOnce(
       (body: WriteFileRequest) =>
         new Promise((resolve) => {
           release = () => resolve({ file: file(body.path, body.content) });
@@ -144,7 +143,7 @@ describe('undo', () => {
   it('lets an edit that waited for an undo in before one asked after the undo finished', async () => {
     await setStatus('01-one#one', 'ready');
     let release!: () => void;
-    vi.mocked(api.writeFile).mockImplementationOnce(
+    mocked(api.writeFile).mockImplementationOnce(
       (body: WriteFileRequest) =>
         new Promise((resolve) => {
           release = () => resolve({ file: file(body.path, body.content) });
@@ -169,7 +168,7 @@ describe('undo', () => {
   it('undoes the edit made last, even when an earlier one to another chapter finished writing later', async () => {
     setFiles([file('01-one.md', THREE), file('02-two.md', THREE.replace(/one|two|three/g, (id) => `${id}-b`))]);
     let release!: () => void;
-    vi.mocked(api.writeFile).mockImplementationOnce(
+    mocked(api.writeFile).mockImplementationOnce(
       (body: WriteFileRequest) =>
         new Promise((resolve) => {
           release = () => resolve({ file: file(body.path, body.content) });
@@ -188,8 +187,7 @@ describe('undo', () => {
 
   it('keeps the edit when the write fails, so the undo can be tried again', async () => {
     await setStatus('01-one#one', 'ready');
-    const original = await vi.importActual<typeof import('../../api/client')>('../../api/client');
-    vi.mocked(api.writeFile).mockRejectedValueOnce(new original.ApiError(0, 'The server could not be reached', null));
+    mocked(api.writeFile).mockRejectedValueOnce(new real.ApiError(0, 'The server could not be reached', null));
 
     expect(await undo()).toBe(false);
     expect(getState().spec.sectionByRef.get('01-one#one')?.status).toBe('ready');
@@ -202,8 +200,7 @@ describe('undo', () => {
   it('keeps the undone edit when redoing it fails, so the redo can be tried again', async () => {
     await setStatus('01-one#one', 'ready');
     await undo();
-    const original = await vi.importActual<typeof import('../../api/client')>('../../api/client');
-    vi.mocked(api.writeFile).mockRejectedValueOnce(new original.ApiError(0, 'The server could not be reached', null));
+    mocked(api.writeFile).mockRejectedValueOnce(new real.ApiError(0, 'The server could not be reached', null));
 
     expect(await redo()).toBe(false);
     expect(historySize()).toEqual({ undo: 0, redo: 1 });
@@ -290,9 +287,9 @@ describe('what is recorded', () => {
       files: [file('01-one.md', THREE)],
       runs: { available: false, reason: null }, runMode: 'execute',
     };
-    vi.mocked(api.workspace).mockResolvedValue(snapshot);
-    vi.mocked(api.runs).mockResolvedValue([]);
-    vi.mocked(api.agents).mockResolvedValue([]);
+    mocked(api.workspace).mockResolvedValue(snapshot);
+    mocked(api.runs).mockResolvedValue([]);
+    mocked(api.agents).mockResolvedValue([]);
     resetSession();
     await loadWorkspace();
 

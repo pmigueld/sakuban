@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'bun:test';
 import { extractLinks, formatMarker, parseChapter, parseHeadingLine, parseMarker, slugify, titleFromPath } from '../../core';
 
 const chapter = (content: string, path = '03-execution.md') => parseChapter({ path, content });

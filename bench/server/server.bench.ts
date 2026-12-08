@@ -1,9 +1,8 @@
-// @vitest-environment node
 import { writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, test } from 'vitest';
+import { bench, group } from 'mitata';
 import { hashText } from '../../src/core/hash.ts';
 import type { ServerEvent } from '../../src/core/types.ts';
 import { createApp } from '../../server/app.ts';
@@ -14,6 +13,7 @@ import { parseAll } from '../../server/runs/parsers.ts';
 import { engineFor, register as registerRuns } from '../../server/runs/routes.ts';
 import { watchSpec, type SpecWatcher } from '../../server/workspace.ts';
 import type { TestWorkspace } from '../../server/test/helpers.ts';
+import { measuredMs } from '../timing.ts';
 import {
   claudeLines,
   fillRuns,
@@ -101,259 +101,211 @@ class EventStream {
   }
 }
 
-for (const size of SIZES) {
-  describe(`start-up on the ${size} specification`, () => {
-    let ws: TestWorkspace;
-
-    beforeAll(() => {
-      ws = specWorkspace(size);
-    });
-
-    afterAll(() => {
-      ws.cleanup();
-    });
-
-    test('create the server and answer the first snapshot', { timeout: 300_000 }, async ({ bench }) => {
-      await bench('create the server and answer the first snapshot', async () => {
-        const started = performance.now();
-        const ctx = createContext(ws.root, { home: ws.home });
-        const app = await createApp(ctx, [registerRuns, registerHistory]);
-        const engine = engineFor(ctx);
-        const server = createServer(app.app);
-        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-        const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-        await (await fetch(`${base}/api/workspace`)).json();
-        await (await fetch(`${base}/api/runs`)).json();
-        const took = performance.now() - started;
-        app.close();
-        await engine?.close();
-        await new Promise<void>((resolve) => {
-          server.closeAllConnections?.();
-          server.close(() => resolve());
-        });
-        return { overriddenDuration: took };
-      }).run({ iterations: 5, time: 0, warmupIterations: 1, warmupTime: 0 });
-    });
-  });
-}
-
-for (const size of SIZES) {
-  describe(`a chapter write on the ${size} specification`, () => {
-    let ws: TestWorkspace;
-    let served: Served;
-    let stream: EventStream;
-    const path = targetSpecPath(size);
-    let content = '';
-    let baseHash = '';
-    let revision = 0;
-
-    beforeAll(async () => {
-      ws = specWorkspace(size);
-      content = ws.read(targetPath(size));
-      baseHash = hashText(content);
-      served = await serve(ws);
-      await (await fetch(`${served.base}/api/workspace`)).json();
-      served.app.close();
-      const response = await fetch(`${served.base}/api/events`);
-      stream = new EventStream(response.body!.getReader());
-    });
-
-    afterAll(async () => {
-      await stream.close();
-      await shutdown(served);
-      ws.cleanup();
-    });
-
-    test('save a chapter and wait for the event that announces it', { timeout: 300_000 }, async ({ bench }) => {
-      await bench('save a chapter and wait for the event that announces it', async () => {
-        revision += 1;
-        const pending = stream.nextFiles();
-        const response = await fetch(`${served.base}/api/files`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path, content: `${content}\n\nSaved revision ${revision}.\n`, baseHash }),
-        });
-        const body = (await response.json()) as { file: { hash: string } };
-        baseHash = body.file.hash;
-        await pending;
-      }).run({ iterations: 20, time: 0, warmupIterations: 2, warmupTime: 0 });
-    });
-  });
-}
-
-for (const size of SIZES) {
-  describe(`the watcher scan after an outside change on the ${size} specification`, () => {
-    let ws: TestWorkspace;
-    let ctx: ServerContext;
-    let watcher: SpecWatcher;
-    const path = targetPath(size);
-    let content = '';
-    let revision = 0;
-
-    beforeAll(async () => {
-      ws = specWorkspace(size);
-      content = ws.read(path);
-      ctx = createContext(ws.root, { home: ws.home });
-      watcher = await watchSpec(ctx);
-      await watcher.open();
-      watcher.close();
-    });
-
-    afterAll(() => {
-      watcher.close();
-      ws.cleanup();
-    });
-
-    test('scan the specification after a change made outside Sakuban', { timeout: 300_000 }, async ({ bench }) => {
-      await bench('scan the specification after a change made outside Sakuban', async () => {
-        revision += 1;
-        writeFileSync(join(ws.root, path), `${content}\n\nOutside revision ${revision}.\n`);
-        await watcher.tick();
-      }).run({ iterations: 10, time: 0, warmupIterations: 2, warmupTime: 0 });
-    });
-  });
-}
-
-for (const size of SIZES) {
-  describe(`the history of a section in the ${size} specification`, () => {
-    let ws: TestWorkspace;
-    let ctx: ServerContext;
-
-    beforeAll(() => {
-      ws = specWorkspace(size);
-      seedHistory(ws, size);
-      ctx = createContext(ws.root, { home: ws.home });
-    });
-
-    afterAll(() => {
-      ws.cleanup();
-    });
-
-    test('read the versions of a section', { timeout: 300_000 }, async ({ bench }) => {
-      await bench('read the versions of a section', async () => {
-        await sectionHistory(ctx, targetRef(size));
-      }).run({ iterations: 5, time: 0, warmupIterations: 1, warmupTime: 0 });
-    });
-  });
-}
-
-for (const size of SIZES) {
-  describe(`starting a batch of runs on the ${size} specification`, () => {
-    let ws: TestWorkspace;
-    let ctx: ServerContext;
-    let engine: RunEngine;
-
-    beforeAll(async () => {
-      ws = specWorkspace(size, { maxParallelRuns: 12 });
-      ctx = createContext(ws.root, { home: ws.home });
-      engine = await createRunEngine(ctx, { pollMs: 40, killGraceMs: 300 });
-    });
-
-    afterAll(async () => {
-      await engine.close();
-      ws.cleanup();
-    });
-
-    test('start twelve fake runs until each is running', { timeout: 300_000 }, async ({ bench }) => {
-      await bench('start twelve fake runs until each is running', async () => {
-        const started = performance.now();
-        const runs = await engine.start({
-          sectionRef: targetRef(size),
-          scope: 'slice',
-          targets: Array.from({ length: 12 }, () => ({ agentId: 'fake', model: 'sleep' })),
-        });
-        await waitUntil(() => runs.every((run) => engine.store.get(run.id)?.status === 'running'), 'every run to be running');
-        const took = performance.now() - started;
-        for (const run of runs) await engine.cancel(run.id).catch(() => undefined);
-        for (const run of runs) await engine.deleteRun(run.id).catch(() => undefined);
-        return { overriddenDuration: took };
-      }).run({ iterations: 3, time: 0, warmupIterations: 1, warmupTime: 0 });
-    });
-  });
-}
-
-for (const size of SIZES) {
-  describe(`the runs list with 200 runs on disk beside the ${size} specification`, () => {
-    let ws: TestWorkspace;
-    let ctx: ServerContext;
-    let engine: RunEngine;
-
-    beforeAll(async () => {
-      ws = specWorkspace(size);
-      ctx = fillRuns(ws, 200);
-      engine = await createRunEngine(ctx);
-    });
-
-    afterAll(async () => {
-      await engine.close();
-      ws.cleanup();
-    });
-
-    test('read the runs list', { timeout: 300_000 }, async ({ bench }) => {
-      await bench('read the runs list', () => {
-        engine.list();
-      }).run({ iterations: 20, time: 0, warmupIterations: 2, warmupTime: 0 });
-    });
-  });
-}
-
-for (const size of SIZES) {
-  describe(`a run diff on the ${size} specification`, () => {
-    let ws: TestWorkspace;
-    let ctx: ServerContext;
-    let engine: RunEngine;
-    let finishedRunId = '';
-
-    beforeAll(async () => {
-      ws = specWorkspace(size, { maxParallelRuns: 12 });
-      ctx = createContext(ws.root, { home: ws.home });
-      engine = await createRunEngine(ctx, { pollMs: 40, killGraceMs: 300 });
-      const [run] = await engine.start({
-        sectionRef: targetRef(size),
-        scope: 'slice',
-        targets: [{ agentId: 'fake', model: 'ok' }],
+export function registerServerBenchmarks(): void {
+  for (const size of SIZES) {
+    group(`start-up on the ${size} specification`, () => {
+      bench('create the server and answer the first snapshot', async function* () {
+        const ws = specWorkspace(size);
+        try {
+          yield measuredMs(async () => {
+            const started = performance.now();
+            const ctx = createContext(ws.root, { home: ws.home });
+            const app = await createApp(ctx, [registerRuns, registerHistory]);
+            const engine = engineFor(ctx);
+            const server = createServer(app.app);
+            await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+            const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+            await (await fetch(`${base}/api/workspace`)).json();
+            await (await fetch(`${base}/api/runs`)).json();
+            const took = performance.now() - started;
+            app.close();
+            await engine?.close();
+            await new Promise<void>((resolve) => {
+              server.closeAllConnections?.();
+              server.close(() => resolve());
+            });
+            return took;
+          });
+        } finally {
+          ws.cleanup();
+        }
       });
-      await waitUntil(() => {
-        const status = engine.store.get(run.id)?.status;
-        return status !== undefined && status !== 'queued' && status !== 'running';
-      }, 'the run to finish');
-      if (engine.store.get(run.id)?.status !== 'succeeded') throw new Error(`the fake run ended ${engine.store.get(run.id)?.status}`);
-      finishedRunId = run.id;
+    });
+  }
+
+  for (const size of SIZES) {
+    group(`a chapter write on the ${size} specification`, () => {
+      bench('save a chapter and wait for the event that announces it', async function* () {
+        const ws = specWorkspace(size);
+        const path = targetSpecPath(size);
+        const content = ws.read(targetPath(size));
+        let baseHash = hashText(content);
+        let revision = 0;
+        const served = await serve(ws);
+        await (await fetch(`${served.base}/api/workspace`)).json();
+        served.app.close();
+        const response = await fetch(`${served.base}/api/events`);
+        const stream = new EventStream(response.body!.getReader() as ReadableStreamDefaultReader<Uint8Array>);
+        try {
+          yield async () => {
+            revision += 1;
+            const pending = stream.nextFiles();
+            const saved = await fetch(`${served.base}/api/files`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ path, content: `${content}\n\nSaved revision ${revision}.\n`, baseHash }),
+            });
+            const body = (await saved.json()) as { file: { hash: string } };
+            baseHash = body.file.hash;
+            await pending;
+          };
+        } finally {
+          await stream.close();
+          await shutdown(served);
+          ws.cleanup();
+        }
+      });
+    });
+  }
+
+  for (const size of SIZES) {
+    group(`the watcher scan after an outside change on the ${size} specification`, () => {
+      bench('scan the specification after a change made outside Sakuban', async function* () {
+        const ws = specWorkspace(size);
+        const path = targetPath(size);
+        const content = ws.read(path);
+        const ctx = createContext(ws.root, { home: ws.home });
+        const watcher: SpecWatcher = await watchSpec(ctx);
+        await watcher.open();
+        watcher.close();
+        let revision = 0;
+        try {
+          yield async () => {
+            revision += 1;
+            writeFileSync(join(ws.root, path), `${content}\n\nOutside revision ${revision}.\n`);
+            await watcher.tick();
+          };
+        } finally {
+          watcher.close();
+          ws.cleanup();
+        }
+      });
+    });
+  }
+
+  for (const size of SIZES) {
+    group(`the history of a section in the ${size} specification`, () => {
+      bench('read the versions of a section', async function* () {
+        const ws = specWorkspace(size);
+        seedHistory(ws, size);
+        const ctx = createContext(ws.root, { home: ws.home });
+        try {
+          yield async () => {
+            await sectionHistory(ctx, targetRef(size));
+          };
+        } finally {
+          ws.cleanup();
+        }
+      });
+    });
+  }
+
+  for (const size of SIZES) {
+    group(`starting a batch of runs on the ${size} specification`, () => {
+      bench('start twelve fake runs until each is running', async function* () {
+        const ws = specWorkspace(size, { maxParallelRuns: 12 });
+        const ctx = createContext(ws.root, { home: ws.home });
+        const engine = await createRunEngine(ctx, { pollMs: 40, killGraceMs: 300 });
+        try {
+          yield measuredMs(async () => {
+            const started = performance.now();
+            const runs = await engine.start({
+              sectionRef: targetRef(size),
+              scope: 'slice',
+              targets: Array.from({ length: 12 }, () => ({ agentId: 'fake', model: 'sleep' })),
+            });
+            await waitUntil(() => runs.every((run) => engine.store.get(run.id)?.status === 'running'), 'every run to be running');
+            const took = performance.now() - started;
+            for (const run of runs) await engine.cancel(run.id).catch(() => undefined);
+            for (const run of runs) await engine.deleteRun(run.id).catch(() => undefined);
+            return took;
+          });
+        } finally {
+          await engine.close();
+          ws.cleanup();
+        }
+      });
+    });
+  }
+
+  for (const size of SIZES) {
+    group(`the runs list with 200 runs on disk beside the ${size} specification`, () => {
+      bench('read the runs list', async function* () {
+        const ws = specWorkspace(size);
+        const ctx = fillRuns(ws, 200);
+        const engine = await createRunEngine(ctx);
+        try {
+          yield () => {
+            engine.list();
+          };
+        } finally {
+          await engine.close();
+          ws.cleanup();
+        }
+      });
+    });
+  }
+
+  for (const size of SIZES) {
+    group(`a run diff on the ${size} specification`, () => {
+      bench('compute a run diff', async function* () {
+        const ws = specWorkspace(size, { maxParallelRuns: 12 });
+        const ctx = createContext(ws.root, { home: ws.home });
+        const engine = await createRunEngine(ctx, { pollMs: 40, killGraceMs: 300 });
+        try {
+          const [run] = await engine.start({
+            sectionRef: targetRef(size),
+            scope: 'slice',
+            targets: [{ agentId: 'fake', model: 'ok' }],
+          });
+          await waitUntil(() => {
+            const status = engine.store.get(run.id)?.status;
+            return status !== undefined && status !== 'queued' && status !== 'running';
+          }, 'the run to finish');
+          if (engine.store.get(run.id)?.status !== 'succeeded') throw new Error(`the fake run ended ${engine.store.get(run.id)?.status}`);
+          const finishedRunId = run.id;
+          yield async () => {
+            await engine.diff(finishedRunId, {});
+          };
+        } finally {
+          await engine.close();
+          ws.cleanup();
+        }
+      });
+    });
+  }
+
+  group('a run streaming a large output', () => {
+    bench('parse 10,000 lines of claude-stream-json', function* () {
+      const claude = claudeLines(10_000).join('\n');
+      yield () => {
+        parseAll('claude-stream-json', claude);
+      };
     });
 
-    afterAll(async () => {
-      await engine.close();
-      ws.cleanup();
+    bench('parse 10,000 lines of pi-json', function* () {
+      const pi = piLines(10_000).join('\n');
+      yield () => {
+        parseAll('pi-json', pi);
+      };
     });
 
-    test('compute a run diff', { timeout: 300_000 }, async ({ bench }) => {
-      await bench('compute a run diff', async () => {
-        await engine.diff(finishedRunId, {});
-      }).run({ iterations: 10, time: 0, warmupIterations: 2, warmupTime: 0 });
+    bench('parse 10,000 lines of plain text', function* () {
+      const text = textLines(10_000).join('\n');
+      yield () => {
+        parseAll('text', text);
+      };
     });
   });
 }
 
-describe('a run streaming a large output', () => {
-  const claude = claudeLines(10_000).join('\n');
-  const pi = piLines(10_000).join('\n');
-  const text = textLines(10_000).join('\n');
-
-  test('parse 10,000 lines of claude-stream-json', { timeout: 300_000 }, async ({ bench }) => {
-    await bench('parse 10,000 lines of claude-stream-json', () => {
-      parseAll('claude-stream-json', claude);
-    }).run({ iterations: 20, time: 0, warmupIterations: 2, warmupTime: 0 });
-  });
-
-  test('parse 10,000 lines of pi-json', { timeout: 300_000 }, async ({ bench }) => {
-    await bench('parse 10,000 lines of pi-json', () => {
-      parseAll('pi-json', pi);
-    }).run({ iterations: 20, time: 0, warmupIterations: 2, warmupTime: 0 });
-  });
-
-  test('parse 10,000 lines of plain text', { timeout: 300_000 }, async ({ bench }) => {
-    await bench('parse 10,000 lines of plain text', () => {
-      parseAll('text', text);
-    }).run({ iterations: 20, time: 0, warmupIterations: 2, warmupTime: 0 });
-  });
-});

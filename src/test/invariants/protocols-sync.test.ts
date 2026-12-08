@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { createActor, fromCallback, fromPromise } from 'xstate';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import type { AgentInfo, Run, ServerEvent, SpecFileData, WorkspaceSnapshot } from '../../core';
 import { hashText } from '../../core';
 import { resourceMachine } from '../../lib/resourceMachine';

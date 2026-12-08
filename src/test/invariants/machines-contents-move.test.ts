@@ -1,5 +1,4 @@
-// @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { fromCallback } from 'xstate';
 import { contentsMoveMachine, type MoveTarget } from '../../features/contents/moveMachine';
 import { breaches, edgeBreaches, eventTypesWithoutEdges, hasState, pathIs, serialize, walkMachine, type WalkEvent, type WalkSnapshot } from './machineWalk';

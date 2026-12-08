@@ -1,7 +1,6 @@
-import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
 import { Run, SpecFileData, buildWorkspace, emptyUsage, hashText } from '../../core';
 import App from '../../App';
 import { QuickSwitcher } from '../../features/shell/QuickSwitcher';
@@ -10,9 +9,9 @@ import { api } from '../../api/client';
 import { startEditing } from '../../store/actions';
 import { getState, resetState } from '../../store/store';
 
-vi.mock('../../store/actions', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../store/actions')>();
-  return { ...actual, loadWorkspace: vi.fn(async () => undefined), connect: vi.fn(() => () => undefined) };
+const real = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => {
+  return { ...real, loadWorkspace: vi.fn(async () => undefined), connect: vi.fn(() => () => undefined) };
 });
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });

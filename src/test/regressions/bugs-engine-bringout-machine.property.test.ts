@@ -1,6 +1,6 @@
 import { createActor, type ActorRefFrom } from 'xstate';
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { bringOutMachine } from '../../features/margin/bringOutMachine';
 
 type Actor = ActorRefFrom<typeof bringOutMachine>;

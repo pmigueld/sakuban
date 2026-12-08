@@ -1,7 +1,6 @@
-// @vitest-environment node
 import { execFileSync } from 'node:child_process';
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { branchNameFor } from '../../runs/engine.ts';
 
 const NAMESPACES = ['sakuban/', 'sakuban-runs/', 'sakuban-run-'];

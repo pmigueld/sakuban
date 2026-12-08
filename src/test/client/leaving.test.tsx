@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { api } from '../../api/client';
 import { hashText, type SpecFileData } from '../../core';
@@ -6,14 +7,12 @@ import App from '../../App';
 import { reorderSection, resetSession, startEditing } from '../../store/actions';
 import { getState, resetState, setFiles } from '../../store/store';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
-  return {
-    ...actual,
-    api: { writeFile: vi.fn(), workspace: vi.fn(), agents: vi.fn(), runs: vi.fn() },
-    subscribeToServer: vi.fn(() => () => {}),
-  };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { writeFile: vi.fn(), workspace: vi.fn(), agents: vi.fn(), runs: vi.fn() },
+  subscribeToServer: vi.fn(() => () => {}),
+}));
 
 const chapter = (content: string): SpecFileData => ({ path: 'notes.md', content, hash: hashText(content), mtimeMs: 0 });
 const initial = chapter('# Notes\n\n## Payment\n\nOriginal terms.');
@@ -22,13 +21,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetState({ phase: 'ready', layout: 'page', contentsOpen: false });
   setFiles([initial]);
-  vi.mocked(api.writeFile).mockImplementation(async ({ content }) => ({ file: chapter(content) }));
-  vi.mocked(api.workspace).mockResolvedValue({
+  mocked(api.writeFile).mockImplementation(async ({ content }) => ({ file: chapter(content) }));
+  mocked(api.workspace).mockResolvedValue({
     name: 'Notes', root: '/notes', specDir: 'spec', files: [initial], git: null, runMode: 'read-only',
     runs: { available: false, reason: null },
   });
-  vi.mocked(api.agents).mockResolvedValue([]);
-  vi.mocked(api.runs).mockResolvedValue([]);
+  mocked(api.agents).mockResolvedValue([]);
+  mocked(api.runs).mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); resetSession(); });
 

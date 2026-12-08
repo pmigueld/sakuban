@@ -1,11 +1,12 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, mock, vi } from 'bun:test';
+import { stubGlobal, unstubAllGlobals } from '../mocks';
 
-const shell = vi.hoisted(() => ({
+const shell = ({
   invoke: vi.fn(),
   channels: [] as Array<{ onmessage: (message: unknown) => void }>,
-}));
+});
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: shell.invoke,
@@ -17,6 +18,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 
+import * as bridgeModule from '../../desktop/bridge';
 import { isDesktop } from '../../desktop/bridge';
 import { Markdown } from '../../features/document/Markdown';
 import { Welcome } from '../../features/shell/Welcome';
@@ -26,11 +28,20 @@ const inBrowser = () => delete (window as unknown as Record<string, unknown>).__
 
 const stateOf = (session: number) => ({ workspace: { name: 'demo', root: '/work/demo' }, recent: [], error: null, note: null, session });
 
+const realBridge = { ...bridgeModule };
+
+let generation = 0;
+
 async function freshPage() {
-  vi.resetModules();
-  const bridge = await import('../../desktop/bridge');
-  const client = await import('../../api/client');
+  generation += 1;
+  const bridge = (await import(`../../desktop/bridge?fresh=${generation}`)) as typeof import('../../desktop/bridge');
+  mock.module('../../desktop/bridge', () => bridge);
+  const client = (await import(`../../api/client?fresh=${generation}`)) as typeof import('../../api/client');
   return { ...bridge, ...client };
+}
+
+function endPage(): void {
+  mock.module('../../desktop/bridge', () => realBridge);
 }
 
 async function loadedPage(session = 7) {
@@ -47,7 +58,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   inBrowser();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
+  endPage();
 });
 
 describe('the API client in the desktop app', () => {
@@ -59,12 +71,12 @@ describe('the API client in the desktop app', () => {
 
   it('asks the shell instead of fetching, naming the session the page was loaded in', async () => {
     const fetchSpy = vi.fn();
-    vi.stubGlobal('fetch', fetchSpy);
+    stubGlobal('fetch', fetchSpy);
     const { api } = await loadedPage(7);
     expect(shell.invoke).toHaveBeenLastCalledWith('desktop_state');
 
     shell.invoke.mockResolvedValue({ status: 200, body: JSON.stringify({ name: 'demo' }) });
-    await expect(api.workspace()).resolves.toEqual({ name: 'demo' });
+    expect<unknown>(await api.workspace()).toEqual({ name: 'demo' });
     expect(shell.invoke).toHaveBeenLastCalledWith('api_request', { session: 7, method: 'GET', path: '/api/workspace', body: null });
 
     shell.invoke.mockResolvedValue({ status: 200, body: JSON.stringify({ ok: true }) });
@@ -173,7 +185,22 @@ describe('the API client in the desktop app', () => {
   });
 });
 
+describe('the bridge the page uses once the API tests are done', () => {
+  it('is the real bridge again, so the static imports send the real session', () => {
+    expect(bridgeModule.desktop).toBe(realBridge.desktop);
+  });
+});
+
 describe('the welcome page', () => {
+  it('sends the real bridge’s session, not a page loaded before, when a recent folder is opened', async () => {
+    await loadedPage(7);
+    endPage();
+    shell.invoke.mockResolvedValue(true);
+    render(<Welcome state={{ workspace: null, error: null, note: null, session: 1, recent: [{ name: 'beta', path: '/work/beta' }] }} />);
+    await userEvent.click(await screen.findByRole('button', { name: /beta/ }));
+    expect(shell.invoke).toHaveBeenLastCalledWith('open_recent', { session: null, index: 0 });
+  });
+
   it('offers the folder chooser and the recent folders, and never names a path to the shell', async () => {
     shell.invoke.mockResolvedValue(true);
     render(

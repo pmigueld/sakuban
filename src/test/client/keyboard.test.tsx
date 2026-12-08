@@ -1,13 +1,13 @@
-import '@testing-library/jest-dom/vitest';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { SpecFileData, hashText } from '../../core';
 import { useKeyboard } from '../../features/shell/useKeyboard';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.mock('../../store/actions', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../store/actions')>();
-  return { ...original, undo: vi.fn(() => Promise.resolve(false)), redo: vi.fn(() => Promise.resolve(false)) };
+const real = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => {
+  return { ...real, undo: vi.fn(() => Promise.resolve(false)), redo: vi.fn(() => Promise.resolve(false)) };
 });
 import { redo, undo } from '../../store/actions';
 
@@ -125,8 +125,8 @@ describe('undo and redo shortcuts', () => {
     resetState({ phase: 'ready', layout: 'page', view: 'document', marginOpen: false, contentsOpen: true });
     setFiles(FILES);
     setState({ selectedRef: '01-a#b' });
-    vi.mocked(undo).mockClear();
-    vi.mocked(redo).mockClear();
+    mocked(undo).mockClear();
+    mocked(redo).mockClear();
   });
   afterEach(cleanup);
 
@@ -139,8 +139,8 @@ describe('undo and redo shortcuts', () => {
   ])('%s asks for %s', (_name, init, which) => {
     render(<Shortcuts />);
     fireEvent.keyDown(screen.getByTestId('text'), init);
-    expect(vi.mocked(undo).mock.calls.length).toBe(which === 'undo' ? 1 : 0);
-    expect(vi.mocked(redo).mock.calls.length).toBe(which === 'redo' ? 1 : 0);
+    expect(mocked(undo).mock.calls.length).toBe(which === 'undo' ? 1 : 0);
+    expect(mocked(redo).mock.calls.length).toBe(which === 'redo' ? 1 : 0);
   });
 
   it.each([

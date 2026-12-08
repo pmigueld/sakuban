@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it } from 'bun:test';
 import { hashText } from '../../core';
 import { searchSpec } from '../../features/shell/QuickSwitcher';
 import { getState, resetState, setFiles } from '../../store/store';

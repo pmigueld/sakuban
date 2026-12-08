@@ -1,8 +1,7 @@
-import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
-import { vi } from 'vitest';
+import { vi } from 'bun:test';
 import { act } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Run, RunEvent, RunStatus, hashText, type SpecFileData } from '../../core';
 import { DocumentView } from '../../features/document/DocumentView';
@@ -14,13 +13,13 @@ import { endingLabel, groupRunsByRef, isActive, runDurationMs, runLabel, section
 import { getState, resetState, setFiles, setState } from '../../store/store';
 import { Checkbox } from '../../ui/Checkbox';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
   const never = () => new Promise<never>(() => {});
   return {
-    ...actual,
+    ...real,
     api: {
-      ...actual.api,
+      ...real.api,
       runEvents: vi.fn(never),
       runContext: vi.fn(never),
       runs: vi.fn(never),

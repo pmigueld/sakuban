@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { read, withoutComments } from './looks';
 
 const shell = withoutComments(read('features/shell.css'));

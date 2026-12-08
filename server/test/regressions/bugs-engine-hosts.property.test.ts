@@ -1,6 +1,5 @@
-// @vitest-environment node
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { denyRules, hostOf, remoteHosts } from '../../runs/places.ts';
 import { makeWorkspace, type TestWorkspace } from '../helpers.ts';
 

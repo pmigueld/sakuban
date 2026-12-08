@@ -1,15 +1,14 @@
-// @vitest-environment node
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { RunIsolation } from '../../../src/core/types.ts';
 import type { ServerContext } from '../../context.ts';
 import { git, gitOk, type RepoPaths } from '../../git.ts';
 import { createRunEngine, type PlaceOps } from '../../runs/engine.ts';
 import { placeName, removePlace, type PlaceLaunch } from '../../runs/places.ts';
-import { finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
+import { finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace, FAKE_SBX } from '../helpers.ts';
 
 let cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -49,6 +48,14 @@ describe('a server waits for its places, and stranded work can come out again (7
 
   it('keeps the run, its worktree and its place when the removal cannot be attempted', async () => {
     cleanups.push(installFakeClaude());
+    const programs = mkdtempSync(join(tmpdir(), 'sakuban-sbx-'));
+    symlinkSync(FAKE_SBX, join(programs, 'sbx'));
+    const pathBefore = process.env.PATH;
+    process.env.PATH = `${programs}${delimiter}${pathBefore}`;
+    cleanups.push(() => {
+      process.env.PATH = pathBefore;
+      rmSync(programs, { recursive: true, force: true });
+    });
     const ws = makeWorkspace({ agents: { claude: { isolation: 'sandbox' } } });
     cleanups.push(ws.cleanup);
     const places: Partial<PlaceOps> = {

@@ -1,8 +1,7 @@
-// @vitest-environment node
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { workspaceFor } from '../context.ts';
 import { makeWorkspace } from './helpers.ts';
 

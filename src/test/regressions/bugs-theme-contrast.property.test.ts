@@ -1,5 +1,5 @@
 import fc from 'fast-check';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'bun:test';
 
 import { rulesOf } from '../styles/guards';
 import { ACCENT_IDS, LOOKS, PAIRINGS, measure, read, withoutComments } from '../styles/looks';

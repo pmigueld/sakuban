@@ -1,19 +1,21 @@
 import fc from 'fast-check';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import type { SpecFileData, WriteFileRequest } from '../../core';
 import { hashText } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn(), workspace: vi.fn(), runs: vi.fn(), agents: vi.fn() } };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { ...real.api, writeFile: vi.fn(), workspace: vi.fn(), runs: vi.fn(), agents: vi.fn() },
+}));
 
 import { api } from '../../api/client';
 import { redo, setStatus, undo } from '../../store/actions';
 import { historySize } from '../../store/history';
 import { getState, resetState, setFiles } from '../../store/store';
 
-const { ApiError } = await vi.importActual<typeof import('../../api/client')>('../../api/client');
+const { ApiError } = real;
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
@@ -39,8 +41,8 @@ const statusArb = fc.constantFrom('draft', 'ready', 'in-progress', 'done', 'bloc
 beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([file('01-one.md', THREE)]);
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
+  mocked(api.writeFile).mockReset();
+  mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
 });
 
 describe('three findings from review of dragging, undo and panning (1a214ec)', () => {
@@ -50,14 +52,14 @@ describe('three findings from review of dragging, undo and panning (1a214ec)', (
         resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
         setFiles([file('01-one.md', THREE)]);
         let release!: () => void;
-        vi.mocked(api.writeFile).mockReset();
-        vi.mocked(api.writeFile).mockImplementationOnce(
+        mocked(api.writeFile).mockReset();
+        mocked(api.writeFile).mockImplementationOnce(
           (body: WriteFileRequest) =>
             new Promise((resolve) => {
               release = () => resolve({ file: file(body.path, body.content) });
             })
         );
-        vi.mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
+        mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
 
         const firstEdit = setStatus(REF, first);
         await settle();
@@ -83,13 +85,13 @@ describe('three findings from review of dragging, undo and panning (1a214ec)', (
       fc.asyncProperty(statusArb, fc.constantFrom('undo', 'redo'), async (status, step) => {
         resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
         setFiles([file('01-one.md', THREE)]);
-        vi.mocked(api.writeFile).mockReset();
-        vi.mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
+        mocked(api.writeFile).mockReset();
+        mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
 
         await setStatus(REF, status);
         if (step === 'redo') await undo();
         const before = historySize();
-        vi.mocked(api.writeFile).mockRejectedValueOnce(new ApiError(0, 'The server could not be reached', null));
+        mocked(api.writeFile).mockRejectedValueOnce(new ApiError(0, 'The server could not be reached', null));
 
         expect(await (step === 'undo' ? undo() : redo())).toBe(false);
         expect(historySize()).toEqual(before);

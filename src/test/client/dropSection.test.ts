@@ -1,11 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import type { SpecFileData } from '../../core';
 import { hashText } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn() } };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({ ...real, api: { ...real.api, writeFile: vi.fn() } }));
 
 import { api } from '../../api/client';
 import { dropSection } from '../../store/actions';
@@ -22,8 +21,8 @@ const shape = (key: string) =>
 beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([file('01-one.md', ONE), file('02-other.md', OTHER)]);
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.writeFile).mockImplementation(async (body) => ({
+  mocked(api.writeFile).mockReset();
+  mocked(api.writeFile).mockImplementation(async (body) => ({
     file: { path: body.path, content: body.content, hash: hashText(body.content), mtimeMs: 0 },
   }));
 });
@@ -38,7 +37,7 @@ describe('dropping a section', () => {
 
   it('writes against the hash of the text it was applied to', async () => {
     await dropSection('01-one#two', '01-one#three', 'after');
-    expect(vi.mocked(api.writeFile).mock.calls[0][0].baseHash).toBe(hashText(ONE));
+    expect(mocked(api.writeFile).mock.calls[0][0].baseHash).toBe(hashText(ONE));
   });
 
   it('does nothing, and says why, when the move is refused', async () => {

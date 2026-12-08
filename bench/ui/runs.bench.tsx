@@ -1,41 +1,47 @@
-import { measure, profiled, readyStore, recordSample, stallServer, unmountAll } from './harness';
-import { test } from 'vitest';
+import { bench, group } from 'mitata';
+import { act, measure, profiled, readyStore, recordSample, sampled, stallServer, unmountAll, memo } from './harness';
 import { RunsTab } from '../../src/features/margin/RunsTab';
 import { buildWorkspace } from '../../src/core';
 import { getState, setState } from '../../src/store/store';
 import { runsFixture, SIZES, specFiles } from './fixtures';
 
-stallServer();
+export function registerRunsBenchmarks(): void {
+  stallServer();
 
-const ONCE = { iterations: 1, warmupIterations: 0, time: 0, warmupTime: 0 };
-const rounds = (iterations: number) => ({ iterations, warmupIterations: 1, time: 0, warmupTime: 0 });
+  for (const size of SIZES) {
+    const files = memo(() => specFiles(size));
+    const first = memo(() => buildWorkspace(files()).sections[0].ref);
 
-for (const size of SIZES) {
-  const files = specFiles(size);
-  const first = buildWorkspace(files).sections[0].ref;
+    group(`Runs tab at ${size.words}`, () => {
+      bench(`opening the Runs tab with 200 runs at ${size.words}`, function* () {
+        readyStore(files());
+        const section = getState().spec.sectionByRef.get(first());
+        if (!section) throw new Error('no first section');
+        setState({ runs: runsFixture(200, [first()]) });
+        yield sampled(() => {
+          unmountAll();
+          const timing = measure(() => profiled(<RunsTab section={section} readOnly={false} />));
+          recordSample(`runs tab open ${size.label}`, timing);
+          return timing;
+        });
+      });
 
-  test(`Runs tab at ${size.words}`, async ({ bench }) => {
-    readyStore(files);
-    const section = getState().spec.sectionByRef.get(first);
-    if (!section) throw new Error('no first section');
-    setState({ runs: runsFixture(200, [first]) });
-
-    await bench(
-      `opening the Runs tab with 200 runs at ${size.words}`,
-      () => {
-        unmountAll();
-        recordSample(`runs tab open ${size.label}`, measure(() => profiled(<RunsTab section={section} readOnly={false} />)));
-      }
-    ).run(ONCE);
-
-    let arrived = 0;
-    await bench(
-      `a run arriving in the Runs tab with 200 runs at ${size.words}`,
-      () => {
-        arrived++;
-        const run = { ...runsFixture(1, [first])[0], id: `arrived-${arrived}`, createdAt: new Date(Date.parse('2026-11-02T09:00:00Z') + arrived * 1000).toISOString() };
-        recordSample(`runs tab arrival ${size.label}`, measure(() => setState((s) => ({ runs: [run, ...s.runs] })), { count: false }));
-      }
-    ).run(rounds(size.label === '100x100' ? 4 : 8));
-  }, 3_600_000);
+      bench(`a run arriving in the Runs tab with 200 runs at ${size.words}`, function* () {
+        readyStore(files());
+        const section = getState().spec.sectionByRef.get(first());
+        if (!section) throw new Error('no first section');
+        let arrived = 0;
+        yield sampled(() => {
+          unmountAll();
+          act(() => setState({ runs: runsFixture(200, [first()]) }));
+          profiled(<RunsTab section={section} readOnly={false} />);
+          arrived++;
+          const run = { ...runsFixture(1, [first()])[0], id: `arrived-${arrived}`, createdAt: new Date(Date.parse('2026-11-02T09:00:00Z') + arrived * 1000).toISOString() };
+          const timing = measure(() => setState((s) => ({ runs: [run, ...s.runs] })), { count: false });
+          recordSample(`runs tab arrival ${size.label}`, timing);
+          return timing;
+        });
+      });
+    });
+  }
 }

@@ -1,5 +1,5 @@
-import '@testing-library/jest-dom/vitest';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { cleanup, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Run, SpecFileData, emptyUsage, hashText } from '../../core';
@@ -7,10 +7,8 @@ import { api } from '../../api/client';
 import { CompareView } from '../../features/compare/CompareView';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
-  return { ...actual, api: { ...actual.api, runDiff: vi.fn() } };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({ ...real, api: { ...real.api, runDiff: vi.fn() } }));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
@@ -91,7 +89,7 @@ beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles(SPEC);
   setState({ view: 'compare', runs: [FABLE, OPUS], compareIds: ['r1', 'r2'], selectedRef: '01-engine#runs' });
-  vi.mocked(api.runDiff).mockResolvedValue({ diff: '', files: [] });
+  mocked(api.runDiff).mockResolvedValue({ diff: '', files: [] });
 });
 
 afterEach(() => {

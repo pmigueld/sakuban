@@ -26,7 +26,7 @@ What one call cannot collapse stays one process per real question: `status`, `di
 
 The test fixture copies a workspace from a template made once per run, and runs `update-index --refresh` once on the copy so its index matches the copied files. An earlier version of this change skipped that call by setting `core.checkStat=minimal` in the template and preserving timestamps on the copy. That was taken back: minimal checks only the whole-second mtime and the size, dropping the sub-second times, the change time, the owner and the inode, so a same-size replacement whose whole-second mtime is unchanged can read as unchanged where the default check reports it, and a test workspace should behave like the author's repository. A property test backdates a chapter and replaces it with another of the same size and second before reading status, and fails under minimal. The call costs one process per workspace, 366 processes in the measured run before this change, about four percent of all it started.
 
-Measured on a ten-core Mac with `SAKUBAN_TEST_WORKERS=3`, back to back on one machine (the same commit checked out twice), one `--project server` run with the git shim that logs every launch, and runs without it for CPU. Counts are exact; CPU varied by about ten percent between runs on the shared machine, so the ranges below are over repeated runs:
+Measured on a ten-core Mac with `SAKUBAN_TEST_WORKERS=3`, back to back on one machine (the same commit checked out twice), one server-test run with the git shim that logs every launch, and runs without it for CPU. Counts are exact; CPU varied by about ten percent between runs on the shared machine, so the ranges below are over repeated runs:
 
 | | git processes | CPU (user+sys) | wall |
 | --- | --- | --- | --- |

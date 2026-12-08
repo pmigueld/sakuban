@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'bun:test';
 import { createActor } from 'xstate';
 import { preferencesMachine, isDark } from '../../features/theme/preferencesMachine';
+import { restoreStorageSpies, spyOnStorage } from '../mocks';
 
 type ChangeListener = (event: MediaQueryListEvent) => void;
 
@@ -63,6 +64,7 @@ describe('Preferences Machine & Appearance', () => {
     fakeMatchMedia?.restore();
     fakeMatchMedia = null;
     vi.restoreAllMocks();
+    restoreStorageSpies();
     const root = document.documentElement;
     root.className = '';
     root.removeAttribute('data-accent');
@@ -158,7 +160,7 @@ describe('Preferences Machine & Appearance', () => {
 
   it('reads a stored palette at start without writing anything back', () => {
     localStorage.setItem('sakuban_palette', 'catppuccin');
-    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const setItem = spyOnStorage(localStorage, 'setItem');
 
     const actor = createActor(preferencesMachine).start();
 
@@ -330,7 +332,7 @@ describe('Preferences Machine & Appearance', () => {
 
   it('follows a system change in auto mode without persisting it', () => {
     fakeMatchMedia = installMatchMedia();
-    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const setItem = spyOnStorage(localStorage, 'setItem');
 
     const actor = createActor(preferencesMachine).start();
     expect(document.documentElement.classList.contains('dark')).toBe(false);
@@ -366,7 +368,7 @@ describe('Preferences Machine & Appearance', () => {
     ['solarized-light', 'light'],
     ['ocean', 'light'],
     ['system', 'system'],
-  ])('migrates an old canvas theme of %s to mode %s', (legacy, mode) => {
+  ] as const)('migrates an old canvas theme of %s to mode %s', (legacy, mode) => {
     localStorage.setItem('sakuban_canvas_theme', legacy);
 
     const actor = createActor(preferencesMachine).start();
@@ -389,7 +391,7 @@ describe('Preferences Machine & Appearance', () => {
 
   it('reads the saved preferences without writing anything back', () => {
     localStorage.setItem('sakuban_canvas_theme', 'solarized-dark');
-    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const setItem = spyOnStorage(localStorage, 'setItem');
 
     const actor = createActor(preferencesMachine).start();
 
@@ -415,7 +417,7 @@ describe('Preferences Machine & Appearance', () => {
   });
 
   it('starts with defaults when reading storage throws', () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    spyOnStorage(localStorage, 'getItem').mockImplementation(() => {
       throw new Error('storage is blocked');
     });
 
@@ -428,7 +430,7 @@ describe('Preferences Machine & Appearance', () => {
   });
 
   it('keeps accepting changes when writing storage throws', () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    spyOnStorage(localStorage, 'setItem').mockImplementation(() => {
       throw new Error('quota exceeded');
     });
 
@@ -468,7 +470,7 @@ describe('Preferences Machine & Appearance', () => {
   });
 
   it('writes only what an event changes', () => {
-    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const setItem = spyOnStorage(localStorage, 'setItem');
 
     const actor = createActor(preferencesMachine).start();
     expect(setItem).not.toHaveBeenCalled();

@@ -1,11 +1,10 @@
-// @vitest-environment node
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { Run } from '../../src/core/types.ts';
 import { createRunEngine, type RunEngine } from '../runs/engine.ts';
-import { FIXTURES, INTRO, OTHER, finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
+import { FIXTURES, INTRO, OTHER, finished, installFakeClaude, makeWorkspace, waitFor, writtenPid, type TestWorkspace } from './helpers.ts';
 
 const OPTIONS = { pollMs: 10, killGraceMs: 300 };
 
@@ -217,7 +216,7 @@ describe('the check command', () => {
 
   it('left behind by a server that died is stopped by the next one before it tidies the worktree', async () => {
     const ws = setup({ check: stubborn });
-    const host = spawn(process.execPath, ['--import', 'tsx', join(FIXTURES, 'engine-host.ts'), ws.root, ws.home, 'ok'], {
+    const host = spawn(process.execPath, [join(FIXTURES, 'engine-host.ts'), ws.root, ws.home, 'ok'], {
       env: { ...process.env, FAKE_AGENT_LOG: ws.log },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
@@ -293,7 +292,7 @@ describe('the check command', () => {
     settings.workspaces = { [ws.root]: { check: node(leader) } };
     writeFileSync(join(ws.home, 'config.json'), JSON.stringify(settings));
 
-    const host = spawn(process.execPath, ['--import', 'tsx', join(FIXTURES, 'engine-host.ts'), ws.root, ws.home, 'ok'], {
+    const host = spawn(process.execPath, [join(FIXTURES, 'engine-host.ts'), ws.root, ws.home, 'ok'], {
       env: { ...process.env, FAKE_AGENT_LOG: ws.log },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
@@ -306,8 +305,7 @@ describe('the check command', () => {
     host.stdout!.on('data', (chunk) => (output += chunk));
     const id = (await waitFor(() => /ready (\S+)/.exec(output)?.[1], 'the host to run a check', 30_000))!;
     const left = JSON.parse(readFileSync(join(ws.ctx.stateDir, `${id}.script.json`), 'utf8')) as { pid: number };
-    await waitFor(() => existsSync(ready), 'the child to start');
-    orphan = Number(readFileSync(ready, 'utf8'));
+    orphan = await waitFor(() => writtenPid(ready), 'the child to start');
     await waitFor(() => !alive(left.pid), 'the leader to exit');
     host.kill('SIGKILL');
     await new Promise((resolve) => host.once('exit', resolve));

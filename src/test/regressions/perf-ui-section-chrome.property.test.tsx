@@ -1,7 +1,7 @@
-import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
 import { act, type ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { hashText, type SpecFileData } from '../../core';
@@ -16,15 +16,13 @@ import { SHORTCUTS, shortcutKeys, type KeyCombo, type Shortcut } from '../../fea
 import * as actions from '../../store/actions';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.mock('../../store/actions', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../store/actions')>();
-  return {
-    ...original,
-    addSection: vi.fn(async () => undefined),
-    addSectionAbove: vi.fn(async () => undefined),
-    reorderSection: vi.fn(async () => undefined),
-  };
-});
+const realActions = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => ({
+  ...realActions,
+  addSection: vi.fn(async () => undefined),
+  addSectionAbove: vi.fn(async () => undefined),
+  reorderSection: vi.fn(async () => undefined),
+}));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
@@ -266,11 +264,11 @@ describe('a selection made by keyboard can reach everything the buttons and thei
 
   it.each(['page', 'columns'] as const)('runs every hinted menu action from its listed key in %s', (layout) => {
     const cases: Array<{ id: string; spy: ReturnType<typeof vi.fn>; args: unknown[] }> = [
-      { id: 'add-above', spy: vi.mocked(actions.addSectionAbove), args: ['01-keys#a'] },
-      { id: 'add-below', spy: vi.mocked(actions.addSection), args: ['01-keys#a', false] },
-      { id: 'add-subsection', spy: vi.mocked(actions.addSection), args: ['01-keys#a', true] },
-      { id: 'move-up', spy: vi.mocked(actions.reorderSection), args: ['01-keys#a', 'up'] },
-      { id: 'move-down', spy: vi.mocked(actions.reorderSection), args: ['01-keys#a', 'down'] },
+      { id: 'add-above', spy: mocked(actions.addSectionAbove), args: ['01-keys#a'] },
+      { id: 'add-below', spy: mocked(actions.addSection), args: ['01-keys#a', false] },
+      { id: 'add-subsection', spy: mocked(actions.addSection), args: ['01-keys#a', true] },
+      { id: 'move-up', spy: mocked(actions.reorderSection), args: ['01-keys#a', 'up'] },
+      { id: 'move-down', spy: mocked(actions.reorderSection), args: ['01-keys#a', 'down'] },
     ];
     for (const scenario of cases) {
       load(layout);

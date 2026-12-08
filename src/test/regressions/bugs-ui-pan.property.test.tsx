@@ -1,6 +1,6 @@
-import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { unstubAllGlobals } from '../mocks';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { hashText, type SpecFileData } from '../../core';
 import { ColumnsView } from '../../features/columns/ColumnsView';
@@ -60,7 +60,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   places.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 function mount() {

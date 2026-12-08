@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'bun:test';
 import { createActor, fromPromise, waitFor } from 'xstate';
 import type { SectionDraft } from '../../lib/sectionDraft';
 import { Destination, SaveOutcome, editSessionMachine, hasUnsavedText } from '../../store/editSessionMachine';

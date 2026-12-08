@@ -1,7 +1,6 @@
-import '@testing-library/jest-dom/vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'bun:test';
 import { Dialog } from '../../ui/Dialog';
 import { confirm, ConfirmHost } from '../../ui/confirm';
 import { Menu, type MenuItem } from '../../ui/Menu';
@@ -306,9 +305,11 @@ describe('Toasts', () => {
     vi.useFakeTimers();
     try {
       render(<Toasts notices={[info]} onDismiss={vi.fn()} />);
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(60_000);
-      });
+      for (let second = 0; second < 60; second += 1) {
+        await act(async () => {
+          vi.advanceTimersByTime(1_000);
+        });
+      }
       expect(screen.getByText('Saved', titled)).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

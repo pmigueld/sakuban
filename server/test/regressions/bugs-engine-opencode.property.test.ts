@@ -1,9 +1,8 @@
-// @vitest-environment node
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { createRunEngine, type RunEngine } from '../../runs/engine.ts';
 import { finished, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
 

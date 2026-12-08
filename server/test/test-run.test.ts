@@ -2,9 +2,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { liveRuns, pathWithoutAgents, recordStart, recordedStart, sameRun, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
+import { DEFAULT_FILE_MB, affectedTests, diagnostics, domTests, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
 
 const made: string[] = [];
 
@@ -179,5 +179,156 @@ describe('the programs a test can find', () => {
     expect(path[1]).not.toBe(agents);
     expect(readdirSync(path[1])).toEqual(['git-lfs']);
     expect(existsSync(join(path[1], 'claude'))).toBe(false);
+  });
+
+  it('hides an agent program whatever the case of its name, as macOS finds it in any case', () => {
+    const base = scratch();
+    const agents = join(base, 'agents');
+    mkdirSync(agents);
+    for (const name of ['CLAUDE', 'Codex', 'git']) writeFileSync(join(agents, name), '');
+    const [mirror] = pathWithoutAgents(agents, join(base, 'mirrors')).split(delimiter);
+    expect(mirror).not.toBe(agents);
+    expect(readdirSync(mirror)).toEqual(['git']);
+  });
+
+  it('drops empty and relative folders, which a shell would search in the folder it runs in', () => {
+    const base = scratch();
+    const plain = join(base, 'plain');
+    mkdirSync(plain);
+    expect(pathWithoutAgents(['', '.', 'bin', plain, ''].join(delimiter), join(base, 'mirrors'))).toBe(plain);
+  });
+});
+
+function repository(files: Record<string, string>): string {
+  const root = scratch();
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), text);
+  }
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'ignore', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'first');
+  return root;
+}
+
+describe('the test files a run selects', () => {
+  it('takes a path that names a test file as that file alone, and anything else as part of a path', () => {
+    const tests = ['server/test/a.test.ts', 'server/test/a.test.ts.extra.test.ts', 'src/test/b.test.ts'];
+    expect(selectTests('/repo', tests, ['./server/test/a.test.ts'])).toEqual(['server/test/a.test.ts']);
+    expect(selectTests('/repo', tests, ['a.test'])).toEqual(['server/test/a.test.ts', 'server/test/a.test.ts.extra.test.ts']);
+    expect(selectTests('/repo', tests, [])).toEqual(tests);
+  });
+
+  it('keeps the value of an option with its option, so a pattern is never taken for a path', () => {
+    const args = parseTestArgs(['--', '--test-name-pattern', 'alpha', './a.test.ts', '-t', 'beta', '--bail', '--changed=main', '--parallel=4']);
+    expect(args.filters).toEqual(['./a.test.ts']);
+    expect(args.passed).toEqual(['--test-name-pattern', 'alpha', '-t', 'beta', '--bail']);
+    expect(args.changed).toBe('main');
+    expect(args.bail).toBe(1);
+    const spaced = parseTestArgs(['--changed', 'origin/develop', '--bail', '2', 'server/test/a.test.ts'], (token) => token === 'origin/develop');
+    expect(spaced.changed).toBe('origin/develop');
+    expect(spaced.passed).toEqual(['--bail=2']);
+    expect(spaced.bail).toBe(2);
+    expect(parseTestArgs(['--bail=3']).bail).toBe(3);
+    expect(parseTestArgs([]).bail).toBeUndefined();
+    expect(spaced.filters).toEqual(['server/test/a.test.ts']);
+    expect(parseTestArgs(['--changed', 'server/test/a.test.ts']).filters).toEqual(['server/test/a.test.ts']);
+  });
+
+  it('runs a test that reaches a changed file through an import cycle', () => {
+    const root = repository({
+      'src/a.ts': "import './b.ts';\nimport './changed.ts';\n",
+      'src/b.ts': "import './a.ts';\n",
+      'src/changed.ts': 'export const x = 1;\n',
+      'src/test/a.test.ts': "import '../a.ts';\n",
+      'src/test/b.test.ts': "import '../b.ts';\n",
+      'src/test/other.test.ts': 'export {};\n',
+    });
+    writeFileSync(join(root, 'src/changed.ts'), 'export const x = 2;\n');
+    expect(affectedTests(root, ['src/test/a.test.ts', 'src/test/b.test.ts', 'src/test/other.test.ts'], 'HEAD')).toEqual(['src/test/a.test.ts', 'src/test/b.test.ts']);
+  });
+
+  it('follows an import written as a template into every file of the folder it names', () => {
+    const root = repository({ 'src/lib/dep.ts': 'export const x = 1;\n', 'src/lib/other.ts': 'export const y = 1;\n', 'src/test/loads.test.ts': 'const name = "dep";\nawait import(`../lib/${name}.ts`);\n' });
+    writeFileSync(join(root, 'src/lib/dep.ts'), 'export const x = 2;\n');
+    expect(affectedTests(root, ['src/test/loads.test.ts'], 'HEAD')).toEqual(['src/test/loads.test.ts']);
+  });
+
+  it('follows a template import through the @/ alias into the folder it names', () => {
+    const root = repository({ 'src/lib/dep.ts': 'export const x = 1;\n', 'src/test/aliased.test.ts': 'const name = "dep";\nawait import(`@/src/lib/${name}.ts`);\n' });
+    writeFileSync(join(root, 'src/lib/dep.ts'), 'export const x = 2;\n');
+    expect(affectedTests(root, ['src/test/aliased.test.ts'], 'HEAD')).toEqual(['src/test/aliased.test.ts']);
+  });
+
+  it('runs a test whose import was deleted, though the import no longer resolves', () => {
+    const root = repository({ 'src/gone.ts': 'export const x = 1;\n', 'src/test/uses.test.ts': "import '../gone.ts';\n", 'src/test/other.test.ts': 'export {};\n' });
+    rmSync(join(root, 'src/gone.ts'));
+    expect(affectedTests(root, ['src/test/other.test.ts', 'src/test/uses.test.ts'], 'HEAD')).toEqual(['src/test/uses.test.ts']);
+  });
+
+  it('runs every test when the runner or its configuration changes, and every DOM test when the DOM setup changes', () => {
+    const root = repository({ 'bunfig.toml': '', 'src/test/setup.ts': '', 'src/test/view.test.tsx': 'export {};\n', 'server/test/api.test.ts': 'export {};\n' });
+    const tests = ['server/test/api.test.ts', 'src/test/view.test.tsx'];
+    const dom = domTests(root, tests);
+    writeFileSync(join(root, 'src/test/setup.ts'), 'export {};\n');
+    expect(affectedTests(root, tests, 'HEAD', (test) => dom.has(test))).toEqual(['src/test/view.test.tsx']);
+    writeFileSync(join(root, 'bunfig.toml'), '[test]\n');
+    expect(affectedTests(root, tests, 'HEAD', (test) => dom.has(test))).toEqual(tests);
+  });
+});
+
+describe('what a file’s run reports', () => {
+  it('counts the totals Bun prints last, not a number a test logged', () => {
+    const output = 'bun test v1.4.4 (x)\n\nsrc/test/a.test.ts:\n12 pass\n(pass) one [1.00ms]\n\n 1 pass\n 0 fail\nRan 1 test across 1 file. [5.00ms]\n';
+    expect(lastCount(output, 'pass')).toBe(1);
+    expect(lastCount(output, 'fail')).toBe(0);
+    expect(diagnostics(output, 'src/test/a.test.ts').trim()).toBe('12 pass');
+  });
+
+  it('counts the failures of a file Bun bailed out of, which prints no fail total', () => {
+    expect(lastCount('src/test/a.test.ts:\n(fail) one [1.00ms]\n(fail) two [1.00ms]\nBailed out after 2 failures\nRan 2 tests across 1 file. [5.00ms]\n', 'fail')).toBe(2);
+    expect(lastCount('Bailed out after 1 failure\n', 'fail')).toBe(1);
+    expect(lastCount('src/test/a.test.ts:\n 1 fail\n(fail) one [1.00ms]\n(fail) two [1.00ms]\nBailed out after 2 failures\n', 'fail')).toBe(2);
+  });
+
+  it('keeps what a test printed that only looks like Bun’s report', () => {
+    const stderr = 'bun test v1.4.4 (x)\n\nsrc/test/a.test.ts:\nworker.test.ts:\n(pass) true diagnostic\n(pass) one [1.00ms]\n\n 1 pass\n 0 fail\nRan 1 test across 1 file. [5.00ms]\n';
+    expect(diagnostics(stderr, 'src/test/a.test.ts').trim().split('\n')).toEqual(['worker.test.ts:', '(pass) true diagnostic']);
+  });
+});
+
+describe('the memory a test run may use', () => {
+  it('gives each live run an equal part of a share of the machine’s memory, and never less than one file’s worth', () => {
+    expect(memoryBudgetMb(undefined, 16_384, 1)).toBe(6553);
+    expect(memoryBudgetMb(undefined, 16_384, 4)).toBe(1638);
+    expect(memoryBudgetMb(undefined, 2_048, 8)).toBe(DEFAULT_FILE_MB);
+    expect(memoryBudgetMb(' 900 ', 16_384, 1)).toBe(900);
+    expect(memoryBudgetMb('lots', 16_384, 2)).toBe(3276);
+  });
+
+  it('starts the next file that fits beside the files running, and always one file when none runs', () => {
+    const expected = (file: string) => ({ big: 2_000, mid: 600, small: 200 })[file] ?? DEFAULT_FILE_MB;
+    expect(nextAdmitted(['big', 'small'], [], 4, 1_000, expected)).toBe(0);
+    expect(nextAdmitted(['big', 'mid', 'small'], [300], 4, 1_000, expected)).toBe(1);
+    expect(nextAdmitted(['big', 'mid'], [600], 4, 1_000, expected)).toBe(-1);
+    expect(nextAdmitted(['small'], [200, 200], 2, 10_000, expected)).toBe(-1);
+    expect(nextAdmitted([], [], 2, 10_000, expected)).toBe(-1);
+  });
+});
+
+describe('the tests that get a DOM', () => {
+  it('gives one to every interface test except those whose imports stay in the platform-neutral core', () => {
+    const root = repository({
+      'src/core/parse.ts': 'export const parse = 1;\n',
+      'src/store/store.ts': "import '../core/parse.ts';\nexport const store = 1;\n",
+      'src/test/helper.ts': "import '../store/store.ts';\n",
+      'src/test/core.test.ts': "import '../core/parse.ts';\n",
+      'src/test/store.test.ts': "import './helper.ts';\n",
+      'src/test/view.test.tsx': "import '../core/parse.ts';\n",
+      'server/test/api.test.ts': "import '../../src/store/store.ts';\n",
+      'src/test/shebang.test.ts': "#!/usr/bin/env bun\nconst id = <T,>(value: T): T => value;\nimport '../core/parse.ts';\nexport { id };\n",
+    });
+    expect([...domTests(root, ['src/test/core.test.ts', 'src/test/store.test.ts', 'src/test/view.test.tsx', 'server/test/api.test.ts', 'src/test/shebang.test.ts'])].sort()).toEqual(['src/test/store.test.ts', 'src/test/view.test.tsx']);
   });
 });

@@ -1,5 +1,5 @@
-import '@testing-library/jest-dom/vitest';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { stubGlobal, unstubAllGlobals } from '../mocks';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SpecFileData, hashText } from '../../core';
@@ -14,7 +14,7 @@ const FILES = [
 ];
 
 function answerEmpty() {
-  vi.stubGlobal(
+  stubGlobal(
     'fetch',
     vi.fn(async () => new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } })),
   );
@@ -28,7 +28,7 @@ describe('Margin', () => {
   });
   afterEach(() => {
     cleanup();
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
     vi.restoreAllMocks();
   });
 

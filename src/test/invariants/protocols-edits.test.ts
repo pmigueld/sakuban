@@ -1,11 +1,12 @@
 import fc from 'fast-check';
-import { describe, it, vi } from 'vitest';
+import { describe, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import type { SectionStatus, SpecFileData, WriteFileRequest } from '../../core';
 import { hashText } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn() } };
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
+  return { ...real, api: { ...real.api, writeFile: vi.fn() } };
 });
 
 import { api } from '../../api/client';
@@ -55,8 +56,8 @@ function prepare(record: (body: WriteFileRequest) => void): void {
   queues = [];
   inFlight = new Map();
   overlap = false;
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.writeFile).mockImplementation(
+  mocked(api.writeFile).mockReset();
+  mocked(api.writeFile).mockImplementation(
     (body: WriteFileRequest) =>
       new Promise((resolve) => {
         record(body);

@@ -28,7 +28,7 @@ Each view is shown in each of Modern's three sets of colours (Neutral, Catppucci
 
 ## Run it
 
-Requires Node 20.11 or later and [Bun](https://bun.sh) (or npm) for installing dependencies, plus git.
+Requires [Bun](https://bun.sh) 1.4 or later and git. Building the desktop app and running the TLA+ model checks also need a [Rust](https://rustup.rs) toolchain.
 
 ```sh
 bun install
@@ -38,8 +38,8 @@ bun run dev            # http://localhost:3000, on this repository's own spec/
 To open another project, point Sakuban at its folder. The project needs a `spec/` folder of markdown files; Sakuban offers to create the first chapter if there is none.
 
 ```sh
-node bin/sakuban.mjs /path/to/project --port 3000          # the document, and runs shown read-only
-node bin/sakuban.mjs /path/to/project --port 3000 --runs   # runs started from the browser as well
+bun bin/sakuban.mjs /path/to/project --port 3000           # the document, and runs shown read-only
+bun bin/sakuban.mjs /path/to/project --port 3000 --runs    # runs started from the browser as well
 ```
 
 Agents run from the desktop app. A copy opened in a browser shows the document, its history and every run, but starts and changes none unless it is started with `--runs`; the development server (`bun run dev`) always runs them. See [`spec/05-server.md`](spec/05-server.md#running-agents-or-only-reading).
@@ -106,9 +106,9 @@ Runs need the project to be a git repository with at least one commit. Run recor
 Sakuban is meant to work alongside a chat harness such as T3 Code or Cindy: the harness holds the conversation, Sakuban holds the specification. Any agent can be handed exactly the slice a run would get:
 
 ```sh
-node bin/sakuban.mjs context                              # list every section
-node bin/sakuban.mjs context 03-execution#lifecycle       # the context a model would be given
-node bin/sakuban.mjs context 03-execution#runs --chain    # a section and everything beneath it
+bun bin/sakuban.mjs context                               # list every section
+bun bin/sakuban.mjs context 03-execution#lifecycle        # the context a model would be given
+bun bin/sakuban.mjs context 03-execution#runs --chain     # a section and everything beneath it
 ```
 
 The desktop app's helper answers the same command, without the source: `Sakuban.app/Contents/MacOS/sakuban-helper context <ref>` on macOS.
@@ -116,10 +116,17 @@ The desktop app's helper answers the same command, without the source: `Sakuban.
 ## Develop
 
 ```sh
-bun run test           # vitest: core, interface and server, including the compiled desktop helper
-bun run test:desktop   # cargo: the desktop shell
-bun run lint           # type-check the client and the server, and refuse new code comments
+bun run test                            # bun test: core, interface and server, including the compiled desktop helper
+bun run test <paths> [-t pattern]       # run matching test files, for example one file
+bun run test:changed                    # only test files that reach a file changed since the last commit
+bun run test:watch <paths>              # watch the named files (pass a path; watching all puts them in one process)
+bun run test:desktop                    # cargo: the desktop shell
+bun run lint                            # type-check the client, server and tests, and refuse new code comments
+bun run verify:tla                      # TLA+ model checks via tla-mc (install with: cargo install tla-mc --locked)
+bun run bench [server|ui|all] [pattern] # mitata benchmarks
 ```
+
+A bare `bun test` is refused: every test file must start through the runner (`bun run test`), which sets up its isolated environment and shares cores and memory.
 
 The code carries no comments. A design decision goes in [`docs/adr/`](docs/adr/). `scripts/comment-ratchet.json` can hold a file that still has comments to the number it has, and `/delete-comment` clears them.
 

@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { api, subscribeToServer } from '../../api/client';
 import { type Run, type RunEvent, emptyUsage, hashText } from '../../core';
@@ -9,14 +10,12 @@ import { RunsTab } from '../../features/margin/RunsTab';
 import { connect, loadWorkspace, openRun, resetSession } from '../../store/actions';
 import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
-  return {
-    ...actual,
-    api: { workspace: vi.fn(), agents: vi.fn(), runs: vi.fn(), runEvents: vi.fn(), writeFile: vi.fn(), decideProposal: vi.fn() },
-    subscribeToServer: vi.fn(() => () => {}),
-  };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { workspace: vi.fn(), agents: vi.fn(), runs: vi.fn(), runEvents: vi.fn(), writeFile: vi.fn(), decideProposal: vi.fn() },
+  subscribeToServer: vi.fn(() => () => {}),
+}));
 
 const content = '# Billing\n\n## Terms\n\nOriginal terms.';
 const file = (source: string) => ({ path: 'billing.md', content: source, mtimeMs: 0, hash: hashText(source) });
@@ -38,17 +37,17 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetState({ phase: 'ready', runMode: 'read-only', selectedRef: ref });
   setFiles([file(content)]);
-  vi.mocked(api.workspace).mockResolvedValue({
+  mocked(api.workspace).mockResolvedValue({
     name: 'Billing', root: '/billing', specDir: 'spec', files: [file(content)], git: null, runMode: 'read-only',
     runs: { available: false, reason: null },
   });
-  vi.mocked(api.agents).mockResolvedValue([]);
-  vi.mocked(api.runs).mockResolvedValue([]);
+  mocked(api.agents).mockResolvedValue([]);
+  mocked(api.runs).mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); resetSession(); vi.restoreAllMocks(); });
 
 it('a failed run history read never says nothing has been run', async () => {
-  vi.mocked(api.runs).mockRejectedValueOnce(new Error('Run records unavailable'));
+  mocked(api.runs).mockRejectedValueOnce(new Error('Run records unavailable'));
   await loadWorkspace();
   const section = getState().spec.sectionByRef.get(ref)!;
   await act(async () => { render(<RunsTab section={section} readOnly />); });
@@ -57,7 +56,7 @@ it('a failed run history read never says nothing has been run', async () => {
 });
 
 it('a failed run history read leaves no empty-list wording in the Runs tab', async () => {
-  vi.mocked(api.runs).mockRejectedValueOnce(new Error('Run records unavailable'));
+  mocked(api.runs).mockRejectedValueOnce(new Error('Run records unavailable'));
   await loadWorkspace();
   const section = getState().spec.sectionByRef.get(ref)!;
   await act(async () => { render(<RunsTab section={section} readOnly />); });
@@ -71,10 +70,10 @@ it('the live log fills a gap after reconnect while the same run stays active', a
   const first = logged(1, 'Before disconnection');
   const missed = logged(2, 'While disconnected');
   const last = logged(3, 'After reconnection');
-  vi.mocked(api.runs).mockResolvedValue([active]);
-  vi.mocked(api.runEvents).mockResolvedValue([first]);
+  mocked(api.runs).mockResolvedValue([active]);
+  mocked(api.runEvents).mockResolvedValue([first]);
   connect();
-  const [publish, status] = vi.mocked(subscribeToServer).mock.calls[0];
+  const [publish, status] = mocked(subscribeToServer).mock.calls[0];
   status(true);
   await loadWorkspace();
   function Detail() {
@@ -85,7 +84,7 @@ it('the live log fills a gap after reconnect while the same run stays active', a
   expect(screen.getByText(first.text)).toBeInTheDocument();
   await act(async () => {
     status(false);
-    vi.mocked(api.runEvents).mockResolvedValue([first, missed, last]);
+    mocked(api.runEvents).mockResolvedValue([first, missed, last]);
     status(true);
     publish({ type: 'run-event', runId: active.id, event: last });
   });

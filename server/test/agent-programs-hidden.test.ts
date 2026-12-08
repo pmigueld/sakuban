@@ -1,14 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { findExecutable, listAgents } from '../agents.ts';
 import { makeWorkspace } from './helpers.ts';
 
 describe('the server tests run with no agent program on the path', () => {
-  it('finds no claude, codex, opencode or pi, so no test can start one that is signed in', () => {
-    for (const program of ['claude', 'codex', 'opencode', 'pi']) expect(findExecutable(program)).toBeNull();
+  it('finds no claude, codex, opencode, pi or sbx, so no test can start one that is signed in', () => {
+    for (const program of ['claude', 'codex', 'opencode', 'pi', 'sbx']) expect(findExecutable(program)).toBeNull();
   });
 
   it('still finds the programs the tests need', () => {
-    for (const program of ['git', 'node', 'sh']) expect(findExecutable(program)).not.toBeNull();
+    for (const program of ['bun', 'git', 'sh']) expect(findExecutable(program)).not.toBeNull();
   });
 
   it('lists every built-in agent as not installed, as on a machine without them', async () => {

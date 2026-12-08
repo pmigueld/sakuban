@@ -1,8 +1,7 @@
-import '@testing-library/jest-dom/vitest';
 import fc from 'fast-check';
 import { act, memo, type PointerEvent as ReactPointerEvent } from 'react';
 import { GripVertical, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, render } from '@testing-library/react';
 import { Chapter, Section, hashText, type SpecFileData } from '../../core';
 import { ColumnsView } from '../../features/columns/ColumnsView';

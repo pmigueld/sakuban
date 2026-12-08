@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "ES2022",
     "module": "ESNext",
-    "types": ["node"],
+    "types": ["bun"],
     "lib": ["ES2022"],
     "strict": true,
     "skipLibCheck": true,
@@ -12,5 +12,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["server", "src/core", "bench/server"]
+  "include": ["server", "src/core", "bench/server", "scripts"],
+  "exclude": ["scripts/test-preload.ts"]
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { draftSource, firstChapterSource, openSection } from '../../lib/sectionDraft';
 
 describe('openSection', () => {

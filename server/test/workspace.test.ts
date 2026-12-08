@@ -1,9 +1,8 @@
-// @vitest-environment node
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { hashText } from '../../src/core/hash.ts';
 import { buildWorkspace, resolveLink } from '../../src/core/workspace.ts';
 import type { ServerEvent } from '../../src/core/types.ts';

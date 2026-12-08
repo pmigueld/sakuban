@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import fc from 'fast-check';
 import { Chapter, Placement, Refusal, RelocationPlan, Section, parseChapter, relocateSection, relocationPlan } from '../../core';
 import { EDIT_LINES, chapterContents, parseContent, specFromPlans, specPlansArbitrary } from './coreArbitraries';

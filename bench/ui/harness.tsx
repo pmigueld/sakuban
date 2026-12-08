@@ -1,14 +1,13 @@
-import { appendFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import './dom.ts';
 import { installRenderTally, renderTally, resetRenderTally, topRendered } from './countRenders';
 import { Profiler, act, type ReactNode } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+const { cleanup, fireEvent, render, screen } = await import('@testing-library/react');
 import { CompareView } from '../../src/features/compare/CompareView';
 import { ColumnsView } from '../../src/features/columns/ColumnsView';
 import { DocumentView } from '../../src/features/document/DocumentView';
 import type { SpecFileData } from '../../src/core';
 import { resetState, setFiles, setState, useApp } from '../../src/store/store';
+import { measuredMs } from '../timing.ts';
 
 installRenderTally();
 
@@ -27,7 +26,7 @@ export interface Timing {
   names: string;
 }
 
-const SAMPLE_FILE = join(tmpdir(), 'sakuban-bench-ui.jsonl');
+export const lastSamples = new Map<string, Timing>();
 
 let renderMs = 0;
 
@@ -55,7 +54,41 @@ export function measure(run: () => void, options: { count?: boolean } = {}): Tim
 }
 
 export function recordSample(name: string, timing: Timing): void {
-  appendFileSync(SAMPLE_FILE, `${JSON.stringify({ name, ...timing })}\n`);
+  lastSamples.set(name, timing);
+}
+
+export function sampleSummary(): string {
+  return [...lastSamples.entries()]
+    .map(([name, timing]) => `${name}: ${format(timing)}`)
+    .join('\n');
+}
+
+export function sampled(sample: () => Timing): () => any {
+  return measuredMs(() => {
+    Bun.gc(true);
+    return sample().wallMs;
+  });
+}
+
+export function overrideProperty(target: object, key: string, descriptor: PropertyDescriptor): () => void {
+  const original = Object.getOwnPropertyDescriptor(target, key);
+  Object.defineProperty(target, key, { configurable: true, ...descriptor });
+  return () => {
+    if (original) Object.defineProperty(target, key, original);
+    else delete (target as Record<string, unknown>)[key];
+  };
+}
+
+export function memo<T>(make: () => T): () => T {
+  let value: T | undefined;
+  let made = false;
+  return () => {
+    if (!made) {
+      value = make();
+      made = true;
+    }
+    return value as T;
+  };
 }
 
 export function profiled(node: ReactNode) {

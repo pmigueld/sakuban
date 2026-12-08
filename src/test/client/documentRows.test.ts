@@ -1,5 +1,5 @@
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { buildWorkspace, hashText, type SpecFileData } from '../../core';
 import { buildDocumentRows, viewRefFromRows, type DocumentRow, type DocumentRowModel } from '../../features/document/documentRows';
 

@@ -1,5 +1,4 @@
-// @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { fromCallback, fromPromise } from 'xstate';
 import { sessionMachine } from '../../store/sessionMachine';
 import type { AgentInfo, Run, WorkspaceSnapshot } from '../../core';

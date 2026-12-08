@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import { REFUSAL_TEXT, buildWorkspace, hashText, type SpecFileData } from '../../core';
 import { placementAt, previewDrop } from '../../lib/drop';
 

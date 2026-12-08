@@ -1,6 +1,6 @@
-import '@testing-library/jest-dom/vitest';
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked, unstubAllGlobals } from '../mocks';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { hashText, type Run, type SpecFileData } from '../../core';
 import { ColumnsView } from '../../features/columns/ColumnsView';
@@ -8,17 +8,13 @@ import { alignmentTargets } from '../../lib/columns';
 import { move, moveInColumn } from '../../store/actions';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.mock('../../store/actions', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../store/actions')>();
-  return { ...original, dropSection: vi.fn(async () => true) };
-});
+const realActions = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => ({ ...realActions, dropSection: vi.fn(async () => true) }));
 
 import { dropSection } from '../../store/actions';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn() } };
-});
+const realClient = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({ ...realClient, api: { ...realClient.api, writeFile: vi.fn() } }));
 
 import { api } from '../../api/client';
 
@@ -223,13 +219,13 @@ function installViewport(options: { innerHeight?: number } = {}): void {
       return contentHeight(this);
     },
   });
-  override(Element.prototype, 'clientHeight', {
+  override(HTMLElement.prototype, 'clientHeight', {
     get(this: Element) {
       if (this === document.documentElement) return SIZED.documentHeight;
       return this.classList.contains('gcol') ? SIZED.columnHeight : 0;
     },
   });
-  override(Element.prototype, 'clientWidth', {
+  override(HTMLElement.prototype, 'clientWidth', {
     get(this: Element) {
       if (this.classList.contains('gcanvas')) return SIZED.canvasWidth;
       return this.classList.contains('gcol') ? SIZED.columnWidth : 0;
@@ -477,9 +473,9 @@ async function pause(ms: number): Promise<void> {
 
 beforeEach(() => {
   resetState({ phase: 'ready', layout: 'columns', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(dropSection).mockClear();
-  vi.mocked(api.writeFile).mockImplementation(async (body) => ({
+  mocked(api.writeFile).mockReset();
+  mocked(dropSection).mockClear();
+  mocked(api.writeFile).mockImplementation(async (body) => ({
     file: { path: body.path, content: body.content, hash: hashText(body.content), mtimeMs: 0 },
   }));
   Element.prototype.setPointerCapture = () => {};
@@ -489,7 +485,7 @@ afterEach(() => {
   getState().editSession?.actor.send({ type: 'CLOSE' });
   cleanup();
   restoreViewport();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 describe('a sized column draws only the rows near its viewport', () => {
@@ -745,7 +741,7 @@ describe('the other ways into a card keep working in a windowed column', () => {
       fireEvent.pointerUp(window, { clientX: 150, clientY: 150, buttons: 0, pointerId: 1, pointerType: 'mouse' });
     });
     expect(dropSection).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(dropSection).mock.calls[0].slice(0, 2)).toEqual(['01-one#s0', '01-one#one']);
+    expect(mocked(dropSection).mock.calls[0].slice(0, 2)).toEqual(['01-one#s0', '01-one#one']);
   });
 
   it('moves the selection with the keyboard and keeps the new card in view', async () => {

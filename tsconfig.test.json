@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["bun", "vite/client"]
+  },
+  "include": ["src/test", "bench/ui", "bench/run.ts", "scripts/test-preload.ts"],
+  "exclude": []
+}

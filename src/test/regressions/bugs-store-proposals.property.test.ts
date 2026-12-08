@@ -1,11 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import fc from 'fast-check';
 import type { Proposal, WriteFileRequest } from '../../core';
 import { deleteSection, listProposals, parseChapter, subtreeSource } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn(), deleteFile: vi.fn() } };
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
+  return { ...real, api: { ...real.api, writeFile: vi.fn(), deleteFile: vi.fn() } };
 });
 
 import { api } from '../../api/client';
@@ -51,8 +52,8 @@ describe('a removal checks the text the author saw before deleting it (fff885a)'
         const authored = authoredEdit(content, change);
         resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
         setFiles([file(PATH, authored)]);
-        vi.mocked(api.writeFile).mockReset();
-        vi.mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
+        mocked(api.writeFile).mockReset();
+        mocked(api.writeFile).mockImplementation(async (body: WriteFileRequest) => ({ file: file(body.path, body.content) }));
 
         const live = parseChapter({ path: PATH, content: authored });
         const section = live.sections.find((candidate) => candidate.id === sectionId);
@@ -63,7 +64,7 @@ describe('a removal checks the text the author saw before deleting it (fff885a)'
 
         if (stillAsRead) {
           expect(api.writeFile).toHaveBeenCalledTimes(1);
-          expect(vi.mocked(api.writeFile).mock.calls[0][0].content).toBe(deleteSection(live, section));
+          expect(mocked(api.writeFile).mock.calls[0][0].content).toBe(deleteSection(live, section));
         } else {
           expect(api.writeFile).not.toHaveBeenCalled();
           expect(getState().files[0].content).toBe(authored);

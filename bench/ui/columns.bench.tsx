@@ -1,3 +1,4 @@
+import { bench, group } from 'mitata';
 import {
   act,
   fireEvent,
@@ -6,22 +7,18 @@ import {
   deliverWorkspace,
   loadingStore,
   measure,
+  memo,
   mountPointsTo,
   profiled,
   recordSample,
+  sampled,
   stallServer,
   unmountAll,
 } from './harness';
-import { test } from 'vitest';
 import { QuickSwitcher } from '../../src/features/shell/QuickSwitcher';
 import { select, setSwitcherOpen } from '../../src/store/actions';
 import { getState, setState } from '../../src/store/store';
 import { SIZES, specFiles } from './fixtures';
-
-stallServer();
-
-const ONCE = { iterations: 1, warmupIterations: 0, time: 0, warmupTime: 0 };
-const rounds = (iterations: number) => ({ iterations, warmupIterations: 1, time: 0, warmupTime: 0 });
 
 const FIND_INPUT = 'Find a chapter, a section, or some text';
 
@@ -66,12 +63,12 @@ function sizedViewport(): () => void {
       return contentHeight(this);
     },
   });
-  override(Element.prototype, 'clientHeight', {
+  override(HTMLElement.prototype, 'clientHeight', {
     get(this: Element) {
       return this.classList.contains('gcol') ? SIZED.columnHeight : 0;
     },
   });
-  override(Element.prototype, 'clientWidth', {
+  override(HTMLElement.prototype, 'clientWidth', {
     get(this: Element) {
       if (this.classList.contains('gcanvas')) return SIZED.canvasWidth;
       return this.classList.contains('gcol') ? SIZED.columnWidth : 0;
@@ -137,140 +134,192 @@ function mountedCards(): number {
   return document.querySelectorAll('.gcard[data-ref]').length;
 }
 
-for (const size of SIZES) {
-  const files = specFiles(size);
+function openColumns(files: ReturnType<typeof specFiles>): void {
+  unmountAll();
+  loadingStore({ layout: 'columns' });
+  profiled(
+    <>
+      <WorkbenchShell />
+      <QuickSwitcher />
+    </>
+  );
+  act(() => deliverWorkspace(files));
+}
 
-  test(`Columns at ${size.words}`, async ({ bench }) => {
-    await bench(
-      `opening a workspace into Columns at ${size.words}`,
-      () => {
-        unmountAll();
-        loadingStore({ layout: 'columns' });
-        profiled(
-          <>
-            <WorkbenchShell />
-            <QuickSwitcher />
-          </>
-        );
-        recordSample(`open columns ${size.label}`, measure(() => deliverWorkspace(files)));
-      }
-    ).run(ONCE);
+export function registerColumnsBenchmarks(): void {
+  stallServer();
 
-    const refs = getState().spec.sections.map((section) => section.ref);
-    const near = refs.slice(0, Math.min(refs.length, 100));
-    let step = 0;
-    await bench(
-      `moving the selection to the next card at ${size.words}`,
-      () => {
-        const ref = near[step++ % near.length];
-        recordSample(`select card ${size.label}`, measure(() => select(ref)));
-      }
-    ).run(rounds(size.label === '100x100' ? 3 : 6));
+  let restoreViewport: (() => void) | undefined;
+  const enterSized = () => {
+    restoreViewport ??= sizedViewport();
+  };
+  const leaveSized = () => {
+    unmountAll();
+    restoreViewport?.();
+    restoreViewport = undefined;
+  };
 
-    await bench(
-      `one store notification with the canvas open at ${size.words}`,
-      () => {
-        recordSample(`notify ${size.label}`, measure(() => setState({})));
-      }
-    ).run(rounds(size.label === '100x100' ? 4 : 8));
+  for (const size of SIZES) {
+    const files = memo(() => specFiles(size));
 
-    const head = document.querySelector<HTMLElement>(`.gcard[data-ref="${near[0]}"] .gcard-head`);
-    if (!head) throw new Error('no card head to drag');
-    box(head);
-    const rAF = window.requestAnimationFrame;
-    window.requestAnimationFrame = () => 0;
-    act(() => {
-      fireEvent.pointerDown(head, { clientX: 40, clientY: 40, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse' });
-    });
-    let move = 0;
-    await bench(
-      `one step of dragging a card across columns at ${size.words}`,
-      () => {
-        const over = near[1 + (move++ % 5)];
-        const card = mountPointsTo(over);
-        box(card);
-        aimAt(card);
-        recordSample(
-          `drag move ${size.label}`,
-          measure(() => {
-            fireEvent.pointerMove(window, { clientX: 120 + move, clientY: move % 2 === 0 ? 20 : 80, buttons: 1, pointerId: 1, pointerType: 'mouse' });
-          }, { count: false })
-        );
-      }
-    ).run(rounds(size.label === '100x100' ? 3 : 6));
-    act(() => {
-      fireEvent.pointerCancel(window, { pointerId: 1 });
-    });
-    window.requestAnimationFrame = rAF;
-    aimAt(null);
+    group(`Columns at ${size.words}`, () => {
+      bench(`opening a workspace into Columns at ${size.words}`, function* () {
+        yield sampled(() => {
+          unmountAll();
+          loadingStore({ layout: 'columns' });
+          profiled(
+            <>
+              <WorkbenchShell />
+              <QuickSwitcher />
+            </>
+          );
+          const timing = measure(() => deliverWorkspace(files()));
+          recordSample(`open columns ${size.label}`, timing);
+          return timing;
+        });
+      });
 
-    await bench(
-      `opening Find at ${size.words}`,
-      () => {
-        recordSample(`find open ${size.label}`, measure(() => setSwitcherOpen(true)));
-      }
-    ).run(ONCE);
-    let typed = 0;
-    const queries = ['w', 'wo', 'wor', 'work', 'works', 'worksp', 'workspa', 'workspac'];
-    await bench(
-      `typing a letter into Find at ${size.words}`,
-      () => {
-        const input = document.querySelector<HTMLInputElement>(`input[placeholder="${FIND_INPUT}"]`) ?? document.querySelector<HTMLInputElement>(`[aria-label="${FIND_INPUT}"]`);
-        if (!input) throw new Error('the Find field is not open');
-        const value = queries[typed++ % queries.length];
-        recordSample(`find type ${size.label}`, measure(() => fireEvent.change(input, { target: { value } })));
-      }
-    ).run(rounds(size.label === '100x100' ? 3 : 6));
-    act(() => setSwitcherOpen(false));
-  }, 3_600_000);
+      bench(`moving the selection to the next card at ${size.words}`, function* () {
+        openColumns(files());
+        const near = getState().spec.sections.map((section) => section.ref).slice(0, 100);
+        let step = 0;
+        yield sampled(() => {
+          const ref = near[step++ % near.length];
+          const timing = measure(() => select(ref));
+          recordSample(`select card ${size.label}`, timing);
+          return timing;
+        });
+      });
 
-  test(`Columns at ${size.words} in a sized viewport`, async ({ bench }) => {
-    const restore = sizedViewport();
-    try {
-      unmountAll();
-      loadingStore({ layout: 'columns' });
-      profiled(
-        <>
-          <WorkbenchShell />
-          <QuickSwitcher />
-        </>
-      );
-      await bench(
-        `opening a sized Columns at ${size.words}`,
-        () => {
-          const timing = measure(() => deliverWorkspace(files));
-          recordSample(`sized open columns ${size.label} (${mountedCards()} cards, ${timing.components} components)`, timing);
+      bench(`one store notification with the canvas open at ${size.words}`, function* () {
+        openColumns(files());
+        yield sampled(() => {
+          const timing = measure(() => setState({}));
+          recordSample(`notify ${size.label}`, timing);
+          return timing;
+        });
+      });
+
+      bench(`one step of dragging a card across columns at ${size.words}`, function* () {
+        openColumns(files());
+        const near = getState().spec.sections.map((section) => section.ref).slice(0, 100);
+        const head = document.querySelector<HTMLElement>(`.gcard[data-ref="${near[0]}"] .gcard-head`);
+        if (!head) throw new Error('no card head to drag');
+        box(head);
+        const rAF = window.requestAnimationFrame;
+        window.requestAnimationFrame = () => 0;
+        act(() => {
+          fireEvent.pointerDown(head, { clientX: 40, clientY: 40, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse' });
+        });
+        let move = 0;
+        try {
+          yield sampled(() => {
+            const over = near[1 + (move++ % 5)];
+            const card = mountPointsTo(over);
+            box(card);
+            aimAt(card);
+            const timing = measure(
+              () => {
+                fireEvent.pointerMove(window, { clientX: 120 + move, clientY: move % 2 === 0 ? 20 : 80, buttons: 1, pointerId: 1, pointerType: 'mouse' });
+              },
+              { count: false }
+            );
+            recordSample(`drag move ${size.label}`, timing);
+            return timing;
+          });
+        } finally {
+          act(() => {
+            fireEvent.pointerCancel(window, { pointerId: 1 });
+          });
+          window.requestAnimationFrame = rAF;
+          aimAt(null);
         }
-      ).run(ONCE);
+      });
 
-      const refs = getState().spec.sections.map((section) => section.ref);
-      const far = refs[Math.floor(refs.length * 0.75)];
-      await bench(
-        `selecting a far card at ${size.words} in a sized viewport`,
-        () => {
+      bench(`opening Find at ${size.words}`, function* () {
+        openColumns(files());
+        yield sampled(() => {
+          act(() => setSwitcherOpen(false));
+          const timing = measure(() => setSwitcherOpen(true));
+          recordSample(`find open ${size.label}`, timing);
+          return timing;
+        });
+      });
+
+      bench(`typing a letter into Find at ${size.words}`, function* () {
+        openColumns(files());
+        act(() => setSwitcherOpen(true));
+        let typed = 0;
+        const queries = ['w', 'wo', 'wor', 'work', 'works', 'worksp', 'workspa', 'workspac'];
+        try {
+          yield sampled(() => {
+            const input = document.querySelector<HTMLInputElement>(`input[placeholder="${FIND_INPUT}"]`) ?? document.querySelector<HTMLInputElement>(`[aria-label="${FIND_INPUT}"]`);
+            if (!input) throw new Error('the Find field is not open');
+            const value = queries[typed++ % queries.length];
+            const timing = measure(() => fireEvent.change(input, { target: { value } }));
+            recordSample(`find type ${size.label}`, timing);
+            return timing;
+          });
+        } finally {
+          act(() => setSwitcherOpen(false));
+        }
+      });
+    });
+
+    group(`Columns at ${size.words} in a sized viewport`, () => {
+      bench(`opening a sized Columns at ${size.words}`, function* () {
+        enterSized();
+        yield sampled(() => {
+          unmountAll();
+          loadingStore({ layout: 'columns' });
+          profiled(
+            <>
+              <WorkbenchShell />
+              <QuickSwitcher />
+            </>
+          );
+          const timing = measure(() => deliverWorkspace(files()));
+          recordSample(`sized open columns ${size.label} (${mountedCards()} cards, ${timing.components} components)`, timing);
+          return timing;
+        });
+        leaveSized();
+      });
+
+      bench(`selecting a far card at ${size.words} in a sized viewport`, function* () {
+        enterSized();
+        openColumns(files());
+        const refs = getState().spec.sections.map((section) => section.ref);
+        const far = refs[Math.floor(refs.length * 0.75)];
+        yield sampled(() => {
+          act(() => select(refs[0]));
           const timing = measure(() => {
             select(far);
             for (const column of document.querySelectorAll<HTMLElement>('.gcol')) fireEvent.scroll(column);
           }, { count: false });
           recordSample(`sized select ${size.label} (${mountedCards()} cards)`, timing);
-        }
-      ).run(ONCE);
+          return timing;
+        });
+        leaveSized();
+      });
 
-      const column = document.querySelector<HTMLElement>('.gcol[data-depth="1"]');
-      if (!column) throw new Error('no second column');
-      await bench(
-        `scrolling a column at ${size.words} in a sized viewport`,
-        () => {
-          const timing = measure(() => {
-            column.scrollTop += 600;
-            fireEvent.scroll(column);
-          }, { count: false });
-          recordSample(`sized scroll ${size.label} (${mountedCards()} cards)`, timing);
+      bench(`scrolling a column at ${size.words} in a sized viewport`, function* () {
+        enterSized();
+        openColumns(files());
+        const column = document.querySelector<HTMLElement>('.gcol[data-depth="1"]');
+        if (!column) throw new Error('no second column');
+        try {
+          yield sampled(() => {
+            const timing = measure(() => {
+              column.scrollTop += 600;
+              fireEvent.scroll(column);
+            }, { count: false });
+            recordSample(`sized scroll ${size.label} (${mountedCards()} cards)`, timing);
+            return timing;
+          });
+        } finally {
+          leaveSized();
         }
-      ).run(rounds(3));
-    } finally {
-      unmountAll();
-      restore();
-    }
-  }, 3_600_000);
+      });
+    });
+  }
 }

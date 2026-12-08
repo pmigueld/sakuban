@@ -1,11 +1,10 @@
-// @vitest-environment node
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import type { Run } from '../../src/core/types.ts';
 import { TOKEN_HEADER, createApp } from '../app.ts';
 import { finished, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
@@ -69,7 +68,7 @@ describe.skipIf(skip)('the compiled desktop helper', () => {
   beforeAll(() => {
     buildDir = mkdtempSync(join(tmpdir(), 'sakuban-helper-'));
     binary = join(buildDir, 'sakuban-helper');
-    execFileSync(process.execPath, [join(REPO, 'scripts', 'build-helper.mjs'), '--outfile', binary], { stdio: 'ignore' });
+    execFileSync(process.execPath, [join(REPO, 'scripts', 'build-helper.ts'), '--outfile', binary], { stdio: 'ignore' });
   }, 120_000);
   afterAll(() => rmSync(buildDir, { recursive: true, force: true }));
 

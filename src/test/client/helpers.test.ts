@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'bun:test';
 import { Run, SpecFileData, buildWorkspace, compileContext, emptyUsage, hashText } from '../../core';
 import { formatAgo, formatCost, formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
 import { groupRunsByRef, isActive, runDurationMs, runLabel, staleness, sumTokens } from '../../lib/runs';

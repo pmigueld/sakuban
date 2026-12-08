@@ -1,10 +1,9 @@
-// @vitest-environment node
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { createRunEngine, processAlive } from '../../runs/engine.ts';
-import { finished, makeWorkspace, waitFor, type TestWorkspace } from '../helpers.ts';
+import { finished, makeWorkspace, waitFor, type TestWorkspace, writtenPid } from '../helpers.ts';
 
 let cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -43,8 +42,7 @@ describe('harden the run engine after review (834f4f6)', () => {
           cleanups.push(() => engine.close());
           const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'lingering', model: 'only' }] });
           const pidFile = join(run.worktreePath!, 'leftover.pid');
-          await waitFor(() => existsSync(pidFile), 'the helper to write its pid');
-          const pid = Number(readFileSync(pidFile, 'utf8'));
+          const pid = await waitFor(() => writtenPid(pidFile), 'the helper to write its pid');
           cleanups.push(() => {
             try {
               process.kill(pid, 'SIGKILL');

@@ -1,9 +1,8 @@
-// @vitest-environment node
 import { execFile, execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { agentSpecs, buildLaunch, PI_EFFORTS, type LaunchInput } from '../agents.ts';
 import { piAdapter } from '../agents/pi.ts';
 import type { AgentConfig } from '../context.ts';

@@ -1,6 +1,5 @@
-// @vitest-environment node
-import { describe, expect, it } from 'vitest';
-import { compare, inspect, strip } from '../../scripts/comments.mjs';
+import { describe, expect, it } from 'bun:test';
+import { compare, inspect, strip } from '../../scripts/comments.ts';
 
 const found = (path: string, text: string) => inspect(path, text)!.comments.map((comment) => comment.text);
 
@@ -17,7 +16,7 @@ describe('finding comments', () => {
   });
 
   it('keeps directives the tools act on', () => {
-    const text = '// @vitest-environment node\n/// <reference types="vite/client" />\n// @ts-expect-error\nconst a: number = "";\n';
+    const text = '// @ts-nocheck\n/// <reference types="vite/client" />\n// @ts-expect-error\nconst a: number = "";\n';
     expect(found('a.ts', text)).toEqual([]);
   });
 
@@ -67,8 +66,8 @@ describe('removing comments', () => {
   });
 
   it('keeps directives', () => {
-    const text = '// @vitest-environment node\n// prose\nimport x from "y";\n';
-    expect(strip('a.ts', text)).toBe('// @vitest-environment node\nimport x from "y";\n');
+    const text = '// @ts-nocheck\n// prose\nimport x from "y";\n';
+    expect(strip('a.ts', text)).toBe('// @ts-nocheck\nimport x from "y";\n');
   });
 });
 

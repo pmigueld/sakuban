@@ -1,6 +1,5 @@
-import '@testing-library/jest-dom/vitest';
 import { act, type ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../../App';
@@ -11,9 +10,9 @@ import { useKeyboard } from '../../features/shell/useKeyboard';
 import { shortcutKey } from '../../features/shell/shortcuts';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.mock('../../store/actions', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../store/actions')>();
-  return { ...actual, loadWorkspace: vi.fn(async () => undefined), connect: vi.fn(() => () => undefined) };
+const real = { ...(await import('../../store/actions')) };
+vi.mock('../../store/actions', () => {
+  return { ...real, loadWorkspace: vi.fn(async () => undefined), connect: vi.fn(() => () => undefined) };
 });
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });

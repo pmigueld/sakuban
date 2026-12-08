@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'bun:test';
 import fc from 'fast-check';
 import { buildWorkspace, getAncestors, getDescendants, getSection, getSiblings } from '../../core';
 import { alignmentTargets, buildColumns, cardLights, columnNeighbor, withChildSlot } from '../../lib/columns';

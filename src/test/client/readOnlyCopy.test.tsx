@@ -1,5 +1,5 @@
-import '@testing-library/jest-dom/vitest';
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { AgentInfo, Run, SpecFileData, compileContext, hashText } from '../../core';
 import { api } from '../../api/client';
@@ -9,13 +9,11 @@ import { RunsTab } from '../../features/margin/RunsTab';
 import { ISOLATION_EXPLAINED } from '../../lib/isolation';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
-vi.mock('../../api/client', async (original) => {
-  const actual = await original<typeof import('../../api/client')>();
-  return {
-    ...actual,
-    api: { ...actual.api, runEvents: vi.fn(), runContext: vi.fn(), runProposals: vi.fn(), runDiff: vi.fn() },
-  };
-});
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => ({
+  ...real,
+  api: { ...real.api, runEvents: vi.fn(), runContext: vi.fn(), runProposals: vi.fn(), runDiff: vi.fn() },
+}));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 
@@ -139,10 +137,10 @@ beforeEach(() => {
   resetState({ phase: 'ready', info: { name: 'ws', root: '/ws', specDir: 'spec' }, runMode: 'read-only' });
   setFiles([file('01-engine.md', SPEC)]);
   setState({ agentDiscovery: { status: 'ready', agents: [CLAUDE] }, runsAvailable: { available: true, reason: null }, runs: [] });
-  vi.mocked(api.runEvents).mockResolvedValue([]);
-  vi.mocked(api.runContext).mockResolvedValue({ context: 'The context text.' });
-  vi.mocked(api.runDiff).mockResolvedValue({ diff: '', files: [] });
-  vi.mocked(api.runProposals).mockResolvedValue({ files: [{ path: '01-engine.md', base: SPEC, proposed: PROPOSED }] });
+  mocked(api.runEvents).mockResolvedValue([]);
+  mocked(api.runContext).mockResolvedValue({ context: 'The context text.' });
+  mocked(api.runDiff).mockResolvedValue({ diff: '', files: [] });
+  mocked(api.runProposals).mockResolvedValue({ files: [{ path: '01-engine.md', base: SPEC, proposed: PROPOSED }] });
 });
 
 afterEach(() => {

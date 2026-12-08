@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { mocked } from '../mocks';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { SpecFileData, WriteFileRequest } from '../../core';
 import { hashText } from '../../core';
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
-  return { ...original, api: { ...original.api, writeFile: vi.fn(), deleteFile: vi.fn(async () => ({})) } };
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
+  return { ...real, api: { ...real.api, writeFile: vi.fn(), deleteFile: vi.fn(async () => ({})) } };
 });
 
 import { ApiError, api } from '../../api/client';
@@ -20,7 +21,7 @@ const TYPED = ENGINE.replace('A run.', 'A longer run.');
 const OUTSIDE = `${ENGINE}\n\n## Written elsewhere\n\nBy another program.`;
 
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
-const written = () => vi.mocked(api.writeFile).mock.calls.map(([body]) => body as WriteFileRequest);
+const written = () => mocked(api.writeFile).mock.calls.map(([body]) => body as WriteFileRequest);
 const source = () => screen.getByLabelText('Chapter source') as HTMLTextAreaElement;
 const session = () => getState().editSession;
 
@@ -39,8 +40,8 @@ function typeRaw() {
 beforeEach(() => {
   resetState({ phase: 'ready', layout: 'page', info: { name: 'ws', root: '/ws', specDir: 'spec' } });
   setFiles([file('01-engine.md', ENGINE)]);
-  vi.mocked(api.writeFile).mockReset();
-  vi.mocked(api.writeFile).mockImplementation(async (body) => ({
+  mocked(api.writeFile).mockReset();
+  mocked(api.writeFile).mockImplementation(async (body) => ({
     file: { path: body.path, content: body.content, hash: hashText(body.content), mtimeMs: 0 },
   }));
 });
@@ -96,7 +97,7 @@ describe('a chapter as raw text', () => {
     act(() => setFiles([file('01-engine.md', OUTSIDE)]));
     expect(screen.getByRole('status')).toHaveTextContent('This file has changed on disk since you opened it');
 
-    vi.mocked(api.writeFile).mockRejectedValueOnce(new ApiError(409, 'Changed on disk', { file: file('01-engine.md', OUTSIDE) }));
+    mocked(api.writeFile).mockRejectedValueOnce(new ApiError(409, 'Changed on disk', { file: file('01-engine.md', OUTSIDE) }));
     fireEvent.click(screen.getByRole('button', { name: 'Save chapter' }));
     await settle();
 
@@ -129,7 +130,7 @@ describe('a chapter as raw text', () => {
 
   it('stays open with its text when the save that leaving asked for is refused', async () => {
     typeRaw();
-    vi.mocked(api.writeFile).mockRejectedValue(new ApiError(500, 'The disk is full', null));
+    mocked(api.writeFile).mockRejectedValue(new ApiError(500, 'The disk is full', null));
     act(() => setView('compare'));
     await settle();
 

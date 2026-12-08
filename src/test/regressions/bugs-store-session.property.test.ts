@@ -1,15 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'bun:test';
 import fc from 'fast-check';
 import type { Run, RunStatus, ServerEvent, SpecFileData, WorkspaceSnapshot } from '../../core';
 import { emptyUsage, parseChapter } from '../../core';
 
-const mocks = vi.hoisted(() => ({ workspace: vi.fn(), runs: vi.fn(), agents: vi.fn(), subscribe: vi.fn() }));
+const mocks = ({ workspace: vi.fn(), runs: vi.fn(), agents: vi.fn(), subscribe: vi.fn() });
 
-vi.mock('../../api/client', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../api/client')>();
+const real = { ...(await import('../../api/client')) };
+vi.mock('../../api/client', () => {
   return {
-    ...original,
-    api: { ...original.api, workspace: mocks.workspace, runs: mocks.runs, agents: mocks.agents, writeFile: vi.fn() },
+    ...real,
+    api: { ...real.api, workspace: mocks.workspace, runs: mocks.runs, agents: mocks.agents, writeFile: vi.fn() },
     subscribeToServer: mocks.subscribe,
   };
 });

@@ -8,6 +8,7 @@ import { createContext, type AgentConfig, type ServerContext } from '../context.
 
 export const FIXTURES = join(import.meta.dirname, 'fixtures');
 export const FAKE_AGENT = join(FIXTURES, 'fake-agent.mjs');
+export const FAKE_SBX = join(FIXTURES, 'bin', 'fake-sbx');
 
 export const INTRO = [
   '---',
@@ -51,6 +52,7 @@ export interface WorkspaceOptions {
   files?: Record<string, string>;
   noCommit?: boolean;
   scripts?: { setup?: unknown; check?: unknown };
+  sandbox?: { sbx: string };
 }
 
 const templateDirs = new Map<string, string>();
@@ -124,6 +126,7 @@ export function makeWorkspace(options: WorkspaceOptions = {}): TestWorkspace {
         fake: { label: 'Fake agent', command: [process.execPath, FAKE_AGENT, '{model}'], prompt: 'stdin', parser: 'claude-stream-json', models: ['ok'] },
       },
       ...(options.scripts ? { workspaces: { [root]: options.scripts } } : {}),
+      ...(options.sandbox ? { sandbox: options.sandbox } : {}),
     })
   );
   process.env.FAKE_AGENT_LOG = log;
@@ -153,6 +156,15 @@ export function installFakeClaude(): () => void {
     process.env.PATH = previous;
     rmSync(bin, { recursive: true, force: true });
   };
+}
+
+export function writtenPid(path: string): number | undefined {
+  try {
+    const text = readFileSync(path, 'utf8').trim();
+    return /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function waitFor<T>(probe: () => T | Promise<T>, what: string, timeoutMs = 15_000): Promise<NonNullable<T>> {

@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { availableParallelism, devNull, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { DEFAULT_FILE_MB, DOM_BY_IMPORTS_ENV, isCommit, DOM_FILES_ENV, affectedTests, cgroupLimitPaths, diagnostics, discoverTests, domTests, effectiveMemoryMb, lastCount, memoryBudgetMb, nextAdmitted, openRun, parseTestArgs, runsAlive, selectTests, shareOf, withDefaultTimeout, workerCount, workersFor, workerShare } from './test-run.ts';
+import { DEFAULT_FILE_MB, DOM_BY_IMPORTS_ENV, isCommit, DOM_FILES_ENV, affectedTests, boundedOutput, cgroupLimitPaths, diagnostics, discoverTests, domTests, effectiveMemoryMb, lastCount, memoryBudgetMb, nextAdmitted, openRun, parseTestArgs, runsAlive, selectTests, shareOf, withDefaultTimeout, workerCount, workersFor, workerShare } from './test-run.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const TIMINGS = join(ROOT, 'node_modules', '.cache', 'sakuban-test-records.json');
@@ -21,7 +21,7 @@ function readLimit(path: string): string | undefined {
 const totalMb = Math.floor(totalmem() / 1048576);
 const machineMb = process.platform === 'linux' ? effectiveMemoryMb(totalMb, cgroupLimitPaths(readLimit('/proc/self/cgroup') ?? '').map(readLimit)) : totalMb;
 
-type Result = { file: string; code: number; ms: number; mb: number; cpuMs: number; stdout: string; stderr: string; output: string; pass: number; fail: number; hung: boolean };
+type Result = { file: string; code: number; ms: number; mb: number; cpuMs: number; pass: number; fail: number; hung: boolean };
 type FileRecord = { ms: number; mb: number };
 
 function readRecords(): { [file: string]: FileRecord } {
@@ -53,17 +53,16 @@ function killGroup(pid: number, signal: NodeJS.Signals): void {
 
 async function collect(stream: ReadableStream<Uint8Array>, exited: Promise<unknown>): Promise<string> {
   const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let text = '';
+  const output = boundedOutput();
   let drained = false;
   void exited.then(() => setTimeout(() => !drained && void reader.cancel(), DRAIN_AFTER_EXIT_MS).unref());
   for (;;) {
     const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true as const }));
     if (done) break;
-    text += decoder.decode(value, { stream: true });
+    output.write(value);
   }
   drained = true;
-  return text + decoder.decode();
+  return output.text();
 }
 
 const parsed = parseTestArgs(process.argv.slice(2), (token) => isCommit(ROOT, token));
@@ -134,7 +133,7 @@ function stop(signal: NodeJS.Signals): void {
 process.on('SIGINT', () => stop('SIGINT'));
 process.on('SIGTERM', () => stop('SIGTERM'));
 
-async function runFile(file: string): Promise<Result> {
+async function runFile(file: string): Promise<Result & { stdout: string; stderr: string }> {
   const started = performance.now();
   const child = Bun.spawn([process.execPath, 'test', ...passed, `./${file}`], { cwd: ROOT, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
   running.add(child.pid);
@@ -149,7 +148,6 @@ async function runFile(file: string): Promise<Result> {
   killGroup(child.pid, 'SIGKILL');
   running.delete(child.pid);
   const usage = child.resourceUsage();
-  const output = `${stdout}${stderr}`;
   return {
     file,
     code: hung ? 1 : code,
@@ -158,22 +156,23 @@ async function runFile(file: string): Promise<Result> {
     cpuMs: Number((usage?.cpuTime.total ?? 0n) / 1000n),
     stdout,
     stderr,
-    output,
     pass: lastCount(stderr, 'pass'),
     fail: hung ? Math.max(1, lastCount(stderr, 'fail')) : Math.max(lastCount(stderr, 'fail'), code === 0 ? 0 : 1),
     hung,
   };
 }
 
-function report(result: Result): void {
+function report({ stdout, stderr, ...result }: Awaited<ReturnType<typeof runFile>>): void {
   results.push(result);
   if (result.code !== 0) {
-    process.stderr.write(result.output.endsWith('\n') ? result.output : `${result.output}\n`);
+    process.stderr.write(stdout);
+    process.stderr.write(stderr);
+    if (!(stderr || stdout).endsWith('\n')) process.stderr.write('\n');
     if (result.hung) process.stderr.write(`${result.file}: stopped after ${FILE_DEADLINE_MS / 1000}s without finishing\n`);
     if (bail !== undefined && results.reduce((sum, each) => sum + each.fail, 0) >= bail) stopping = true;
     return;
   }
-  const said = [result.stdout.replace(/^bun test v\d[^\n]*\n/, '').trimEnd(), diagnostics(result.stderr, result.file).trim()].filter(Boolean).join('\n');
+  const said = [stdout.replace(/^bun test v\d[^\n]*\n/, '').trimEnd(), diagnostics(stderr, result.file).trim()].filter(Boolean).join('\n');
   process.stderr.write(`${result.file}: ${result.pass} pass [${(result.ms / 1000).toFixed(1)}s, ${result.mb} MB]\n${said === '' ? '' : `${said}\n`}`);
 }
 

@@ -393,3 +393,30 @@ export function isCommit(root: string, token: string): boolean {
     return false;
   }
 }
+
+export function boundedOutput(limit = 256 * 1024) {
+  const head = new Uint8Array(limit);
+  const tail = new Uint8Array(limit);
+  let size = 0;
+  let cursor = 0;
+  return {
+    write(chunk: Uint8Array) {
+      const first = Math.min(chunk.length, Math.max(0, limit - size));
+      if (first) head.set(chunk.subarray(0, first), size);
+      size += chunk.length;
+      const rest = chunk.subarray(Math.max(first, chunk.length - limit));
+      const split = Math.min(rest.length, limit - cursor);
+      tail.set(rest.subarray(0, split), cursor);
+      tail.set(rest.subarray(split));
+      cursor = (cursor + rest.length) % limit;
+    },
+    text() {
+      const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+      const omitted = size - 2 * limit;
+      const prefix = decoder.decode(head.subarray(0, Math.min(size, limit)), { stream: omitted <= 0 });
+      if (omitted < 0) return prefix + decoder.decode(tail.subarray(0, cursor));
+      const marker = omitted ? `\n[... ${omitted} bytes omitted ...]\n` : '';
+      return prefix + marker + decoder.decode(tail.subarray(cursor), { stream: true }) + decoder.decode(tail.subarray(0, cursor));
+    },
+  };
+}

@@ -206,7 +206,7 @@ it('keeps the detail idle through an unrelated usage heartbeat', async () => {
   expect(rendered).toHaveBeenCalledTimes(0);
 });
 
-it('follows growth before a delayed scroll event until the reader scrolls up', async () => {
+it.each(['layout', 'wheel', 'reopen'])('follows the active log according to reader intent after %s', async (action) => {
   const active = run('following', { status: 'running', finishedAt: null });
   const viewport = document.createElement('div');
   let height = 600;
@@ -217,9 +217,10 @@ it('follows growth before a delayed scroll event until the reader scrolls up', a
     scrollTop: { get: () => top, set: (value: number) => { top = Math.min(height - 200, value); } },
   });
   const line = (seq: number): RunEvent => ({ seq, kind: 'text', text: String(seq), at: active.createdAt });
-  mocked(api.runEvents).mockResolvedValueOnce([line(1)]);
+  mocked(api.runEvents).mockResolvedValue([line(1)]);
   const frame = () => act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
-  await act(async () => { render(<RunDetail viewport={viewport} run={active} readOnly />); });
+  document.body.append(viewport);
+  await act(async () => { render(<RunDetail viewport={viewport} run={active} readOnly />, { container: viewport }); });
   await frame();
   expect(top).toBe(400);
   height = 700;
@@ -228,10 +229,17 @@ it('follows growth before a delayed scroll event until the reader scrolls up', a
   append(2);
   await frame();
   expect(top).toBe(500);
+  if (action !== 'layout') fireEvent.wheel(viewport, { deltaY: -100 });
   viewport.scrollTop = 300;
   fireEvent.scroll(viewport);
   height = 800;
   append(3);
   await frame();
-  expect(top).toBe(300);
+  expect(top).toBe(action === 'layout' ? 600 : 300);
+  if (action === 'reopen') {
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }));
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Log' })); });
+    await frame();
+    expect(top).toBe(600);
+  }
 });

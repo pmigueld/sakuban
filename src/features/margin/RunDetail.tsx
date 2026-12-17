@@ -212,18 +212,37 @@ function Log({ run, viewport }: { run: Run; viewport: HTMLDivElement | null }) {
   });
   const height = rows.getTotalSize();
   const frame = useRef<number | null>(null);
-  const position = useRef(0);
   useLayoutEffect(() => {
     if (!viewport) return;
-    position.current = viewport.scrollTop;
+    let intent: number | null = null;
+    const mark = () => { intent = viewport.scrollTop; };
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) mark();
+      else intent = null;
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.shiftKey && event.key === ' ')) mark();
+    };
+    const onPointer = (event: PointerEvent) => {
+      const left = viewport.getBoundingClientRect().left + viewport.clientLeft;
+      if (event.target === viewport && (event.clientX < left || event.clientX >= left + viewport.clientWidth)) mark();
+    };
     const onScroll = () => {
       const top = viewport.scrollTop;
       if (viewport.scrollHeight - viewport.clientHeight - top <= 2) following.current = true;
-      else if (top < position.current) following.current = false;
-      position.current = top;
+      else if (intent !== null && top < intent) following.current = false;
+      intent = null;
     };
+    viewport.addEventListener('wheel', onWheel, { passive: true });
+    viewport.addEventListener('touchmove', mark, { passive: true });
+    viewport.addEventListener('keydown', onKey);
+    viewport.addEventListener('pointerdown', onPointer);
     viewport.addEventListener('scroll', onScroll);
     return () => {
+      viewport.removeEventListener('wheel', onWheel);
+      viewport.removeEventListener('touchmove', mark);
+      viewport.removeEventListener('keydown', onKey);
+      viewport.removeEventListener('pointerdown', onPointer);
       viewport.removeEventListener('scroll', onScroll);
       if (frame.current !== null) cancelAnimationFrame(frame.current);
       frame.current = null;
@@ -235,7 +254,6 @@ function Log({ run, viewport }: { run: Run; viewport: HTMLDivElement | null }) {
       frame.current = null;
       if (!following.current) return;
       viewport.scrollTop = viewport.scrollHeight;
-      position.current = viewport.scrollTop;
     });
   }, [viewport, height, events.length, populated, scrollMargin]);
 
@@ -598,7 +616,7 @@ export function RunDetail({ run, readOnly, viewport = null }: { run: Run; readOn
             </TabsPanel>
           )}
           <TabsPanel value="log" className="pt-3">
-            <Log viewport={viewport} key={run.id} run={run} />
+            {tab === 'log' && <Log viewport={viewport} key={run.id} run={run} />}
           </TabsPanel>
           <TabsPanel value="context" className="pt-3">
             <ContextText runId={run.id} />

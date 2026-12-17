@@ -9,7 +9,7 @@ import { reportedVersion, toolNotInstalled, type AgentAdapter } from './types.ts
 export const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 const MODELS_TTL_MS = 10 * 60_000;
-const listedModels = new Map<string, { at: number; value: Promise<string[]> }>();
+let listedModels: { at: number; executable: string; value: Promise<string[]> } | null = null;
 
 function parseModels(output: string | null): string[] {
   try {
@@ -21,10 +21,10 @@ function parseModels(output: string | null): string[] {
   }
 }
 
-async function sessionFile(root: string, id: string): Promise<string | null> {
+async function sessionFile(home: string, id: string): Promise<string | null> {
   let remaining = 4096;
   async function search(folder: string, depth: number): Promise<string | null> {
-    if (--remaining < 0) return null;
+    remaining--;
     const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
     if (depth === 3) {
       const file = entries.find((entry) => entry.isFile() && entry.name.endsWith(`-${id}.jsonl`));
@@ -38,10 +38,10 @@ async function sessionFile(root: string, id: string): Promise<string | null> {
     }
     return null;
   }
-  return search(root, 0);
+  return (await search(join(home, 'sessions'), 0)) ?? search(join(home, 'archived_sessions'), 3);
 }
 
-async function sessionRecord(file: string, sinceMs: number | null) {
+async function sessionRecord(file: string) {
   let baseline: Record<string, number> | undefined;
   let last: Record<string, number> | undefined;
   let model: string | null = null;
@@ -54,22 +54,22 @@ async function sessionRecord(file: string, sinceMs: number | null) {
     } catch {
       continue;
     }
-    if (typeof entry?.timestamp !== 'string') continue;
-    const time = Date.parse(entry.timestamp);
-    if (!Number.isFinite(time)) continue;
-    const before = sinceMs !== null && time < sinceMs;
-    const payload = entry.payload;
-    if (!before && entry.type === 'turn_context' && typeof payload?.model === 'string') model = payload.model;
-    if (entry.type !== 'event_msg' || payload?.type !== 'token_count') continue;
+    const payload = entry?.payload;
+    if (entry?.type === 'event_msg' && payload?.type === 'task_started') {
+      baseline = last ?? baseline;
+      last = undefined;
+      model = null;
+      turns = 0;
+    }
+    if (entry?.type === 'turn_context' && typeof payload?.model === 'string') model = payload.model;
+    if (entry?.type !== 'event_msg' || payload?.type !== 'token_count') continue;
     const counts = payload.info?.total_token_usage;
     if (!Number.isFinite(counts?.total_tokens)) continue;
-    if (before) baseline = counts;
-    else {
-      if (counts.total_tokens > (last?.total_tokens ?? baseline?.total_tokens ?? 0)) turns++;
-      last = counts;
-    }
+    if (counts.total_tokens > (last?.total_tokens ?? baseline?.total_tokens ?? 0)) turns++;
+    last = counts;
   }
-  return last ? { counts: codexCounts(last, baseline), turns, model } : null;
+  if (!last && !model) return null;
+  return { counts: last ? codexCounts(last, baseline) : null, turns, model };
 }
 
 export const codexAdapter: AgentAdapter = {
@@ -84,12 +84,12 @@ export const codexAdapter: AgentAdapter = {
   },
 
   listModels(executable, run) {
-    const cached = listedModels.get(executable);
-    if (cached && Date.now() - cached.at < MODELS_TTL_MS) return cached.value;
+    const cached = listedModels;
+    if (cached?.executable === executable && Date.now() - cached.at < MODELS_TTL_MS) return cached.value;
     const value = run(['debug', 'models', '--bundled'], 30_000).then(parseModels, () => []);
-    listedModels.set(executable, { at: Date.now(), value });
+    listedModels = { at: Date.now(), executable, value };
     void value.then((models) => {
-      if (!models.length && listedModels.get(executable)?.value === value) listedModels.delete(executable);
+      if (!models.length && listedModels?.value === value) listedModels = null;
     });
     return value;
   },
@@ -105,6 +105,7 @@ export const codexAdapter: AgentAdapter = {
       argv.push('--json', '--sandbox', mode);
     }
     argv.push('-c', 'approval_policy="never"');
+    if (mode === 'workspace-write') argv.push('-c', 'sandbox_workspace_write.network_access=false');
     if (input.model) argv.push('-m', input.model);
     if (input.effort) argv.push('-c', `model_reasoning_effort="${input.effort}"`);
     if (Array.isArray(extraArgs)) argv.push(...extraArgs.filter((arg) => typeof arg === 'string'));
@@ -119,8 +120,8 @@ export const codexAdapter: AgentAdapter = {
     }
     const codex = parser as CodexParser;
     const home = env.CODEX_HOME || join(homedir(), '.codex');
-    const file = await sessionFile(join(home, 'sessions'), sessionId);
-    const record = file ? await sessionRecord(file, sinceMs).catch(() => undefined) : undefined;
+    const file = await sessionFile(home, sessionId);
+    const record = file ? await sessionRecord(file).catch(() => undefined) : undefined;
     if (!record) {
       if (sinceMs !== null) codex.forgetUsage();
       return record === null ? 'unparsable' : 'unreadable';

@@ -56,7 +56,9 @@ A subscription is not always billed the same way through every tool. Pi warns th
 
 A run has nobody to ask, so an agent is started with one standing permission: it may edit files and run commands inside its worktree, and it may not push. For Claude Code that is its `auto` permission mode, in which each action is reviewed before it runs, with prompts turned off and `git push` denied. For opencode it is `--auto`.
 
-Codex runs in its own `workspace-write` sandbox. Its commands may write only inside the worktree and the temporary folder, have no network access and cannot ask for more. Codex cannot push or commit, since the worktree's git folder lives in the author's repository. Sakuban commits what it leaves, as for every run. The author can choose another sandbox in their own settings.
+Codex runs in its own `workspace-write` sandbox. Its commands may write only inside the worktree and the temporary folder, cannot ask for more and have no network access unless the author enables it in Sakuban’s `extraArgs`. By default Codex cannot push. It cannot commit because the worktree's git folder lives in the author's repository. Sakuban commits what it leaves, as for every run. The author can choose another sandbox in their own settings.
+
+The author's own Codex settings still apply. MCP servers in `~/.codex/config.toml` run outside the sandbox. Codex loads a folder's `.codex` settings if the author has marked that folder as trusted. It reads `AGENTS.md` as Claude Code reads `CLAUDE.md`.
 
 Pi has no permission system: it never asks before an action and has no sandbox of its own. It is started with its four tools only, read, write, edit and a shell, and by default those tools run in a container, see [[#isolation]].
 

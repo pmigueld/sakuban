@@ -104,7 +104,7 @@ function blockedLimit(info: Record<string, unknown>): { type: unknown; resetsAt:
   return { type: info.rateLimitType, resetsAt: isoFromSeconds(info.resetsAt) };
 }
 
-const LIMIT_TEXT = /^You've hit your [^\n·]*\blimit\b/;
+const LIMIT_TEXT = /^You['’]ve hit your [^\n·]*\blimit\b/;
 const LIMIT_RESET = /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/;
 
 function limitWording(text: string): { resetsAt: string | null } | null {
@@ -948,7 +948,7 @@ export function codexCounts(last: CodexUsage, baseline?: CodexUsage): TokenCount
 }
 
 export interface CodexParser extends AgentParser {
-  applySessionRecord(record: { counts: TokenCounts; turns: number; model: string | null }): void;
+  applySessionRecord(record: { counts: TokenCounts | null; turns: number; model: string | null }): void;
   forgetUsage(): void;
 }
 
@@ -975,11 +975,12 @@ export function createCodexParser(): CodexParser {
     switch (item.type) {
       case 'agent_message':
         if (!text.trim()) return [];
+        failure = null;
         latest = text;
         if (item.phase === 'final_answer') answer = text;
         return [{ kind: 'text', text }];
       case 'reasoning':
-        return [{ kind: 'thinking', text }];
+        return text.trim() ? [{ kind: 'thinking', text }] : [];
       case 'file_change': {
         const changes = Array.isArray(item.changes) ? item.changes : [];
         const paths = changes.map((change) => `${change?.kind} ${change?.path}`).join('\n');
@@ -1016,13 +1017,10 @@ export function createCodexParser(): CodexParser {
         case 'item.completed': {
           const item = event.item as Record<string, unknown>;
           if (!item?.type) return [];
-          if (item.type !== 'error') {
-            failure = null;
-            terminal = null;
-          }
           return itemEvents(item, event.type === 'item.started');
         }
         case 'turn.completed':
+          failure = null;
           usage = { ...emptyUsage(), ...codexCounts((event.usage ?? {}) as CodexUsage), complete: true };
           terminal = { ok: true, message: null };
           break;
@@ -1032,7 +1030,7 @@ export function createCodexParser(): CodexParser {
           terminal = { ok: false, message };
           const limit = limitWording(message);
           failure = limit ? { kind: 'usage-limit', message, resetsAt: limit.resetsAt } : null;
-          break;
+          return [{ kind: 'error', text: message, isError: true }];
         }
         case 'error':
           return [{ kind: 'text', text: String(event.message ?? ''), isError: true }];
@@ -1041,6 +1039,10 @@ export function createCodexParser(): CodexParser {
     },
     applySessionRecord(record) {
       model = record.model;
+      if (!record.counts) {
+        usage = emptyUsage();
+        return;
+      }
       usage = { ...emptyUsage(), ...record.counts, turns: record.turns, complete: true };
       if (model) usage.byModel[model] = record.counts;
     },

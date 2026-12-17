@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { agentSpecs, buildLaunch, type LaunchInput } from '../agents.ts';
+import { agentEnv, agentSpecs, buildLaunch, type LaunchInput } from '../agents.ts';
 import { opencodeAdapter } from '../agents/opencode.ts';
 import type { AgentConfig } from '../context.ts';
 import { createParser, type AgentParser } from '../runs/parsers.ts';
@@ -151,6 +151,21 @@ describe('Codex', () => {
     return dir;
   }
 
+  it('removes parent Codex session and sandbox markers', () => {
+    const keys = ['CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED'];
+    const previous = keys.map((key) => process.env[key]);
+    try {
+      for (const key of keys) process.env[key] = 'parent';
+      const env = agentEnv('run', FIXTURES);
+      for (const key of keys) expect(env[key]).toBeUndefined();
+    } finally {
+      keys.forEach((key, index) => {
+        if (previous[index] === undefined) delete process.env[key];
+        else process.env[key] = previous[index];
+      });
+    }
+  });
+
   it('starts a thread on standard input with approvals off', () => {
     const spec = specOf('codex');
     expect(spec.adapter.capabilities).toEqual({
@@ -160,7 +175,7 @@ describe('Codex', () => {
     expect(plan.stdin).toBe(true);
     expect(plan.argv).toEqual([
       'codex', 'exec', '--json', '--sandbox', 'workspace-write', '-c', 'approval_policy="never"',
-      '-m', 'gpt', '-c', 'model_reasoning_effort="low"', '-',
+      '-c', 'sandbox_workspace_write.network_access=false', '-m', 'gpt', '-c', 'model_reasoning_effort="low"', '-',
     ]);
     expect(plan.display).toEqual(plan.argv);
     for (const sandbox of ['danger-full-access', 'invalid']) {
@@ -221,13 +236,38 @@ describe('Codex', () => {
     const parser = createParser('codex-json');
     expect(await read(dir, parser, null)).toBe('read');
     expect(parser.usage()).toMatchObject({ inputTokens: 60, outputTokens: 30, turns: 2 });
-    expect(await read(dir, parser, since)).toBe('read');
+    const start = (time: string) => JSON.stringify({ timestamp: time, type: 'event_msg', payload: { type: 'task_started' } });
+    writeFileSync(file, [
+      start('2026-12-17T11:59:59Z'),
+      count('2026-12-17T11:59:59.950Z', 2),
+      start(timestamp),
+      JSON.stringify({ timestamp, type: 'turn_context', payload: { model: 'gpt' } }),
+      count(timestamp, 3), count(timestamp, 3),
+    ].join('\n'));
+    expect(await read(dir, parser, since - 250)).toBe('read');
     expect(parser.resolvedModel).toBe('gpt');
     expect(parser.usage()).toMatchObject({
       inputTokens: 20, cacheReadTokens: 30, cacheWriteTokens: 2, outputTokens: 10, reasoningTokens: 1, turns: 1, complete: true,
     });
+    writeFileSync(file, 'broken');
     expect(await read(dir, parser, since + 1)).toBe('unparsable');
     expect(parser.usage().inputTokens).toBeNull();
+  });
+
+  it('reads an archived turn without counts and keeps only its model', async () => {
+    const dir = home();
+    const archive = join(dir, 'archived_sessions');
+    mkdirSync(archive);
+    writeFileSync(join(archive, `rollout-time-${id}.jsonl`), [
+      '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"total_tokens":10}}}}',
+      '{"type":"event_msg","payload":{"type":"task_started"}}',
+      '{"type":"turn_context","payload":{"model":"new-model"}}',
+    ].join('\n'));
+    const parser = createParser('codex-json');
+    parser.feed('{"type":"turn.completed","usage":{"input_tokens":10}}');
+    expect(await read(dir, parser, 1)).toBe('read');
+    expect(parser.resolvedModel).toBe('new-model');
+    expect(parser.usage()).toMatchObject({ inputTokens: null, outputTokens: null, turns: null, complete: false });
   });
 
   it('discards stream counts only for a continuation when the record is missing', async () => {

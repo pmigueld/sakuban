@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMachine } from '@xstate/react';
 import { ArrowLeft, CornerDownRight, Download, FolderX, RotateCw, Square, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
 import { FileChange, Run, RunEvent, ScriptResult, shortRevision } from '../../core';
@@ -177,7 +177,7 @@ export function mergeLog(stored: RunEvent[] = [], live: RunEvent[] = []) {
   };
 }
 
-function Log({ run }: { run: Run }) {
+function Log({ run, viewport }: { run: Run; viewport: HTMLDivElement | null }) {
   const live = useApp((s) => s.liveEvents[run.id]);
   useApp((s) => s.liveEvents[run.id]?.length);
   const reads = useApp((s) => s.runsRead);
@@ -188,29 +188,56 @@ function Log({ run }: { run: Run }) {
   if (previous !== tail) setPrevious(tail);
   const merge = useMemo(() => mergeLog(stored.data?.lines, tail), [stored.data, tail]);
   const events = merge();
-  const viewport = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  const populated = events.length > 0;
+  useLayoutEffect(() => {
+    const element = list.current;
+    if (!viewport || !element) return;
+    const measure = () => setScrollMargin(element.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild);
+    return () => observer.disconnect();
+  }, [viewport, populated, stored.status]);
   const following = useRef(active);
   const rows = useVirtualizer({
     count: events.length,
-    getScrollElement: () => viewport.current,
+    getScrollElement: () => viewport,
+    scrollMargin,
     estimateSize: () => 26,
     overscan: 5,
     initialRect: { width: 400, height: 480 },
   });
   const height = rows.getTotalSize();
   const frame = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (frame.current !== null) cancelAnimationFrame(frame.current);
-    frame.current = null;
-  }, []);
+  const position = useRef(0);
+  useLayoutEffect(() => {
+    if (!viewport) return;
+    position.current = viewport.scrollTop;
+    const onScroll = () => {
+      const top = viewport.scrollTop;
+      if (viewport.scrollHeight - viewport.clientHeight - top <= 2) following.current = true;
+      else if (top < position.current) following.current = false;
+      position.current = top;
+    };
+    viewport.addEventListener('scroll', onScroll);
+    return () => {
+      viewport.removeEventListener('scroll', onScroll);
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+    };
+  }, [viewport]);
   useEffect(() => {
-    if (!following.current || !viewport.current || frame.current !== null) return;
+    if (!following.current || !viewport || !populated || frame.current !== null) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = null;
-      const node = viewport.current;
-      if (node && following.current) node.scrollTop = node.scrollHeight;
+      if (!following.current) return;
+      viewport.scrollTop = viewport.scrollHeight;
+      position.current = viewport.scrollTop;
     });
-  }, [height, events.length]);
+  }, [viewport, height, events.length, populated, scrollMargin]);
 
   if (stored.status === 'loading' && events.length === 0) return <p className="text-[12.5px] text-ink-3">Loading the log…</p>;
   if (stored.status === 'failed' && events.length === 0) {
@@ -219,17 +246,16 @@ function Log({ run }: { run: Run }) {
   if (events.length === 0) return <p className="text-[12.5px] text-ink-3">{active ? 'Waiting for the agent…' : 'The agent produced no output.'}</p>;
   const visible = rows.getVirtualItems();
   return (
-    <div className="log max-h-[60vh] overflow-auto" ref={viewport} onScroll={({ currentTarget }) => {
-      following.current = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop <= 2;
-    }}>
-      <div className="relative" style={{ height }}>
-        {visible.length ? visible.map(({ index, start }) => (
-          <div key={events.at(index).seq} data-index={index} ref={rows.measureElement} className="absolute left-0 top-0 w-full" style={{ transform: `translateY(${start}px)` }}>
+    <>
+      {stored.status === 'failed' && <p className="text-[12.5px] text-bad">The log could not be read: {stored.error}</p>}
+      <div className="log relative" ref={list} style={{ height }}>
+        {visible.map(({ index, start }) => (
+          <div key={events.at(index).seq} data-index={index} ref={rows.measureElement} className="absolute left-0 top-0 w-full" style={{ transform: `translateY(${start - scrollMargin}px)` }}>
             <LogLine event={events.at(index)} />
           </div>
-        )) : Array.from({ length: Math.min(events.length, 24) }, (_, index) => <LogLine key={index} event={events.at(index)} />)}
+        ))}
       </div>
-    </div>
+    </>
   );
 }
 
@@ -249,9 +275,8 @@ function ContextText({ runId }: { runId: string }) {
   );
 }
 
-export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
+export function RunDetail({ run, readOnly, viewport = null }: { run: Run; readOnly: boolean; viewport?: HTMLDivElement | null }) {
   const spec = useApp((s) => s.spec);
-  const runs = useApp((s) => s.runs);
   const runMode = useApp((s) => s.runMode);
   const mayChange = !readOnly && runMode === 'execute';
   const [tab, setTab] = useState<DetailTab>('summary');
@@ -274,9 +299,9 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const isolationName = runIsolationName(run.isolation);
   const isolationNote = run.isolation?.mode === 'container' ? `Docker volume, image ${run.isolation.image}` : 'Docker Sandbox';
   const section = spec.sectionByRef.get(run.sectionRef);
-  const parent = run.parentRunId ? runs.find((r) => r.id === run.parentRunId) : undefined;
-  const hasChild = runs.some((r) => r.parentRunId === run.id);
-  const placeHolder = runs.some((r) => r.parentRunId === run.id && (isActive(r) || r.startedAt !== null));
+  const parent = useApp((s) => run.parentRunId ? s.runs.find((r) => r.id === run.parentRunId) : undefined);
+  const hasChild = useApp((s) => s.runs.some((r) => r.parentRunId === run.id));
+  const placeHolder = useApp((s) => s.runs.some((r) => r.parentRunId === run.id && (isActive(r) || r.startedAt !== null)));
   const files = run.outcome?.files ?? [];
   const specFiles = run.outcome?.specFiles ?? [];
   const models = Object.entries(run.usage.byModel);
@@ -293,7 +318,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
     run.sessionSaved !== false &&
     !run.worktreeRemoved &&
     !hasChild;
-  const showResume = mayChange && !bringingOut && canResume(run, runs, stale);
+  const showResume = useApp((s) => mayChange && !bringingOut && canResume(run, s.runs, stale));
 
   const tabs: Array<[DetailTab, string]> = [
     ['summary', 'Summary'],
@@ -573,7 +598,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
             </TabsPanel>
           )}
           <TabsPanel value="log" className="pt-3">
-            <Log key={run.id} run={run} />
+            <Log viewport={viewport} key={run.id} run={run} />
           </TabsPanel>
           <TabsPanel value="context" className="pt-3">
             <ContextText runId={run.id} />

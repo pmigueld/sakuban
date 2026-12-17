@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { X } from 'lucide-react';
 import { getSection } from '../../core';
 import { setMarginTab, toggleMargin } from '../../store/actions';
@@ -16,6 +17,7 @@ const TABS: Array<[MarginTab, string]> = [
 ];
 
 export function Margin({ readOnly }: { readOnly: boolean }) {
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const spec = useApp((s) => s.spec);
   const selectedRef = useApp((s) => s.selectedRef);
   const tab = useApp((s) => s.marginTab);
@@ -63,10 +65,10 @@ export function Margin({ readOnly }: { readOnly: boolean }) {
           ))}
         </TabsList>
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={setViewport} className="min-h-0 flex-1 overflow-y-auto">
           <TabsPanel value="runs">
             {openRun ? (
-              <RunDetail run={openRun} readOnly={readOnly} />
+              <RunDetail viewport={viewport} run={openRun} readOnly={readOnly} />
             ) : !section ? (
               invitation
             ) : (

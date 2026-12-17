@@ -165,7 +165,9 @@ export function handleServerEvent(event: ServerEvent): void {
       forgetRun(event.id);
       break;
     case 'run-event': {
-      const { liveEvents } = getState();
+      const { liveEvents, runs } = getState();
+      const run = runs.find((candidate) => candidate.id === event.runId);
+      if (run && !isActive(run)) break;
       const existing = liveEvents[event.runId] ?? [];
       if (existing.length && existing[existing.length - 1].seq >= event.event.seq) break;
       existing.push(event.event);

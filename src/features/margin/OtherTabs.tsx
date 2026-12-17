@@ -169,13 +169,13 @@ function ChapterCommitList({ path, head }: { path: string; head: string | null }
 }
 
 function SectionVersions({ section, head, chapter }: { section: Section; head: string | null; chapter: Chapter }) {
-  const versions = useResource(section.ref, () => api.sectionHistory(section.ref), JSON.stringify([head, chapter.path]));
+  const versions = useResource(section.ref, () => api.sectionHistory(section.ref), JSON.stringify([head, chapter.path, section.title]));
   const data = useMemo(() => versions.data && sectionVersions(versions.data, chapter, section), [versions.data, chapter, section]);
-  const [shown, setShown] = useState(data);
+  const [shown, setShown] = useState(versions.data);
   const [open, setOpen] = useState(0);
 
-  if (shown !== data) {
-    setShown(data);
+  if (shown !== versions.data) {
+    setShown(versions.data);
     setOpen(0);
   }
 
@@ -238,7 +238,7 @@ export function HistoryTab({ section }: { section: Section }) {
   return (
     <div className="space-y-3 p-3">
       {git.dirtySpecFiles.length > 0 && <Checkpoint dirty={git.dirtySpecFiles} />}
-      {chapter && <SectionVersions section={section} head={head} chapter={chapter} />}
+      {chapter && <SectionVersions key={section.ref} section={section} head={head} chapter={chapter} />}
       {chapter && <ChapterCommits path={chapter.path} head={head} />}
     </div>
   );

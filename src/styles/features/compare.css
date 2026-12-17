@@ -21,14 +21,6 @@
     text-align: left;
   }
 
-  .compare-select {
-    max-width: 20rem;
-    padding: 0.25rem 0.5rem;
-    border: 1px solid var(--rule);
-    border-radius: 0.375rem;
-    background: var(--surface-page);
-  }
-
   .compare-file {
     display: flex;
     align-items: center;

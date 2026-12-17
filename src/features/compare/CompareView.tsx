@@ -7,6 +7,8 @@ import { SpecProvider } from '../../store/specContext';
 import { formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
 import { endingLabel, isActive, runDurationMs, runLabel } from '../../lib/runs';
 import { Button } from '../../ui/Button';
+import { Segmented } from '../../ui/Segmented';
+import { Select } from '../../ui/Select';
 import { Meter } from '../../ui/Meter';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { RunFileDiff } from '../runs/RunFileDiff';
@@ -65,14 +67,16 @@ function BetweenRuns({ runs, path }: { runs: Run[]; path: string | null }) {
 
   function selector(label: string, selected: Run, other: Run, choose: (id: string) => void) {
     return (
-      <label className="flex items-center gap-2">
-        {label}
-        <select className="compare-select" value={selected.id} onChange={(event) => choose(event.target.value)}>
-          {runs.filter((run) => run !== other).map((run) => (
-            <option key={run.id} value={run.id}>{runLabel(run)}</option>
-          ))}
-        </select>
-      </label>
+      <div className="flex items-center gap-2">
+        <span>{label}</span>
+        <Select
+          size="sm"
+          label={label}
+          value={selected.id}
+          onValueChange={choose}
+          options={runs.filter((run) => run !== other).map((run) => ({ value: run.id, label: runLabel(run) }))}
+        />
+      </div>
     );
   }
 
@@ -264,8 +268,16 @@ export function CompareView({ readOnly }: { readOnly: boolean }) {
             ))}
 
             <div className="flex gap-1.5 pb-2 pt-5" style={{ gridColumn: '2 / -1', gridRow: 3 }}>
-              <Button size="sm" aria-pressed={mode === 'each'} onClick={() => setMode('each')}>Each run</Button>
-              <Button size="sm" aria-pressed={mode === 'between'} onClick={() => setMode('between')}>Between two runs</Button>
+              <Segmented<'each' | 'between'>
+                size="sm"
+                label="File comparison"
+                value={mode}
+                onValueChange={setMode}
+                options={[
+                  { value: 'each', label: 'Each run' },
+                  { value: 'between', label: 'Between two runs' },
+                ]}
+              />
             </div>
 
             {mode === 'between' ? <BetweenRuns runs={runs} path={activePath} /> : runs.map((run, index) => (

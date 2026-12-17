@@ -324,7 +324,7 @@ export function diagnostics(stderr: string, file: string): string {
   const header = new Set([`${file}:`, `./${file}:`]);
   return stderr
     .split('\n')
-    .filter((line) => !header.has(line) && !BUN_REPORT.test(line))
+    .filter((line) => !header.has(line) && !/^\[\.\.\. \d+ bytes omitted \.\.\.\]$/.test(line) && !BUN_REPORT.test(line))
     .join('\n');
 }
 
@@ -396,7 +396,7 @@ export function isCommit(root: string, token: string): boolean {
 
 export function boundedOutput(limit = 256 * 1024) {
   const head = new Uint8Array(limit);
-  const tail = new Uint8Array(limit);
+  const tail = new Uint8Array(limit + 1);
   let size = 0;
   let cursor = 0;
   return {
@@ -404,19 +404,25 @@ export function boundedOutput(limit = 256 * 1024) {
       const first = Math.min(chunk.length, Math.max(0, limit - size));
       if (first) head.set(chunk.subarray(0, first), size);
       size += chunk.length;
-      const rest = chunk.subarray(Math.max(first, chunk.length - limit));
-      const split = Math.min(rest.length, limit - cursor);
+      const rest = chunk.subarray(Math.max(first, chunk.length - tail.length));
+      const split = Math.min(rest.length, tail.length - cursor);
       tail.set(rest.subarray(0, split), cursor);
       tail.set(rest.subarray(split));
-      cursor = (cursor + rest.length) % limit;
+      cursor = (cursor + rest.length) % tail.length;
     },
     text() {
       const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
-      const omitted = size - 2 * limit;
-      const prefix = decoder.decode(head.subarray(0, Math.min(size, limit)), { stream: omitted <= 0 });
-      if (omitted < 0) return prefix + decoder.decode(tail.subarray(0, cursor));
-      const marker = omitted ? `\n[... ${omitted} bytes omitted ...]\n` : '';
-      return prefix + marker + decoder.decode(tail.subarray(cursor), { stream: true }) + decoder.decode(tail.subarray(0, cursor));
+      if (size <= 2 * limit) {
+        return decoder.decode(head.subarray(0, size), { stream: true }) + decoder.decode(tail.subarray(0, cursor));
+      }
+      const prefix = head.subarray(0, head.lastIndexOf(10) + 1);
+      const ordered = new Uint8Array(tail.length);
+      ordered.set(tail.subarray(cursor));
+      ordered.set(tail.subarray(0, cursor), tail.length - cursor);
+      const newline = ordered.indexOf(10);
+      const suffix = ordered.subarray(newline < 0 ? ordered.length : newline + 1);
+      const omitted = size - prefix.length - suffix.length;
+      return `${decoder.decode(prefix)}[... ${omitted} bytes omitted ...]\n${decoder.decode(suffix)}`;
     },
   };
 }

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import fc from 'fast-check';
@@ -68,7 +68,7 @@ function opencodeOnPath(dir: string, log: string): void {
     [
       `#!${process.execPath}`,
       `const args = process.argv.slice(2);`,
-      `require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ call: args[0] ?? '', off: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null }) + '\\n');`,
+      `require('fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cwd(), off: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null, alsoOff: process.env.OPENCODE_CONFIG_PROJECT_DISABLE ?? null }) + '\\n');`,
       `if (args[0] === '--version') { console.log('2.4.5'); process.exit(0); }`,
       `if (args[0] === 'models') { console.log('provider/model'); process.exit(0); }`,
       `if (args[0] === 'session') { console.log(JSON.stringify({ info: { id: 'ses_x' }, messages: [] })); process.exit(0); }`,
@@ -81,35 +81,51 @@ function opencodeOnPath(dir: string, log: string): void {
   chmodSync(file, 0o755);
 }
 
-describe("opencode never reads a project's own configuration, so a repository's MCP servers never start on the author's machine (9c86d44)", () => {
-  it('turns a project’s configuration off for every opencode process, whatever the author’s environment says', async () => {
+describe("opencode never reads a project's own configuration, so a repository's MCP servers never start on the author's machine (9c86d44); agent probes run in Sakuban's own state folder, opencode lists models standalone, and both of opencode's project switches are set (39d74a1)", () => {
+  it('turns a project’s configuration off for every opencode process and never starts one in the workspace, whatever the author’s environment says', async () => {
     const previousPath = process.env.PATH;
-    const previousOff = process.env.OPENCODE_DISABLE_PROJECT_CONFIG;
+    const previous = { a: process.env.OPENCODE_DISABLE_PROJECT_CONFIG, b: process.env.OPENCODE_CONFIG_PROJECT_DISABLE };
+    const put = (key: string, value: string | undefined) => {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    };
     cleanups.push(() => {
       process.env.PATH = previousPath;
-      if (previousOff === undefined) delete process.env.OPENCODE_DISABLE_PROJECT_CONFIG;
-      else process.env.OPENCODE_DISABLE_PROJECT_CONFIG = previousOff;
+      put('OPENCODE_DISABLE_PROJECT_CONFIG', previous.a);
+      put('OPENCODE_CONFIG_PROJECT_DISABLE', previous.b);
     });
-    for (const authors of [undefined, '0', '', 'false']) {
-      const dir = mkdtempSync(join(tmpdir(), 'sakuban-opencode-config-'));
-      cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-      const log = join(dir, 'calls.log');
-      opencodeOnPath(dir, log);
-      process.env.PATH = `${dir}:${previousPath}`;
-      if (authors === undefined) delete process.env.OPENCODE_DISABLE_PROJECT_CONFIG;
-      else process.env.OPENCODE_DISABLE_PROJECT_CONFIG = authors;
-      const ws: TestWorkspace = makeWorkspace();
-      cleanups.push(ws.cleanup);
-      const agents = await listAgents(ws.ctx);
-      expect(agents.find((agent) => agent.id === 'opencode')?.available).toBe(true);
-      const engine: RunEngine = await createRunEngine(ws.ctx, OPTIONS);
-      cleanups.push(() => engine.close());
-      const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'opencode', model: 'provider/model' }] });
-      const end = await waitFor(() => finished(engine.get(run.id)), 'the run to end');
-      expect(end.status).toBe('succeeded');
-      const calls = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { call: string; off: string | null });
-      expect(new Set(calls.map((c) => c.call))).toEqual(new Set(['--version', 'models', 'run', 'session']));
-      for (const call of calls) expect(call).toEqual({ call: call.call, off: '1' });
+    const values = [undefined, '0', '', 'false'];
+    for (const first of values) {
+      for (const second of values) {
+        const dir = mkdtempSync(join(tmpdir(), 'sakuban-opencode-config-'));
+        cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+        const log = join(dir, 'calls.log');
+        opencodeOnPath(dir, log);
+        process.env.PATH = `${dir}:${previousPath}`;
+        put('OPENCODE_DISABLE_PROJECT_CONFIG', first);
+        put('OPENCODE_CONFIG_PROJECT_DISABLE', second);
+        const ws: TestWorkspace = makeWorkspace();
+        cleanups.push(ws.cleanup);
+        const startedIn = process.cwd();
+        process.chdir(ws.root);
+        const agents = await listAgents(ws.ctx).finally(() => process.chdir(startedIn));
+        expect(agents.find((agent) => agent.id === 'opencode')?.available).toBe(true);
+        const engine: RunEngine = await createRunEngine(ws.ctx, OPTIONS);
+        cleanups.push(() => engine.close());
+        const [run] = await engine.start({ sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'opencode', model: 'provider/model' }] });
+        const end = await waitFor(() => finished(engine.get(run.id)), 'the run to end');
+        expect(end.status).toBe('succeeded');
+        const calls = readFileSync(log, 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line) as { args: string[]; cwd: string; off: string | null; alsoOff: string | null });
+        expect(new Set(calls.map((c) => c.args[0]))).toEqual(new Set(['--version', 'models', 'run', 'session']));
+        for (const call of calls) {
+          expect({ off: call.off, alsoOff: call.alsoOff }).toEqual({ off: '1', alsoOff: '1' });
+          if (call.args[0] !== '--version') expect(call.args).toContain('--standalone');
+          expect(realpathSync(call.cwd).startsWith(realpathSync(ws.root))).toBe(false);
+        }
+      }
     }
-  }, 60_000);
+  }, 120_000);
 });

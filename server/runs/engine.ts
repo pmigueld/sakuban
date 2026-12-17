@@ -2086,7 +2086,16 @@ export class RunEngine {
     if (scope !== 'all' && scope !== 'code' && scope !== 'spec') throw new HttpError(400, 'scope must be code, spec or all');
     const path = validateRepoPath(query.path);
     const repo = await repositoryPaths(this.ctx.root);
-    if (!repo) return { diff: '', files: [] };
+    const unavailable = (): RunDiff => {
+      if (against) throw new HttpError(409, 'One of these runs has no result to compare.');
+      return { diff: '', files: [] };
+    };
+    if (!repo) return unavailable();
+    const base = against ? await this.headOf(repo, against) : run.baseCommit;
+    if (!base) return unavailable();
+    const wt = !against && isActive(run) ? this.worktreeAt(run) : null;
+    const head = wt ? null : await this.headOf(repo, run);
+    if (!wt && !head) return unavailable();
     const spec = specRepoPath(this.ctx, repo);
 
     let pathspecs: string[];
@@ -2102,20 +2111,8 @@ export class RunEngine {
       pathspecs = [];
     }
 
-    const base = against ? await this.headOf(repo, against) : run.baseCommit;
-    if (!base) return { diff: '', files: [] };
-    const wt = !against && isActive(run) ? this.worktreeAt(run) : null;
-    let cwd = repo.toplevel;
-    let range: string[];
-    if (wt) {
-      cwd = wt;
-      range = [base];
-    } else {
-      const head = await this.headOf(repo, run);
-      if (!head) return { diff: '', files: [] };
-      range = [base, head];
-    }
-    const output = await gitOk(cwd, [
+    const range = head ? [base, head] : [base];
+    const output = await gitOk(wt ?? repo.toplevel, [
       'diff',
       ...DIFF_FLAGS,
       '--src-prefix=a/',

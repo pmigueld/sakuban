@@ -281,6 +281,17 @@ describe('starting runs', () => {
     expect(await engine.diff(to.id, { against: to.id })).toEqual(empty);
   });
 
+  it('refuses direct comparisons when either result is missing', async () => {
+    const engine = await engineOf(setup());
+    const run = await done(engine, (await startOne(engine, 'ok')).id);
+    const missing = { ...run, id: newRunId(), branch: null, outcome: null, status: 'failed' as const };
+    engine.store.save(missing);
+    const error = { status: 409, message: 'One of these runs has no result to compare.' };
+    await expect(engine.diff(run.id, { against: missing.id })).rejects.toMatchObject(error);
+    await expect(engine.diff(missing.id, { against: run.id })).rejects.toMatchObject(error);
+    expect(await engine.diff(missing.id, {})).toEqual({ diff: '', files: [] });
+  });
+
   it('marks a failing agent as failed with its own message', async () => {
     const ws = setup();
     const engine = await engineOf(ws);

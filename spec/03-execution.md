@@ -30,7 +30,7 @@ An agent is a command-line coding harness installed on the machine. Sakuban does
 
 | Agent | Invocation | Reports |
 | --- | --- | --- |
-| Claude Code | `claude -p --output-format stream-json --verbose`, context on standard input | Per-model input, output, cache read and cache write tokens; cost at list price; turns |
+| Claude Code | `claude -p --output-format stream-json --verbose --setting-sources user`, with the author's own settings only; context on standard input | Per-model input, output, cache read and cache write tokens; cost at list price; turns |
 | Pi | `pi --mode json` with only its read, write, edit and shell tools, and none of its own extensions, skills, prompt templates, instruction files or MCP servers; context on standard input | Per-message input, output, reasoning, cache read and cache write tokens; cost; turns |
 | opencode | `opencode run --format json`, context on standard input | Per-step input, output, reasoning, cache read and cache write tokens; cost |
 | Custom | Any command from the author's settings | Whatever its output parser understands; plain text otherwise |
@@ -60,6 +60,8 @@ Pi has no permission system: it never asks before an action and has no sandbox o
 With isolation `off`, Sakuban cannot stop Pi from pushing or reaching the network: Pi's shell is an ordinary shell with the author's network and git credentials. An author who needs that enforced uses `container`.
 
 The author can change these flags, but only in their own settings folder, see [[05-server#config|Configuration]]. A workspace cannot: opening someone else's repository must not change what pressing Run executes.
+
+The same holds for the settings an agent reads from the folder it runs in. Claude Code reads a repository's `.claude/settings.json` and `.claude/settings.local.json`, which can name hooks and helper programs that it runs as commands, and it skips its trust prompt when it runs unattended. So a run starts it with only the author's own settings: a repository's settings files are never read, and nothing they name is run.
 
 ### Isolation <!-- section:id="isolation" status="done" -->
 

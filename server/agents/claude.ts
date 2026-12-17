@@ -27,6 +27,8 @@ export const claudeAdapter: AgentAdapter = {
       '--output-format',
       'stream-json',
       '--verbose',
+      '--setting-sources',
+      'user',
       '--permission-mode',
       typeof config.permissionMode === 'string' && config.permissionMode ? config.permissionMode : 'auto',
       '--permission-prompts',

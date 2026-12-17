@@ -206,7 +206,7 @@ it('keeps the detail idle through an unrelated usage heartbeat', async () => {
   expect(rendered).toHaveBeenCalledTimes(0);
 });
 
-it.each(['layout', 'wheel', 'reopen'])('follows the active log according to reader intent after %s', async (action) => {
+it.each(['layout', 'wheel', 'reopen', 'drag', 'wheel interrupted'])('follows the active log according to reader intent after %s', async (action) => {
   const active = run('following', { status: 'running', finishedAt: null });
   const viewport = document.createElement('div');
   let height = 600;
@@ -226,16 +226,20 @@ it.each(['layout', 'wheel', 'reopen'])('follows the active log according to read
   height = 700;
   fireEvent.scroll(viewport);
   const append = (seq: number) => act(() => handleServerEvent({ type: 'run-event', runId: active.id, event: line(seq) }));
+  if (action === 'drag') fireEvent.pointerDown(viewport.querySelector('.log')!, { pointerId: 1 });
+  if (action === 'wheel interrupted') fireEvent.wheel(viewport, { deltaY: -100 });
   append(2);
   await frame();
   expect(top).toBe(500);
-  if (action !== 'layout') fireEvent.wheel(viewport, { deltaY: -100 });
-  viewport.scrollTop = 300;
   fireEvent.scroll(viewport);
+  if (action === 'wheel' || action === 'reopen') fireEvent.wheel(viewport, { deltaY: -100 });
+  viewport.scrollTop = 450;
+  fireEvent.scroll(viewport);
+  if (action === 'drag') fireEvent.pointerUp(document, { pointerId: 1 });
   height = 800;
   append(3);
   await frame();
-  expect(top).toBe(action === 'layout' ? 600 : 300);
+  expect(top).toBe(action === 'layout' ? 600 : 450);
   if (action === 'reopen') {
     fireEvent.click(screen.getByRole('tab', { name: 'Summary' }));
     await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Log' })); });

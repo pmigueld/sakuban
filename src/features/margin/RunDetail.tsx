@@ -212,37 +212,48 @@ function Log({ run, viewport }: { run: Run; viewport: HTMLDivElement | null }) {
   });
   const height = rows.getTotalSize();
   const frame = useRef<number | null>(null);
+  const written = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (!viewport) return;
-    let intent: number | null = null;
-    const mark = () => { intent = viewport.scrollTop; };
+    written.current = null;
+    let previousTop = viewport.scrollTop;
+    let intent = false;
+    const pointers = new Set<number>();
+    const mark = () => { intent = true; };
     const onWheel = (event: WheelEvent) => {
       if (event.deltaY < 0) mark();
-      else intent = null;
+      else intent = false;
     };
     const onKey = (event: KeyboardEvent) => {
       if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.shiftKey && event.key === ' ')) mark();
     };
-    const onPointer = (event: PointerEvent) => {
-      const left = viewport.getBoundingClientRect().left + viewport.clientLeft;
-      if (event.target === viewport && (event.clientX < left || event.clientX >= left + viewport.clientWidth)) mark();
-    };
+    const onPointer = (event: PointerEvent) => { pointers.add(event.pointerId); };
+    const release = (event: PointerEvent) => { pointers.delete(event.pointerId); };
     const onScroll = () => {
       const top = viewport.scrollTop;
+      const last = written.current ?? previousTop;
+      const ownScroll = top === written.current;
+      written.current = null;
+      previousTop = top;
+      if (ownScroll) return;
       if (viewport.scrollHeight - viewport.clientHeight - top <= 2) following.current = true;
-      else if (intent !== null && top < intent) following.current = false;
-      intent = null;
+      else if ((intent || pointers.size > 0) && top < last) following.current = false;
+      intent = false;
     };
     viewport.addEventListener('wheel', onWheel, { passive: true });
     viewport.addEventListener('touchmove', mark, { passive: true });
     viewport.addEventListener('keydown', onKey);
-    viewport.addEventListener('pointerdown', onPointer);
+    viewport.addEventListener('pointerdown', onPointer, true);
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
     viewport.addEventListener('scroll', onScroll);
     return () => {
       viewport.removeEventListener('wheel', onWheel);
       viewport.removeEventListener('touchmove', mark);
       viewport.removeEventListener('keydown', onKey);
-      viewport.removeEventListener('pointerdown', onPointer);
+      viewport.removeEventListener('pointerdown', onPointer, true);
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
       viewport.removeEventListener('scroll', onScroll);
       if (frame.current !== null) cancelAnimationFrame(frame.current);
       frame.current = null;
@@ -254,6 +265,7 @@ function Log({ run, viewport }: { run: Run; viewport: HTMLDivElement | null }) {
       frame.current = null;
       if (!following.current) return;
       viewport.scrollTop = viewport.scrollHeight;
+      written.current = viewport.scrollTop;
     });
   }, [viewport, height, events.length, populated, scrollMargin]);
 

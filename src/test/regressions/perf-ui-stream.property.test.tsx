@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Run, RunEvent, RunStatus, hashText, type SpecFileData } from '../../core';
 import { DocumentView } from '../../features/document/DocumentView';
-import { RunDetail } from '../../features/margin/RunDetail';
+import { mergeLog, RunDetail } from '../../features/margin/RunDetail';
 import { RunsTab } from '../../features/margin/RunsTab';
 import { CheckWord, LinesChanged, RunStatusBadge, TokenLine, costLabel } from '../../features/runs/RunBits';
 import { formatAgo, formatDuration, plural } from '../../lib/format';
@@ -208,7 +208,8 @@ describe('a run line, a run row and the document dots say what they said, howeve
         act(() => setState({ liveEvents: { [run.id]: events } }));
         const lines = view.container.querySelector('.log');
         const expected = render(<ReferenceLogLines events={events} />, { container: document.createElement('div') });
-        expect(normalized(lines?.outerHTML ?? '')).toBe(normalized(expected.container.innerHTML));
+        const markup = (node: Element) => Array.from(node.querySelectorAll('.log-line'), (line) => line.outerHTML);
+        expect(markup(lines!)).toEqual(markup(expected.container));
         expected.unmount();
         view.unmount();
       }),
@@ -273,4 +274,22 @@ describe('a run line, a run row and the document dots say what they said, howeve
     }
     view.unmount();
   });
+});
+
+it('merges ordered log deliveries like a map and sort across gaps and repeated sequence numbers', () => {
+  const seqs = fc.array(fc.nat(40));
+  fc.assert(fc.property(seqs, seqs, (history, deliveries) => {
+    const stored = eventsAt([...new Set(history)]);
+    const live: RunEvent[] = [];
+    const merge = mergeLog(stored, live);
+    const bySeq = new Map<number, RunEvent>();
+    for (const event of stored) bySeq.set(event.seq, event);
+    for (const event of eventsAt(deliveries)) {
+      const line = { ...eventsAt([event.seq])[0], text: 'live ' + event.seq };
+      bySeq.set(line.seq, line);
+      if ((live.at(-1)?.seq ?? -1) < line.seq) live.push(line);
+      const result = merge();
+      expect(Array.from({ length: result.length }, (_, i) => result.at(i))).toEqual([...bySeq.values()].sort((a, b) => a.seq - b.seq));
+    }
+  }));
 });

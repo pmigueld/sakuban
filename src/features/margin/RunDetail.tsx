@@ -1,3 +1,4 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useMachine } from '@xstate/react';
 import { ArrowLeft, CornerDownRight, Download, FolderX, RotateCw, Square, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react';
@@ -42,6 +43,11 @@ function useTick(active: boolean): void {
   }, [active]);
 }
 
+function Duration({ run }: { run: Run }) {
+  useTick(isActive(run));
+  return <>{formatDuration(runDurationMs(run))}</>;
+}
+
 function CommandRow({ command }: { command: string }) {
   const [whole, setWhole] = useState(false);
   return (
@@ -63,6 +69,7 @@ function CommandRow({ command }: { command: string }) {
 
 function ScriptRow({ label, script }: { label: string; script: ScriptResult }) {
   const [showOutput, setShowOutput] = useState(false);
+  useTick(script.finishedAt === null);
   const duration = scriptDurationMs(script);
   const word =
     script.finishedAt === null
@@ -147,35 +154,81 @@ const LogLine = memo(function LogLine({ event }: { event: RunEvent }) {
   );
 });
 
+export function mergeLog(stored: RunEvent[] = [], live: RunEvent[] = []) {
+  const overlap: RunEvent[] = [];
+  let fromStored = 0;
+  let fromLive = 0;
+  const last = stored.at(-1)?.seq ?? -Infinity;
+  return () => {
+    while (fromLive < live.length && live[fromLive].seq <= last) {
+      const event = live[fromLive++];
+      while (stored[fromStored]?.seq < event.seq) overlap.push(stored[fromStored++]);
+      if (stored[fromStored]?.seq === event.seq) fromStored++;
+      overlap.push(event);
+    }
+    const prefix = overlap.length;
+    const storedStart = fromStored;
+    const boundary = prefix + stored.length - storedStart;
+    const liveStart = fromLive;
+    return {
+      length: boundary + live.length - liveStart,
+      at: (index: number) => index < prefix ? overlap[index] : index < boundary ? stored[storedStart + index - prefix] : live[liveStart + index - boundary],
+    };
+  };
+}
+
 function Log({ run }: { run: Run }) {
   const live = useApp((s) => s.liveEvents[run.id]);
+  useApp((s) => s.liveEvents[run.id]?.length);
   const reads = useApp((s) => s.runsRead);
-  const stored = useResource(run.id, () => api.runEvents(run.id), `${run.status}:${reads}`);
-  const end = useRef<HTMLDivElement>(null);
-
-  const events = useMemo(() => {
-    const bySeq = new Map<number, RunEvent>();
-    for (const event of stored.data ?? []) bySeq.set(event.seq, event);
-    for (const event of live ?? []) bySeq.set(event.seq, event);
-    return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-  }, [stored.data, live]);
-
   const active = isActive(run);
+  const stored = useResource(run.id, async () => ({ lines: await api.runEvents(run.id), active }), `${run.status}:${reads}`);
+  const [previous, setPrevious] = useState(live);
+  const tail = live ?? (!active && stored.data?.active !== false ? previous : undefined);
+  if (previous !== tail) setPrevious(tail);
+  const merge = useMemo(() => mergeLog(stored.data?.lines, tail), [stored.data, tail]);
+  const events = merge();
+  const viewport = useRef<HTMLDivElement>(null);
+  const following = useRef(active);
+  const rows = useVirtualizer({
+    count: events.length,
+    getScrollElement: () => viewport.current,
+    estimateSize: () => 26,
+    overscan: 5,
+    initialRect: { width: 400, height: 480 },
+  });
+  const height = rows.getTotalSize();
+  const frame = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+  }, []);
   useEffect(() => {
-    if (active) end.current?.scrollIntoView({ block: 'nearest' });
-  }, [events.length, active]);
+    if (!following.current || !viewport.current || frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
+      const node = viewport.current;
+      if (node && following.current) node.scrollTop = node.scrollHeight;
+    });
+  }, [height, events.length]);
 
   if (stored.status === 'loading' && events.length === 0) return <p className="text-[12.5px] text-ink-3">Loading the log…</p>;
   if (stored.status === 'failed' && events.length === 0) {
     return <p className="text-[12.5px] text-bad">The log could not be read: {stored.error}</p>;
   }
   if (events.length === 0) return <p className="text-[12.5px] text-ink-3">{active ? 'Waiting for the agent…' : 'The agent produced no output.'}</p>;
+  const visible = rows.getVirtualItems();
   return (
-    <div className="log">
-      {events.map((event) => (
-        <LogLine key={event.seq} event={event} />
-      ))}
-      <div ref={end} />
+    <div className="log max-h-[60vh] overflow-auto" ref={viewport} onScroll={({ currentTarget }) => {
+      following.current = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop <= 2;
+    }}>
+      <div className="relative" style={{ height }}>
+        {visible.length ? visible.map(({ index, start }) => (
+          <div key={events.at(index).seq} data-index={index} ref={rows.measureElement} className="absolute left-0 top-0 w-full" style={{ transform: `translateY(${start}px)` }}>
+            <LogLine event={events.at(index)} />
+          </div>
+        )) : Array.from({ length: Math.min(events.length, 24) }, (_, index) => <LogLine key={index} event={events.at(index)} />)}
+      </div>
     </div>
   );
 }
@@ -207,7 +260,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
   const active = isActive(run);
   const checkRunning = checkState(run) === 'running';
   const busy = active || checkRunning;
-  useTick(busy);
+
   const latestBringOut = useRef<() => Promise<boolean>>(async () => false);
   latestBringOut.current = () => bringOutAgain(run.id);
   const [bringOut, sendBringOut] = useMachine(bringOutMachine, { input: { bring: () => latestBringOut.current() } });
@@ -262,7 +315,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
           <RunStatusBadge status={run.status} ending={endingLabel(run)} />
         </div>
         <p className="mt-0.5 text-[12px] text-ink-3">
-          {run.scope === 'chain' ? 'Chain' : 'Slice'} · {formatDuration(runDurationMs(run))} · started {formatDateTime(run.startedAt ?? run.createdAt)}
+          {run.scope === 'chain' ? 'Chain' : 'Slice'} · <Duration run={run} /> · started {formatDateTime(run.startedAt ?? run.createdAt)}
           {run.resolvedModel && run.resolvedModel !== run.model ? ` · ran as ${run.resolvedModel}` : ''}
         </p>
         {(run.error || (run.endReason && END_REASON[run.endReason])) && (
@@ -520,7 +573,7 @@ export function RunDetail({ run, readOnly }: { run: Run; readOnly: boolean }) {
             </TabsPanel>
           )}
           <TabsPanel value="log" className="pt-3">
-            <Log run={run} />
+            <Log key={run.id} run={run} />
           </TabsPanel>
           <TabsPanel value="context" className="pt-3">
             <ContextText runId={run.id} />

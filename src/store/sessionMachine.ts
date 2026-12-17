@@ -67,7 +67,7 @@ export const sessionMachine = setup({
       missedEvents: ({ context }) => (context.streamUp ? false : context.missedEvents),
     }),
     rememberEvent: assign({
-      replay: ({ context, event }) => (context.replay === null ? null : [...context.replay, serverEvent(event)]),
+      replay: ({ context, event }) => (context.replay === null || serverEvent(event).type === 'run-event' ? context.replay : [...context.replay, serverEvent(event)]),
     }),
     forgetReplay: assign({ replay: null }),
     forgetLoad: assign({ loadAgain: false }),

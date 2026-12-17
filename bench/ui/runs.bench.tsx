@@ -1,3 +1,5 @@
+import { handleServerEvent } from '../../src/store/actions';
+import { RunDetail } from '../../src/features/margin/RunDetail';
 import { bench, group } from 'mitata';
 import { act, measure, profiled, readyStore, recordSample, sampled, stallServer, unmountAll, memo } from './harness';
 import { RunsTab } from '../../src/features/margin/RunsTab';
@@ -7,6 +9,23 @@ import { runsFixture, SIZES, specFiles } from './fixtures';
 
 export function registerRunsBenchmarks(): void {
   stallServer();
+
+  bench('stream 10000 run events with Log open', function* () {
+    readyStore(specFiles(SIZES[0]));
+    const run = { ...runsFixture(1, [getState().spec.sections[0].ref])[0], status: 'running' as const, finishedAt: null, endReason: null };
+    const events = Array.from({ length: 10000 }, (_, seq) => ({ seq, kind: 'text' as const, text: String(seq), at: run.createdAt }));
+    yield sampled(() => {
+      unmountAll();
+      setState({ runs: [run], liveEvents: {} });
+      profiled(<RunDetail run={run} readOnly />);
+      const timing = measure(() => {
+        for (const event of events) handleServerEvent({ type: 'run-event', runId: run.id, event });
+      });
+      recordSample('stream 10000', timing);
+      unmountAll();
+      return timing;
+    });
+  });
 
   for (const size of SIZES) {
     const files = memo(() => specFiles(size));

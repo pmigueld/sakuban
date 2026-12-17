@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { GitCommitHorizontal } from 'lucide-react';
-import { ContextRole, Section, compileContext, resolveLink, sectionSource, shortRevision } from '../../core';
+import { ContextRole, Section, compileContext, resolveLink, Chapter, shortRevision } from '../../core';
+import { sectionVersions } from './sectionVersions';
 import { api } from '../../api/client';
 import { checkpoint, select, setScope, toggleContextHighlight } from '../../store/actions';
 import { useApp } from '../../store/store';
@@ -167,24 +168,25 @@ function ChapterCommitList({ path, head }: { path: string; head: string | null }
   );
 }
 
-function SectionVersions({ sectionRef, head, source }: { sectionRef: string; head: string | null; source: string }) {
-  const versions = useResource(sectionRef, () => api.sectionHistory(sectionRef), `${head}\n${source}`);
-  const [shown, setShown] = useState(versions.data);
+function SectionVersions({ section, head, chapter }: { section: Section; head: string | null; chapter: Chapter }) {
+  const versions = useResource(section.ref, () => api.sectionHistory(section.ref), JSON.stringify([head, chapter.path]));
+  const data = useMemo(() => versions.data && sectionVersions(versions.data, chapter, section), [versions.data, chapter, section]);
+  const [shown, setShown] = useState(data);
   const [open, setOpen] = useState(0);
 
-  if (shown !== versions.data) {
-    setShown(versions.data);
+  if (shown !== data) {
+    setShown(data);
     setOpen(0);
   }
 
   return (
     <>
       {versions.status === 'failed' && <p className="text-[12.5px] text-bad">{versions.error}</p>}
-      {versions.data === undefined && versions.status !== 'failed' && <p className="text-[12.5px] text-ink-3">Reading history…</p>}
-      {versions.data?.length === 0 && (
+      {data === undefined && versions.status !== 'failed' && <p className="text-[12.5px] text-ink-3">Reading history…</p>}
+      {data?.length === 0 && (
         <p className="text-[12.5px] leading-relaxed text-ink-3">This section has no history yet. It appears here once the specification is committed.</p>
       )}
-      {versions.data?.map((version, index, all) => {
+      {data?.map((version, index, all) => {
         const previous = all[index + 1];
         const expanded = open === index;
         return (
@@ -222,7 +224,6 @@ function SectionVersions({ sectionRef, head, source }: { sectionRef: string; hea
 export function HistoryTab({ section }: { section: Section }) {
   const git = useApp((s) => s.git);
   const chapter = useApp((s) => s.spec.chapterByKey.get(section.chapterKey));
-  const source = chapter ? sectionSource(chapter, section) : '';
   const head = git?.head ?? null;
 
   if (!git) {
@@ -237,7 +238,7 @@ export function HistoryTab({ section }: { section: Section }) {
   return (
     <div className="space-y-3 p-3">
       {git.dirtySpecFiles.length > 0 && <Checkpoint dirty={git.dirtySpecFiles} />}
-      <SectionVersions sectionRef={section.ref} head={head} source={source} />
+      {chapter && <SectionVersions section={section} head={head} chapter={chapter} />}
       {chapter && <ChapterCommits path={chapter.path} head={head} />}
     </div>
   );

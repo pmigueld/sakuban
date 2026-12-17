@@ -1,3 +1,6 @@
+import fc from 'fast-check';
+import { buildWorkspace } from '../../src/core/workspace.ts';
+import { sectionVersions } from '../../src/features/margin/sectionVersions.ts';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { chapterHistory, checkpoint, sectionHistory } from '../history.ts';
 import { INTRO, makeWorkspace, type TestWorkspace } from './helpers.ts';
@@ -100,4 +103,17 @@ describe('checkpoint', () => {
     await checkpoint(ws.ctx, 'Remove chapter');
     expect(ws.git('show', '--name-status', '--format=', 'HEAD')).toBe('D\tspec/02-other.md');
   });
+});
+
+it('builds the same working version as the server for generated chapters and section refs', async () => {
+  const ws = setup({ noCommit: true });
+  const line = fc.oneof(fc.string(), fc.constantFrom('# A', '## B', '### C', '## Named <!-- section:id="named" -->', '', '~~~'));
+  await fc.assert(fc.asyncProperty(fc.array(line), fc.constantFrom('\n', '\r\n'), fc.nat(), async (lines, ending, index) => {
+    const content = ['# Start', ...lines].join(ending);
+    const path = 'one.md';
+    ws.write('spec/' + path, content);
+    const spec = buildWorkspace([{ path, content, hash: '', mtimeMs: 0 }]);
+    const section = spec.sections[index % spec.sections.length];
+    expect(sectionVersions([], spec.chapters[0], section)).toEqual(await sectionHistory(ws.ctx, section.ref));
+  }), { numRuns: 30 });
 });

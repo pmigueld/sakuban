@@ -19,10 +19,8 @@ export function Margin({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const selectedRef = useApp((s) => s.selectedRef);
   const tab = useApp((s) => s.marginTab);
-  const openRunId = useApp((s) => s.openRunId);
-  const runs = useApp((s) => s.runs);
+  const openRun = useApp((s) => s.openRunId ? s.runs.find((run) => run.id === s.openRunId) : undefined);
   const section = getSection(spec, selectedRef);
-  const openRun = openRunId ? runs.find((r) => r.id === openRunId) : undefined;
   const elsewhere = tab === 'runs' && openRun && openRun.sectionRef !== selectedRef ? openRun : null;
   const invitation = (
     <p className="p-4 text-[13px] leading-relaxed text-ink-3">

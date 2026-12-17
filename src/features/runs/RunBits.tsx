@@ -115,8 +115,17 @@ interface Drift {
   text: string;
 }
 
+const driftContexts = new WeakMap<SpecWorkspace, Map<string, ReturnType<typeof compileContext>>>();
+
 export function runDrift(spec: SpecWorkspace, run: Run): Drift {
-  const now = compileContext(spec, run.sectionRef, run.scope);
+  let contexts = driftContexts.get(spec);
+  if (!contexts) {
+    contexts = new Map();
+    driftContexts.set(spec, contexts);
+  }
+  const key = `${run.scope}:${run.sectionRef}`;
+  if (!contexts.has(key)) contexts.set(key, compileContext(spec, run.sectionRef, run.scope));
+  const now = contexts.get(key);
   if (!now) return { kind: 'orphaned', text: 'The section this run implemented is no longer in the specification.' };
   if (now.revision === run.revision) return { kind: 'current', text: 'The specification has not changed since this run.' };
   const drift = contextDrift(run.contextParts, now.parts);

@@ -5,7 +5,7 @@ import { select } from '../../store/actions';
 import { useApp } from '../../store/store';
 import { SpecProvider } from '../../store/specContext';
 import { alignmentTargets, buildColumns, cardLights, withChildSlot } from '../../lib/columns';
-import { groupRunsByRef } from '../../lib/runs';
+import { runBadges } from '../../lib/runSelectors';
 import { IncomingNewChapters } from '../incoming/Incoming';
 import { Column, type ColumnHandle } from './Column';
 import { DragGhost } from './DragGhost';
@@ -16,7 +16,7 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const selectedRef = useApp((s) => s.selectedRef);
   const editingRef = useApp((s) => s.editingRef);
   const editSession = useApp((s) => s.editSession);
-  const runs = useApp((s) => s.runs);
+  const runsByRef = useApp((s) => runBadges(s.runs));
   const contextHighlight = useApp((s) => s.contextHighlight);
   const scope = useApp((s) => s.scope);
   const scrollNonce = useApp((s) => s.scrollNonce);
@@ -33,7 +33,6 @@ export function ColumnsView({ readOnly }: { readOnly: boolean }) {
   const tree = useMemo(() => buildColumns(spec), [spec]);
   const columns = useMemo(() => (readOnly || editingRef ? tree : withChildSlot(tree, spec, selectedRef)), [tree, spec, selectedRef, editingRef, readOnly]);
   const lights = useMemo(() => cardLights(spec, selectedRef), [spec, selectedRef]);
-  const runsByRef = useMemo(() => groupRunsByRef(runs), [runs]);
   const selected = getSection(spec, selectedRef);
   const trail = useMemo(() => (selected ? [...getAncestors(spec, selected), selected] : []), [spec, selected]);
   const dragged = gestures.dragRef ? getSection(spec, gestures.dragRef) : undefined;

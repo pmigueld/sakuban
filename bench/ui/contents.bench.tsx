@@ -6,7 +6,7 @@ import { SIZES, specFiles } from './fixtures';
 
 const VIEWPORT = 700;
 
-function measuredColumn(): () => void {
+export function measuredColumn(): () => void {
   const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
   const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!;
   const restoreOffset = overrideProperty(HTMLElement.prototype, 'offsetHeight', {

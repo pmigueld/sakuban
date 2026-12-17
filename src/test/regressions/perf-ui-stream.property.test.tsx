@@ -1,3 +1,9 @@
+import { Profiler } from 'react';
+import { buildWorkspace, compileContext } from '../../core';
+import { ColumnsView } from '../../features/columns/ColumnsView';
+import { Contents } from '../../features/contents/Contents';
+import { runDrift } from '../../features/runs/RunBits';
+import { activeRunMenu, runBadges, sectionRunSelector } from '../../lib/runSelectors';
 import fc from 'fast-check';
 import { vi } from 'bun:test';
 import { act } from 'react';
@@ -292,4 +298,84 @@ it('merges ordered log deliveries like a map and sort across gaps and repeated s
       expect(Array.from({ length: result.length }, (_, i) => result.at(i))).toEqual([...bySeq.values()].sort((a, b) => a.seq - b.seq));
     }
   }));
+});
+
+describe('perf(ui): skip unrelated run heartbeats', () => {
+  const ref = '01-run#a';
+  const lists = fc.array(fc.record({
+    section: fc.constantFrom(ref, 'other', 'third'),
+    status: fc.constantFrom<RunStatus>('running', 'queued', 'succeeded', 'failed', 'cancelled'),
+    covers: fc.boolean(),
+  })).map((items) => items.map(({ section, status, covers }, index) => ({
+    ...runOf(index, section, status), coveredRefs: covers ? [ref] : [],
+  })));
+
+  it('keeps badges and active menu stable until counts, activity or menu items change', () => {
+    fc.assert(fc.property(lists, fc.nat(), fc.string(), (runs, tokens, stamp) => {
+      const badges = runBadges(runs);
+      const menu = activeRunMenu(runs);
+      const tick = runs.map((r) => ({ ...r, createdAt: stamp, startedAt: stamp, usage: { ...r.usage, inputTokens: tokens } }));
+      expect(runBadges(tick)).toBe(badges);
+      expect(activeRunMenu(tick)).toBe(menu);
+      const next = [...tick, runOf(runs.length, ref, 'running')];
+      expect(runBadges(next)).not.toBe(badges);
+      expect(activeRunMenu(next)).not.toBe(menu);
+      for (const list of [runs, next]) {
+        expect(runBadges(list)).toEqual(new Map([...groupRunsByRef(list)].map(([key, group]) =>
+          [key, { count: group.length, active: group.some(isActive) }])));
+        expect(activeRunMenu(list)).toEqual(list.filter(isActive).map((r) =>
+          ({ id: r.id, sectionRef: r.sectionRef, sectionTitle: r.sectionTitle, label: runLabel(r) })));
+      }
+    }));
+  });
+
+  it('updates tokens and status only for direct and covering runs', () => {
+    fc.assert(fc.property(lists, fc.nat(), fc.string(), (runs, tokens, stamp) => {
+      const select = sectionRunSelector(ref);
+      const shown = select(runs);
+      const relevant = (r: Run) => r.sectionRef === ref || r.coveredRefs.includes(ref);
+      expect(shown).toEqual(runs.filter(relevant));
+      const tick = runs.map((r) => ({
+        ...r, resetsAt: stamp, usage: { ...r.usage, turns: tokens, inputTokens: relevant(r) ? 1000 : tokens },
+      }));
+      expect(select(tick)).toBe(shown);
+      for (const changes of [{ status: 'running' as const }, { status: 'failed' as const }]) {
+        const next = runs.map((r) => ({ ...r, ...changes, usage: { ...r.usage, inputTokens: tokens + 1001 } }));
+        const old = select(runs);
+        if (shown.length) expect(select(next)).not.toBe(old);
+        expect(select(next)).toEqual(next.filter(relevant));
+      }
+    }));
+  });
+
+  it('matches fresh context revisions across sections, scopes and replacement specs', () => {
+    fc.assert(fc.property(fc.string(), (body) => {
+      for (const spec of [buildWorkspace(FILES), buildWorkspace([file('01-run.md', '# Run\n\n## A\n\n' + body)])]) {
+        for (const section of [...spec.sections.map((s) => s.ref), 'missing']) {
+          for (const scope of ['slice', 'chain'] as const) {
+            const context = compileContext(spec, section, scope);
+            const run = { ...runOf(0, section, 'running'), scope };
+            expect(runDrift(spec, run).kind).toBe(context ? 'stale' : 'orphaned');
+            if (context) expect(runDrift(spec, { ...run, revision: context.revision }).kind).toBe('current');
+          }
+        }
+      }
+    }), { numRuns: 20 });
+  });
+
+  for (const View of [Contents, ColumnsView]) {
+    it(View.name + ' commits nothing on a usage heartbeat', () => {
+      const run = runOf(0, ref, 'running');
+      resetState({ phase: 'ready', runs: [run], contentsOpen: true, layout: 'columns' });
+      setFiles(FILES);
+      let commits = 0;
+      render(<Profiler id="view" onRender={() => { commits++; }}><View readOnly={false} /></Profiler>);
+      expect(commits).toBeGreaterThan(0);
+      commits = 0;
+      act(() => setState({ runs: [{ ...run, usage: { ...run.usage, inputTokens: 9999 } }] }));
+      expect(commits).toBe(0);
+      act(() => setState({ runs: [{ ...run, status: 'failed' }] }));
+      expect(commits).toBeGreaterThan(0);
+    });
+  }
 });

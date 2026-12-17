@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import type { AgentInfo, AgentModel } from '../src/core/types.ts';
 import { claudeAdapter, CLAUDE_EFFORTS, CLAUDE_MODELS } from './agents/claude.ts';
@@ -98,9 +98,9 @@ export function findExecutable(program: string, path = process.env.PATH ?? ''): 
   return null;
 }
 
-function run(file: string, args: string[], timeoutMs: number, env?: Readonly<Record<string, string>>): Promise<string | null> {
+function run(file: string, args: string[], timeoutMs: number, cwd: string, env?: Readonly<Record<string, string>>): Promise<string | null> {
   return new Promise((resolve) => {
-    const options = { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, ...(env ? { env: { ...process.env, ...env } } : {}) };
+    const options = { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, ...(env ? { env: { ...process.env, ...env } } : {}) };
     const child = execFile(file, args, options, (error, stdout) => {
       resolve(error ? null : stdout);
     });
@@ -142,7 +142,8 @@ async function detect(ctx: ServerContext, spec: AgentSpec): Promise<Detected> {
     };
   }
 
-  const runWith = (args: string[], timeoutMs: number) => run(executable, args, timeoutMs, spec.adapter.env);
+  mkdirSync(ctx.stateDir, { recursive: true, mode: 0o700 });
+  const runWith = (args: string[], timeoutMs: number) => run(executable, args, timeoutMs, ctx.stateDir, spec.adapter.env);
   const version = spec.adapter.probeVersion ? await spec.adapter.probeVersion(executable, runWith) : null;
   const models = spec.adapter.listModels ? await spec.adapter.listModels(executable, runWith) : spec.staticModels;
   const billingNote = spec.adapter.probeBillingNote ? await spec.adapter.probeBillingNote(executable, runWith) : null;

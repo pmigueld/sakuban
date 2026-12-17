@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import type { OpencodeParser } from '../runs/parsers.ts';
 import { reportedVersion, toolNotInstalled, type AgentAdapter } from './types.ts';
 
-const PROJECT_CONFIG_OFF: Readonly<Record<string, string>> = { OPENCODE_DISABLE_PROJECT_CONFIG: '1' };
+const PROJECT_CONFIG_OFF: Readonly<Record<string, string>> = { OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_CONFIG_PROJECT_DISABLE: '1' };
 
 const MODELS_TTL_MS = 10 * 60_000;
 let listedModels: { at: number; executable: string; value: Promise<string[]> } | null = null;
@@ -24,7 +24,7 @@ export const opencodeAdapter: AgentAdapter = {
       listedModels = {
         at: Date.now(),
         executable,
-        value: run(['models'], 30_000).then((out) =>
+        value: run(['models', '--standalone'], 30_000).then((out) =>
           (out ?? '')
             .split('\n')
             .map((line) => line.trim())

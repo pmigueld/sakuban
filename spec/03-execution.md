@@ -231,7 +231,6 @@ This action is the only way Sakuban writes to the author's files outside the spe
 Ideas that fit the principles and are not designed yet.
 
 - Comments on lines of a run's diff, sent to the agent when the run is continued.
-- A direct diff between two runs of the same file.
 - A Codex adapter. Codex models are reached through Pi, which signs in with a ChatGPT plan; the Codex tool itself could still be an [[#adapters|adapter]] of its own.
 - The workspace's setup and check commands inside an isolated run's container or sandbox.
 - Pi in a sandbox. The sandbox can keep a Claude sign-in out of it today; Pi's ChatGPT sign-in reads the token itself, which the sandbox never hands over.

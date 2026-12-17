@@ -26,7 +26,7 @@ export async function registerRuns(app: Express, ctx: ServerContext, options: En
   app.get('/api/runs/:id/events', route((req) => engine.events(req.params.id)));
   app.get(
     '/api/runs/:id/diff',
-    route((req) => engine.diff(req.params.id, { path: req.query.path, scope: req.query.scope }))
+    route((req) => engine.diff(req.params.id, { path: req.query.path, scope: req.query.scope, against: req.query.against }))
   );
   app.post('/api/runs/:id/cancel', route((req) => engine.cancel(req.params.id)));
   app.post(

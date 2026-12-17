@@ -2076,13 +2076,17 @@ export class RunEngine {
     }
   }
 
-  async diff(id: unknown, query: { path?: unknown; scope?: unknown }): Promise<RunDiff> {
+  async diff(id: unknown, query: { path?: unknown; scope?: unknown; against?: unknown }): Promise<RunDiff> {
     const run = this.get(id);
+    const against = query.against === undefined ? null : this.get(query.against);
+    if (against && (isActive(run) || isActive(against))) {
+      throw new HttpError(409, 'A run still in progress cannot be compared with another directly.');
+    }
     const scope = query.scope ?? 'all';
     if (scope !== 'all' && scope !== 'code' && scope !== 'spec') throw new HttpError(400, 'scope must be code, spec or all');
     const path = validateRepoPath(query.path);
     const repo = await repositoryPaths(this.ctx.root);
-    if (!repo || !run.baseCommit) return { diff: '', files: [] };
+    if (!repo) return { diff: '', files: [] };
     const spec = specRepoPath(this.ctx, repo);
 
     let pathspecs: string[];
@@ -2098,16 +2102,18 @@ export class RunEngine {
       pathspecs = [];
     }
 
-    const wt = this.worktreeAt(run);
+    const base = against ? await this.headOf(repo, against) : run.baseCommit;
+    if (!base) return { diff: '', files: [] };
+    const wt = !against && isActive(run) ? this.worktreeAt(run) : null;
     let cwd = repo.toplevel;
     let range: string[];
-    if (isActive(run) && wt) {
+    if (wt) {
       cwd = wt;
-      range = [run.baseCommit];
+      range = [base];
     } else {
       const head = await this.headOf(repo, run);
       if (!head) return { diff: '', files: [] };
-      range = [run.baseCommit, head];
+      range = [base, head];
     }
     const output = await gitOk(cwd, [
       'diff',

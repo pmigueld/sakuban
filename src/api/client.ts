@@ -107,8 +107,8 @@ export const api = {
   startRuns: (body: StartRunsRequest) => request<{ runs: Run[] }>('POST', '/api/runs', body),
   runContext: (id: string) => request<{ context: string }>('GET', `/api/runs/${encodeURIComponent(id)}/context`),
   runEvents: (id: string) => request<RunEvent[]>('GET', `/api/runs/${encodeURIComponent(id)}/events`),
-  runDiff: (id: string, options: { path?: string; scope?: 'code' | 'spec' | 'all' } = {}) =>
-    request<RunDiff>('GET', `/api/runs/${encodeURIComponent(id)}/diff${q({ path: options.path, scope: options.scope })}`),
+  runDiff: (id: string, options: { path?: string; scope?: 'code' | 'spec' | 'all'; against?: string } = {}) =>
+    request<RunDiff>('GET', `/api/runs/${encodeURIComponent(id)}/diff${q({ path: options.path, scope: options.scope, against: options.against })}`),
   cancelRun: (id: string) => request<Run>('POST', `/api/runs/${encodeURIComponent(id)}/cancel`),
   continueRun: (id: string) => request<{ run: Run }>('POST', `/api/runs/${encodeURIComponent(id)}/continue`),
   resumeRun: (id: string) => request<{ run: Run }>('POST', `/api/runs/${encodeURIComponent(id)}/resume`),

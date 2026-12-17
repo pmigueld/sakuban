@@ -171,7 +171,7 @@ The full paths are `GET /api/incoming` and `POST /api/incoming/:id/proposals`. T
 | `POST /runs` | Start runs. Body: `sectionRef`, `scope`, `targets` (a list of agent, model and effort) and the `expectedRevision` the author was shown. One run per target; 409 when the revision no longer matches. |
 | `GET /runs/:id/context` | The compiled context the run was given. |
 | `GET /runs/:id/events` | The run's log so far. |
-| `GET /runs/:id/diff` | Unified diff of the run's branch against its starting commit, optionally for one `path`, and for code, specification or both. |
+| `GET /runs/:id/diff` | Unified diff of the run's branch against its starting commit, optionally for one `path`, and for code, specification or both. With `against` set to another run’s id, it compares that result to this one. Both runs must have ended or the server returns 409. |
 | `POST /runs/:id/cancel` | Stop a queued or running run. |
 | `POST /runs/:id/continue` | Continue a finished run with what changed in the specification. |
 | `POST /runs/:id/resume` | Resume a run that stopped before it finished, with the same specification. |

@@ -261,6 +261,26 @@ describe('starting runs', () => {
     expect((await engine.diff(end.id, { path: 'src/feature.txt', scope: 'spec' })).files).toEqual([]);
   });
 
+  it('compares finished results directly in the requested direction and scope', async () => {
+    const engine = await engineOf(setup());
+    const from = await done(engine, (await startOne(engine, 'ok')).id);
+    const to = await startOne(engine, 'spec');
+    await expect(engine.diff(from.id, { against: to.id })).rejects.toMatchObject({ status: 409 });
+    await expect(engine.diff(to.id, { against: from.id })).rejects.toMatchObject({ status: 409 });
+    await done(engine, to.id);
+    await expect(engine.diff(to.id, { against: newRunId() })).rejects.toMatchObject({ status: 404 });
+    const against = from.id;
+    const code = await engine.diff(to.id, { against, scope: 'code' });
+    expect(code.files.map((file) => file.path)).toEqual(['src/feature.txt']);
+    expect(code.diff).toContain(`-feature for ${from.id}`);
+    expect(code.diff).toContain(`+feature for ${to.id}`);
+    expect((await engine.diff(to.id, { against, scope: 'spec' })).diff).toContain('+A proposed clarification.');
+    const empty = { diff: '', files: [] };
+    expect(await engine.diff(to.id, { against, path: 'notes.txt' })).toEqual(empty);
+    expect(await engine.diff(to.id, { against, path: 'spec/01-intro.md', scope: 'code' })).toEqual(empty);
+    expect(await engine.diff(to.id, { against: to.id })).toEqual(empty);
+  });
+
   it('marks a failing agent as failed with its own message', async () => {
     const ws = setup();
     const engine = await engineOf(ws);

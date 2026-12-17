@@ -132,6 +132,42 @@ describe('CompareView', () => {
     expect(engine).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('switches between per-run diffs and a distinct pair of results', async () => {
+    const user = userEvent.setup();
+    const third = makeRun({ id: 'r3', model: 'third', baseCommit: 'd'.repeat(40) });
+    setState({ runs: [FABLE, OPUS, third], compareIds: ['r1', 'r2', 'r3'] });
+    const view = render(<CompareView readOnly={false} />);
+    const each = view.getByRole('button', { name: 'Each run' });
+    expect(each).toHaveAttribute('aria-pressed', 'true');
+    await user.click(view.getByRole('button', { name: 'Between two runs' }));
+    const from = view.getByRole('combobox', { name: 'From' }) as HTMLSelectElement;
+    const to = view.getByRole('combobox', { name: 'To' }) as HTMLSelectElement;
+    expect(from.value).toBe('r1');
+    expect(to.value).toBe('r2');
+    expect(Array.from(from.options, (option) => option.value)).toEqual(['r1', 'r3']);
+    expect(Array.from(to.options, (option) => option.value)).toEqual(['r2', 'r3']);
+    expect(await view.findByText('These two runs left this file the same.')).toBeInTheDocument();
+    const options = { path: 'src/engine.ts', scope: 'code', against: 'r1' };
+    expect(api.runDiff).toHaveBeenCalledWith('r2', options);
+    await user.selectOptions(to, 'r3');
+    expect(api.runDiff).toHaveBeenCalledWith('r3', options);
+    expect(view.getByText(/These runs started from different commits/)).toBeInTheDocument();
+    await user.click(view.getAllByRole('button', { name: 'Remove' })[2]);
+    expect(to.value).toBe('r2');
+    await user.click(each);
+    expect(view.queryByRole('combobox')).toBeNull();
+  });
+
+  it('waits for both results before requesting their diff', async () => {
+    const user = userEvent.setup();
+    setState({ runs: [FABLE, { ...OPUS, status: 'running' }] });
+    const view = render(<CompareView readOnly={false} />);
+    mocked(api.runDiff).mockClear();
+    await user.click(view.getByRole('button', { name: 'Between two runs' }));
+    expect(view.getByText('Available once both runs have ended.')).toBeInTheDocument();
+    expect(api.runDiff).not.toHaveBeenCalled();
+  });
+
   it('returns to the document from the button that leaves Compare', async () => {
     const user = userEvent.setup();
     const view = render(<CompareView readOnly={false} />);

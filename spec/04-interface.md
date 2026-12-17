@@ -155,6 +155,8 @@ Compare lays runs side by side as columns, with the section's text pinned as the
 
 Each run column shows the model, status and why a failed run failed, duration, cost, the four token counts with a bar scaled to the largest among the compared runs, the revision of the specification it was given, files and lines changed, whether its check passed, the verdict, and the closing summary. The first column lists every file changed by any of the runs; choosing a file shows each run's diff of that file in its column, so the same change can be read across models. Runs made against different revisions can be compared; each says so.
 
+Each run is the default. Between two runs shows one diff for the chosen file from one result to another once both runs have ended. From and To start with the first two runs and must be different. If their starting commits differ, Compare warns that the diff includes changes between those commits.
+
 ## Staying in step <!-- section:id="in-step" status="done" -->
 
 The page follows the server's [[05-server#api-events|event stream]], so a change made on disk by an editor, an agent or git appears without reloading.

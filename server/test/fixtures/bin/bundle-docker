@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+case "$1" in
+  image|volume|rm) exit 0 ;;
+  container) echo 'Error: No such container' >&2; exit 1 ;;
+  run) shift ;;
+  *) exit 2 ;;
+esac
+while [ "$1" != --entrypoint ]; do
+  if [ "$1" = -e ]; then shift; export "$1"; fi
+  shift
+done
+entry=$2
+shift 3
+case "$entry" in
+  chown) exit 0 ;;
+  git) cd repo; exec git "$@" ;;
+  sh)
+    if [ "$#" = 4 ]; then
+      cat > base.bundle
+      git clone -q --branch "$4" base.bundle repo
+      git -C repo remote remove origin
+    else
+      cd repo
+      exec sh "$@"
+    fi ;;
+  *) exit 2 ;;
+esac

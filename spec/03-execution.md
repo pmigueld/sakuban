@@ -61,7 +61,7 @@ With isolation `off`, Sakuban cannot stop Pi from pushing or reaching the networ
 
 The author can change these flags, but only in their own settings folder, see [[05-server#config|Configuration]]. A workspace cannot: opening someone else's repository must not change what pressing Run executes.
 
-The same holds for the settings an agent reads from the folder it runs in. Claude Code reads a repository's `.claude/settings.json` and `.claude/settings.local.json`, which can name hooks and helper programs that it runs as commands, and it skips its trust prompt when it runs unattended. So a run starts it with only the author's own settings: a repository's settings files are never read, and nothing they name is run.
+The same holds for the settings an agent reads from the folder it runs in. Claude Code reads a repository's `.claude/settings.json` and `.claude/settings.local.json`, which can name hooks and helper programs that it runs as commands, and it skips its trust prompt when it runs unattended. So a run starts it with only the author's own settings: a repository's settings files are never read, and nothing they name is run. opencode likewise reads a repository's `opencode.json` and `.opencode` folder, which can name MCP servers it starts as programs, even when it is only asked for its models. Every opencode process Sakuban starts, whether a run, a listing of its models or a read of its session, has a project's configuration turned off.
 
 ### Isolation <!-- section:id="isolation" status="done" -->
 

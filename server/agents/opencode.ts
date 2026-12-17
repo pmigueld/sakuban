@@ -2,6 +2,8 @@ import { execFile } from 'node:child_process';
 import type { OpencodeParser } from '../runs/parsers.ts';
 import { reportedVersion, toolNotInstalled, type AgentAdapter } from './types.ts';
 
+const PROJECT_CONFIG_OFF: Readonly<Record<string, string>> = { OPENCODE_DISABLE_PROJECT_CONFIG: '1' };
+
 const MODELS_TTL_MS = 10 * 60_000;
 let listedModels: { at: number; executable: string; value: Promise<string[]> } | null = null;
 
@@ -9,6 +11,7 @@ export const opencodeAdapter: AgentAdapter = {
   parser: 'opencode-json',
   capabilities: { resumeSession: true, presetSessionId: false, reportsUsage: true, readBack: true, isolation: ['off'] },
   defaultIsolation: 'off',
+  env: PROJECT_CONFIG_OFF,
   defaultModel: () => null,
   notFound: toolNotInstalled,
 
@@ -56,7 +59,7 @@ export const opencodeAdapter: AgentAdapter = {
       const child = execFile(
         executable,
         ['session', 'export', '--standalone', sessionId],
-        { cwd, timeout: 60_000, maxBuffer: 64 * 1024 * 1024, env },
+        { cwd, timeout: 60_000, maxBuffer: 64 * 1024 * 1024, env: { ...env, ...PROJECT_CONFIG_OFF } },
         (error, stdout) => resolve(error ? null : stdout)
       );
       child.stdin?.end();

@@ -98,9 +98,10 @@ export function findExecutable(program: string, path = process.env.PATH ?? ''): 
   return null;
 }
 
-function run(file: string, args: string[], timeoutMs: number): Promise<string | null> {
+function run(file: string, args: string[], timeoutMs: number, env?: Readonly<Record<string, string>>): Promise<string | null> {
   return new Promise((resolve) => {
-    const child = execFile(file, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+    const options = { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, ...(env ? { env: { ...process.env, ...env } } : {}) };
+    const child = execFile(file, args, options, (error, stdout) => {
       resolve(error ? null : stdout);
     });
     child.stdin?.end();
@@ -141,7 +142,7 @@ async function detect(ctx: ServerContext, spec: AgentSpec): Promise<Detected> {
     };
   }
 
-  const runWith = (args: string[], timeoutMs: number) => run(executable, args, timeoutMs);
+  const runWith = (args: string[], timeoutMs: number) => run(executable, args, timeoutMs, spec.adapter.env);
   const version = spec.adapter.probeVersion ? await spec.adapter.probeVersion(executable, runWith) : null;
   const models = spec.adapter.listModels ? await spec.adapter.listModels(executable, runWith) : spec.staticModels;
   const billingNote = spec.adapter.probeBillingNote ? await spec.adapter.probeBillingNote(executable, runWith) : null;

@@ -61,6 +61,7 @@ export interface AgentAdapter {
   readonly parser: ParserKind;
   readonly capabilities: AgentCapabilities;
   readonly defaultIsolation: IsolationMode;
+  readonly env?: Readonly<Record<string, string>>;
   probeBillingNote?(executable: string, run: RunExecutable): Promise<string | null>;
   buildLaunch(spec: AgentSpec, input: LaunchInput): LaunchPlan;
   defaultModel(spec: AgentSpec): string | null;

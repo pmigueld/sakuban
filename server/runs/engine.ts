@@ -109,8 +109,8 @@ interface Active {
   exited: ExitInfo | null;
   stdoutOffset: number;
   stderrOffset: number;
-  stdoutRest: Buffer;
-  stderrRest: Buffer;
+  stdoutRest: LineBuffer;
+  stderrRest: LineBuffer;
   stderrEvents: number;
   deadline: number;
   identityCheckedAt: number;
@@ -159,7 +159,7 @@ export function processAlive(pid: number, startTime: string | null): boolean {
   return true;
 }
 
-function readFrom(file: string, offset: number): Buffer {
+function readFrom(file: string, offset: number, limit = Infinity): Buffer {
   let fd: number;
   try {
     fd = openSync(file, 'r');
@@ -169,7 +169,7 @@ function readFrom(file: string, offset: number): Buffer {
   try {
     const size = fstatSync(fd).size;
     if (size <= offset) return Buffer.alloc(0);
-    const buffer = Buffer.alloc(size - offset);
+    const buffer = Buffer.alloc(Math.min(size - offset, limit));
     let read = 0;
     while (read < buffer.length) {
       const n = readSync(fd, buffer, read, buffer.length - read, offset + read);
@@ -182,17 +182,40 @@ function readFrom(file: string, offset: number): Buffer {
   }
 }
 
-function splitLines(rest: Buffer, chunk: Buffer): { lines: string[]; rest: Buffer; consumed: number } {
-  const data = rest.length > 0 ? Buffer.concat([rest, chunk]) : chunk;
-  const lines: string[] = [];
-  let start = 0;
-  for (let i = 0; i < data.length; i++) {
-    if (data[i] === 10) {
-      lines.push(data.subarray(start, i).toString('utf8').replace(/\r$/, ''));
-      start = i + 1;
-    }
+const DRAIN_LIMIT = 4 * 1024 * 1024;
+
+export class LineBuffer {
+  private parts: Buffer[] = [];
+  length = 0;
+
+  finish(): string {
+    const text = Buffer.concat(this.parts, this.length).toString('utf8');
+    this.parts = [];
+    this.length = 0;
+    return text;
   }
-  return { lines, rest: data.subarray(start), consumed: start };
+
+  push(chunk: Buffer): { lines: string[]; consumed: number } {
+    const lines: string[] = [];
+    const available = this.length + chunk.length;
+    let start = 0;
+    for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10, start)) {
+      const piece = chunk.subarray(start, end);
+      if (this.length) {
+        this.parts.push(piece);
+        this.length += piece.length;
+        lines.push(this.finish().replace(/\r$/, ''));
+      } else {
+        lines.push(piece.toString('utf8').replace(/\r$/, ''));
+      }
+      start = end + 1;
+    }
+    if (start < chunk.length) {
+      this.parts.push(Buffer.from(chunk.subarray(start)));
+      this.length += chunk.length - start;
+    }
+    return { lines, consumed: available - this.length };
+  }
 }
 
 function replayLines(file: string, end: number | null, onLine: (line: string) => void): number {
@@ -205,17 +228,16 @@ function replayLines(file: string, end: number | null, onLine: (line: string) =>
   try {
     const limit = Math.min(end ?? Infinity, fstatSync(fd).size);
     const chunk = Buffer.alloc(1 << 20);
-    let rest: Buffer = Buffer.alloc(0);
+    const rest = new LineBuffer();
     let offset = 0;
     while (offset < limit) {
       const n = readSync(fd, chunk, 0, Math.min(chunk.length, limit - offset), offset);
       if (n === 0) break;
       offset += n;
-      const split = splitLines(rest, chunk.subarray(0, n));
+      const split = rest.push(chunk.subarray(0, n));
       for (const line of split.lines) onLine(line);
-      rest = Buffer.from(split.rest);
     }
-    if (rest.length > 0) onLine(rest.toString('utf8').replace(/\r$/, ''));
+    if (rest.length > 0) onLine(rest.finish().replace(/\r$/, ''));
     return offset;
   } finally {
     closeSync(fd);
@@ -592,12 +614,12 @@ export class RunEngine {
   }
 
   list(): Run[] {
-    if (!this.owner) this.store.load();
+    if (!this.owner) this.store.load(true);
     return this.store.list();
   }
 
   get(id: unknown): Run {
-    if (!this.owner) this.store.load();
+    if (!this.owner) this.store.load(true);
     return this.store.require(id);
   }
 
@@ -1062,8 +1084,8 @@ export class RunEngine {
       id,
       ...init,
       exited: null,
-      stdoutRest: Buffer.alloc(0),
-      stderrRest: Buffer.alloc(0),
+      stdoutRest: new LineBuffer(),
+      stderrRest: new LineBuffer(),
       stderrEvents: 0,
       identityCheckedAt: Date.now(),
       lastSaved: 0,
@@ -1106,26 +1128,33 @@ export class RunEngine {
     const paths = this.store.paths(active.id);
     const events: ParsedEvent[] = [];
 
-    const out = splitLines(active.stdoutRest, readFrom(paths.stdout, active.stdoutOffset + active.stdoutRest.length));
-    active.stdoutOffset += out.consumed;
-    active.stdoutRest = Buffer.from(out.rest);
-    const outLines = out.lines;
-    if (flush && active.stdoutRest.length > 0) {
-      outLines.push(active.stdoutRest.toString('utf8'));
-      active.stdoutOffset += active.stdoutRest.length;
-      active.stdoutRest = Buffer.alloc(0);
+    let budget = DRAIN_LIMIT;
+    function readLines(file: string, offset: number, rest: LineBuffer) {
+      const lines: string[] = [];
+      let consumed = 0;
+      do {
+        const chunk = readFrom(file, offset + consumed + rest.length, budget);
+        const split = rest.push(chunk);
+        for (const line of split.lines) lines.push(line);
+        consumed += split.consumed;
+        if (!flush) budget -= chunk.length;
+        if (!flush || chunk.length < budget) break;
+      } while (flush);
+      if (flush && rest.length) {
+        consumed += rest.length;
+        lines.push(rest.finish());
+      }
+      return { lines, consumed };
     }
+
+    const out = readLines(paths.stdout, active.stdoutOffset, active.stdoutRest);
+    active.stdoutOffset += out.consumed;
+    const outLines = out.lines;
     for (const line of outLines) events.push(...active.parser.feed(line));
 
-    const err = splitLines(active.stderrRest, readFrom(paths.stderr, active.stderrOffset + active.stderrRest.length));
+    const err = readLines(paths.stderr, active.stderrOffset, active.stderrRest);
     active.stderrOffset += err.consumed;
-    active.stderrRest = Buffer.from(err.rest);
     const errLines = err.lines;
-    if (flush && active.stderrRest.length > 0) {
-      errLines.push(active.stderrRest.toString('utf8'));
-      active.stderrOffset += active.stderrRest.length;
-      active.stderrRest = Buffer.alloc(0);
-    }
     for (const line of errLines) {
       if (!line.trim()) continue;
       active.stderrEvents++;

@@ -62,8 +62,19 @@ function FileDiff({ run, path, changed }: { run: Run; path: string; changed: boo
 
 function BetweenRuns({ runs, path }: { runs: Run[]; path: string | null }) {
   const [pair, setPair] = useState([runs[0].id, runs[1].id]);
-  const from = runs.find((run) => run.id === pair[0]) ?? runs[0];
-  const to = runs.find((run) => run.id === pair[1] && run !== from) ?? runs.find((run) => run !== from)!;
+  const selectedFrom = runs.find((run) => run.id === pair[0]);
+  const selectedTo = runs.find((run) => run.id === pair[1]);
+  const from = selectedFrom ?? runs.find((run) => run !== selectedTo)!;
+  const to = selectedTo ?? runs.find((run) => run !== from)!;
+  if (!selectedFrom || !selectedTo) setPair([from.id, to.id]);
+
+  if (!path) return <p className="text-[12.5px] text-ink-3" style={{ gridColumn: '2 / -1', gridRow: 4 }}>No files to show.</p>;
+
+  const labels = runs.map(runLabel);
+  const options = labels.map((label, index) => ({
+    value: runs[index].id,
+    label: labels.indexOf(label) === labels.lastIndexOf(label) ? label : `${index + 1} · ${label}`,
+  }));
 
   function selector(label: string, selected: Run, other: Run, choose: (id: string) => void) {
     return (
@@ -74,7 +85,7 @@ function BetweenRuns({ runs, path }: { runs: Run[]; path: string | null }) {
           label={label}
           value={selected.id}
           onValueChange={choose}
-          options={runs.filter((run) => run !== other).map((run) => ({ value: run.id, label: runLabel(run) }))}
+          options={options.filter((option) => option.value !== other.id)}
         />
       </div>
     );
@@ -86,16 +97,20 @@ function BetweenRuns({ runs, path }: { runs: Run[]; path: string | null }) {
         {selector('From', from, to, (id) => setPair([id, to.id]))}
         {selector('To', to, from, (id) => setPair([from.id, id]))}
       </div>
-      {from.baseCommit !== to.baseCommit && (
+      {from.baseCommit && to.baseCommit && from.baseCommit !== to.baseCommit && (
         <p className="text-warn">These runs started from different commits, so the difference includes changes made between those commits.</p>
       )}
-      {path && <div className="ui-label truncate" title={path}>{path}</div>}
+      <div className="ui-label truncate" title={path}>{path}</div>
       {isActive(from) || isActive(to) ? (
         <p>Available once both runs have ended.</p>
-      ) : path ? (
-        <RunFileDiff runId={to.id} against={from.id} path={path} scope="code" />
       ) : (
-        <p>No files to show.</p>
+        <RunFileDiff
+          runId={to.id}
+          against={from.id}
+          path={path}
+          scope="code"
+          revision={`${from.outcome?.headCommit ?? ''}:${to.outcome?.headCommit ?? ''}`}
+        />
       )}
     </div>
   );

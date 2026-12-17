@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
 import { mocked } from '../mocks';
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Run, SpecFileData, emptyUsage, hashText } from '../../core';
 import { api } from '../../api/client';
@@ -159,8 +159,43 @@ describe('CompareView', () => {
     expect(view.getByText(/These runs started from different commits/)).toBeInTheDocument();
     await user.click(view.getAllByRole('button', { name: 'Remove' })[2]);
     expect(to).toHaveTextContent('Claude Code · opus');
+    act(() => setState({ compareIds: ['r1', 'r2', 'r3'] }));
+    expect(to).toHaveTextContent('Claude Code · opus');
     await user.click(each);
     expect(view.queryByRole('combobox')).toBeNull();
+  });
+
+  it('numbers repeated labels by comparison position', async () => {
+    const user = userEvent.setup();
+    setState({ runs: [FABLE, { ...OPUS, model: FABLE.model }] });
+    const view = render(<CompareView readOnly={false} />);
+    await user.click(view.getByRole('radio', { name: 'Between two runs' }));
+    expect(view.getByRole('combobox', { name: 'From' })).toHaveTextContent('1 · Claude Code · fable');
+    expect(view.getByRole('combobox', { name: 'To' })).toHaveTextContent('2 · Claude Code · fable');
+  });
+
+  it('shows only the empty message in the direct diff row without files', async () => {
+    const user = userEvent.setup();
+    setState({ runs: [{ ...FABLE, outcome: null }, { ...OPUS, outcome: null, baseCommit: 'd'.repeat(40) }] });
+    const view = render(<CompareView readOnly={false} />);
+    await user.click(view.getByRole('radio', { name: 'Between two runs' }));
+    expect(view.getByText('No files to show.')).toBeInTheDocument();
+    expect(view.queryByRole('combobox')).toBeNull();
+    expect(view.queryByText(/These runs started from different commits/)).toBeNull();
+    expect(api.runDiff).not.toHaveBeenCalled();
+  });
+
+  it('reports a missing result and retries when the result becomes available', async () => {
+    const user = userEvent.setup();
+    setState({ runs: [{ ...FABLE, outcome: null, baseCommit: null }, OPUS] });
+    const view = render(<CompareView readOnly={false} />);
+    const message = 'One of these runs has no result to compare.';
+    mocked(api.runDiff).mockRejectedValueOnce(new Error(message));
+    await user.click(view.getByRole('radio', { name: 'Between two runs' }));
+    expect(await view.findByText(message)).toBeInTheDocument();
+    expect(view.queryByText(/These runs started from different commits/)).toBeNull();
+    act(() => setState({ runs: [FABLE, OPUS] }));
+    expect(await view.findByText('These two runs left this file the same.')).toBeInTheDocument();
   });
 
   it('waits for both results before requesting their diff', async () => {

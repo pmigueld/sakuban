@@ -1089,6 +1089,7 @@ export class RunEngine {
     this.drain(active);
     let ended: boolean;
     if (active.child) {
+      active.exited ??= this.recordedExit(active.id);
       ended = active.exited !== null;
     } else if (!processAlive(active.pid, null)) {
       ended = true;
@@ -1100,6 +1101,11 @@ export class RunEngine {
     }
     if (ended) life.actor.send({ type: 'EXITED' });
     else if (Date.now() > active.deadline) life.actor.send({ type: 'TIMEOUT' });
+  }
+
+  private recordedExit(id: string): ExitInfo | null {
+    const file = this.store.paths(id).exit;
+    return existsSync(file) ? this.store.readExit(id) : null;
   }
 
   private drain(active: Active, flush = false): void {

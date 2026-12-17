@@ -35,7 +35,7 @@ describe('a server waits for its places, and stranded work can come out again (7
     first.store.save({ ...first.store.get(run.id)!, status: 'queued', startedAt: null, finishedAt: null, endReason: null, outcome: null });
     await first.close();
     await fc.assert(
-      fc.asyncProperty(fc.date({ min: new Date('2020-01-01T00:00:00Z'), max: new Date('2026-11-01T00:00:00Z') }), async (spawned) => {
+      fc.asyncProperty(fc.date({ min: new Date('2020-01-01T00:00:00Z'), max: new Date('2026-11-01T00:00:00Z'), noInvalidDate: true }), async (spawned) => {
         const spawnedAt = spawned.toISOString();
         first.store.writeProc(run.id, { pid: sleeper.pid!, startTime: null, spawnedAt, stdoutOffset: 0, stderrOffset: 0 });
         const second = await createRunEngine(ws.newContext(), { ...OPTIONS, pollMs: 10 });

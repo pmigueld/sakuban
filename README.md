@@ -97,6 +97,7 @@ Sakuban does not call model APIs and never asks for or stores an API key. It dri
 
 - [Claude Code](https://claude.com/claude-code) (`claude`)
 - [Pi](https://pi.dev) (`pi`), which reaches many providers, a ChatGPT plan among them
+- [Codex](https://developers.openai.com/codex/cli/) (`codex`)
 - [opencode](https://opencode.ai) (`opencode`)
 - any other command, configured in `~/.sakuban/config.json`
 

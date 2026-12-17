@@ -48,7 +48,7 @@ describe('run routes', () => {
 
     const agents = await call(base, 'GET', '/api/agents');
     expect(agents.data.find((a: { id: string }) => a.id === 'fake')).toMatchObject({ available: true, models: [{ id: 'ok', label: 'ok' }], defaultModel: 'ok' });
-    expect(agents.data.map((a: { id: string }) => a.id)).toEqual(['claude', 'pi', 'opencode', 'fake']);
+    expect(agents.data.map((a: { id: string }) => a.id)).toEqual(['claude', 'pi', 'opencode', 'codex', 'fake']);
 
     const started = await call(base, 'POST', '/api/runs', { sectionRef: '01-intro#goals', scope: 'slice', targets: [{ agentId: 'fake', model: 'spec' }] });
     expect(started.status).toBe(200);

@@ -3,6 +3,7 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import type { AgentInfo, AgentModel } from '../src/core/types.ts';
 import { claudeAdapter, CLAUDE_EFFORTS, CLAUDE_MODELS } from './agents/claude.ts';
+import { codexAdapter, CODEX_EFFORTS } from './agents/codex.ts';
 import { customAdapter } from './agents/custom.ts';
 import { opencodeAdapter } from './agents/opencode.ts';
 import { piAdapter, PI_EFFORTS } from './agents/pi.ts';
@@ -28,13 +29,14 @@ async function isolationReason(ctx: ServerContext, spec: AgentSpec): Promise<str
   return isolationProblem(ctx, spec.isolation);
 }
 
-export type ParserKind = 'claude-stream-json' | 'opencode-json' | 'pi-json' | 'text';
+export type ParserKind = 'claude-stream-json' | 'opencode-json' | 'codex-json' | 'pi-json' | 'text';
 export type PromptMode = 'stdin' | 'arg' | 'file';
 
 const BUILTIN_AGENTS: ReadonlyArray<[string, string, AgentAdapter, PromptMode, string[], string[]]> = [
   ['claude', 'Claude Code', claudeAdapter, 'stdin', CLAUDE_MODELS, CLAUDE_EFFORTS],
   ['pi', 'Pi', piAdapter, 'stdin', [], PI_EFFORTS],
   ['opencode', 'opencode', opencodeAdapter, 'arg', [], []],
+  ['codex', 'Codex', codexAdapter, 'stdin', [], CODEX_EFFORTS],
 ];
 
 const BUILTIN_IDS = new Set(BUILTIN_AGENTS.map(([id]) => id));
@@ -60,7 +62,7 @@ export function agentSpecs(ctx: ServerContext): AgentSpec[] {
     const command = Array.isArray(config.command) ? config.command.filter((part) => typeof part === 'string') : [];
     if (!/^[a-z0-9][a-z0-9_-]{0,39}$/i.test(id) || command.length === 0) continue;
     const parser: ParserKind =
-      config.parser === 'claude-stream-json' || config.parser === 'opencode-json' || config.parser === 'pi-json'
+      config.parser === 'claude-stream-json' || config.parser === 'opencode-json' || config.parser === 'pi-json' || config.parser === 'codex-json'
         ? config.parser
         : 'text';
     const prompt: PromptMode = config.prompt === 'arg' || config.prompt === 'file' ? config.prompt : 'stdin';
@@ -216,6 +218,10 @@ export function agentEnv(runId: string, cwd: string): NodeJS.ProcessEnv {
   delete env.OLDPWD;
   delete env.INIT_CWD;
   for (const key of [
+    'CODEX_THREAD_ID',
+    'CODEX_SESSION_ID',
+    'CODEX_SANDBOX',
+    'CODEX_SANDBOX_NETWORK_DISABLED',
     'CLAUDECODE',
     'CLAUDE_CODE_ENTRYPOINT',
     'CLAUDE_CODE_SESSION_ID',

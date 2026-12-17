@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -140,5 +140,104 @@ describe('custom agents', () => {
     expect(plan.stdin).toBe(false);
     expect(plan.argv).toEqual(['mine', '--go', CONTEXT]);
     expect(plan.display).toEqual(['mine', '--go', '<context>']);
+  });
+});
+
+describe('Codex', () => {
+  const id = '01a28471-dbe7-7d42-abf0-ca1c588324e5';
+  function home() {
+    const dir = mkdtempSync(join(tmpdir(), 'sakuban-codex-'));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    return dir;
+  }
+
+  it('starts a thread on standard input with approvals off', () => {
+    const spec = specOf('codex');
+    expect(spec.adapter.capabilities).toEqual({
+      resumeSession: true, presetSessionId: false, reportsUsage: true, readBack: true, isolation: ['off'],
+    });
+    const plan = buildLaunch(spec, input({ model: 'gpt', effort: 'low' }));
+    expect(plan.stdin).toBe(true);
+    expect(plan.argv).toEqual([
+      'codex', 'exec', '--json', '--sandbox', 'workspace-write', '-c', 'approval_policy="never"',
+      '-m', 'gpt', '-c', 'model_reasoning_effort="low"', '-',
+    ]);
+    expect(plan.display).toEqual(plan.argv);
+    for (const sandbox of ['danger-full-access', 'invalid']) {
+      const configured = specOf('codex', { codex: { sandbox } });
+      expect(buildLaunch(configured, input()).argv[4]).toBe(sandbox === 'invalid' ? 'workspace-write' : sandbox);
+    }
+  });
+
+  it('passes the sandbox as a setting on resume and keeps extra arguments separate', () => {
+    const spec = specOf('codex', { codex: { sandbox: 'read-only', extraArgs: ['--profile', 'my profile'] } });
+    expect(() => buildLaunch(spec, input({ resume: true }))).toThrow('session id');
+    const plan = buildLaunch(spec, input({ resume: true, sessionId: id }));
+    expect(plan.stdin).toBe(true);
+    expect(plan.argv).toEqual([
+      'codex', 'exec', 'resume', '--json', '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"',
+      '--profile', 'my profile', id, '-',
+    ]);
+  });
+
+  it('lists only visible bundled models and caches only a successful listing', async () => {
+    const script = join(home(), 'codex');
+    const list = () => specOf('codex').adapter.listModels!(script, async (args, timeout) => {
+      expect(timeout).toBe(30_000);
+      expect(args).toEqual(['debug', 'models', '--bundled']);
+      return Bun.spawnSync([script, ...args]).stdout.toString();
+    });
+    writeFileSync(script, '#!/bin/sh\necho broken\n', { mode: 0o755 });
+    expect(await list()).toEqual([]);
+    writeFileSync(script, `#!/bin/sh\necho '{"models":[{"slug":"a","visibility":"list"},{"slug":"b","visibility":"hide"}]}'\n`);
+    expect(await list()).toEqual(['a']);
+    rmSync(script);
+    expect(await list()).toEqual(['a']);
+  });
+
+  function read(dir: string, parser: AgentParser, sinceMs: number | null, sessionId = id) {
+    return specOf('codex').adapter.readBack!({ executable: 'codex', cwd: dir, env: { CODEX_HOME: dir }, sessionId, sinceMs, parser });
+  }
+
+  it('subtracts earlier requests and ignores repeated totals and malformed lines', async () => {
+    const dir = home();
+    const day = join(dir, 'sessions', '2026', '12', '17');
+    mkdirSync(day, { recursive: true });
+    const file = join(day, `rollout-time-${id}.jsonl`);
+    const timestamp = '2026-12-17T12:00:00Z';
+    const since = Date.parse(timestamp);
+    const count = (time: string, n: number) => JSON.stringify({
+      timestamp: time, type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: {
+        input_tokens: 50 * n, cached_input_tokens: 30 * n, output_tokens: 10 * n,
+        reasoning_output_tokens: n, cache_write_input_tokens: 2 * n, total_tokens: 60 * n,
+      } } },
+    });
+    writeFileSync(file, [
+      count('2026-12-17T11:00:00Z', 2), 'broken',
+      JSON.stringify({ timestamp, type: 'turn_context', payload: { model: 'gpt' } }),
+      count(timestamp, 3), count(timestamp, 3),
+      JSON.stringify({ timestamp, type: 'event_msg', payload: { type: 'token_count', info: null } }),
+    ].join('\n'));
+    const parser = createParser('codex-json');
+    expect(await read(dir, parser, null)).toBe('read');
+    expect(parser.usage()).toMatchObject({ inputTokens: 60, outputTokens: 30, turns: 2 });
+    expect(await read(dir, parser, since)).toBe('read');
+    expect(parser.resolvedModel).toBe('gpt');
+    expect(parser.usage()).toMatchObject({
+      inputTokens: 20, cacheReadTokens: 30, cacheWriteTokens: 2, outputTokens: 10, reasoningTokens: 1, turns: 1, complete: true,
+    });
+    expect(await read(dir, parser, since + 1)).toBe('unparsable');
+    expect(parser.usage().inputTokens).toBeNull();
+  });
+
+  it('discards stream counts only for a continuation when the record is missing', async () => {
+    const dir = home();
+    const parser = createParser('codex-json');
+    for (const line of readFileSync(join(FIXTURES, 'codex-resumed.jsonl'), 'utf8').split('\n')) parser.feed(line);
+    expect(await read(dir, parser, 1, '../bad')).toBe('skipped');
+    expect(await read(dir, parser, null)).toBe('unreadable');
+    expect(parser.usage().inputTokens).toBe(6576);
+    expect(await read(dir, parser, 1)).toBe('unreadable');
+    expect(parser.usage()).toMatchObject({ inputTokens: null, complete: false });
   });
 });

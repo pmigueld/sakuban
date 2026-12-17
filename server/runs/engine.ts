@@ -1549,9 +1549,9 @@ export class RunEngine {
       parser: active.parser,
     });
     if (outcome === 'unreadable') {
-      this.status(run.id, 'opencode’s session record could not be read; token counts are from its output only');
+      this.status(run.id, `${agent.spec.label}’s session record could not be read; token counts are from its output only`);
     } else if (outcome === 'unparsable') {
-      this.status(run.id, 'opencode’s session record could not be parsed; token counts are from its output only');
+      this.status(run.id, `${agent.spec.label}’s session record could not be parsed; token counts are from its output only`);
     }
   }
 

@@ -154,7 +154,7 @@ bun run bench [server|ui|all] [pattern] # mitata benchmarks
 
 A bare `bun test` is refused: every test file must start through the runner (`bun run test`), which sets up its isolated environment and shares cores and memory.
 
-The code carries no comments. A design decision goes in [`docs/adr/`](docs/adr/). `scripts/comment-ratchet.json` can hold a file that still has comments to the number it has, and `/delete-comment` clears them.
+The code carries no comments. A design decision goes in [`docs/adr/`](docs/adr/). `scripts/comment-ratchet.json` can hold a file that still has comments to the number it has, until they are removed.
 
 | Folder | What is in it |
 | --- | --- |

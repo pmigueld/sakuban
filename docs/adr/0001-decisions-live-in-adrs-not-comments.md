@@ -2,7 +2,7 @@
 
 Code comments drift from the code, repeat what it already says, and let a workaround stand because a sentence explains it away. From 2026-11-20 the code carries no prose comments. A comment that recorded a real decision moved into an ADR in this folder. A comment that excused a workaround was deleted and the workaround filed as an issue. Everything else was deleted. `bun run lint` runs `scripts/comments.ts`, which fails when any file has more comment lines than `scripts/comment-ratchet.json` allows. The ratchet only tightens. Directives the tools act on (`@ts-expect-error`, `/// <reference`) are not prose and are allowed.
 
-The first pass was stacked on pull request #14 and cleared every file, so the ratchet starts empty. It stays in place so that a pull request written before this rule, or a later exception, can be held at a count and cleared with `/delete-comment` instead of blocking the lint.
+The first pass was stacked on pull request #14 and cleared every file, so the ratchet starts empty. It stays in place so that a pull request written before this rule, or a later exception, can be held at a count and cleared later instead of blocking the lint.
 
 ## Consequences
 

@@ -44,6 +44,11 @@ function apply(root: string, op: (typeof OPS)[number], step: number): void {
   } catch {}
 }
 
+async function expectCachedToMatchFresh(root: string): Promise<void> {
+  const cached = await repoInfo(root);
+  expect(cached).toEqual(await repoInfoUncached(root));
+}
+
 function pathsOf(repo: Awaited<ReturnType<typeof repoInfoUncached>>) {
   return repo ? { toplevel: repo.toplevel, commonDir: repo.commonDir, gitDir: repo.gitDir, prefix: repo.prefix } : null;
 }
@@ -93,9 +98,9 @@ describe('the repository paths a server keeps', () => {
     const dir = `${root}-worktree`;
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
     git(root, ['worktree', 'add', '-q', '--detach', '--', dir, 'HEAD']);
-    await expect(repoInfo(root)).resolves.toEqual(await repoInfoUncached(root));
+    await expectCachedToMatchFresh(root);
     git(root, ['worktree', 'remove', '--force', '--', dir]);
-    await expect(repoInfo(root)).resolves.toEqual(await repoInfoUncached(root));
+    await expectCachedToMatchFresh(root);
     await expect(repoInfo(root)).resolves.toEqual(before);
   }, 30_000);
 
@@ -109,7 +114,7 @@ describe('the repository paths a server keeps', () => {
     git(root, ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'first']);
     expect((await repoInfo(inner))?.prefix).toBe('sub/');
     git(inner, ['init', '-q', '-b', 'nested']);
-    await expect(repoInfo(inner)).resolves.toEqual(await repoInfoUncached(inner));
+    await expectCachedToMatchFresh(inner);
     expect((await repoInfo(inner))?.prefix).toBe('');
   }, 30_000);
 
@@ -123,7 +128,7 @@ describe('the repository paths a server keeps', () => {
     git(root, ['worktree', 'add', '-q', '--detach', '--', dir, 'HEAD']);
     expect(await repoInfo(dir)).not.toBeNull();
     rmSync(join(dir, '.git'));
-    await expect(repoInfo(dir)).resolves.toEqual(await repoInfoUncached(dir));
+    await expectCachedToMatchFresh(dir);
     expect(await repoInfo(dir)).toBeNull();
 
     const first = `${root}-first`;

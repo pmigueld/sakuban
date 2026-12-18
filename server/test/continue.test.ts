@@ -36,6 +36,8 @@ describe('Claude Code runs', () => {
       '--output-format',
       'stream-json',
       '--verbose',
+      '--setting-sources',
+      'user',
       '--permission-mode',
       'auto',
       '--permission-prompts',

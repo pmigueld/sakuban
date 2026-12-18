@@ -98,3 +98,36 @@ describe('never offer a Pi continuation whose session was not saved (1167cc0)', 
     );
   });
 });
+
+describe("Claude Code runs read only the author's own settings, so a repository's hooks never run on the author's machine (2025f69)", () => {
+  const config = fc.record(
+    {
+      permissionMode: fc.constantFrom('auto', 'acceptEdits', 'default'),
+      allowedTools: fc.array(fc.constantFrom('Read', 'Edit', 'Bash(ls *)'), { maxLength: 2 }),
+      disallowedTools: fc.array(fc.constantFrom('Bash(git push *)', 'WebFetch'), { maxLength: 2 }),
+    },
+    { requiredKeys: [] }
+  );
+
+  it('names user settings as the only source, whatever the run and the author’s other settings', () => {
+    fc.assert(
+      fc.property(
+        config,
+        fc.boolean(),
+        fc.constantFrom<'off' | 'sandbox'>('off', 'sandbox'),
+        fc.constantFrom<string | null>(null, 'haiku', 'opus'),
+        fc.constantFrom<string | null>(null, 'low', 'max'),
+        (settings, resume, mode, model, effort) => {
+          const spec = { ...specOf('claude'), config: settings };
+          const plan = buildLaunch(spec, launch('ctx', { resume, model, effort, isolation: mode === 'off' ? { mode: 'off' } : { mode: 'sandbox' } }));
+          const at = plan.argv.indexOf('--setting-sources');
+          expect(at).toBeGreaterThan(0);
+          expect(plan.argv[at + 1]).toBe('user');
+          expect(plan.argv.filter((arg) => arg === '--setting-sources')).toHaveLength(1);
+          expect(plan.display).toEqual(plan.argv);
+        }
+      ),
+      { numRuns: 60 }
+    );
+  });
+});

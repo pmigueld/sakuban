@@ -1034,7 +1034,7 @@ export class RunEngine {
         cwd: agentCwd,
         detached: true,
         stdio: [input, out, err],
-        env: { ...agentEnv(id, agentCwd), ...place?.env },
+        env: { ...agentEnv(id, agentCwd), ...agent.spec.adapter.env, ...place?.env },
       });
     } catch (error) {
       throw new LaunchRefused(`The agent could not be started: ${(error as Error).message}`);
@@ -1578,7 +1578,7 @@ export class RunEngine {
     const outcome = await adapter.readBack({
       executable: agent.executable,
       cwd,
-      env: agentEnv(run.id, cwd),
+      env: { ...agentEnv(run.id, cwd), ...adapter.env },
       sessionId: active.parser.sessionId ?? run.sessionId,
       sinceMs: run.parentRunId && run.startedAt ? Date.parse(run.startedAt) - 250 : null,
       parser: active.parser,

@@ -30,7 +30,7 @@ An agent is a command-line coding harness installed on the machine. Sakuban does
 
 | Agent | Invocation | Reports |
 | --- | --- | --- |
-| Claude Code | `claude -p --output-format stream-json --verbose`, context on standard input | Per-model input, output, cache read and cache write tokens; cost at list price; turns |
+| Claude Code | `claude -p --output-format stream-json --verbose --setting-sources user`, with the author's own settings only; context on standard input | Per-model input, output, cache read and cache write tokens; cost at list price; turns |
 | Pi | `pi --mode json` with only its read, write, edit and shell tools, and none of its own extensions, skills, prompt templates, instruction files or MCP servers; context on standard input | Per-message input, output, reasoning, cache read and cache write tokens; cost; turns |
 | Codex | `codex exec --json` in its `workspace-write` sandbox with approvals off, context on standard input | Input, cache read, cache write, output and reasoning tokens, no cost |
 | opencode | `opencode run --format json`, context on standard input | Per-step input, output, reasoning, cache read and cache write tokens; cost |
@@ -65,6 +65,8 @@ Pi has no permission system: it never asks before an action and has no sandbox o
 With isolation `off`, Sakuban cannot stop Pi from pushing or reaching the network: Pi's shell is an ordinary shell with the author's network and git credentials. An author who needs that enforced uses `container`.
 
 The author can change these flags, but only in their own settings folder, see [[05-server#config|Configuration]]. A workspace cannot: opening someone else's repository must not change what pressing Run executes.
+
+The same holds for the settings an agent reads from the folder it runs in. Claude Code reads a repository's `.claude/settings.json` and `.claude/settings.local.json`, which can name hooks and helper programs that it runs as commands, and it skips its trust prompt when it runs unattended. So a run starts it with only the author's own settings: a repository's settings files are never read, and nothing they name is run. opencode likewise reads a repository's `opencode.json` and `.opencode` folder, which can name MCP servers it starts as programs, even when it is only asked for its models. Every opencode process Sakuban starts, whether a run, a listing of its models or a read of its session, has a project's configuration turned off. Asking an agent for its version or its models happens in Sakuban's own folder, never in the workspace. The author's own settings for each agent, and anything they add to its command line in their Sakuban settings, still apply.
 
 ### Isolation <!-- section:id="isolation" status="done" -->
 

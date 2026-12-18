@@ -152,7 +152,7 @@ describe('Pi', () => {
     expect(piSpecs).toHaveLength(1);
     expect(piSpecs[0].label).toBe('My Pi');
     expect(piSpecs[0].program).toBe('pi');
-    expect(specs.slice(0, 3).map((spec) => spec.id)).toEqual(['claude', 'pi', 'opencode']);
+    expect(specs.slice(0, 4).map((spec) => spec.id)).toEqual(['claude', 'pi', 'opencode', 'codex']);
   });
 
   it('lets a custom agent print Pi’s output format without granting it Pi’s abilities', () => {

@@ -1,4 +1,5 @@
-import type { Chapter, Run, Section, SpecWorkspace } from '../../core';
+import type { RunBadgeData } from '../../lib/runSelectors';
+import type { Chapter, Section, SpecWorkspace } from '../../core';
 import { getLineage, getSection } from '../../core';
 
 export interface ContentsRowCommon {
@@ -20,7 +21,7 @@ export interface ContentsChapterRow extends ContentsRowCommon {
   branch: boolean;
   here: boolean;
   inside: boolean;
-  runs: Run[] | undefined;
+  runs: RunBadgeData | undefined;
   selected: boolean;
 }
 
@@ -30,7 +31,7 @@ export interface ContentsSectionRow extends ContentsRowCommon {
   branch: boolean;
   lineage: boolean;
   here: boolean;
-  runs: Run[] | undefined;
+  runs: RunBadgeData | undefined;
   selected: boolean;
 }
 
@@ -61,7 +62,7 @@ export function buildContentsRows(
   selectedRef: string | null,
   viewRef: string | null,
   closed: Record<string, boolean>,
-  runs: ReadonlyMap<string, Run[]>
+  runs: ReadonlyMap<string, RunBadgeData>
 ): ContentsRowModel {
   const rows: ContentsRow[] = [];
   const indexOfValue = new Map<string, number>();

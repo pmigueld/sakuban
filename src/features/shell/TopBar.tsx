@@ -12,8 +12,8 @@ import {
 } from '@ui-sdk/react/menu';
 import { openMargin, openRun, select, setLayout, setShortcutSheetOpen, setSwitcherOpen, toggleContents, toggleMargin } from '../../store/actions';
 import { getState, useApp } from '../../store/store';
-import type { Run, SpecWorkspace } from '../../core';
-import { isActive, runLabel } from '../../lib/runs';
+import type { SpecWorkspace } from '../../core';
+import { activeRunMenu, type ActiveRun } from '../../lib/runSelectors';
 import { plural } from '../../lib/format';
 import { ACCENT_OPTIONS, MODE_OPTIONS, PALETTE_OPTIONS, type Palette as PaletteId } from '../theme/appearance';
 import type { Accent, Mode } from '../theme/types';
@@ -84,17 +84,17 @@ const VIEW_OPTIONS: SegmentedOption<ViewChoice>[] = [
   { value: 'page', label: 'Document', title: 'One flowing page' },
 ];
 
-function openActiveRun(run: Run): void {
+function openActiveRun(run: ActiveRun): void {
   if (getState().spec.sectionByRef.has(run.sectionRef)) select(run.sectionRef, { scroll: true });
   openMargin('runs');
   openRun(run.id);
 }
 
-function activeRunItems(active: Run[], spec: SpecWorkspace): MenuItem[] {
+function activeRunItems(active: ActiveRun[], spec: SpecWorkspace): MenuItem[] {
   const seen = new Map<string, number>();
   return active.map((run) => {
     const title = spec.sectionByRef.get(run.sectionRef)?.title ?? run.sectionTitle;
-    const base = `${title} · ${runLabel(run)}`;
+    const base = `${title} · ${run.label}`;
     const count = (seen.get(base) ?? 0) + 1;
     seen.set(base, count);
     return { label: count === 1 ? base : `${base} (${count})`, onSelect: () => openActiveRun(run) };
@@ -107,12 +107,11 @@ export function TopBar({ readOnly, onToggleReadOnly, ...appearance }: TopBarProp
   const view = useApp((s) => s.view);
   const layout = useApp((s) => s.layout);
   const spec = useApp((s) => s.spec);
-  const runs = useApp((s) => s.runs);
+  const activeRuns = useApp((s) => activeRunMenu(s.runs));
   const connected = useApp((s) => s.connected);
   const phase = useApp((s) => s.phase);
   const contentsOpen = useApp((s) => s.contentsOpen);
   const marginOpen = useApp((s) => s.marginOpen);
-  const activeRuns = runs.filter(isActive);
   const onlyActive = activeRuns.length === 1 ? activeRuns[0] : null;
   const dirty = git?.dirtySpecFiles.length ?? 0;
 

@@ -45,7 +45,7 @@ function contentHeight(element: Element | null): number {
   return 0;
 }
 
-function sizedViewport(): () => void {
+export function sizedViewport(): () => void {
   const saved: Array<{ target: object; key: string; descriptor?: PropertyDescriptor }> = [];
   const scrolls = new WeakMap<Element, number>();
   const sides = new WeakMap<Element, number>();

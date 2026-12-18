@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, fstatSync, openSync, readSync, statSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Run, RunEvent } from '../../src/core/types.ts';
 import { HttpError } from '../context.ts';
@@ -111,6 +111,35 @@ export interface RunStoreOptions {
   stateDir: string;
 }
 
+function lastSequence(file: string): number | undefined {
+  try {
+    const fd = openSync(file, 'r');
+    try {
+      let end = fstatSync(fd).size;
+      const parts: Buffer[] = [];
+      while (end > 0) {
+        const start = Math.max(0, end - 8192);
+        const chunk = Buffer.alloc(end - start);
+        if (readSync(fd, chunk, 0, chunk.length, start) !== chunk.length) return;
+        const data = !parts.length && chunk.at(-1) === 10 ? chunk.subarray(0, -1) : chunk;
+        const newline = data.lastIndexOf(10);
+        parts.push(data.subarray(newline + 1));
+        if (newline >= 0) break;
+        end = start;
+      }
+      const seq = JSON.parse(Buffer.concat(parts.reverse()).toString('utf8')).seq;
+      if (Number.isSafeInteger(seq) && seq >= 0) return seq;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {}
+}
+
+interface CachedRecord {
+  stamp: string;
+  run: Run;
+}
+
 export class RunStore {
   private runs = new Map<string, Run>();
   private seqs = new Map<string, number>();
@@ -148,7 +177,11 @@ export class RunStore {
     };
   }
 
-  load(): void {
+  private records = new Map<string, CachedRecord>();
+
+  load(reuse = false): void {
+    const previous = this.records;
+    this.records = new Map();
     this.runs.clear();
     this.seqs.clear();
     this.ignored = 0;
@@ -161,12 +194,19 @@ export class RunStore {
     for (const name of names) {
       const match = /^(.+)\.json$/.exec(name);
       if (!match || !RUN_ID_RE.test(match[1])) continue;
-      const run = readJson<Run>(join(this.dir, name));
+      const file = join(this.dir, name);
+      const info = reuse ? statSync(file, { throwIfNoEntry: false }) : undefined;
+      const stamp = info && Math.floor(Math.max(info.mtimeMs, info.ctimeMs) / 1000) < Math.floor(Date.now() / 1000)
+        ? [info.ino, info.mtimeMs, info.ctimeMs, info.size].join(':')
+        : undefined;
+      const cached = previous.get(name);
+      const run = cached && cached.stamp === stamp ? cached.run : readJson<Run>(file);
       if (!run || typeof run !== 'object' || run.id !== match[1]) continue;
       if (!existsSync(this.marker(run.id)) || recordProblem(run, this.options.worktreeDir) !== null) {
         this.ignored++;
         continue;
       }
+      if (stamp) this.records.set(name, { stamp, run });
       this.runs.set(run.id, run);
     }
   }
@@ -212,7 +252,7 @@ export class RunStore {
   nextSeq(id: string): number {
     let seq = this.seqs.get(id);
     if (seq === undefined) {
-      seq = this.readEvents(id).reduce((max, e) => Math.max(max, e.seq), 0);
+      seq = lastSequence(this.paths(id).events) ?? this.readEvents(id).reduce((max, e) => Math.max(max, e.seq), 0);
     }
     seq++;
     this.seqs.set(id, seq);

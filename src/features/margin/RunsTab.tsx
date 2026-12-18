@@ -7,6 +7,7 @@ import { loadRunsAndAgents, openRun, setMarginTab, setScope, setView, startRuns,
 import { useApp } from '../../store/store';
 import { formatAgo, formatDuration, formatTokens, plural } from '../../lib/format';
 import { ISOLATION_EXPLAINED, ISOLATION_WORD } from '../../lib/isolation';
+import { sectionRunSelector } from '../../lib/runSelectors';
 import { endingLabel, isActive, runDurationMs, runLabel, staleness, sumTokens } from '../../lib/runs';
 import { Button } from '../../ui/Button';
 import { Checkbox } from '../../ui/Checkbox';
@@ -286,7 +287,8 @@ const RunRow = memo(function RunRow({ run, spec, ticked, covering }: { run: Run;
 });
 
 export function RunsTab({ section, readOnly }: { section: Section; readOnly: boolean }) {
-  const runs = useApp((s) => s.runs);
+  const selectRuns = useMemo(() => sectionRunSelector(section.ref), [section.ref]);
+  const runs = useApp((s) => selectRuns(s.runs));
   const spec = useApp((s) => s.spec);
   const compareIds = useApp((s) => s.compareIds);
   const runMode = useApp((s) => s.runMode);
@@ -297,7 +299,7 @@ export function RunsTab({ section, readOnly }: { section: Section; readOnly: boo
     const sorted = [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return {
       direct: sorted.filter((r) => r.sectionRef === section.ref),
-      covering: sorted.filter((r) => r.sectionRef !== section.ref && r.coveredRefs.includes(section.ref)),
+      covering: sorted.filter((r) => r.sectionRef !== section.ref),
     };
   }, [runs, section.ref]);
   const totals = useMemo(() => sumTokens(direct), [direct]);

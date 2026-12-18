@@ -1,6 +1,6 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { IsolationMode, Run, RunIsolation } from '../../src/core/types.ts';
 import type { LaunchIsolation } from '../agents.ts';
@@ -39,7 +39,7 @@ function toolEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-function run(file: string, args: string[], options: { input?: string | Buffer; timeoutMs?: number } = {}): Promise<Ran> {
+function run(file: string, args: string[], options: { input?: string; timeoutMs?: number } = {}): Promise<Ran> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       file,
@@ -58,13 +58,17 @@ function run(file: string, args: string[], options: { input?: string | Buffer; t
   });
 }
 
-async function runOk(file: string, args: string[], what: string, options: { input?: string | Buffer; timeoutMs?: number } = {}): Promise<Buffer> {
+async function runOk(file: string, args: string[], what: string, options: { input?: string; timeoutMs?: number } = {}): Promise<Buffer> {
   const ran = await run(file, args, options);
+  checkExit(ran, what);
+  return ran.stdout;
+}
+
+function checkExit(ran: Pick<Ran, 'code' | 'stderr'>, what: string): void {
   if (ran.code !== 0) {
     const said = ran.stderr.split('\n').map((l) => l.trim()).filter(Boolean).slice(-3).join('; ');
     throw new Error(`${what} failed${said ? `: ${said}` : ` (exit ${ran.code})`}`);
   }
-  return ran.stdout;
 }
 
 function requireDocker(ctx: ServerContext): string {
@@ -177,30 +181,61 @@ async function ensureImage(docker: string, image: string, say: (text: string) =>
   await runOk(docker, ['pull', '--quiet', image], `Pulling ${image}`, { timeoutMs: 30 * 60_000 });
 }
 
-async function makeContainerPlace(ctx: ServerContext, repo: RepoPaths, run: Run, say: (text: string) => void): Promise<RunIsolation> {
+async function makeContainerPlace(ctx: ServerContext, repo: RepoPaths, record: Run, say: (text: string) => void): Promise<RunIsolation> {
   const docker = requireDocker(ctx);
   const image = ctx.user.container.image;
-  const volume = placeName(run.id);
+  const volume = placeName(record.id);
   await ensureImage(docker, image, say);
-  const bundle = (await runGitBuffer(repo.toplevel, ['bundle', 'create', '-', `refs/heads/${run.branch!}`])).stdout;
-  await runOk(docker, ['volume', 'create', '--label', `sakuban.run=${run.id}`, volume], 'Making the volume');
-  await runOk(docker, ['run', '--rm', '--network', 'none', '-v', `${volume}:/work`, '--entrypoint', 'chown', image, CONTAINER_USER, '/work'], 'Preparing the volume');
-  const seed = 'set -e; cat > /tmp/base.bundle; git clone -q --branch "$1" /tmp/base.bundle /work/repo; git -C /work/repo remote remove origin';
-  await runOk(
-    docker,
-    ['run', '--rm', '-i', ...LOCKED_DOWN, '--user', CONTAINER_USER, '-e', 'HOME=/tmp', '-v', `${volume}:/work`, '--entrypoint', 'sh', image, '-c', seed, 'sh', run.branch!],
-    'Cloning the run’s branch into its volume',
-    { input: bundle, timeoutMs: 10 * 60_000 }
-  );
-  say(`Made the volume ${volume} with a clone of ${run.branch}; its tools will run in ${image}, with no network`);
+  await withBundle(ctx, async (file) => {
+    const created = await run('git', ['-C', repo.toplevel, 'bundle', 'create', file, `refs/heads/${record.branch!}`], { timeoutMs: 10 * 60_000 });
+    if (created.code !== 0) throw new Error(`git bundle failed: ${created.stderr.trim()}`);
+    await runOk(docker, ['volume', 'create', '--label', `sakuban.run=${record.id}`, volume], 'Making the volume');
+    await runOk(docker, ['run', '--rm', '--network', 'none', '-v', `${volume}:/work`, '--entrypoint', 'chown', image, CONTAINER_USER, '/work'], 'Preparing the volume');
+    const seed = 'set -e; cat > /tmp/base.bundle; git clone -q --branch "$1" /tmp/base.bundle /work/repo; git -C /work/repo remote remove origin';
+    await transferBundle(
+      docker,
+      ['run', '--rm', '-i', ...LOCKED_DOWN, '--user', CONTAINER_USER, '-e', 'HOME=/tmp', '-v', `${volume}:/work`, '--entrypoint', 'sh', image, '-c', seed, 'sh', record.branch!],
+      'Cloning the run’s branch into its volume',
+      file,
+      'input'
+    );
+  });
+  say(`Made the volume ${volume} with a clone of ${record.branch}; its tools will run in ${image}, with no network`);
   return { mode: 'container', volume, image };
 }
 
-function runGitBuffer(cwd: string, args: string[]): Promise<Ran> {
-  return run('git', ['-C', cwd, ...args], { timeoutMs: 10 * 60_000 }).then((ran) => {
-    if (ran.code !== 0) throw new Error(`git ${args[0]} failed: ${ran.stderr.trim()}`);
-    return ran;
-  });
+async function withBundle<T>(ctx: ServerContext, use: (file: string) => Promise<T>): Promise<T> {
+  mkdirSync(ctx.stateDir, { recursive: true });
+  const dir = mkdtempSync(join(ctx.stateDir, 'bundle-'));
+  try {
+    return await use(join(dir, 'run.bundle'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function transferBundle(docker: string, args: string[], what: string, file: string, direction: 'input' | 'output'): Promise<void> {
+  const input = direction === 'input';
+  const fd = openSync(file, input ? 'r' : 'wx', 0o600);
+  try {
+    const result = await new Promise<Pick<Ran, 'code' | 'stderr'>>((resolve, reject) => {
+      const child = spawn(docker, args, {
+        env: toolEnv(),
+        timeout: 10 * 60_000,
+        stdio: input ? [fd, 'pipe', 'pipe'] : ['ignore', fd, 'pipe'],
+      });
+      let stderr = '';
+      child.stdout?.resume();
+      child.stderr!.setEncoding('utf8').on('data', (text: string) => {
+        stderr = (stderr + text).slice(-65536);
+      });
+      child.once('error', reject);
+      child.once('close', (code) => resolve({ code: child.killed ? 1 : code ?? 1, stderr }));
+    });
+    checkExit(result, what);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 const VOLUME_GONE = 'the run’s volume has been removed';
@@ -305,21 +340,17 @@ async function collectContainer(ctx: ServerContext, repo: RepoPaths, run: Run, i
   const said = await runOk(docker, [...inside, '--entrypoint', 'sh', isolation.image, '-c', COMMIT_INSIDE], 'Committing what the agent left', {
     input: leftoversMessage(run),
   });
-  const bundle = await runOk(
-    docker,
-    [...inside, '--entrypoint', 'git', isolation.image, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', 'bundle', 'create', '-', 'HEAD'],
-    'Bundling the run’s work',
-    { timeoutMs: 10 * 60_000 }
-  );
-  const file = join(ctx.stateDir, `${run.id}.result.bundle`);
-  mkdirSync(ctx.stateDir, { recursive: true });
-  writeFileSync(file, bundle, { mode: 0o600 });
-  try {
+  return withBundle(ctx, async (file) => {
+    await transferBundle(
+      docker,
+      [...inside, '--entrypoint', 'git', isolation.image, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', 'bundle', 'create', '-', 'HEAD'],
+      'Bundling the run’s work',
+      file,
+      'output'
+    );
     const head = await landResult(repo, run, { bundle: file });
     return { head, committed: said.toString('utf8').includes('committed') };
-  } finally {
-    rmSync(file, { force: true });
-  }
+  });
 }
 
 async function stopSandbox(sbx: string, name: string): Promise<string | null> {

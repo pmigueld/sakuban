@@ -1,3 +1,4 @@
+import { Profiler } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -7,7 +8,7 @@ import { CompareView } from '../../features/compare/CompareView';
 import { Margin } from '../../features/margin/Margin';
 import { RunDetail } from '../../features/margin/RunDetail';
 import { RunsTab } from '../../features/margin/RunsTab';
-import { connect, loadWorkspace, openRun, resetSession } from '../../store/actions';
+import { handleServerEvent, connect, loadWorkspace, openRun, resetSession } from '../../store/actions';
 import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
 const real = { ...(await import('../../api/client')) };
@@ -121,4 +122,128 @@ it('a never-applied run does not claim that its changes have been staged', async
   render(<RunDetail run={result} readOnly={false} />);
   await act(async () => { fireEvent.click(screen.getByRole('tab', { name: /Changes/ })); });
   expect(screen.queryByText(/^Staged for you/)).not.toBeInTheDocument();
+});
+
+it('mounts a bounded window of a 10000 line log', async () => {
+  const client = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!;
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get() { return this.classList.contains('viewport') ? 480 : 26; },
+  });
+  const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get() { return this.classList.contains('viewport') ? 480 : 26; },
+  });
+  try {
+    const viewport = document.createElement('div');
+    viewport.className = 'viewport';
+    const active = run('long', { status: 'running', finishedAt: null });
+    mocked(api.runEvents).mockResolvedValue(Array.from({ length: 10000 }, (_, seq) => ({ seq, kind: 'text', text: String(seq), at: active.createdAt })));
+    await act(async () => { render(<RunDetail viewport={viewport} run={active} readOnly />); });
+    const count = document.querySelectorAll('.log-line').length;
+    expect(count).toBeGreaterThan(0);
+    expect(count).toBeLessThan(50);
+    expect(document.querySelector('.log [data-index]')).toBeTruthy();
+  } finally {
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', client);
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height);
+  }
+});
+
+it('releases a finished run while its open log keeps the tail until the final read', async () => {
+  const active = run('release', { status: 'running', finishedAt: null });
+  const finished = run(active.id);
+  const line: RunEvent = { seq: 2, kind: 'text', text: 'Last live line', at: active.createdAt };
+  let finish!: (events: RunEvent[]) => void;
+  const final = new Promise<RunEvent[]>((resolve) => { finish = resolve; });
+  mocked(api.runEvents).mockResolvedValueOnce([]).mockReturnValueOnce(final);
+  setState({ runs: [active] });
+  function Detail() {
+    const record = useApp((s) => s.runs[0]);
+    return <RunDetail run={record} readOnly />;
+  }
+  await act(async () => { render(<Detail />); });
+  act(() => {
+    for (const seq of [2, 2, 1]) handleServerEvent({ type: 'run-event', runId: active.id, event: { ...line, seq } });
+  });
+  expect(getState().liveEvents[active.id]).toEqual([line]);
+  act(() => handleServerEvent({ type: 'run', run: finished }));
+  expect(getState().liveEvents[active.id]).toBeUndefined();
+  expect(screen.getByText(line.text)).toBeInTheDocument();
+  await act(async () => finish([{ ...line, text: 'Final stored line' }]));
+  expect(screen.getByText('Final stored line')).toBeInTheDocument();
+  expect(screen.queryByText(line.text)).toBeNull();
+});
+
+it('ignores log events after a terminal run record', () => {
+  const finished = run('ended');
+  handleServerEvent({ type: 'run', run: finished });
+  handleServerEvent({ type: 'run-event', runId: finished.id, event: { seq: 4, kind: 'text', text: 'late', at: finished.createdAt } });
+  expect(getState().liveEvents[finished.id]).toBeUndefined();
+});
+
+it('shows a refresh failure above the last readable lines', async () => {
+  const active = run('failed-read', { status: 'running', finishedAt: null });
+  mocked(api.runEvents).mockResolvedValueOnce([{ seq: 1, kind: 'text', text: 'Still readable', at: active.createdAt }])
+    .mockRejectedValueOnce(new Error('Storage offline'));
+  await act(async () => { render(<RunDetail run={active} readOnly />); });
+  await act(async () => setState((s) => ({ runsRead: s.runsRead + 1 })));
+  expect(screen.getByText(/Storage offline/)).toBeInTheDocument();
+  expect(screen.getByText('Still readable')).toBeInTheDocument();
+});
+
+it('keeps the detail idle through an unrelated usage heartbeat', async () => {
+  const selected = run('selected');
+  const other = run('other', { status: 'running', finishedAt: null });
+  setState({ runs: [selected, other] });
+  const rendered = vi.fn();
+  await act(async () => {
+    render(<Profiler id="detail" onRender={rendered}><RunDetail run={selected} readOnly /></Profiler>);
+  });
+  rendered.mockClear();
+  act(() => handleServerEvent({ type: 'run', run: { ...other, usage: { ...other.usage, inputTokens: 500 } } }));
+  expect(rendered).toHaveBeenCalledTimes(0);
+});
+
+it.each(['layout', 'wheel', 'reopen', 'drag', 'wheel interrupted'])('follows the active log according to reader intent after %s', async (action) => {
+  const active = run('following', { status: 'running', finishedAt: null });
+  const viewport = document.createElement('div');
+  let height = 600;
+  let top = 0;
+  Object.defineProperties(viewport, {
+    clientHeight: { value: 200 },
+    scrollHeight: { get: () => height },
+    scrollTop: { get: () => top, set: (value: number) => { top = Math.min(height - 200, value); } },
+  });
+  const line = (seq: number): RunEvent => ({ seq, kind: 'text', text: String(seq), at: active.createdAt });
+  mocked(api.runEvents).mockResolvedValue([line(1)]);
+  const frame = () => act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
+  document.body.append(viewport);
+  await act(async () => { render(<RunDetail viewport={viewport} run={active} readOnly />, { container: viewport }); });
+  await frame();
+  expect(top).toBe(400);
+  height = 700;
+  fireEvent.scroll(viewport);
+  const append = (seq: number) => act(() => handleServerEvent({ type: 'run-event', runId: active.id, event: line(seq) }));
+  if (action === 'drag') fireEvent.pointerDown(viewport.querySelector('.log')!, { pointerId: 1 });
+  if (action === 'wheel interrupted') fireEvent.wheel(viewport, { deltaY: -100 });
+  append(2);
+  await frame();
+  expect(top).toBe(500);
+  fireEvent.scroll(viewport);
+  if (action === 'wheel' || action === 'reopen') fireEvent.wheel(viewport, { deltaY: -100 });
+  viewport.scrollTop = 450;
+  fireEvent.scroll(viewport);
+  if (action === 'drag') fireEvent.pointerUp(document, { pointerId: 1 });
+  height = 800;
+  append(3);
+  await frame();
+  expect(top).toBe(action === 'layout' ? 600 : 450);
+  if (action === 'reopen') {
+    fireEvent.click(screen.getByRole('tab', { name: 'Summary' }));
+    await act(async () => { fireEvent.click(screen.getByRole('tab', { name: 'Log' })); });
+    await frame();
+    expect(top).toBe(600);
+  }
 });

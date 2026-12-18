@@ -63,6 +63,7 @@ Configuration is split by whether it can run a command.
   "agents": {
     "claude": { "permissionMode": "auto", "disallowedTools": ["Bash(git push *)"], "extraArgs": [], "isolation": "sandbox" },
     "pi": { "isolation": "container", "extraArgs": [] },
+    "codex": { "sandbox": "workspace-write" },
     "opencode": { "autoApprove": true, "extraArgs": [] },
     "my-agent": {
       "label": "My agent",
@@ -83,7 +84,9 @@ Configuration is split by whether it can run a command.
 }
 ```
 
-`prompt` is how a custom agent receives the context: `stdin`, `arg` (appended as the last argument) or `file` (a path substituted for `{promptFile}`). `parser` is `text`, `claude-stream-json`, `opencode-json` or `pi-json`.
+`agents.codex.sandbox` chooses Codex's own sandbox. It takes `read-only`, `workspace-write` (the default) or `danger-full-access`. An unrecognised value selects `workspace-write`.
+
+`prompt` is how a custom agent receives the context: `stdin`, `arg` (appended as the last argument) or `file` (a path substituted for `{promptFile}`). `parser` is `text`, `claude-stream-json`, `codex-json`, `opencode-json` or `pi-json`.
 
 `isolation` is `off`, `container` or `sandbox`, see [[03-execution#isolation|Isolation]]. Left out, Pi's is `container` and every other agent's is `off`. An agent given a mode its adapter does not support is unavailable, with the reason. `container.image` is the image a container run's tools work in. It needs `sh`, `git` and `setsid` (util-linux or busybox): without `setsid` a command could not be stopped, so Pi's bash refuses to run one. `sandbox.memory` and `sandbox.cpus` size each sandbox, which otherwise takes half the machine's memory. `docker` and `sbx` name those programs when they are not on PATH; they must be absolute paths.
 

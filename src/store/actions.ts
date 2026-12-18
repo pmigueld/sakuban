@@ -1,3 +1,4 @@
+import { isActive } from '../lib/runs';
 import { createActor, fromCallback, fromPromise, waitFor } from 'xstate';
 import type { ActorRefFrom } from 'xstate';
 import { ApiError, api, subscribeToServer } from '../api/client';
@@ -143,7 +144,7 @@ function closeOrphanedEditing(): void {
   editSession.actor.send({ type: 'CLOSE' });
 }
 
-function handleServerEvent(event: ServerEvent): void {
+export function handleServerEvent(event: ServerEvent): void {
   switch (event.type) {
     case 'hello':
       break;
@@ -155,19 +156,24 @@ function handleServerEvent(event: ServerEvent): void {
     case 'run':
       setState((s) => {
         const exists = s.runs.some((r) => r.id === event.run.id);
-        return { runs: exists ? s.runs.map((r) => (r.id === event.run.id ? event.run : r)) : [event.run, ...s.runs] };
+        const liveEvents = { ...s.liveEvents };
+        if (!isActive(event.run)) delete liveEvents[event.run.id];
+        return { liveEvents, runs: exists ? s.runs.map((r) => (r.id === event.run.id ? event.run : r)) : [event.run, ...s.runs] };
       });
       break;
     case 'run-removed':
       forgetRun(event.id);
       break;
-    case 'run-event':
-      setState((s) => {
-        const existing = s.liveEvents[event.runId] ?? [];
-        if (existing.some((e) => e.seq === event.event.seq)) return {};
-        return { liveEvents: { ...s.liveEvents, [event.runId]: [...existing, event.event] } };
-      });
+    case 'run-event': {
+      const { liveEvents, runs } = getState();
+      const run = runs.find((candidate) => candidate.id === event.runId);
+      if (run && !isActive(run)) break;
+      const existing = liveEvents[event.runId] ?? [];
+      if (existing.length && existing[existing.length - 1].seq >= event.event.seq) break;
+      existing.push(event.event);
+      setState({ liveEvents: { ...liveEvents, [event.runId]: existing } });
       break;
+    }
     case 'incoming':
       void loadIncoming();
       break;
@@ -247,11 +253,13 @@ const sessionLogic = sessionMachine.provide({
     applyRuns: (_args, { runs, replay }) => {
       setState((s) => ({ runs, runsRead: s.runsRead + 1, runRecord: { status: 'read' } }));
       for (const event of replay) {
-        if (event.type === 'run' || event.type === 'run-removed' || event.type === 'run-event') handleServerEvent(event);
+        if (event.type === 'run' || event.type === 'run-removed') handleServerEvent(event);
       }
       setState((s) => {
         const known = new Set(s.runs.map((r) => r.id));
+        const active = new Set(s.runs.filter(isActive).map((r) => r.id));
         return {
+          liveEvents: Object.fromEntries(Object.entries(s.liveEvents).filter(([id]) => active.has(id))),
           openRunId: s.openRunId !== null && known.has(s.openRunId) ? s.openRunId : null,
           compareIds: s.compareIds.every((id) => known.has(id)) ? s.compareIds : s.compareIds.filter((id) => known.has(id)),
         };

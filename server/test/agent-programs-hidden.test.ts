@@ -15,7 +15,7 @@ describe('the server tests run with no agent program on the path', () => {
     const ws = makeWorkspace();
     try {
       const agents = await listAgents(ws.ctx);
-      const builtIn = agents.filter((agent) => ['claude', 'opencode', 'pi'].includes(agent.id));
+      const builtIn = agents.filter((agent) => ['claude', 'opencode', 'pi', 'codex'].includes(agent.id));
       expect(builtIn.length).toBeGreaterThan(0);
       for (const agent of builtIn) expect(agent.available).toBe(false);
     } finally {

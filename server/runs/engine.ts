@@ -1554,10 +1554,15 @@ export class RunEngine {
       sinceMs: run.parentRunId && run.startedAt ? Date.parse(run.startedAt) - 250 : null,
       parser: active.parser,
     });
-    if (outcome === 'unreadable') {
-      this.status(run.id, 'opencode’s session record could not be read; token counts are from its output only');
-    } else if (outcome === 'unparsable') {
-      this.status(run.id, 'opencode’s session record could not be parsed; token counts are from its output only');
+    if (outcome === 'skipped') return;
+    const { inputTokens, outputTokens } = active.parser.usage();
+    const unknown = inputTokens === null && outputTokens === null;
+    if (outcome === 'unreadable' || outcome === 'unparsable') {
+      const action = outcome === 'unreadable' ? 'read' : 'parsed';
+      const counts = unknown ? 'unknown' : 'from its output only';
+      this.status(run.id, `${agent.spec.label}’s session record could not be ${action}; token counts are ${counts}`);
+    } else if (unknown) {
+      this.status(run.id, `${agent.spec.label}’s token counts are unknown`);
     }
   }
 

@@ -14,7 +14,8 @@ export interface AgentConfig {
   extraArgs?: string[];
   command?: string[];
   prompt?: 'stdin' | 'arg' | 'file';
-  parser?: 'text' | 'claude-stream-json' | 'opencode-json' | 'pi-json';
+  sandbox?: string;
+  parser?: 'text' | 'claude-stream-json' | 'opencode-json' | 'codex-json' | 'pi-json';
   models?: string[];
   isolation?: IsolationMode;
 }

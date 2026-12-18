@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import type { IsolationMode } from '../../../src/core/types.ts';
 import { agentSpecs, type AgentSpec } from '../../agents.ts';
 import { claudeAdapter, CLAUDE_EFFORTS, CLAUDE_MODELS } from '../../agents/claude.ts';
+import { codexAdapter, CODEX_EFFORTS } from '../../agents/codex.ts';
 import { customAdapter } from '../../agents/custom.ts';
 import { opencodeAdapter } from '../../agents/opencode.ts';
 import { piAdapter, PI_EFFORTS } from '../../agents/pi.ts';
@@ -14,7 +15,7 @@ function isolationFor(adapter: AgentAdapter, config: AgentConfig): IsolationMode
   return isIsolationMode(config.isolation) ? config.isolation : adapter.defaultIsolation;
 }
 
-const BEFORE_BUILTINS = new Set(['claude', 'pi', 'opencode']);
+const BEFORE_BUILTINS = new Set(['claude', 'pi', 'opencode', 'codex']);
 
 function specsBefore(user: Record<string, AgentConfig>): AgentSpec[] {
   const specs: AgentSpec[] = [
@@ -51,13 +52,24 @@ function specsBefore(user: Record<string, AgentConfig>): AgentSpec[] {
       config: user.opencode ?? {},
       isolation: isolationFor(opencodeAdapter, user.opencode ?? {}),
     },
+    {
+      id: 'codex',
+      label: user.codex?.label ?? 'Codex',
+      program: 'codex',
+      adapter: codexAdapter,
+      prompt: 'stdin',
+      staticModels: [],
+      efforts: CODEX_EFFORTS,
+      config: user.codex ?? {},
+      isolation: isolationFor(codexAdapter, user.codex ?? {}),
+    },
   ];
   for (const [id, config] of Object.entries(user)) {
     if (BEFORE_BUILTINS.has(id) || !config || typeof config !== 'object') continue;
     const command = Array.isArray(config.command) ? config.command.filter((part) => typeof part === 'string') : [];
     if (!/^[a-z0-9][a-z0-9_-]{0,39}$/i.test(id) || command.length === 0) continue;
     const parser =
-      config.parser === 'claude-stream-json' || config.parser === 'opencode-json' || config.parser === 'pi-json'
+      config.parser === 'claude-stream-json' || config.parser === 'opencode-json' || config.parser === 'pi-json' || config.parser === 'codex-json'
         ? config.parser
         : 'text';
     const prompt = config.prompt === 'arg' || config.prompt === 'file' ? config.prompt : 'stdin';
@@ -99,7 +111,7 @@ const setting = fc.oneof(
   fc.record({
     label: fc.option(anyField, { nil: undefined }),
     command: fc.option(fc.array(anyField), { nil: undefined }),
-    parser: fc.option(fc.constantFrom('text', 'claude-stream-json', 'opencode-json', 'pi-json', 'nope'), { nil: undefined }),
+    parser: fc.option(fc.constantFrom('text', 'claude-stream-json', 'opencode-json', 'pi-json', 'codex-json', 'nope'), { nil: undefined }),
     prompt: fc.option(fc.constantFrom('stdin', 'arg', 'file', 'nope'), { nil: undefined }),
     models: fc.option(fc.array(anyField), { nil: undefined }),
     isolation: fc.option(fc.constantFrom('off', 'container', 'sandbox', 'vm', 2), { nil: undefined }),

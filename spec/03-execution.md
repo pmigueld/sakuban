@@ -32,6 +32,7 @@ An agent is a command-line coding harness installed on the machine. Sakuban does
 | --- | --- | --- |
 | Claude Code | `claude -p --output-format stream-json --verbose`, context on standard input | Per-model input, output, cache read and cache write tokens; cost at list price; turns |
 | Pi | `pi --mode json` with only its read, write, edit and shell tools, and none of its own extensions, skills, prompt templates, instruction files or MCP servers; context on standard input | Per-message input, output, reasoning, cache read and cache write tokens; cost; turns |
+| Codex | `codex exec --json` in its `workspace-write` sandbox with approvals off, context on standard input | Input, cache read, cache write, output and reasoning tokens, no cost |
 | opencode | `opencode run --format json`, context on standard input | Per-step input, output, reasoning, cache read and cache write tokens; cost |
 | Custom | Any command from the author's settings | Whatever its output parser understands; plain text otherwise |
 
@@ -54,6 +55,10 @@ A subscription is not always billed the same way through every tool. Pi warns th
 ### Permissions <!-- section:id="permissions" status="done" -->
 
 A run has nobody to ask, so an agent is started with one standing permission: it may edit files and run commands inside its worktree, and it may not push. For Claude Code that is its `auto` permission mode, in which each action is reviewed before it runs, with prompts turned off and `git push` denied. For opencode it is `--auto`.
+
+Codex runs in its own `workspace-write` sandbox. Its commands may write only inside the worktree and the temporary folder, cannot ask for more and have no network access unless the author enables it in Sakuban’s `extraArgs`. By default Codex cannot push. It cannot commit because the worktree's git folder lives in the author's repository. Sakuban commits what it leaves, as for every run. The author can choose another sandbox in their own settings.
+
+The author's own Codex settings still apply. MCP servers in `~/.codex/config.toml` run outside the sandbox. Codex loads a folder's `.codex` settings if the author has marked that folder as trusted. It reads `AGENTS.md` as Claude Code reads `CLAUDE.md`.
 
 Pi has no permission system: it never asks before an action and has no sandbox of its own. It is started with its four tools only, read, write, edit and a shell, and by default those tools run in a container, see [[#isolation]].
 
@@ -232,7 +237,6 @@ Ideas that fit the principles and are not designed yet.
 
 - Comments on lines of a run's diff, sent to the agent when the run is continued.
 - A direct diff between two runs of the same file.
-- A Codex adapter. Codex models are reached through Pi, which signs in with a ChatGPT plan; the Codex tool itself could still be an [[#adapters|adapter]] of its own.
 - The workspace's setup and check commands inside an isolated run's container or sandbox.
 - Pi in a sandbox. The sandbox can keep a Claude sign-in out of it today; Pi's ChatGPT sign-in reads the token itself, which the sandbox never hands over.
 - The whole agent in a container, for agents that cannot send their tools elsewhere, with the sign-in inside it and the author told so.

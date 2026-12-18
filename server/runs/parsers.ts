@@ -104,7 +104,7 @@ function blockedLimit(info: Record<string, unknown>): { type: unknown; resetsAt:
   return { type: info.rateLimitType, resetsAt: isoFromSeconds(info.resetsAt) };
 }
 
-const LIMIT_TEXT = /^You've hit your [^\n·]*\blimit\b/;
+const LIMIT_TEXT = /^You['’]ve hit your [^\n·]*\blimit\b/;
 const LIMIT_RESET = /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/;
 
 function limitWording(text: string): { resetsAt: string | null } | null {
@@ -912,6 +912,8 @@ export function createParser(kind: ParserKind): AgentParser {
       return createClaudeParser();
     case 'opencode-json':
       return createOpencodeParser();
+    case 'codex-json':
+      return createCodexParser();
     case 'pi-json':
       return createPiParser();
     default:
@@ -924,4 +926,135 @@ export function parseAll(kind: ParserKind, output: string): { parser: AgentParse
   const events: ParsedEvent[] = [];
   for (const line of output.split('\n')) events.push(...parser.feed(line));
   return { parser, events };
+}
+
+type CodexUsage = Record<string, unknown>;
+
+export function codexCounts(last: CodexUsage, baseline?: CodexUsage): TokenCounts {
+  function delta(key: string) {
+    const value = num(last[key]);
+    return value === null ? null : Math.max(0, value - (num(baseline?.[key]) ?? 0));
+  }
+  const input = delta('input_tokens');
+  const cached = delta('cached_input_tokens');
+  return {
+    inputTokens: input === null ? null : Math.max(0, input - (cached ?? 0)),
+    cacheReadTokens: cached,
+    cacheWriteTokens: delta('cache_write_input_tokens'),
+    outputTokens: delta('output_tokens'),
+    reasoningTokens: delta('reasoning_output_tokens'),
+    costUsd: null,
+  };
+}
+
+export interface CodexParser extends AgentParser {
+  applySessionRecord(record: { counts: TokenCounts | null; turns: number; model: string | null }): void;
+  forgetUsage(): void;
+}
+
+export function createCodexParser(): CodexParser {
+  let sessionId: string | null = null;
+  let saved = false;
+  let model: string | null = null;
+  let answer: string | null = null;
+  let latest: string | null = null;
+  let terminal: Terminal | null = null;
+  let failure: RunFailure | null = null;
+  let usage = emptyUsage();
+
+  function itemEvents(item: Record<string, unknown>, started: boolean): ParsedEvent[] {
+    if (item.type === 'command_execution') {
+      return [started ? toolEvent('shell', { command: item.command }) : toolResultEvent(String(item.aggregated_output ?? ''), item.exit_code !== 0)];
+    }
+    if (item.type === 'mcp_tool_call') {
+      if (started) return [toolEvent(`${item.server}.${item.tool}`, item.arguments)];
+      return [toolResultEvent(stringify(item.error ?? item.result), !!item.error || item.status === 'failed')];
+    }
+    if (started) return [];
+    const text = typeof item.text === 'string' ? item.text : '';
+    switch (item.type) {
+      case 'agent_message':
+        if (!text.trim()) return [];
+        failure = null;
+        latest = text;
+        if (item.phase === 'final_answer') answer = text;
+        return [{ kind: 'text', text }];
+      case 'reasoning':
+        return text.trim() ? [{ kind: 'thinking', text }] : [];
+      case 'file_change': {
+        const changes = Array.isArray(item.changes) ? item.changes : [];
+        const paths = changes.map((change) => `${change?.kind} ${change?.path}`).join('\n');
+        return [toolEvent('edit', { path: paths }, paths)];
+      }
+      case 'web_search':
+        return [toolEvent('web_search', { query: item.query })];
+      case 'todo_list': {
+        const tasks = Array.isArray(item.items) ? item.items : [];
+        return [{ kind: 'text', text: tasks.map((task) => `[${task?.completed ? 'x' : ' '}] ${task?.text}`).join('\n') }];
+      }
+      case 'error':
+        return [{ kind: 'text', text: String(item.message ?? ''), isError: true }];
+      default:
+        return [];
+    }
+  }
+
+  return {
+    kind: 'codex-json',
+    expectsTerminal: true,
+    feed(line) {
+      const event = parseJson(line);
+      if (!event) return line.trim() ? [{ kind: 'text', text: line }] : [];
+      switch (event.type) {
+        case 'thread.started':
+          if (typeof event.thread_id === 'string') sessionId = event.thread_id;
+          break;
+        case 'turn.started':
+          saved = true;
+          terminal = null;
+          break;
+        case 'item.started':
+        case 'item.completed': {
+          const item = event.item as Record<string, unknown>;
+          if (!item?.type) return [];
+          return itemEvents(item, event.type === 'item.started');
+        }
+        case 'turn.completed':
+          failure = null;
+          usage = { ...emptyUsage(), ...codexCounts((event.usage ?? {}) as CodexUsage), complete: true };
+          terminal = { ok: true, message: null };
+          break;
+        case 'turn.failed': {
+          const error = event.error as Record<string, unknown>;
+          const message = String(error?.message ?? 'Codex failed');
+          terminal = { ok: false, message };
+          const limit = limitWording(message);
+          failure = limit ? { kind: 'usage-limit', message, resetsAt: limit.resetsAt } : null;
+          return [{ kind: 'error', text: message, isError: true }];
+        }
+        case 'error':
+          return [{ kind: 'text', text: String(event.message ?? ''), isError: true }];
+      }
+      return [];
+    },
+    applySessionRecord(record) {
+      model = record.model;
+      if (!record.counts) {
+        usage = emptyUsage();
+        return;
+      }
+      usage = { ...emptyUsage(), ...record.counts, turns: record.turns, complete: true };
+      if (model) usage.byModel[model] = record.counts;
+    },
+    forgetUsage() {
+      usage = emptyUsage();
+    },
+    usage: () => usage,
+    get sessionId() { return sessionId; },
+    get sessionSaved() { return saved; },
+    get resolvedModel() { return model; },
+    get summary() { return answer ?? latest; },
+    get terminal() { return terminal; },
+    get failure() { return failure; },
+  };
 }

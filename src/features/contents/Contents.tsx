@@ -2,12 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem } from '@tanstack/react-virtual';
 import { useActorRef } from '@xstate/react';
 import { ChevronRight, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
-import { Chapter, Run, getSection } from '../../core';
+import { Chapter, getSection } from '../../core';
 import { askAboutChapter, createChapter, deleteChapter, dismissLegacy, importLegacy, renameChapter, select } from '../../store/actions';
 import { pendingLegacy } from '../../lib/legacy';
 import { plural } from '../../lib/format';
 import { useApp } from '../../store/store';
-import { groupRunsByRef, isActive } from '../../lib/runs';
+import { runBadges, type RunBadgeData } from '../../lib/runSelectors';
 import { Button, IconButton } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { Menu } from '../../ui/Menu';
@@ -26,11 +26,11 @@ function focusedRowKey(): string | null {
   return row?.dataset.contentsKey ?? null;
 }
 
-function RunBadge({ runs }: { runs: readonly Run[] }) {
+function RunBadge({ runs }: { runs: RunBadgeData }) {
   return (
-    <span className="contents-count" title={`${runs.length} run${runs.length === 1 ? '' : 's'}`}>
-      {runs.some(isActive) && <span className="ui-dot" data-run="running" />}
-      {runs.length}
+    <span className="contents-count" title={`${runs.count} run${runs.count === 1 ? '' : 's'}`}>
+      {runs.active && <span className="ui-dot" data-run="running" />}
+      {runs.count}
     </span>
   );
 }
@@ -130,7 +130,7 @@ function ChapterItem({ row, index, tabIndex, readOnly, renaming, setRenaming, on
             </span>
           )}
           <span className="min-w-0 flex-1 truncate">{chapter.title}</span>
-          {row.runs && row.runs.length > 0 && <RunBadge runs={row.runs} />}
+          {row.runs && row.runs.count > 0 && <RunBadge runs={row.runs} />}
           {title?.status && <span className="ui-dot" data-status={title.status} title={title.status} />}
         </span>
       )}
@@ -193,7 +193,7 @@ function SectionItem({ row, index, tabIndex, onClick, onKeyDown, onFocus }: Pick
         <span className="min-w-0 flex-1 truncate" title={section.ref}>
           {section.title}
         </span>
-        {row.runs && row.runs.length > 0 && <RunBadge runs={row.runs} />}
+        {row.runs && row.runs.count > 0 && <RunBadge runs={row.runs} />}
         {section.status && <span className="ui-dot" data-status={section.status} title={section.status} />}
       </span>
     </div>
@@ -204,7 +204,7 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const selectedRef = useApp((s) => s.selectedRef);
   const viewRef = useApp((s) => (s.view === 'document' && s.layout === 'page' ? s.viewRef : null));
-  const runs = useApp((s) => s.runs);
+  const runsByRef = useApp((s) => runBadges(s.runs));
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -218,7 +218,6 @@ export function Contents({ readOnly }: { readOnly: boolean }) {
   const list = useRef<HTMLDivElement>(null);
   const typing = useRef({ query: '', last: '', stepping: false, timer: 0 });
 
-  const runsByRef = useMemo(() => groupRunsByRef(runs), [runs]);
   const model = useMemo(() => buildContentsRows(spec, selectedRef, viewRef, closed, runsByRef), [spec, selectedRef, viewRef, closed, runsByRef]);
   const modelRef = useRef(model);
   modelRef.current = model;

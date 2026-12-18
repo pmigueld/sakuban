@@ -2,11 +2,11 @@ import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem } f
 import { useActorRef } from '@xstate/react';
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
 import { GripVertical, MoreHorizontal, Pencil, Play, Plus } from 'lucide-react';
-import { Chapter, Run, Section, SpecWorkspace } from '../../core';
+import { Chapter, Section, SpecWorkspace } from '../../core';
 import { addFirstSection, addSection, addSectionAbove, openMargin, openRawChapter, select, startEditing } from '../../store/actions';
 import type { EditSessionActor } from '../../store/editSessionMachine';
 import { CardLight } from '../../lib/columns';
-import { isActive } from '../../lib/runs';
+import type { RunBadgeData } from '../../lib/runSelectors';
 import { Button, IconButton } from '../../ui/Button';
 import { Menu } from '../../ui/Menu';
 import { Tooltip } from '../../ui/Tooltip';
@@ -192,7 +192,7 @@ interface ColumnProps {
   selectedRef: string | null;
   sent: Set<string> | null;
   lights: Map<string, CardLight>;
-  runsByRef: Map<string, Run[]>;
+  runsByRef: Map<string, RunBadgeData>;
   editingRef: string | null;
   editor: EditSessionActor | null;
   gestures: ColumnGestures;
@@ -525,8 +525,8 @@ export function Column({ column, spec, readOnly, selected, selectedRef, sent, li
         light={lightFor(section.ref)}
         editor={!readOnly && editingRef === section.ref ? editor : null}
         readOnly={readOnly}
-        runCount={sectionRuns?.length ?? 0}
-        runActive={sectionRuns?.some(isActive) ?? false}
+        runCount={sectionRuns?.count ?? 0}
+        runActive={sectionRuns?.active ?? false}
         dragging={gestures.dragRef === section.ref}
         drop={gestures.dropRef === section.ref ? gestures.dropMark : null}
         dropParent={gestures.parentRef === section.ref}

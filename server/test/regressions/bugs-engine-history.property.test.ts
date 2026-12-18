@@ -10,7 +10,11 @@ afterEach(async () => {
 
 describe('harden the run engine after review (834f4f6)', () => {
   it('gives a chapter with a non-ASCII file name all its versions, not an empty history', async () => {
-    const chapterName = fc.stringMatching(/^[\p{L}\p{N}][\p{L}\p{N}_-]{0,15}$/u).filter((name) => /[^\x00-\x7F]/.test(name));
+    const ascii = [...'abcxyzABC019'];
+    const wide = [...'éñüøçßÅΩαβγдежий中文字書가나다𠀀𠀋𪚥'];
+    const chapterName = fc
+      .tuple(fc.constantFrom(...ascii, ...wide), fc.array(fc.constantFrom(...ascii, ...wide, '_', '-'), { maxLength: 14 }), fc.constantFrom(...wide))
+      .map(([first, rest, required]) => [first, ...rest, required].join(''));
     await fc.assert(
       fc.asyncProperty(chapterName, async (name) => {
         const ws: TestWorkspace = makeWorkspace({

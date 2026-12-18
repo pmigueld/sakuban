@@ -4,7 +4,7 @@ import { basename, delimiter, join } from 'node:path';
 import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { DEFAULT_FILE_MB, affectedTests, cgroupLimitPaths, diagnostics, domTests, effectiveMemoryMb, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
+import { DEFAULT_FILE_MB, affectedTests, boundedOutput, cgroupLimitPaths, diagnostics, domTests, effectiveMemoryMb, lastCount, liveRuns, memoryBudgetMb, nextAdmitted, parseTestArgs, pathWithoutAgents, recordStart, recordedStart, sameRun, selectTests, shareOf, startOf, sweepStaleRuns, workerCount, workerShare, type Alive, type Identity } from '../../scripts/test-run.ts';
 
 const made: string[] = [];
 
@@ -420,4 +420,36 @@ describe('the tests that get a DOM', () => {
     });
     expect([...domTests(root, ['src/test/core.test.ts', 'src/test/store.test.ts', 'src/test/view.test.tsx', 'server/test/api.test.ts', 'src/test/shebang.test.ts'])].sort()).toEqual(['src/test/store.test.ts', 'src/test/view.test.tsx']);
   });
+});
+
+it('bounds both ends of arbitrary output and preserves normal and bailed footer counts', () => {
+  fc.assert(fc.property(fc.oneof(fc.uint8Array(), fc.uint8Array({ minLength: 128, maxLength: 512 })), fc.integer({ min: 1, max: 300 }), fc.nat(), fc.nat(), (noise, width, pass, fail) => {
+    for (const footer of [`\n ${pass} pass\n ${fail} fail\n`, `\n ${pass} pass\nBailed out after ${fail} failures\n`]) {
+      const bytes = Buffer.concat([noise, noise, Buffer.from(footer)]);
+      const output = boundedOutput(64);
+      for (let i = 0; i < bytes.length; i += width) output.write(bytes.subarray(i, i + width));
+      const full = bytes.toString();
+      const capped = output.text();
+      const end = bytes.subarray(0, 64).lastIndexOf(10) + 1;
+      const newline = bytes.indexOf(10, bytes.length - 65);
+      const start = newline < 0 ? bytes.length : newline + 1;
+      expect(capped).toBe(bytes.length <= 128 ? full : `${bytes.subarray(0, end)}[... ${start - end} bytes omitted ...]\n${bytes.subarray(start)}`);
+      for (const word of ['pass', 'fail'] as const) expect(lastCount(capped, word)).toBe(lastCount(full, word));
+    }
+  }));
+});
+
+it('keeps passing reports silent across torn lines and UTF-8 boundaries', () => {
+  const report = (name: string, count: number, limit?: number) => {
+    const output = boundedOutput(limit);
+    const line = Buffer.from(`(pass) suite > test case ${name} [1.23ms]\n`);
+    for (let i = 0; i < count; i++) output.write(line);
+    const capped = output.text();
+    expect(capped).not.toContain('�');
+    expect(diagnostics(capped, 'suite.test.ts')).toBe('');
+  };
+  report('name'.repeat(10), 8303);
+  fc.assert(fc.property(fc.integer({ min: 1, max: 200 }), fc.nat(50), (limit, length) => {
+    report('🌱'.repeat(length), 20, limit);
+  }));
 });

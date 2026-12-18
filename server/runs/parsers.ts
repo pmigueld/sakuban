@@ -34,15 +34,23 @@ export interface AgentParser {
 }
 
 const DETAIL_LIMIT = 4000;
+const EVENT_LIMIT = 100_000;
 const LINE_LIMIT = 300;
 
 function truncate(text: string, limit = DETAIL_LIMIT): string {
   return text.length > limit ? `${text.slice(0, limit)}\n… (${text.length - limit} more characters)` : text;
 }
 
-function firstLine(text: string, limit = LINE_LIMIT): string {
-  const line = text.split('\n').find((l) => l.trim() !== '') ?? '';
-  return line.length > limit ? `${line.slice(0, limit)}…` : line;
+export function firstLine(text: string, limit = LINE_LIMIT): string {
+  let start = 0;
+  while (start < text.length) {
+    const end = text.indexOf('\n', start);
+    const line = text.slice(start, end < 0 ? text.length : end);
+    if (line.trim()) return line.length > limit ? `${line.slice(0, limit)}…` : line;
+    if (end < 0) break;
+    start = end + 1;
+  }
+  return '';
 }
 
 function stringify(value: unknown): string {
@@ -104,7 +112,7 @@ function blockedLimit(info: Record<string, unknown>): { type: unknown; resetsAt:
   return { type: info.rateLimitType, resetsAt: isoFromSeconds(info.resetsAt) };
 }
 
-const LIMIT_TEXT = /^You've hit your [^\n·]*\blimit\b/;
+const LIMIT_TEXT = /^You['’]ve hit your [^\n·]*\blimit\b/;
 const LIMIT_RESET = /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/;
 
 function limitWording(text: string): { resetsAt: string | null } | null {
@@ -250,14 +258,12 @@ export function createClaudeParser(): AgentParser {
     }
   }
 
+  const totals = emptyUsage();
+  const perModel = new Map<string, TokenCounts>();
+
   function liveUsage(): RunUsage {
-    const usage = emptyUsage();
-    usage.costIsEstimate = costIsEstimate;
-    for (const { model, counts } of messages.values()) {
-      addCounts(usage, counts);
-      const byModel = (usage.byModel[model] ??= emptyTokenCounts());
-      addCounts(byModel, counts);
-    }
+    const usage = { ...totals, costIsEstimate };
+    usage.byModel = Object.fromEntries(Array.from(perModel, ([model, counts]) => [model, { ...counts }]));
     return usage;
   }
 
@@ -283,22 +289,31 @@ export function createClaudeParser(): AgentParser {
         costUsd: null,
       };
       const previous = messages.get(id);
-      if (previous) {
-        for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) {
-          const a = previous.counts[key];
-          const b = counts[key];
-          previous.counts[key] = a === null ? b : b === null ? a : Math.max(a, b);
-        }
-      } else {
+      if (!previous) {
         messages.set(id, { model, counts });
+        addCounts(totals, counts);
+        const subtotal = perModel.get(model);
+        if (subtotal) addCounts(subtotal, counts);
+        else perModel.set(model, { ...counts });
+      } else {
+        const subtotal = perModel.get(previous.model)!;
+        for (const key of ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'] as const) {
+          const old = previous.counts[key];
+          const next = counts[key];
+          if (next === null || (old !== null && next <= old)) continue;
+          const delta = next - (old ?? 0);
+          previous.counts[key] = next;
+          totals[key] = add(totals[key], delta);
+          subtotal[key] = add(subtotal[key], delta);
+        }
       }
     }
     const content = Array.isArray(message.content) ? message.content : [];
     for (const block of content as Array<Record<string, unknown>>) {
       if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
-        out.push({ kind: 'text', text: block.text });
+        out.push({ kind: 'text', text: truncate(block.text, EVENT_LIMIT) });
       } else if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
-        out.push({ kind: 'thinking', text: block.thinking });
+        out.push({ kind: 'thinking', text: truncate(block.thinking, EVENT_LIMIT) });
       } else if (block.type === 'tool_use') {
         const tool = typeof block.name === 'string' ? block.name : 'tool';
         out.push(toolEvent(tool, block.input));
@@ -373,7 +388,7 @@ export function createClaudeParser(): AgentParser {
       usage.cacheReadTokens = num(u.cache_read_input_tokens);
       usage.cacheWriteTokens = num(u.cache_creation_input_tokens);
     } else {
-      Object.assign(usage, liveUsage(), { byModel: liveUsage().byModel });
+      Object.assign(usage, liveUsage());
     }
     const totalCost = num(event.total_cost_usd);
     if (totalCost !== null) usage.costUsd = totalCost;
@@ -388,7 +403,7 @@ export function createClaudeParser(): AgentParser {
     expectsTerminal: true,
     feed(line) {
       const event = parseJson(line);
-      if (!event) return line.trim() ? [{ kind: 'text', text: line }] : [];
+      if (!event) return line.trim() ? [{ kind: 'text', text: truncate(line, EVENT_LIMIT) }] : [];
       switch (event.type) {
         case 'system': {
           if (event.subtype === 'init') {
@@ -497,7 +512,7 @@ export function createOpencodeParser(): OpencodeParser {
     expectsTerminal: false,
     feed(line) {
       const event = parseJson(line);
-      if (!event) return line.trim() ? [{ kind: 'text', text: line }] : [];
+      if (!event) return line.trim() ? [{ kind: 'text', text: truncate(line, EVENT_LIMIT) }] : [];
       if (typeof event.sessionID === 'string') sessionId ??= event.sessionID;
       const part = (event.part ?? {}) as Record<string, unknown>;
       switch (event.type) {
@@ -509,11 +524,11 @@ export function createOpencodeParser(): OpencodeParser {
           if (!text.trim()) return [];
           stepText.push(text);
           lastText = text;
-          return [{ kind: 'text', text }];
+          return [{ kind: 'text', text: truncate(text, EVENT_LIMIT) }];
         }
         case 'reasoning': {
           const text = typeof part.text === 'string' ? part.text : '';
-          return text.trim() ? [{ kind: 'thinking', text }] : [];
+          return text.trim() ? [{ kind: 'thinking', text: truncate(text, EVENT_LIMIT) }] : [];
         }
         case 'tool_use': {
           const tool = typeof part.tool === 'string' ? part.tool : 'tool';
@@ -749,9 +764,9 @@ export function createPiParser(): AgentParser {
     const out: ParsedEvent[] = [];
     for (const block of content) {
       if (block && block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
-        out.push({ kind: 'text', text: block.text });
+        out.push({ kind: 'text', text: truncate(block.text, EVENT_LIMIT) });
       } else if (block && block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.trim()) {
-        out.push({ kind: 'thinking', text: block.thinking });
+        out.push({ kind: 'thinking', text: truncate(block.thinking, EVENT_LIMIT) });
       }
     }
     summary = messageText(message);
@@ -808,7 +823,7 @@ export function createPiParser(): AgentParser {
     expectsTerminal: true,
     feed(line) {
       const event = parseJson(line);
-      if (!event) return line.trim() ? [{ kind: 'text', text: line }] : [];
+      if (!event) return line.trim() ? [{ kind: 'text', text: truncate(line, EVENT_LIMIT) }] : [];
       switch (event.type) {
         case 'session':
           if (typeof event.id === 'string') sessionId ??= event.id;
@@ -888,7 +903,7 @@ export function createTextParser(): AgentParser {
       const clean = line.replace(ANSI, '').replace(/\r$/, '');
       tail.push(clean);
       if (tail.length > 200) tail.shift();
-      return clean.trim() ? [{ kind: 'text', text: clean }] : [];
+      return clean.trim() ? [{ kind: 'text', text: truncate(clean, EVENT_LIMIT) }] : [];
     },
     usage: () => emptyUsage(),
     sessionId: null,
@@ -912,6 +927,8 @@ export function createParser(kind: ParserKind): AgentParser {
       return createClaudeParser();
     case 'opencode-json':
       return createOpencodeParser();
+    case 'codex-json':
+      return createCodexParser();
     case 'pi-json':
       return createPiParser();
     default:
@@ -924,4 +941,135 @@ export function parseAll(kind: ParserKind, output: string): { parser: AgentParse
   const events: ParsedEvent[] = [];
   for (const line of output.split('\n')) events.push(...parser.feed(line));
   return { parser, events };
+}
+
+type CodexUsage = Record<string, unknown>;
+
+export function codexCounts(last: CodexUsage, baseline?: CodexUsage): TokenCounts {
+  function delta(key: string) {
+    const value = num(last[key]);
+    return value === null ? null : Math.max(0, value - (num(baseline?.[key]) ?? 0));
+  }
+  const input = delta('input_tokens');
+  const cached = delta('cached_input_tokens');
+  return {
+    inputTokens: input === null ? null : Math.max(0, input - (cached ?? 0)),
+    cacheReadTokens: cached,
+    cacheWriteTokens: delta('cache_write_input_tokens'),
+    outputTokens: delta('output_tokens'),
+    reasoningTokens: delta('reasoning_output_tokens'),
+    costUsd: null,
+  };
+}
+
+export interface CodexParser extends AgentParser {
+  applySessionRecord(record: { counts: TokenCounts | null; turns: number; model: string | null }): void;
+  forgetUsage(): void;
+}
+
+export function createCodexParser(): CodexParser {
+  let sessionId: string | null = null;
+  let saved = false;
+  let model: string | null = null;
+  let answer: string | null = null;
+  let latest: string | null = null;
+  let terminal: Terminal | null = null;
+  let failure: RunFailure | null = null;
+  let usage = emptyUsage();
+
+  function itemEvents(item: Record<string, unknown>, started: boolean): ParsedEvent[] {
+    if (item.type === 'command_execution') {
+      return [started ? toolEvent('shell', { command: item.command }) : toolResultEvent(String(item.aggregated_output ?? ''), item.exit_code !== 0)];
+    }
+    if (item.type === 'mcp_tool_call') {
+      if (started) return [toolEvent(`${item.server}.${item.tool}`, item.arguments)];
+      return [toolResultEvent(stringify(item.error ?? item.result), !!item.error || item.status === 'failed')];
+    }
+    if (started) return [];
+    const text = typeof item.text === 'string' ? item.text : '';
+    switch (item.type) {
+      case 'agent_message':
+        if (!text.trim()) return [];
+        failure = null;
+        latest = text;
+        if (item.phase === 'final_answer') answer = text;
+        return [{ kind: 'text', text }];
+      case 'reasoning':
+        return text.trim() ? [{ kind: 'thinking', text }] : [];
+      case 'file_change': {
+        const changes = Array.isArray(item.changes) ? item.changes : [];
+        const paths = changes.map((change) => `${change?.kind} ${change?.path}`).join('\n');
+        return [toolEvent('edit', { path: paths }, paths)];
+      }
+      case 'web_search':
+        return [toolEvent('web_search', { query: item.query })];
+      case 'todo_list': {
+        const tasks = Array.isArray(item.items) ? item.items : [];
+        return [{ kind: 'text', text: tasks.map((task) => `[${task?.completed ? 'x' : ' '}] ${task?.text}`).join('\n') }];
+      }
+      case 'error':
+        return [{ kind: 'text', text: String(item.message ?? ''), isError: true }];
+      default:
+        return [];
+    }
+  }
+
+  return {
+    kind: 'codex-json',
+    expectsTerminal: true,
+    feed(line) {
+      const event = parseJson(line);
+      if (!event) return line.trim() ? [{ kind: 'text', text: line }] : [];
+      switch (event.type) {
+        case 'thread.started':
+          if (typeof event.thread_id === 'string') sessionId = event.thread_id;
+          break;
+        case 'turn.started':
+          saved = true;
+          terminal = null;
+          break;
+        case 'item.started':
+        case 'item.completed': {
+          const item = event.item as Record<string, unknown>;
+          if (!item?.type) return [];
+          return itemEvents(item, event.type === 'item.started');
+        }
+        case 'turn.completed':
+          failure = null;
+          usage = { ...emptyUsage(), ...codexCounts((event.usage ?? {}) as CodexUsage), complete: true };
+          terminal = { ok: true, message: null };
+          break;
+        case 'turn.failed': {
+          const error = event.error as Record<string, unknown>;
+          const message = String(error?.message ?? 'Codex failed');
+          terminal = { ok: false, message };
+          const limit = limitWording(message);
+          failure = limit ? { kind: 'usage-limit', message, resetsAt: limit.resetsAt } : null;
+          return [{ kind: 'error', text: message, isError: true }];
+        }
+        case 'error':
+          return [{ kind: 'text', text: String(event.message ?? ''), isError: true }];
+      }
+      return [];
+    },
+    applySessionRecord(record) {
+      model = record.model;
+      if (!record.counts) {
+        usage = emptyUsage();
+        return;
+      }
+      usage = { ...emptyUsage(), ...record.counts, turns: record.turns, complete: true };
+      if (model) usage.byModel[model] = record.counts;
+    },
+    forgetUsage() {
+      usage = emptyUsage();
+    },
+    usage: () => usage,
+    get sessionId() { return sessionId; },
+    get sessionSaved() { return saved; },
+    get resolvedModel() { return model; },
+    get summary() { return answer ?? latest; },
+    get terminal() { return terminal; },
+    get failure() { return failure; },
+  };
 }

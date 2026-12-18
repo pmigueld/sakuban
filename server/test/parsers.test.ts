@@ -475,3 +475,64 @@ describe('text parser', () => {
     expect(parseAll('claude-stream-json', [...lines.slice(0, -1), subagent, olderResult].join('\n')).parser.failure).toMatchObject({ kind: 'usage-limit' });
   });
 });
+
+describe('Codex json parser', () => {
+  it('reads the thread, commands, answer and uncached input', () => {
+    const { parser, events } = parseAll('codex-json', fixture('codex-stream.jsonl'));
+    expect(parser.sessionId).toBe('01a28471-dbe7-7d42-abf0-ca1c588324e5');
+    expect(parser.sessionSaved).toBe(true);
+    expect(events.map((e) => e.kind)).toEqual(['text', 'tool', 'tool-result', 'tool', 'tool-result', 'tool', 'tool-result', 'text']);
+    expect(events[3]).toMatchObject({ tool: 'shell', text: "shell: /bin/zsh -lc 'cat hello.txt'" });
+    expect(events[4].text).toBe('hello');
+    expect(parser.summary).toBe('Created hello.txt containing hello and ran `cat hello.txt` and `ls` successfully.');
+    expect(parser.resolvedModel).toBeNull();
+    expect(parser.usage()).toMatchObject({
+      inputTokens: 6242, outputTokens: 99, cacheReadTokens: 29324, cacheWriteTokens: 0, reasoningTokens: 0, complete: true, costUsd: null,
+    });
+    expect(parser.terminal).toEqual({ ok: true, message: null });
+  });
+
+  it('waits for a turn before treating a thread as saved and keeps reconnect notices non-terminal', () => {
+    const { parser, events } = parseAll('codex-json', '{"type":"thread.started","thread_id":"id"}\n{"type":"error","message":"retry"}');
+    expect(events).toEqual([{ kind: 'text', text: 'retry', isError: true }]);
+    expect(parser.sessionSaved).toBe(false);
+    expect(parser.terminal).toBeNull();
+  });
+
+  it('shows reasoning, edits, searches, tasks, MCP calls and errors', () => {
+    const { parser } = parseAll('codex-json', '');
+    const feed = (item: object, type = 'item.completed') => parser.feed(JSON.stringify({ type, item }));
+    expect(feed({ type: 'reasoning', text: '  ' })).toEqual([]);
+    expect(feed({ type: 'reasoning', text: 'plan' })).toEqual([{ kind: 'thinking', text: 'plan' }]);
+    expect(feed({ type: 'file_change', changes: [{ kind: 'add', path: 'a' }, { kind: 'update', path: 'b' }] })[0])
+      .toMatchObject({ kind: 'tool', tool: 'edit', detail: 'add a\nupdate b' });
+    expect(feed({ type: 'web_search', query: 'docs' })[0]).toMatchObject({ tool: 'web_search', text: 'web_search: docs' });
+    expect(feed({ type: 'todo_list', items: [{ text: 'read', completed: true }, { text: 'write', completed: false }] })[0])
+      .toEqual({ kind: 'text', text: '[x] read\n[ ] write' });
+    const call = { type: 'mcp_tool_call', server: 'docs', tool: 'lookup', arguments: { query: 'help' } };
+    expect(feed(call, 'item.started')[0]).toMatchObject({ kind: 'tool', tool: 'docs.lookup' });
+    expect(feed({ ...call, result: 'found' })[0]).toMatchObject({ kind: 'tool-result', text: 'found' });
+    expect(feed({ ...call, error: 'missing' })[0]).toMatchObject({ kind: 'tool-result', text: 'missing', isError: true });
+    expect(feed({ type: 'error', message: 'bad' })[0]).toEqual({ kind: 'text', text: 'bad', isError: true });
+  });
+
+  it('recognises the CLI usage limit until the model answers again', () => {
+    const message = "You’ve hit your usage limit. Try later.";
+    const { parser, events } = parseAll('codex-json', JSON.stringify({ type: 'turn.failed', error: { message } }));
+    expect(events).toEqual([{ kind: 'error', text: message, isError: true }]);
+    parser.feed('{"type":"item.completed","item":{"type":"reasoning","text":"wait"}}');
+    expect(parser.terminal).toEqual({ ok: false, message });
+    expect(parser.failure?.kind).toBe('usage-limit');
+    parser.feed('{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}');
+    expect(parser.failure).toBeNull();
+    expect(parser.terminal).toEqual({ ok: false, message });
+    parser.feed('{"type":"turn.started"}');
+    expect(parser.terminal).toBeNull();
+  });
+
+  it('leaves other failures unclassified', () => {
+    const { parser } = parseAll('codex-json', '{"type":"turn.failed","error":{"message":"unauthorised"}}');
+    expect(parser.terminal).toEqual({ ok: false, message: 'unauthorised' });
+    expect(parser.failure).toBeNull();
+  });
+});

@@ -9,7 +9,10 @@ import { createApp } from '../../server/app.ts';
 import { createContext, type ServerContext } from '../../server/context.ts';
 import { register as registerHistory, sectionHistory } from '../../server/history.ts';
 import { createRunEngine, type RunEngine } from '../../server/runs/engine.ts';
-import { parseAll } from '../../server/runs/parsers.ts';
+import { tmpdir } from 'node:os';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { RunStore, newRunId } from '../../server/runs/store.ts';
+import { createClaudeParser, firstLine, parseAll } from '../../server/runs/parsers.ts';
 import { engineFor, register as registerRuns } from '../../server/runs/routes.ts';
 import { watchSpec, type SpecWatcher } from '../../server/workspace.ts';
 import type { TestWorkspace } from '../../server/test/helpers.ts';
@@ -286,6 +289,36 @@ export function registerServerBenchmarks(): void {
   }
 
   group('a run streaming a large output', () => {
+    bench('live usage after each of 1,000 Claude messages', function* () {
+      const lines = Array.from({ length: 1000 }, (_, id) =>
+        JSON.stringify({ type: 'assistant', message: { id: String(id), usage: { input_tokens: id } } })
+      );
+      yield () => {
+        const parser = createClaudeParser();
+        for (const line of lines) {
+          parser.feed(line);
+          parser.usage();
+        }
+      };
+    });
+
+    bench('first line of 2 MiB', function* () {
+      const output = ('x'.repeat(127) + '\n').repeat(16384);
+      yield () => firstLine(output);
+    });
+
+    bench('next sequence after 10,000 events', function* () {
+      const dir = mkdtempSync(join(tmpdir(), 'seq-'));
+      const store = () => new RunStore(dir, { worktreeDir: dir, stateDir: dir });
+      const id = newRunId();
+      try {
+        writeFileSync(store().paths(id).events, Array.from({ length: 10000 }, (_, seq) => JSON.stringify({ seq }) + '\n').join(''));
+        yield () => store().nextSeq(id);
+      } finally {
+        rmSync(dir, { recursive: true });
+      }
+    });
+
     bench('parse 10,000 lines of claude-stream-json', function* () {
       const claude = claudeLines(10_000).join('\n');
       yield () => {

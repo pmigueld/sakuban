@@ -96,7 +96,7 @@ describe.skipIf(skip)('the compiled desktop helper', () => {
         if (message.event === 'ready') done(message as unknown as Helper['ready']);
         else fail(new Error(message.message ?? 'the helper did not start'));
       });
-      child.on('exit', (code) => fail(new Error(`the helper exited with ${code} before it was ready`)));
+      child.on('close', (code) => fail(new Error(`the helper exited with ${code} before it was ready`)));
     });
 
     const call: Helper['call'] = (method, path, body, token = secret) =>

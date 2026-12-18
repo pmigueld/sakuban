@@ -5,8 +5,10 @@ import { openRun, setVerdict, setView, toggleCompare } from '../../store/actions
 import { useApp } from '../../store/store';
 import { SpecProvider } from '../../store/specContext';
 import { formatDuration, formatExact, formatTokens, plural } from '../../lib/format';
-import { endingLabel, runDurationMs, runLabel } from '../../lib/runs';
+import { endingLabel, isActive, runDurationMs, runLabel } from '../../lib/runs';
 import { Button } from '../../ui/Button';
+import { Segmented } from '../../ui/Segmented';
+import { Select } from '../../ui/Select';
 import { Meter } from '../../ui/Meter';
 import { InlineMarkdown, Markdown } from '../document/Markdown';
 import { RunFileDiff } from '../runs/RunFileDiff';
@@ -58,6 +60,62 @@ function FileDiff({ run, path, changed }: { run: Run; path: string; changed: boo
   return <RunFileDiff runId={run.id} path={path} scope="code" />;
 }
 
+function BetweenRuns({ runs, path }: { runs: Run[]; path: string | null }) {
+  const [pair, setPair] = useState([runs[0].id, runs[1].id]);
+  const selectedFrom = runs.find((run) => run.id === pair[0]);
+  const selectedTo = runs.find((run) => run.id === pair[1]);
+  const from = selectedFrom ?? runs.find((run) => run !== selectedTo)!;
+  const to = selectedTo ?? runs.find((run) => run !== from)!;
+  if (!selectedFrom || !selectedTo) setPair([from.id, to.id]);
+
+  if (!path) return <p className="text-[12.5px] text-ink-3" style={{ gridColumn: '2 / -1', gridRow: 4 }}>No files to show.</p>;
+
+  const labels = runs.map(runLabel);
+  const options = labels.map((label, index) => ({
+    value: runs[index].id,
+    label: labels.indexOf(label) === labels.lastIndexOf(label) ? label : `${index + 1} · ${label}`,
+  }));
+
+  function selector(label: string, selected: Run, other: Run, choose: (id: string) => void) {
+    return (
+      <div className="flex items-center gap-2">
+        <span>{label}</span>
+        <Select
+          size="sm"
+          label={label}
+          value={selected.id}
+          onValueChange={choose}
+          options={options.filter((option) => option.value !== other.id)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-w-0 space-y-2 text-[12.5px] text-ink-2" style={{ gridColumn: '2 / -1', gridRow: 4 }}>
+      <div className="flex flex-wrap gap-4">
+        {selector('From', from, to, (id) => setPair([id, to.id]))}
+        {selector('To', to, from, (id) => setPair([from.id, id]))}
+      </div>
+      {from.baseCommit && to.baseCommit && from.baseCommit !== to.baseCommit && (
+        <p className="text-warn">These runs started from different commits, so the difference includes changes made between those commits.</p>
+      )}
+      <div className="ui-label truncate" title={path}>{path}</div>
+      {isActive(from) || isActive(to) ? (
+        <p>Available once both runs have ended.</p>
+      ) : (
+        <RunFileDiff
+          runId={to.id}
+          against={from.id}
+          path={path}
+          scope="code"
+          revision={`${from.outcome?.headCommit ?? ''}:${to.outcome?.headCommit ?? ''}`}
+        />
+      )}
+    </div>
+  );
+}
+
 export function CompareView({ readOnly }: { readOnly: boolean }) {
   const spec = useApp((s) => s.spec);
   const allRuns = useApp((s) => s.runs);
@@ -72,6 +130,7 @@ export function CompareView({ readOnly }: { readOnly: boolean }) {
   const mixedRevisions = new Set(runs.map((run) => run.revision)).size > 1;
   const files = useMemo(() => unionFiles(runs), [runs]);
   const peak = useMemo(() => peakTokens(runs), [runs]);
+  const [mode, setMode] = useState<'each' | 'between'>('each');
   const [path, setPath] = useState<string | null>(null);
   const activePath = path !== null && files.some((f) => f.path === path) ? path : (files[0]?.path ?? null);
 
@@ -110,10 +169,10 @@ export function CompareView({ readOnly }: { readOnly: boolean }) {
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto">
-          <div className="grid gap-x-4 px-4 pb-16 pt-4" style={{ gridTemplateColumns: columns, gridTemplateRows: 'auto auto auto', minWidth }}>
+          <div className="grid gap-x-4 px-4 pb-16 pt-4" style={{ gridTemplateColumns: columns, minWidth }}>
             <div
               className="compare-pinned sticky left-0 top-4 z-10 flex max-h-[calc(100dvh-8.5rem)] flex-col self-start pr-4"
-              style={{ gridRow: '1 / span 3', gridColumn: 1 }}
+              style={{ gridRow: '1 / span 4', gridColumn: 1 }}
             >
               <div className="ui-label mb-2">The specification</div>
               {section && chapter ? (
@@ -223,8 +282,21 @@ export function CompareView({ readOnly }: { readOnly: boolean }) {
               </div>
             ))}
 
-            {runs.map((run, index) => (
-              <div key={`diff:${run.id}`} className="min-w-0 pt-5" style={{ gridRow: 3, gridColumn: index + 2 }}>
+            <div className="flex gap-1.5 pb-2 pt-5" style={{ gridColumn: '2 / -1', gridRow: 3 }}>
+              <Segmented<'each' | 'between'>
+                size="sm"
+                label="File comparison"
+                value={mode}
+                onValueChange={setMode}
+                options={[
+                  { value: 'each', label: 'Each run' },
+                  { value: 'between', label: 'Between two runs' },
+                ]}
+              />
+            </div>
+
+            {mode === 'between' ? <BetweenRuns runs={runs} path={activePath} /> : runs.map((run, index) => (
+              <div key={`diff:${run.id}`} className="min-w-0" style={{ gridRow: 4, gridColumn: index + 2 }}>
                 <div className="ui-label mb-1.5 truncate" title={activePath ?? undefined}>
                   {activePath ?? 'Changes'}
                 </div>

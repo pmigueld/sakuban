@@ -1,11 +1,11 @@
-import { describe, expect, it, vi } from 'bun:test';
+import { describe, expect, it, mock, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import fc from 'fast-check';
 import type { Run, WriteFileRequest } from '../../core';
 import { hashText } from '../../core';
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => ({
+mock.module('../../api/client', () => ({
   ...real,
   api: { ...real.api, writeFile: vi.fn(), renameFile: vi.fn(), runs: vi.fn(), agents: vi.fn(), startRuns: vi.fn() },
 }));

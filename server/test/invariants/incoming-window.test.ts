@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 
 type SchedulerLike = {
   scheduleFunction: <A extends unknown[], R>(task: (...args: A) => R | Promise<R>) => (...args: A) => Promise<R>;
@@ -27,7 +27,7 @@ for (const name of fsNames) {
   };
 }
 
-vi.mock('node:fs/promises', () => fsWrapped);
+mock.module('node:fs/promises', () => fsWrapped);
 
 import { hashText } from '../../../src/core/hash.ts';
 import type { ServerEvent } from '../../../src/core/types.ts';

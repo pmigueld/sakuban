@@ -1,10 +1,10 @@
 import fc from 'fast-check';
 import { cleanup, render } from '@testing-library/react';
-import { describe, expect, test, vi } from 'bun:test';
+import { describe, expect, test, mock, vi } from 'bun:test';
 
 
 const realActions = { ...(await import('../../store/actions')) };
-vi.mock('../../store/actions', () => ({
+mock.module('../../store/actions', () => ({
   ...realActions,
   loadWorkspace: vi.fn(async () => undefined),
   connect: vi.fn(() => () => undefined),

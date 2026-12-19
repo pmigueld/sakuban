@@ -1,5 +1,5 @@
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { mocked, stubGlobal, unstubAllGlobals } from '../mocks';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { hashText, type SpecFileData } from '../../core';
@@ -9,7 +9,7 @@ import { dropSection } from '../../store/actions';
 import { getState, resetState, setFiles } from '../../store/store';
 
 const realActions = { ...(await import('../../store/actions')) };
-vi.mock('../../store/actions', () => ({ ...realActions, dropSection: vi.fn(async () => true) }));
+mock.module('../../store/actions', () => ({ ...realActions, dropSection: vi.fn(async () => true) }));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 

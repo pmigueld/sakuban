@@ -1,6 +1,6 @@
 import { cleanup, render } from '@testing-library/react';
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import type { AgentInfo, RunsAvailability, SpecFileData } from '../../core';
 import { hashText } from '../../core';
 
@@ -12,7 +12,7 @@ const mocks = ({
 });
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => {
+mock.module('../../api/client', () => {
   return {
     ...real,
     api: { ...real.api, workspace: mocks.workspace, runs: mocks.runs, agents: mocks.agents },

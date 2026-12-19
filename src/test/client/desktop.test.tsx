@@ -8,7 +8,7 @@ const shell = ({
   channels: [] as Array<{ onmessage: (message: unknown) => void }>,
 });
 
-vi.mock('@tauri-apps/api/core', () => ({
+mock.module('@tauri-apps/api/core', () => ({
   invoke: shell.invoke,
   Channel: class {
     onmessage: (message: unknown) => void = () => undefined;

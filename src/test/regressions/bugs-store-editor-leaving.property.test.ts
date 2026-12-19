@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'bun:test';
+import { describe, expect, it, mock, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import fc from 'fast-check';
 import type { Run, WriteFileRequest } from '../../core';
@@ -6,7 +6,7 @@ import { parseHeadingLine } from '../../core';
 import { draftSource, firstChapterSource, openSection, titleText } from '../../lib/sectionDraft';
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => ({ ...real, api: { ...real.api, writeFile: vi.fn(), startRuns: vi.fn() } }));
+mock.module('../../api/client', () => ({ ...real, api: { ...real.api, writeFile: vi.fn(), startRuns: vi.fn() } }));
 
 import { api } from '../../api/client';
 import { openRawChapter, openRun, select, setView, startEditing } from '../../store/actions';

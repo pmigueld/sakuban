@@ -5,7 +5,7 @@ import { Contents } from '../../features/contents/Contents';
 import { runDrift } from '../../features/runs/RunBits';
 import { activeRunMenu, runBadges, sectionRunSelector } from '../../lib/runSelectors';
 import fc from 'fast-check';
-import { vi } from 'bun:test';
+import { mock, vi } from 'bun:test';
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -20,7 +20,7 @@ import { getState, resetState, setFiles, setState } from '../../store/store';
 import { Checkbox } from '../../ui/Checkbox';
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => {
+mock.module('../../api/client', () => {
   const never = () => new Promise<never>(() => {});
   return {
     ...real,

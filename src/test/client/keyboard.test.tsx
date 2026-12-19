@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { SpecFileData, hashText } from '../../core';
@@ -6,7 +6,7 @@ import { useKeyboard } from '../../features/shell/useKeyboard';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
 const real = { ...(await import('../../store/actions')) };
-vi.mock('../../store/actions', () => {
+mock.module('../../store/actions', () => {
   return { ...real, undo: vi.fn(() => Promise.resolve(false)), redo: vi.fn(() => Promise.resolve(false)) };
 });
 import { redo, undo } from '../../store/actions';

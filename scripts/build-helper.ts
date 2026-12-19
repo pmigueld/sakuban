@@ -48,7 +48,7 @@ const piExtension = await Bun.file(join(root, 'server', 'agents', 'pi-container-
 
 const build = Bun.spawnSync(
   [
-    process.execPath, 'build', '--compile', '--minify', ...NO_AUTOLOAD, `--target=${bunTarget}`,
+    process.execPath, 'build', '--compile', '--trim', '--minify', ...NO_AUTOLOAD, `--target=${bunTarget}`,
     '--define', `SAKUBAN_PI_EXTENSION=${JSON.stringify(piExtension)}`,
     join(root, 'server', 'desktop.ts'), '--outfile', outFile,
   ],

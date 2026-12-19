@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Run, SpecFileData, hashText } from '../../core';
@@ -8,7 +8,7 @@ import { getState, resetState, setFiles, setState } from '../../store/store';
 const mocks = ({ renameChapter: vi.fn(), deleteChapter: vi.fn() });
 
 const real = { ...(await import('../../store/actions')) };
-vi.mock('../../store/actions', () => ({
+mock.module('../../store/actions', () => ({
   ...real,
   renameChapter: mocks.renameChapter,
   deleteChapter: mocks.deleteChapter,

@@ -1,5 +1,5 @@
 import fc from 'fast-check';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createActor } from 'xstate';
@@ -11,10 +11,10 @@ import { editSessionMachine } from '../../store/editSessionMachine';
 import { getState, resetState, setFiles } from '../../store/store';
 
 const realClient = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => ({ ...realClient, api: { ...realClient.api, writeFile: vi.fn() } }));
+mock.module('../../api/client', () => ({ ...realClient, api: { ...realClient.api, writeFile: vi.fn() } }));
 
 const realActions = { ...(await import('../../store/actions')) };
-vi.mock('../../store/actions', () => ({
+mock.module('../../store/actions', () => ({
   ...realActions,
   loadWorkspace: vi.fn(async () => undefined),
   connect: vi.fn(() => () => undefined),

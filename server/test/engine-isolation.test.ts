@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, describe, expect, it, mock } from 'bun:test';
 import type { Run, RunIsolation } from '../../src/core/types.ts';
 import { createApp } from '../app.ts';
 import { createContext, type ServerContext } from '../context.ts';
@@ -15,7 +15,7 @@ import { newRunId } from '../runs/store.ts';
 import { finished, installFakeClaude, makeWorkspace, waitFor, type TestWorkspace } from './helpers.ts';
 
 const isolationActual = { ...(await import('../isolation.ts')) };
-vi.mock('../isolation.ts', () => ({
+mock.module('../isolation.ts', () => ({
   ...isolationActual,
   isolationProblem: async () => null,
 }));
@@ -26,7 +26,7 @@ const execFile = ((...args: unknown[]) => {
   if (spawnFailure.error) throw spawnFailure.error;
   return (childProcessActual.execFile as (...rest: unknown[]) => unknown)(...args);
 }) as typeof childProcessActual.execFile;
-vi.mock('node:child_process', () => ({ ...childProcessActual, execFile }));
+mock.module('node:child_process', () => ({ ...childProcessActual, execFile }));
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {

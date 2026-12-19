@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import { act, cleanup, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -8,7 +8,7 @@ import { CompareView } from '../../features/compare/CompareView';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => ({ ...real, api: { ...real.api, runDiff: vi.fn() } }));
+mock.module('../../api/client', () => ({ ...real, api: { ...real.api, runDiff: vi.fn() } }));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 

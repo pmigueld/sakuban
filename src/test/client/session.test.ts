@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'bun:test';
+import { beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { createActor, fromCallback, fromPromise } from 'xstate';
 import type { AgentInfo, Run, ServerEvent, SpecFileData, WorkspaceSnapshot } from '../../core';
 import { emptyUsage, hashText } from '../../core';
@@ -14,7 +14,7 @@ const mocks = ({
 });
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => {
+mock.module('../../api/client', () => {
   return {
     ...real,
     api: { ...real.api, workspace: mocks.workspace, checkpoint: mocks.checkpoint, runs: mocks.runs, agents: mocks.agents },

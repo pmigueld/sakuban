@@ -1,11 +1,11 @@
 import fc from 'fast-check';
-import { beforeEach, describe, expect, it, vi } from 'bun:test';
+import { beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import type { SpecFileData, WriteFileRequest } from '../../core';
 import { hashText } from '../../core';
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => ({
+mock.module('../../api/client', () => ({
   ...real,
   api: { ...real.api, writeFile: vi.fn(), workspace: vi.fn(), runs: vi.fn(), agents: vi.fn() },
 }));

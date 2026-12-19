@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { act, type ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, describe, expect, it, mock, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -17,7 +17,7 @@ import * as actions from '../../store/actions';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
 const realActions = { ...(await import('../../store/actions')) };
-vi.mock('../../store/actions', () => ({
+mock.module('../../store/actions', () => ({
   ...realActions,
   addSection: vi.fn(async () => undefined),
   addSectionAbove: vi.fn(async () => undefined),

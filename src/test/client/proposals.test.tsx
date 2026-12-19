@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { Run, SpecFileData, hashText } from '../../core';
@@ -7,7 +7,7 @@ import { Proposals } from '../../features/margin/Proposals';
 import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => ({
+mock.module('../../api/client', () => ({
   ...real,
   api: { ...real.api, runProposals: vi.fn(), decideProposal: vi.fn(), writeFile: vi.fn(), deleteFile: vi.fn() },
 }));

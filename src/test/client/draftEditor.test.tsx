@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createActor, fromPromise } from 'xstate';
 import { NEW_SECTION_TITLE, SpecFileData, hashText } from '../../core';
@@ -9,7 +9,7 @@ import { resetState, setFiles } from '../../store/store';
 
 const mocks = ({ ensureMarker: vi.fn() });
 
-vi.mock('../../store/actions', () => ({ ensureMarker: mocks.ensureMarker }));
+mock.module('../../store/actions', () => ({ ensureMarker: mocks.ensureMarker }));
 
 const file = (path: string, content: string): SpecFileData => ({ path, content, hash: hashText(content), mtimeMs: 0 });
 

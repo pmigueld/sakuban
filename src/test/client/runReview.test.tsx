@@ -1,5 +1,5 @@
 import { Profiler } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, expect, it, mock, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { api, subscribeToServer } from '../../api/client';
@@ -12,7 +12,7 @@ import { handleServerEvent, connect, loadWorkspace, openRun, resetSession } from
 import { getState, resetState, setFiles, setState, useApp } from '../../store/store';
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => ({
+mock.module('../../api/client', () => ({
   ...real,
   api: { workspace: vi.fn(), agents: vi.fn(), runs: vi.fn(), runEvents: vi.fn(), writeFile: vi.fn(), decideProposal: vi.fn() },
   subscribeToServer: vi.fn(() => () => {}),

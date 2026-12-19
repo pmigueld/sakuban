@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import { Profiler } from 'react';
 import { act, cleanup, render, waitFor, within } from '@testing-library/react';
@@ -9,7 +9,7 @@ import { ChapterIncoming, IncomingNewChapters, IncomingSection, SectionIncomingB
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => ({
+mock.module('../../api/client', () => ({
   ...real,
   api: { ...real.api, incoming: vi.fn(), decideIncoming: vi.fn(), writeFile: vi.fn(), deleteFile: vi.fn() },
 }));

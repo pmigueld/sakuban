@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, expect, it, mock, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { api } from '../../api/client';
@@ -8,7 +8,7 @@ import { reorderSection, resetSession, startEditing } from '../../store/actions'
 import { getState, resetState, setFiles } from '../../store/store';
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => ({
+mock.module('../../api/client', () => ({
   ...real,
   api: { writeFile: vi.fn(), workspace: vi.fn(), agents: vi.fn(), runs: vi.fn() },
   subscribeToServer: vi.fn(() => () => {}),

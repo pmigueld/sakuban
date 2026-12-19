@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'bun:test';
+import { beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import fc from 'fast-check';
 import type { Run, RunStatus, ServerEvent, SpecFileData, WorkspaceSnapshot } from '../../core';
 import { emptyUsage, parseChapter } from '../../core';
@@ -6,7 +6,7 @@ import { emptyUsage, parseChapter } from '../../core';
 const mocks = ({ workspace: vi.fn(), runs: vi.fn(), agents: vi.fn(), subscribe: vi.fn() });
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => {
+mock.module('../../api/client', () => {
   return {
     ...real,
     api: { ...real.api, workspace: mocks.workspace, runs: mocks.runs, agents: mocks.agents, writeFile: vi.fn() },

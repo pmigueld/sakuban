@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'bun:test';
+import { beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { mocked } from '../mocks';
 import type { SpecFileData, WriteFileRequest } from '../../core';
 import { hashText, sectionSource } from '../../core';
 
 const real = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => {
+mock.module('../../api/client', () => {
   return { ...real, api: { ...real.api, writeFile: vi.fn() } };
 });
 

@@ -1,5 +1,5 @@
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { mocked, unstubAllGlobals } from '../mocks';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { hashText, type Run, type SpecFileData } from '../../core';
@@ -9,12 +9,12 @@ import { move, moveInColumn } from '../../store/actions';
 import { getState, resetState, setFiles, setState } from '../../store/store';
 
 const realActions = { ...(await import('../../store/actions')) };
-vi.mock('../../store/actions', () => ({ ...realActions, dropSection: vi.fn(async () => true) }));
+mock.module('../../store/actions', () => ({ ...realActions, dropSection: vi.fn(async () => true) }));
 
 import { dropSection } from '../../store/actions';
 
 const realClient = { ...(await import('../../api/client')) };
-vi.mock('../../api/client', () => ({ ...realClient, api: { ...realClient.api, writeFile: vi.fn() } }));
+mock.module('../../api/client', () => ({ ...realClient, api: { ...realClient.api, writeFile: vi.fn() } }));
 
 import { api } from '../../api/client';
 

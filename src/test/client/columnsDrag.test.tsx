@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, vi } from 'bun:test';
 import { mocked, stubGlobal, unstubAllGlobals } from '../mocks';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { SpecFileData, hashText } from '../../core';
@@ -7,7 +7,7 @@ import { dropSection } from '../../store/actions';
 import { getState, resetState, setFiles } from '../../store/store';
 
 const real = { ...(await import('../../store/actions')) };
-vi.mock('../../store/actions', () => {
+mock.module('../../store/actions', () => {
   return { ...real, dropSection: vi.fn(async () => true) };
 });
 

@@ -28,7 +28,7 @@ Each view is shown in each of Modern's three sets of colours (Neutral, Catppucci
 
 ## Run it
 
-Requires [Bun](https://bun.sh) and git, on macOS or Linux. Windows is not supported yet. The Bun version is pinned to 1.4.4 in `package.json`; use that one, because Bun 1.3.10 rewrites the lockfile.
+Requires [Bun](https://bun.sh) and git, on macOS or Linux. Windows is not supported yet. The Bun version is pinned to 1.5.0 in `package.json`; use that one, because Bun 1.3.10 rewrites the lockfile.
 
 | System | Install first |
 | --- | --- |

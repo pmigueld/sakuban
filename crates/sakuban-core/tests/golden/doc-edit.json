@@ -149,6 +149,37 @@
   "286bf7f109297e58",
   "9e4e8bac9a78bc83"
  ],
+ "returns": {
+  "alphabet": [
+   "# A",
+   "# A\r",
+   "## B",
+   "text",
+   "",
+   "\r",
+   "text\r"
+  ],
+  "edits": [
+   "78612edbdca7febc",
+   "677a0fa6bf5c62e8",
+   "38e24df2192f1bab",
+   "f5fb872f8911ad9c",
+   "9306d58dacb53b9c",
+   "74d5e761297fc187",
+   "049d0e370341804f",
+   "5e9e9fe8dde397bc"
+  ],
+  "relocations": [
+   "e70729e38995b397",
+   "3d17f441d0d26663",
+   "1e009fbfb73f2f80",
+   "676a67597a096928",
+   "e003e343608efed8",
+   "fc4de1dd691c738e",
+   "17ca4e6322f78e77",
+   "1be72d92aca9abfe"
+  ]
+ },
  "named": [
   [
    [

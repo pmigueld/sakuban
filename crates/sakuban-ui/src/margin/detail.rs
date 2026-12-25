@@ -330,7 +330,7 @@ pub(super) fn body(l: L, s: &AppState, r: &Run) -> El {
             _ => out.child(note(l, "Loading…")),
         },
         Tab::Log => out.child(log(l, s, r)),
-        Tab::Proposals => out.child(note(l, "Reading proposals…")),
+        Tab::Proposals => out.child(proposals::body(l, s, r, d.proposals.shown(&r.id), may)),
         Tab::Changes => {
             if count == 0 {
                 return out.child(note(l, "No files changed."));

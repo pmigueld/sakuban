@@ -2,6 +2,7 @@ mod detail;
 mod history;
 mod launch;
 mod list;
+mod proposals;
 use crate::{
     kit::{self, Size, choice},
     state::{AppState, MarginTab, View},
@@ -17,6 +18,7 @@ pub struct State {
     history: history::History,
     launcher: launch::Launcher,
     detail: detail::Detail,
+    reviews: proposals::Reviews,
     now: i64,
 }
 

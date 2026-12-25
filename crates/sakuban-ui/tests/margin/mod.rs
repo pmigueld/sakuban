@@ -104,3 +104,22 @@ fn inspect_archived_run() {
     w.click("detail-back");
     assert!(w.app.state.open_run.is_none());
 }
+#[test]
+fn review_section_change() {
+    use sakuban_core::{ProposalFile, Reply, RunMode};
+    let mut w = runs();
+    w.act(|s, _| s.run_mode = RunMode::Execute);
+    w.fake.plan(
+        |r| matches!(r, Request::RunProposals { .. }),
+        Ok(Reply::Proposals(vec![ProposalFile {
+            path: FILES[0].0.into(),
+            base: Some(FILES[0].1.into()),
+            proposed: Some(FILES[0].1.replace("Books.", "New books.")),
+        }])),
+    );
+    w.click("margin-run-0");
+    w.click("detail-tabs-2");
+    w.click("proposal-accept-0");
+    assert!(w.fake.on_disk(FILES[0].0).unwrap().contains("New books."));
+    assert_eq!(w.fake.count(|r| matches!(r, Request::DecideProposal { .. })), 1);
+}

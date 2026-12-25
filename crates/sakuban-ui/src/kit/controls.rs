@@ -393,16 +393,17 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
     strip
 }
 
-fn toggle(
-    look: &Look,
+struct Toggle {
     key: String,
     role: &'static str,
     label: String,
     on: bool,
     disabled: bool,
     part: El,
-    act: impl Fn(&mut AppState, &mut Tx) + 'static,
-) -> El {
+}
+
+fn toggle(look: &Look, toggle: Toggle, act: impl Fn(&mut AppState, &mut Tx) + 'static) -> El {
+    let Toggle { key, role, label, on, disabled, part } = toggle;
     let row = row()
         .key(key)
         .role(role)
@@ -435,7 +436,7 @@ pub fn switch(
         .fill(if on { c.primary } else { c.track })
         .border(1.0, if on { c.primary } else { c.well_border })
         .child(thumb.offset(if on { 12.0 } else { 0.0 }, 0.0).offset_motion(SLIDE));
-    toggle(look, key.into(), "switch", label.into(), on, disabled, track, move |state, tx| on_change(state, !on, tx))
+    toggle(look, Toggle { key: key.into(), role: "switch", label: label.into(), on, disabled, part: track }, move |state, tx| on_change(state, !on, tx))
 }
 
 pub fn checkbox(
@@ -454,5 +455,7 @@ pub fn checkbox(
         .fill(if checked { c.primary } else { c.well })
         .border(1.0, if checked { c.primary } else { c.well_border })
         .children(checked.then(|| icon(&icons::CHECK, 12.0).color(c.on_accent)));
-    toggle(look, key.into(), "checkbox", label.into(), checked, disabled, square, move |state, tx| on_change(state, !checked, tx))
+    toggle(look, Toggle { key: key.into(), role: "checkbox", label: label.into(), on: checked, disabled, part: square }, move |state, tx| {
+        on_change(state, !checked, tx)
+    })
 }

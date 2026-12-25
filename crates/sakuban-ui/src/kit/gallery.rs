@@ -22,7 +22,7 @@ pub enum Page {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Board {
+enum Shown {
     #[default]
     List,
     Grid,
@@ -31,7 +31,7 @@ enum Board {
 
 pub(super) struct Gallery {
     page: Page,
-    board: Board,
+    board: Shown,
     texts: BTreeMap<&'static str, TextEdit>,
     role: String,
     on: bool,
@@ -60,7 +60,7 @@ impl Default for Gallery {
     fn default() -> Self {
         Self {
             page: Page::default(),
-            board: Board::default(),
+            board: Shown::default(),
             texts: TEXTS.iter().map(|(key, text)| (*key, TextEdit::new(*text))).collect(),
             role: "viewer".into(),
             on: false,
@@ -154,11 +154,11 @@ fn said(answer: &'static str) -> impl Fn(&mut AppState, &mut Tx) + 'static {
     move |state, _| state.kit_ui.gallery().answer = answer
 }
 
-fn boards() -> Vec<Choice<Board>> {
-    vec![choice(Board::List, "List"), choice(Board::Grid, "Grid"), choice(Board::Board, "Board").tip("Show as a board")]
+fn boards() -> Vec<Choice<Shown>> {
+    vec![choice(Shown::List, "List"), choice(Shown::Grid, "Grid"), choice(Shown::Board, "Board").tip("Show as a board")]
 }
 
-fn set_board(state: &mut AppState, board: Board, _: &mut Tx) {
+fn set_board(state: &mut AppState, board: Shown, _: &mut Tx) {
     state.kit_ui.gallery().board = board;
 }
 

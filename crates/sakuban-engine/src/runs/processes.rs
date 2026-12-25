@@ -1,5 +1,8 @@
 use std::process::{Command, Stdio};
 
+#[cfg(unix)]
+use crate::process;
+
 pub fn start_time(pid: u32, fixed_wording: bool) -> Option<String> {
     let mut command = Command::new("ps");
     command.args(["-o", "lstart=", "-p", &pid.to_string()]).stdin(Stdio::null()).stderr(Stdio::null());
@@ -30,6 +33,41 @@ pub fn exists(pid: u32) -> bool {
 
 #[cfg(not(unix))]
 pub fn exists(_pid: u32) -> bool {
+    false
+}
+
+#[cfg(unix)]
+pub fn detach(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    unsafe {
+        command.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+    }
+}
+
+#[cfg(not(unix))]
+pub fn detach(_command: &mut Command) {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    Stop,
+    Kill,
+}
+
+#[cfg(unix)]
+pub fn ask_group(pid: u32, ask: Ask) {
+    process::signal_group(pid, if ask == Ask::Stop { libc::SIGTERM } else { libc::SIGKILL });
+}
+
+#[cfg(unix)]
+pub fn group_alive(pid: u32) -> bool {
+    process::group_alive(pid)
+}
+
+#[cfg(not(unix))]
+pub fn ask_group(_pid: u32, _ask: Ask) {}
+
+#[cfg(not(unix))]
+pub fn group_alive(_pid: u32) -> bool {
     false
 }
 

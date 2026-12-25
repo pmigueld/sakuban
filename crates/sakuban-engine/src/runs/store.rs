@@ -434,9 +434,7 @@ impl RunStore {
     pub fn next_seq(&mut self, id: &str) -> Fallible<u64> {
         let last = match self.sequences.get(id) {
             Some(last) => *last,
-            None => {
-                last_sequence(&self.paths(id)?.events).unwrap_or_else(|| self.read_events(id).iter().map(|event| event.seq).max().unwrap_or(0))
-            }
+            None => last_sequence(&self.paths(id)?.events).unwrap_or_else(|| self.read_events(id).iter().map(|event| event.seq).max().unwrap_or(0)),
         };
         self.sequences.insert(id.to_owned(), last + 1);
         Ok(last + 1)

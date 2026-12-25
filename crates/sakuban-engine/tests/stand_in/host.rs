@@ -39,6 +39,10 @@ pub fn main(args: &[String]) -> i32 {
     let mut line = String::new();
     while std::io::stdin().read_line(&mut line).is_ok_and(|read| read > 0) {
         match line.trim() {
+            order if order.starts_with("resume ") => match engine.resume(&order[7..]) {
+                Ok(run) => println!("resumed {}", run.id),
+                Err(error) => println!("{error}"),
+            },
             order if order.starts_with("delete ") => match engine.delete_run(&order[7..]) {
                 Ok(()) => println!("deleted"),
                 Err(error) => println!("{}", error.to_string().replace('\n', " ")),

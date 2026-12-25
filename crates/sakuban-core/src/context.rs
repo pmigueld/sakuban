@@ -207,9 +207,9 @@ fn beneath(chapter: &Chapter, index: usize) -> &[Section] {
 
 fn pinned_context<'a>(ws: &'a SpecWorkspace, target: &Section, lineage: &[&Section], present: &HashSet<&str>) -> Pinned<'a> {
     let mut pinned = Pinned::default();
+    let on_the_way: HashSet<&str> = lineage.iter().copied().chain([target]).map(|section| section.chapter_key.as_str()).collect();
     for chapter in &ws.chapters {
-        let on_the_way = chapter.key == target.chapter_key || lineage.iter().any(|step| step.chapter_key == chapter.key);
-        if chapter.pinned && !on_the_way {
+        if chapter.pinned && !on_the_way.contains(chapter.key.as_str()) {
             let text = paragraphs([&chapter.preamble, &subtree_markdown(&chapter.sections)]);
             pinned.chapters.insert(&chapter.key);
             pinned.sections.extend(&chapter.sections);
@@ -249,7 +249,7 @@ impl<'a> References<'a> {
                         }
                     }
                     ResolvedLink::Chapter { chapter_key } if chapter_key != source.chapter_key && !pinned.contains(chapter_key.as_str()) => {
-                        if let Some(at) = ws.chapters.iter().position(|chapter| chapter.key == chapter_key) {
+                        if let Some(at) = ws.chapter_index(&chapter_key) {
                             found.chapters.insert(at, &ws.chapters[at]);
                         }
                     }

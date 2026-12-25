@@ -88,9 +88,9 @@ fn a_start_is_refused_when_the_specification_is_not_the_one_the_author_saw() {
     let seen = revision(&runs);
     bench.edit("spec/01-intro.md", "Build a feature.", "Build something else.");
     let start = |expected: &str| runs.start(GOALS, RunScope::Slice, &fakes(&["ok"]), Some(expected));
-    assert!(refusal(start(&seen)).contains("changed after the context was shown"));
-    assert!(runs.list().unwrap().is_empty());
     let current = revision(&runs);
+    assert_eq!(start(&seen).unwrap_err(), ApiError::Outdated { revision: current.clone() });
+    assert!(runs.list().unwrap().is_empty());
     let run = start(&current).unwrap().remove(0);
     assert_eq!(run.revision, current);
     runs.done(&run.id);

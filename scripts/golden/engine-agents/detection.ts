@@ -131,7 +131,7 @@ const PARENT = {
   CLAUDE_EFFORT: 'x', CLAUDE_CONFIG_DIR: '/claude', ANTHROPIC_API_KEY: 'theirs',
 };
 
-async function within<T>(env: Record<string, string | undefined>, work: () => Promise<T>): Promise<T> {
+export async function within<T>(env: Record<string, string | undefined>, work: () => Promise<T>): Promise<T> {
   const before = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   const put = (values: Record<string, string | undefined>) => {
     for (const [key, value] of Object.entries(values)) {

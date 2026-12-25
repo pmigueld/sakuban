@@ -97,3 +97,8 @@ The review is numbered 1 to 28. Whoever owns a finding first writes a test that 
 | 15 | store (the request), then desktop and web (fetching) |
 | 2, 8, 12, 21 | web |
 | 16, 26 | packaging |
+
+## Rules for the hosts (desktop and web)
+
+- **Opening a folder goes through the store.** Views call `store::open_another(state, tx, request)` and never send `ChooseFolder`, `OpenRecent` or `OpenFolder` themselves. It saves the open editor and waits for every write first. A host that learns of a folder by itself (the chooser returned, a folder was dropped on the icon, a second start named one) pushes `Inbound::Chosen(path)`; the store answers with `HostRequest::OpenFolder(path)`.
+- **Pictures.** Views draw Markdown with `markdown(..).pictures(state.pictures())`. A host that can fetch implements `Backend::fetch_picture(url) -> bool`, returns true, fetches in the background and always pushes `Inbound::Picture { url, result }`, also after a failure. It accepts https only, on every redirect too, sends no cookies or referrer, gives up within 60 seconds and stops at `PICTURE_BYTES`.

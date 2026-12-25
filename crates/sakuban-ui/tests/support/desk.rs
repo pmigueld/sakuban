@@ -1,6 +1,6 @@
 use rune::Tx;
 use sakuban_core::{Section, SpecFile};
-use sakuban_ui::{AppState, HostReply};
+use sakuban_ui::AppState;
 
 use super::fake::{Fake, shared};
 
@@ -28,7 +28,7 @@ impl Desk {
     }
 
     pub fn open_folder(&mut self, root: &str) {
-        self.fake.host_says(HostReply { open: Some(root.into()), ..HostReply::default() });
+        self.fake.opens(root);
         self.settle();
     }
 

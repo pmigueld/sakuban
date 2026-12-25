@@ -366,6 +366,65 @@ const checks = {
     return tab;
   },
 
+  async 'a page that cannot start says so in words'({ context }) {
+    const cases = [
+      [(route) => route.fulfill({ status: 404, body: '' }), /could not start\. Load the page again/],
+      [(route) => route.fulfill({ contentType: 'application/wasm', body: Buffer.from([0, 97, 115, 109, 1, 0, 0, 0, 255, 1, 0]) }), /too old for Sakuban/],
+    ];
+    for (const [answer, expected] of cases) {
+      const page = await context.newPage();
+      await page.route('**/app_bg.wasm*', answer);
+      await page.goto(site.address);
+      await page.waitForSelector('#status[data-failed]');
+      assert.match(await page.innerText('#message'), expected);
+      assert.equal(await page.isVisible('#status .slow'), false);
+      await page.close();
+    }
+    const old = await context.newPage();
+    await old.addInitScript(() => delete globalThis.WebAssembly);
+    await old.goto(site.address);
+    await old.waitForSelector('#status[data-failed]');
+    assert.match(await old.innerText('#message'), /cannot run Sakuban/);
+    await old.close();
+  },
+
+  async 'a program that stops says so and offers to load again'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    assert.equal(await tab.page.isVisible('#stopped'), false);
+    await tab.page.evaluate(() => window.dispatchEvent(new CustomEvent('runepanic', { detail: {} })));
+    assert.match(await tab.page.innerText('#stopped'), /Everything saved is safe/);
+    await tab.load(() => Promise.all([tab.page.waitForEvent('load'), tab.page.click('#stopped button')]));
+    assert.equal(await tab.page.isVisible('#stopped'), false);
+    return tab;
+  },
+
+  async 'the program is downloaded once'({ context }) {
+    const page = await context.newPage();
+    const asked = [];
+    page.on('request', (request) => asked.push(new URL(request.url()).pathname));
+    await page.goto(site.address);
+    await page.waitForFunction(() => window.sakubanProbe !== undefined);
+    await page.waitForTimeout(500);
+    assert.deepEqual(asked.filter((path) => path.endsWith('app_bg.wasm') || path.endsWith('app.js')).sort(), ['/app.js', '/app_bg.wasm']);
+  },
+
+  async 'the page names itself and everything it points at is there'({ context }) {
+    const tab = await Tab.open(context);
+    const named = await tab.page.evaluate(async () => {
+      const links = [...document.querySelectorAll('link[href], script[src], img[src]')].map((element) => element.href || element.src);
+      const manifest = await (await fetch(document.querySelector('link[rel=manifest]').href)).json();
+      const icons = manifest.icons.map((icon) => new URL(icon.src, location.href).href);
+      const missing = [];
+      for (const address of [...links, ...icons]) if (!(await fetch(address)).ok) missing.push(address);
+      return { missing, title: document.title, description: document.querySelector('meta[name=description]').content, unstamped: document.documentElement.outerHTML.match(/@[\w.]+@/g) };
+    });
+    assert.deepEqual([named.missing, named.unstamped], [[], null]);
+    assert.match(named.title, /^Sakuban/);
+    assert.match(named.description, /specification/);
+    return tab;
+  },
+
   async 'a real folder opens, is watched and opens again'({ context, engine }) {
     if (engine !== 'chromium') return 'only Chromium has a folder chooser';
     const tab = await Tab.open(context, withAPickedFolder);
@@ -471,7 +530,7 @@ for (const engine of wanted.split(',')) {
     try {
       const outcome = await Promise.race([check({ context, engine }), new Promise((_, reject) => setTimeout(() => reject(new Error('took over 60 s')), 60_000).unref())]);
       if (outcome instanceof Tab) assert.deepEqual(outcome.trouble, []);
-      console.log(outcome instanceof Tab ? `  ok    ${name}` : `  -     ${name}: ${outcome}`);
+      console.log(typeof outcome === 'string' ? `  -     ${name}: ${outcome}` : `  ok    ${name}`);
     } catch (error) {
       failures += 1;
       console.log(`  FAIL  ${name}\n        ${String(error.stack).split('\n').slice(0, 14).join('\n        ')}`);

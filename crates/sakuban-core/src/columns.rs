@@ -35,6 +35,13 @@ pub enum DropPreview {
     Allowed { from_level: u8, to_level: u8, parent_ref: Option<String> },
     Refused(Refusal),
     OtherChapter,
+    Gone,
+}
+
+impl DropPreview {
+    pub fn text(&self, _placement: Placement, _target_title: &str) -> String {
+        todo!()
+    }
 }
 
 pub fn build_columns(_spec: &SpecWorkspace) -> Vec<Column> {

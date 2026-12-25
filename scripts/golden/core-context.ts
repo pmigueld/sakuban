@@ -19,7 +19,7 @@ import {
   resolveMerge,
 } from '../../src/core';
 import { alignmentTargets, buildColumns, cardLights, columnNeighbor, withChildSlot } from '../../src/lib/columns';
-import { previewDrop } from '../../src/lib/drop';
+import { placementAt, previewDrop } from '../../src/lib/drop';
 
 const root = resolve(import.meta.dir, '..', '..');
 const out = join(root, 'crates', 'sakuban-core', 'tests', 'golden');
@@ -323,6 +323,18 @@ function describeColumns(ws: SpecWorkspace, limit: number) {
   };
 }
 
+function placementRows(): [number, number, string][] {
+  const letter = { before: 'B', after: 'A', child: 'C' } as const;
+  return [0, 1, 50, 100, 200, 256.5, 257, 257.5, 300, 640].flatMap((width) =>
+    [0, 1, 40, 64.5].map((height): [number, number, string] => {
+      const across = Array.from({ length: 4 * 90 }, (_, step) => width + 2 - step / 4);
+      const down = [-1, 0, height / 2 - 0.125, height / 2, height / 2 + 0.125, height, height + 1];
+      const box = { left: 0, top: 0, width, height };
+      return [width, height, down.map((y) => across.map((x) => letter[placementAt(box, x, y)]).join('')).join(' ')];
+    })
+  );
+}
+
 function columnsGolden(): void {
   const ws = buildWorkspace(spec.map((file) => fileOf(file.path, file.content)));
   const random = randomOf(5150);
@@ -330,7 +342,7 @@ function columnsGolden(): void {
     const files = randomFiles(random);
     return { files: files.map((file) => [file.path, file.content]), ...describeColumns(buildWorkspace(files), 0) };
   });
-  save('context-columns.json', { chapters: [describeColumns(ws, 100_000)], workspaces });
+  save('context-columns.json', { chapters: [describeColumns(ws, 100_000)], workspaces, placements: placementRows() });
 }
 
 const SHAPE_LINES = [

@@ -20,6 +20,30 @@ pub struct Capabilities {
 impl Capabilities {
     pub const DESKTOP: Self = Self { agents: true, git: true, queue: true, open_folder: true, browser_files: false };
     pub const BROWSER: Self = Self { agents: false, git: false, queue: false, open_folder: false, browser_files: true };
+
+    pub const fn answers(self, request: &Request) -> bool {
+        match request {
+            Request::Workspace | Request::WriteFile { .. } | Request::RenameFile { .. } | Request::DeleteFile { .. } => true,
+            Request::Incoming | Request::DecideIncoming { .. } => self.queue,
+            Request::History { .. } | Request::SectionHistory { .. } | Request::Checkpoint { .. } => self.git,
+            Request::Agents
+            | Request::Runs
+            | Request::StartRuns { .. }
+            | Request::RunContext { .. }
+            | Request::RunEvents { .. }
+            | Request::RunDiff { .. }
+            | Request::CancelRun { .. }
+            | Request::ContinueRun { .. }
+            | Request::ResumeRun { .. }
+            | Request::BringOutRun { .. }
+            | Request::SetVerdict { .. }
+            | Request::ApplyRun { .. }
+            | Request::RunProposals { .. }
+            | Request::DecideProposal { .. }
+            | Request::RemoveWorktree { .. }
+            | Request::DeleteRun { .. } => self.agents,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,10 +57,16 @@ pub enum HostRequest {
     StorePreference { key: String, value: String },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentFolder {
+    pub name: String,
+    pub path: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostReply {
     pub open: Option<String>,
-    pub recent: Vec<String>,
+    pub recent: Vec<RecentFolder>,
     pub problem: Option<String>,
     pub notice: Option<String>,
 }

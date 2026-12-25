@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use rune::{App, AppSpec};
 
-pub use backend::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Ticket};
+pub use backend::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, RecentFolder, Ticket};
 pub use state::AppState;
 
 pub const WINDOW_SIZE: (f32, f32) = (1360.0, 860.0);
@@ -30,6 +30,6 @@ pub fn app(backend: Rc<dyn Backend>, inbox: Inbox) -> App<AppState> {
         state.inbox.set_waker(waker.clone());
         state.waker = Some(waker);
     });
-    spec.poll = Some(|state: &mut AppState, _now, tx| state.receive(tx));
+    spec.poll = Some(|state: &mut AppState, now, tx| state.poll(now, tx));
     App::new(spec).init(move || AppState::new(backend, inbox))
 }

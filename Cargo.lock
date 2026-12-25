@@ -967,6 +967,7 @@ dependencies = [
  "rune",
  "sakuban-core",
  "sakuban-ui",
+ "serde",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",

@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use crate::parse::{file_name, parse_chapter, slugify, without_extension, without_number};
@@ -149,8 +149,12 @@ impl SpecWorkspace {
         (known.path == file.path && known.hash == file.hash && same_text()).then_some(at)
     }
 
+    pub(crate) fn chapter_index(&self, key: &str) -> Option<usize> {
+        self.links.by_key.get(key).copied()
+    }
+
     pub fn chapter(&self, key: &str) -> Option<&Arc<Chapter>> {
-        self.links.by_key.get(key).map(|at| &self.chapters[*at])
+        self.chapter_index(key).map(|at| &self.chapters[at])
     }
 
     pub fn section(&self, reference: &str) -> Option<&Section> {
@@ -209,11 +213,10 @@ impl SpecWorkspace {
 
     pub fn lineage(&self, section: &Section) -> Vec<LineageStep<'_>> {
         let Some(mut below) = self.chapter(&section.chapter_key) else { return Vec::new() };
-        let mut seen = vec![below.key.as_str()];
+        let mut seen = HashSet::from([below.key.as_str()]);
         let mut upwards = vec![self.steps_within(below, section)];
-        while let Some(parent) = self.chapter_parent(below).filter(|parent| !seen.contains(&parent.chapter_key.as_str())) {
+        while let Some(parent) = self.chapter_parent(below).filter(|parent| seen.insert(&parent.chapter_key)) {
             let Some(chapter) = self.chapter(&parent.chapter_key) else { break };
-            seen.push(&chapter.key);
             let mut steps = self.steps_within(chapter, parent);
             steps.push(LineageStep::Section(parent));
             upwards.push(steps);
@@ -291,13 +294,14 @@ impl SpecWorkspace {
     pub fn backlinks(&self) -> BTreeMap<String, Vec<String>> {
         let refs_repeat = self.by_ref.len() != self.order.len();
         let mut linkers: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut listed: HashSet<(&str, &str)> = HashSet::new();
         for (chapter, outbound) in (0..self.chapters.len()).map(|chapter| (&self.chapters[chapter], self.outbound(chapter))) {
             for (section, targets) in chapter.sections.iter().zip(outbound) {
                 let from = section.reference.as_str();
                 for target in targets {
-                    let sources = linkers.entry(&self.at(*target).reference).or_default();
-                    let listed = if refs_repeat { sources.contains(&from) } else { sources.last() == Some(&from) };
-                    if !listed {
+                    let to = self.at(*target).reference.as_str();
+                    let sources = linkers.entry(to).or_default();
+                    if sources.last() != Some(&from) && (!refs_repeat || listed.insert((to, from))) {
                         sources.push(from);
                     }
                 }

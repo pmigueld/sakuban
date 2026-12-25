@@ -267,7 +267,16 @@ function contextGolden(): void {
     return { files: files.map((file) => [file.path, file.content]), specDir: specDir ?? null, edited: [at, edited.content], rows };
   });
 
-  save('context-compile.json', { chapters, workspaces });
+  const twinFiles = [
+    ['a.MD', 'The first twin.\n\n# Shouted\n\n## Below'],
+    ['a.md', 'The second twin.\n\n# Quiet\n\nSee [[c]].'],
+    ['b.md', '---\nparent: "[[a#quiet]]"\n---\n# Reader\n\nSee [[c]], [[a]] and [[a.MD]].\n\n## Deeper\n\nSee [[a#shouted]] and [[a#quiet]].'],
+    ['c.md', '# Last\n\nSee [[a]] and [[b]].'],
+  ];
+  const twinSpec = buildWorkspace(twinFiles.map(([path, content]) => fileOf(path, content)));
+  const twinRows = twinSpec.sections.flatMap((section) => SCOPES.map((scope) => describeContext(twinSpec, section.ref, scope, undefined, { parts: 10_000, text: 10_000 })));
+
+  save('context-compile.json', { chapters, workspaces, twins: [{ files: twinFiles, rows: twinRows }] });
 }
 
 const PLACEMENTS: readonly Placement[] = ['before', 'after', 'child'];

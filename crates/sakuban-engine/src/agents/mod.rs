@@ -18,6 +18,7 @@ use crate::context::{AgentConfig, Context, ParserKind, PromptMode};
 use crate::parsers::AgentParser;
 use crate::parsers::js::{is_word, order_keys};
 
+pub(crate) use detect::private_folder;
 pub use detect::{find_executable, get_agent, list_agents};
 pub(crate) use remembered::Remembered;
 

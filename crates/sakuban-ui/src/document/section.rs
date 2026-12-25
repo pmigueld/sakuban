@@ -100,11 +100,12 @@ fn written(state: &AppState, look: &'static Look, section: &Section, selected: b
         .on_link(follow_link)
         .el();
     let heading = col().key("heading").role("heading").level(section.level.into()).grow(1.0).min_w(0.0).pt(above).pb(below).child(title);
-    col()
-        .w_full()
-        .min_w(0.0)
-        .child(row().w_full().items_baseline().gap(12.0).child(heading).child(meta(state, look, section, selected)))
-        .child(prose(state, look, &section.chapter_key, &section.body))
+    col().w_full().min_w(0.0).child(row().w_full().items_baseline().gap(12.0).child(heading).child(meta(state, look, section, selected))).child(prose(
+        state,
+        look,
+        &section.chapter_key,
+        &section.body,
+    ))
 }
 
 fn show_runs(state: &mut AppState, tx: &mut Tx, reference: &str) {

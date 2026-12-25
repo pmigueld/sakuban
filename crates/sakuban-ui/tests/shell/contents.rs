@@ -465,6 +465,14 @@ fn a_selection_made_elsewhere_is_scrolled_into_view() {
     window.act(|state, tx| store::select(state, tx, Some(&far(9, 4)), true));
     window.rest();
     assert!(in_view(&window, &row) && window.see(&row).is("selected"));
+
+    window.act(|state, tx| store::set_layout(state, tx, Layout::Page));
+    window.act(store::toggle_contents);
+    window.rest();
+    window.act(|state, tx| store::select(state, tx, Some(&far(4, 9)), true));
+    window.act(store::toggle_contents);
+    window.rest();
+    assert!(in_view(&window, &section(&far(4, 9))), "the column opens away from the selection");
 }
 
 #[test]

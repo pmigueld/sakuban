@@ -31,14 +31,26 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>, look: &'static Look) -> El 
     let width = super::canvas::column_width(cx.layout_size("waiting").map_or(window_width, |[width, _]| width));
     let note = || {
         let note = "Nothing is written here yet. Leave reading mode to write the first card.";
-        text(note).key("waiting-note").font(rune::TextStyle { line_height: 20.8, ..look.text.ui }).color(look.color.desk_ink).wrap().align(rune::Align::Center).max_w(352.0).px(24.0)
+        text(note)
+            .key("waiting-note")
+            .font(rune::TextStyle { line_height: 20.8, ..look.text.ui })
+            .color(look.color.desk_ink)
+            .wrap()
+            .align(rune::Align::Center)
+            .max_w(352.0)
+            .px(24.0)
     };
     let inside = match (state.read_only, waits(state)) {
         (true, _) => Some(row().w_full().justify_center().child(note())),
         (false, true) => Some(first_card(state, cx, look)),
         (false, false) => None,
     };
-    let column = col().key("column-0").w(width).h_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(col().w_full().min_h_frac(1.0).justify_center().py(32.0).children(inside));
+    let column = col()
+        .key("column-0")
+        .w(width)
+        .h_full()
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(col().w_full().min_h_frac(1.0).justify_center().py(32.0).children(inside));
     col()
         .key("waiting")
         .grow(1.0)

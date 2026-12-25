@@ -6,8 +6,7 @@ use crate::state::{AppState, DraftField};
 use crate::store::{self, EditSession, Editing};
 use crate::theme::Look;
 
-const CHANGED: &str =
-    "This file has changed on disk since you opened it, so saving will be refused. Copy what you wrote, discard, and edit again.";
+const CHANGED: &str = "This file has changed on disk since you opened it, so saving will be refused. Copy what you wrote, discard, and edit again.";
 
 pub(super) fn raw_editor(state: &AppState, look: &'static Look) -> El {
     let Some((session, key, base_hash)) = state.editing.as_ref().and_then(|session| match session.what() {

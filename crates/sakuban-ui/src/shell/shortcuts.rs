@@ -3,10 +3,9 @@ use sakuban_core::{MoveDirection, NavDirection};
 
 use super::switcher;
 use crate::columns;
+use crate::document::{self, SECTION_ACTIONS};
 use crate::state::{AppState, Layout, MarginTab, Overlay, Phase, View};
 use crate::store;
-
-const SECTION_ACTIONS: &str = "section-actions";
 
 macro_rules! groups {
     ($($group:ident = $name:literal,)+) => {
@@ -239,7 +238,7 @@ fn step(state: &mut AppState, tx: &mut Tx, page: NavDirection, column: MoveDirec
 fn follow_with_focus(state: &AppState, tx: &mut Tx) {
     match state.layout {
         Layout::Columns => columns::focus_selected(state, tx),
-        Layout::Page => {}
+        Layout::Page => document::focus_selected(state, tx),
     }
 }
 

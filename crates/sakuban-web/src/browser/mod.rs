@@ -422,7 +422,7 @@ impl Worker {
             Ok(desk) => desk,
             Err(problem) => return self.refuse(problem),
         };
-        if let Err(error) = desk.files().await {
+        if let Err(error) = desk.look().await {
             return self.refuse(error.text());
         }
         let document = folder.as_ref().map_or(THIS_BROWSER, |folder| &folder.id);

@@ -299,7 +299,9 @@ impl AppState {
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = self.receive(tx);
         changed |= store::expire_notices(self, now, tx);
-        for follow in [shell::follow, contents::follow, columns::follow, document::follow, margin::follow, compare::follow, incoming::follow] {
+        for follow in
+            [kit::follow, theme::follow, shell::follow, contents::follow, columns::follow, document::follow, margin::follow, compare::follow, incoming::follow]
+        {
             changed |= follow(self, now, tx);
         }
         self.show_address();

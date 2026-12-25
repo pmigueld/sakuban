@@ -2,13 +2,14 @@ use std::sync::OnceLock;
 
 use rune::{Color, Family, Shadow, TextStyle};
 use rune_kit::{
-    ButtonMetrics, BySize, CheckboxColors, DialogMetrics, FieldMetrics, FocusRingMetrics, IconButtonMetrics, Kit, MenuMetrics, PaletteFocus, PaletteSeed,
-    PopoverMetrics, PopupRowMetrics, Radius, StateColors,
+    ButtonMetrics, BySize, CheckboxColors, DialogMetrics, FieldMetrics, FocusRingMetrics, Glyphs, IconButtonMetrics, Kit, MenuMetrics, PaletteFocus,
+    PaletteSeed, PopoverMetrics, PopupRowMetrics, Radius, StateColors,
 };
 
 use super::colors::{self, Colors, Ground, share};
 use super::fonts;
 use super::preferences::{Accent, Palette};
+use crate::kit::icons;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Type {
@@ -234,8 +235,20 @@ fn kit(dark: bool, c: &Colors, shadow: &Shadows) -> Kit {
     kit.elevation.raised = shadow.control.to_vec();
     kit.elevation.button_neutral = shadow.control.to_vec();
     kit.elevation.button_contrast = shadow.primary.to_vec();
-    kit.elevation = kit.elevation.clone().with_input(Vec::new());
+    let edge = Shadow { spread: 1.0, color: c.control_border, inset: true, ..Shadow::default() };
+    kit.elevation = kit.elevation.clone().with_input(vec![edge, shadow.control[0]]);
     kit.ring = None;
+    kit.glyph = Glyphs {
+        check: &icons::CHECK,
+        check_small: &icons::CHECK,
+        chevron_down: &icons::CHEVRON_DOWN,
+        chevron_up: &icons::CHEVRON_UP,
+        caret_right: &icons::CHEVRON_RIGHT,
+        close: &icons::X,
+        copy: &icons::COPY,
+        search: &icons::SEARCH,
+        ..kit.glyph
+    };
 
     let button = |height, padding_x| ButtonMetrics { height, padding_x, radius: RADIUS.control, icon: 14.0 };
     let square = |size, icon| IconButtonMetrics { size, radius: RADIUS.control, icon };

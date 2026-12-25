@@ -67,7 +67,7 @@ const SBX = [
   'case "$1" in',
   '  create)',
   '    while [ $# -gt 1 ]; do [ "$1" = --name ] && name=$2; shift; done',
-  '    mkdir "sbx/$name" && git clone -q "$1" "sbx/$name/repo" && git -C "$1" remote add "sandbox-$name" "$PWD/sbx/$name/repo"; exit $? ;;',
+  '    mkdir "sbx/$name" && HOME=/nowhere git clone -q "$1" "sbx/$name/repo" && git -C "$1" remote add "sandbox-$name" "$PWD/sbx/$name/repo"; exit $? ;;',
   '  run) last "$@"; [ -d "sbx/$last" ] || { echo "no sandbox $last" >&2; exit 1; }; : > "sbx/$last/running"; exit 0 ;;',
   '  stop) [ -d "sbx/$2" ] || { echo "no sandbox $2" >&2; exit 1; }; rm -f "sbx/$2/running"; exit 0 ;;',
   '  rm) rm -rf "sbx/$3"; exit 0 ;;',
@@ -205,7 +205,11 @@ const SCENARIOS: Scenario[] = [
   { ...BOX, name: 'a remote that cannot be checked', shell: `cd workspace; git remote add odd 'ext::sh -c "echo secret"'`, steps: ['make', 'exists'] },
   { ...BOX, name: 'a push address that cannot be checked', shell: `cd workspace; git remote add odd https://example.com/x; git remote set-url --push odd https://2130706433/secret`, steps: ['make'] },
   { ...BOX, name: 'a sandbox that means harm', shell: DRIVERS, steps: ['make', { shell: HOSTILE(IN_SANDBOX) }, 'collect'] },
-  { ...BOX, name: 'the author’s own drivers when the copy is made', shell: `${DRIVERS}\ngit config --global filter.evil.smudge "touch '$here/smudge-ran' && cat"\ngit config --global filter.evil.required true\nprintf 'a.txt filter=evil\\n' > .gitattributes\ngit add .gitattributes; git commit -q -m attributes; git branch -f ${BRANCH}-2`, run: { branch: `${BRANCH}-2` }, steps: ['make'] },
+  {
+    ...BOX, name: 'the author’s own drivers when the copy is made', run: { branch: `${BRANCH}-2` },
+    shell: `cd workspace; printf 'a.txt filter=evil\\n' > .gitattributes; git add .gitattributes; git commit -q -m attributes; git branch ${BRANCH}-2; git config --global filter.evil.smudge "touch '$PWD/../smudge-ran' && cat"; git config --global filter.evil.required true`,
+    steps: ['make'],
+  },
   { ...BOX, name: 'a driver that cannot be turned off when the copy is made', shell: "git config --global 'filter.a=b.smudge' cat", steps: ['make'] },
   { ...BOX, name: 'the sandbox cannot be made', rules: { sbx: refuses('create*', 'sign in first') }, steps: ['make', 'exists', { rules: {} }, 'make'] },
   { ...BOX, name: 'the sandbox branch is not there', run: { branch: 'nowhere' }, steps: ['make'] },
@@ -256,7 +260,8 @@ const END = [
   'cd workspace',
   'git for-each-ref --format="%(refname) %(objectname)"',
   `git log --all --format='%H %an <%ae> | %cn <%ce> | %B'`,
-  'if [ -d ../tree ]; then git -C ../tree log -1 --format=%H; git -C ../tree status --porcelain; fi',
+  `off=$(for name in evil proc; do for value in smudge= clean= process= required=false; do printf ' -c filter.%s.%s' $name $value; done; done)`,
+  'if [ -d ../tree ]; then git -C ../tree log -1 --format=%H; git -C ../tree $off status --porcelain; fi',
 ].join('\n');
 
 function play(scenario: Scenario) {
@@ -297,7 +302,7 @@ function play(scenario: Scenario) {
         answers, told, calls, received: received.filter((name) => !['PWD', 'OLDPWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'].includes(name)),
         ran: listed(here)!.filter((name) => name.endsWith('-ran')), state: listed(ctx.stateDir), end: shell(here, END),
       };
-      const text = JSON.stringify(said).replaceAll(ctx.stateDir, '<state>').replaceAll(here, '<here>');
+      const text = JSON.stringify(said).replaceAll(ctx.stateDir, '<state>').replaceAll(here, '<here>').replaceAll(/bundle-\w+\//g, 'bundle-any/');
       return { ...scenario, config, run: JSON.parse(JSON.stringify(runOf(here, base, scenario.run ?? {})).replaceAll(here, '<here>')) as Run, said: JSON.parse(text) as typeof said };
     });
   });
@@ -314,7 +319,7 @@ async function take(
       source: packed(readFileSync(extensionFile, 'utf8')), mode: statSync(extensionFile).mode & 0o777, folderMode: statSync(dirname(extensionFile)).mode & 0o777,
       name: extensionFile.replace(/[0-9a-f]{16}\.ts$/, '<hash>.ts'), beside: readdirSync(dirname(extensionFile)).length,
     };
-    return { isolation: rest, extension: extension ?? null, cwd: launch.cwd, cwdMode: statSync(launch.cwd).mode & 0o777, env: launch.env, argv: launch.wrap(['pi', '--mode', 'json']), place: launch.where };
+    return { isolation: rest, extension: extension ?? null, cwd: launch.cwd, cwdMode: extension ? statSync(launch.cwd).mode & 0o777 : null, env: launch.env, argv: launch.wrap(['pi', '--mode', 'json']), place: launch.where };
   }
   switch (step) {
     case 'make': return makePlace(ctx, repo, run, scenario.mode ?? 'container', scenario.program ?? 'pi', say);
@@ -374,7 +379,7 @@ function repositories() {
   const set = (here: string, config: string) => {
     shell(here, 'rm -rf r more && git init -q r && printf "[filter \\"inc\\"]\\n\\tsmudge = cat\\n" > more');
     for (const line of config.split('\n').filter(Boolean)) {
-      const at = line.lastIndexOf(' ');
+      const at = line.indexOf(' ');
       const ran = Bun.spawnSync(['git', 'config', '--add', line.slice(0, at), line.slice(at + 1)], { cwd: join(here, 'r'), env: process.env as Record<string, string> });
       if (ran.exitCode !== 0) throw new Error(`${line}: ${ran.stderr}`);
     }

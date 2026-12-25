@@ -12,7 +12,7 @@ use sakuban_core::{ApiError, RepositoryState, RunsAvailability, ServerEvent, Spe
 
 use crate::Fallible;
 use crate::context::Context;
-use crate::git::{OPERATION_MARKERS, RepoInfo, RepoPaths, repository_mark, repository_paths, status_in, worktree_status};
+use crate::git::{OPERATION_MARKERS, RepoInfo, RepoPaths, observed, repository_mark, repository_paths, status_in, worktree_status};
 use crate::incoming::{decisions_file, incoming_folder, incoming_mark};
 use crate::workspace::list_spec_files;
 
@@ -52,7 +52,7 @@ struct Line {
 struct Seen {
     state: RepositoryState,
     paths: Option<RepoPaths>,
-    mark: String,
+    mark: Option<String>,
 }
 
 struct Book {
@@ -67,6 +67,13 @@ struct Pulse {
     latest: Option<Instant>,
     broken: bool,
     closed: bool,
+}
+
+impl Pulse {
+    fn stir(&mut self, now: Instant) -> bool {
+        let latest = *self.latest.get_or_insert(now + LONGEST_WAIT);
+        self.due.replace(latest.min(now + QUIET)).is_none()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -224,7 +231,7 @@ impl Shared {
 
     fn ask(&self, mode: Mode) -> Answer {
         let answer = self.request(mode);
-        if self.look() != *held(&self.sights) {
+        if self.unsure() || self.look() != *held(&self.sights) {
             self.wake(false);
         }
         answer
@@ -247,24 +254,30 @@ impl Shared {
         if mode == Mode::Tick {
             let Some(seen) = &book.seen else {
                 if edited {
-                    let git = worktree_status(ctx)?.map(|(_, git)| git);
+                    let git = observed(worktree_status(ctx)).map(|(_, git)| git);
                     book.known = now;
                     ctx.publish(ServerEvent::Files { changed, removed, git, runs: None });
                 }
                 return Ok(WorkspaceContents { files, state: RepositoryState { git: None, runs: RunsAvailability::default() } });
             };
-            if !edited && repository_mark(&ctx.root, seen.paths.as_ref()) == seen.mark {
+            if !edited && Some(repository_mark(&ctx.root, seen.paths.as_ref())) == seen.mark {
                 return Ok(WorkspaceContents { files, state: seen.state.clone() });
             }
         }
 
-        let paths = repository_paths(&ctx.root)?;
-        let mark = repository_mark(&ctx.root, paths.as_ref());
-        let (repo, git) = paths.clone().map_or(Ok(None), |paths| status_in(ctx, paths))?.unzip();
+        let paths = repository_paths(&ctx.root);
+        let mark = paths.as_ref().ok().map(|paths| repository_mark(&ctx.root, paths.as_ref()));
+        let status = paths.clone().and_then(|paths| paths.map_or(Ok(None), |paths| status_in(ctx, paths)));
+        let mark = mark.filter(|_| status.is_ok());
+        let (repo, git) = match status {
+            Err(_) if book.seen.as_ref().is_some_and(|seen| seen.mark.is_none()) => None,
+            status => observed(status),
+        }
+        .unzip();
         let asking = if mode == Mode::Open || mode == Mode::Flush && book.seen.is_none() { Asking::Actively } else { Asking::Passively };
         let state = RepositoryState { git, runs: (self.runs)(repo.as_ref(), asking)? };
         let moved = book.seen.as_ref().is_some_and(|seen| seen.state != state);
-        book.seen = Some(Seen { state: state.clone(), paths, mark });
+        book.seen = Some(Seen { state: state.clone(), paths: paths.unwrap_or_default(), mark });
         book.known = now;
         let RepositoryState { git, runs } = state.clone();
         if edited {
@@ -273,6 +286,10 @@ impl Shared {
             ctx.publish(ServerEvent::Git { git, runs: Some(runs) });
         }
         Ok(WorkspaceContents { files, state })
+    }
+
+    fn unsure(&self) -> bool {
+        held(&self.book).seen.as_ref().is_some_and(|seen| seen.mark.is_none())
     }
 
     fn look(&self) -> Sights {
@@ -290,10 +307,9 @@ impl Shared {
     }
 
     fn wake(&self, broken: bool) {
-        let (now, mut pulse) = (Instant::now(), held(&self.pulse));
-        let latest = *pulse.latest.get_or_insert(now + LONGEST_WAIT);
+        let mut pulse = held(&self.pulse);
         pulse.broken |= broken;
-        if pulse.due.replace(latest.min(now + QUIET)).is_none() {
+        if pulse.stir(Instant::now()) {
             self.beat.notify_all();
         }
     }
@@ -378,7 +394,7 @@ impl Eyes {
             if let Err(error) = &scanned {
                 eprintln!("[sakuban] spec scan failed: {error}");
             }
-            sees_all = self.settle() && scanned.is_ok();
+            sees_all = self.settle() && scanned.is_ok() && !self.shared.unsure();
         }
     }
 }
@@ -423,6 +439,11 @@ impl SpecWatcher {
     }
 
     #[doc(hidden)]
+    pub fn waiting(&self) -> usize {
+        held(&self.shared.line).next.as_ref().map_or(0, |(_, answer)| Arc::strong_count(answer) - 1)
+    }
+
+    #[doc(hidden)]
     pub fn scans(&self) -> usize {
         self.shared.scans.load(Ordering::Relaxed)
     }
@@ -439,5 +460,23 @@ impl SpecWatcher {
 impl Drop for SpecWatcher {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scan_waits_for_quiet_but_not_for_ever() {
+        let start = Instant::now();
+        let mut pulse = Pulse::default();
+        assert!(pulse.stir(start));
+        assert_eq!(pulse.due, Some(start + QUIET));
+        for step in 1..200 {
+            let now = start + Duration::from_millis(20 * step);
+            assert!(!pulse.stir(now));
+            assert_eq!(pulse.due, Some((now + QUIET).min(start + LONGEST_WAIT)));
+        }
     }
 }

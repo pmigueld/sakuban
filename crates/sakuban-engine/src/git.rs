@@ -504,21 +504,44 @@ pub fn read_blobs(cwd: &Path, specs: &[String]) -> Fallible<Vec<Option<String>>>
     if !done.success() {
         return Err(refusal(&args, &done.stderr, done.code));
     }
-    let mut rest = done.stdout.as_slice();
-    Ok(specs.iter().map(|_| next_blob(&mut rest)).collect())
+    blobs_in(&done.stdout, specs.len())
 }
 
-fn next_blob(rest: &mut &[u8]) -> Option<String> {
+fn blobs_in(mut rest: &[u8], count: usize) -> Fallible<Vec<Option<String>>> {
+    (0..count).map(|_| next_blob(&mut rest).ok_or_else(|| ApiError::Failed("Git's answer to cat-file was cut short".into()))).collect()
+}
+
+fn next_blob(rest: &mut &[u8]) -> Option<Option<String>> {
     let end = rest.iter().position(|byte| *byte == b'\n')?;
     let header = String::from_utf8_lossy(&rest[..end]).into_owned();
     *rest = &rest[end + 1..];
-    let mut fields = header.split(' ');
-    let (id, kind, size) = (fields.next()?, fields.next()?, fields.next()?.parse::<usize>().ok()?);
-    if fields.next().is_some() || !is_object_id(id, 1) {
-        return None;
+    let fields: Vec<_> = header.split(' ').collect();
+    let [id, kind, size] = fields[..] else { return Some(None) };
+    let Some(size) = size.parse::<usize>().ok().filter(|_| is_object_id(id, 1)) else { return Some(None) };
+    let content = rest.get(..size)?;
+    *rest = rest.get(size..)?.strip_prefix(b"\n")?;
+    Some((kind == "blob").then(|| String::from_utf8_lossy(content).into_owned()))
+}
+
+pub(crate) fn observed<T>(probed: Fallible<Option<T>>) -> Option<T> {
+    probed.unwrap_or_else(|error| {
+        eprintln!("[sakuban] {error}");
+        None
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_batch_of_blobs_that_was_cut_short_is_an_error_and_never_a_shorter_blob() {
+        let id = "0123456789012345678901234567890123456789";
+        let whole = format!("{id} blob 5\none\n\n\nHEAD:gone here missing\n{id} tree 3\nabc\n{id} blob 0\n\n");
+        let read = |bytes: &[u8]| blobs_in(bytes, 4);
+        assert_eq!(read(whole.as_bytes()).unwrap(), [Some("one\n\n".to_owned()), None, None, Some(String::new())]);
+        for length in 0..whole.len() {
+            assert!(read(&whole.as_bytes()[..length]).is_err(), "{length} bytes");
+        }
     }
-    let size = size.min(rest.len());
-    let content = String::from_utf8_lossy(&rest[..size]).into_owned();
-    *rest = rest.get(size + 1..).unwrap_or_default();
-    (kind == "blob").then_some(content)
 }

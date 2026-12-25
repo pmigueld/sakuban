@@ -47,6 +47,22 @@ pub fn detach(command: &mut Command) {
 #[cfg(not(unix))]
 pub fn detach(_command: &mut Command) {}
 
+#[cfg(unix)]
+pub(crate) fn hand_down(command: &mut Command, pipe: &std::io::PipeReader) -> i32 {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let fd = pipe.as_raw_fd();
+    unsafe {
+        command.pre_exec(move || if libc::fcntl(fd, libc::F_SETFD, 0) < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+    }
+    fd
+}
+
+#[cfg(not(unix))]
+pub(crate) fn hand_down(_command: &mut Command, _pipe: &std::io::PipeReader) -> i32 {
+    0
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
     Stop,

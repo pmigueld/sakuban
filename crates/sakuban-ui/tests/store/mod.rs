@@ -5,6 +5,7 @@ mod legacy;
 mod opening;
 mod polling;
 mod resource;
+mod runs;
 mod section_draft;
 mod selection;
 mod session;

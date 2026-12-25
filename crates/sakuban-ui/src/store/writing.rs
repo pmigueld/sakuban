@@ -93,7 +93,7 @@ fn write(state: &mut AppState, tx: &mut Tx, key: String) {
         apply_files(state, tx, vec![file], &[]);
     }
     let request = Request::WriteFile { path: chapter.path.clone(), content, base_hash: Some(chapter.hash.clone()) };
-    state.request(request, move |state, tx, result| {
+    state.call(request, move |state, tx, result| {
         answered(state, tx, &key, result);
         start_what_may(state, tx);
     });

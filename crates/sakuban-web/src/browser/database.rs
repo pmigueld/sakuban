@@ -87,8 +87,14 @@ impl Database {
         put(&store, path, &object(&[("content", content.into()), ("mtimeMs", Date::now().into())])).await
     }
 
-    pub async fn remove(&self, path: &str) -> Result<(), StorageError> {
-        self.erase(CHAPTERS, path).await
+    pub async fn remove(&self, path: &str, expected: &str) -> Result<(), StorageError> {
+        let store = self.store(CHAPTERS, IdbTransactionMode::Readwrite)?;
+        if text(&get(&store, path).await?).is_none_or(|text| hash_text(&text.content) != expected) {
+            return Err(StorageError::Changed);
+        }
+        let done = finished(&store);
+        store.delete(&path.into()).map_err(|error| storage_error(&error))?;
+        settle(done).await.map(|_| ())
     }
 
     async fn erase(&self, name: &str, key: &str) -> Result<(), StorageError> {

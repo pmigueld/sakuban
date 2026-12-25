@@ -49,7 +49,7 @@ pub trait Storage {
     fn list(&self) -> impl Future<Output = Result<Vec<Found>, StorageError>>;
     fn read(&self, path: &str) -> impl Future<Output = Result<Option<Text>, StorageError>>;
     fn write(&self, path: &str, content: &str, base_hash: Option<&str>) -> impl Future<Output = Result<(), StorageError>>;
-    fn remove(&self, path: &str) -> impl Future<Output = Result<(), StorageError>>;
+    fn remove(&self, path: &str, expected: &str) -> impl Future<Output = Result<(), StorageError>>;
 }
 
 #[derive(Default)]
@@ -142,8 +142,14 @@ impl Storage for MemoryStorage {
         Ok(())
     }
 
-    async fn remove(&self, path: &str) -> Result<(), StorageError> {
+    async fn remove(&self, path: &str, expected: &str) -> Result<(), StorageError> {
         self.working()?;
+        if let Some((path, content)) = self.shelf.between.borrow_mut().take() {
+            self.put(&path, &content);
+        }
+        if self.get(path).is_none_or(|text| hash_text(&text) != expected) {
+            return Err(StorageError::Changed);
+        }
         self.take(path);
         Ok(())
     }

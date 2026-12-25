@@ -63,11 +63,11 @@ impl Storage for Kept {
         }
     }
 
-    async fn remove(&self, path: &str) -> Result<(), StorageError> {
+    async fn remove(&self, path: &str, expected: &str) -> Result<(), StorageError> {
         match self {
-            Self::Directory(directory) => directory.remove(path).await,
-            Self::Database(database) => database.remove(path).await,
-            Self::Memory(memory) => memory.remove(path).await,
+            Self::Directory(directory) => directory.remove(path, expected).await,
+            Self::Database(database) => database.remove(path, expected).await,
+            Self::Memory(memory) => memory.remove(path, expected).await,
         }
     }
 }

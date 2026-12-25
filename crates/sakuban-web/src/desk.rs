@@ -228,10 +228,7 @@ impl<S: Storage> Desk<S> {
             Err(StorageError::Changed) => return Err(taken()),
             Err(error) => return Err(error.into()),
         }
-        if let Err(error) = self.storage.remove(&from).await {
-            self.storage.remove(&to).await.ok();
-            return Err(error.into());
-        }
+        self.remove(&from, &source.hash).await?;
         self.read(&to).await?.ok_or_else(|| ApiError::Failed("The chapter could not be read back after renaming".into()))
     }
 
@@ -241,7 +238,14 @@ impl<S: Storage> Desk<S> {
         if current.hash != base_hash {
             return Err(ApiError::Conflict { file: Some(current) });
         }
-        Ok(self.storage.remove(&path).await?)
+        self.remove(&path, base_hash).await
+    }
+
+    async fn remove(&mut self, path: &str, expected: &str) -> Result<(), ApiError> {
+        match self.storage.remove(path, expected).await {
+            Err(StorageError::Changed) => Err(ApiError::Conflict { file: self.read(path).await? }),
+            result => result.map_err(Into::into),
+        }
     }
 
     async fn read(&mut self, path: &str) -> Result<Option<SpecFile>, StorageError> {

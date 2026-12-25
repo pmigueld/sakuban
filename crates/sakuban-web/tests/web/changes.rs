@@ -86,3 +86,20 @@ fn opening_the_same_document_again_tells_what_changed_in_between() {
     let event = wait(again.desk.look()).unwrap();
     assert_eq!(changed(&event), (vec!["01-intro.md".into(), "03-new.md".into()], vec!["02-other.md".into()]));
 }
+
+#[test]
+fn rename_keeps_both_versions_when_the_source_changes_during_copy() {
+    let mut bench = Bench::new(&[("a.md", "old")]);
+    bench.storage.write_in_between("a.md", "new");
+    assert!(bench.ask(Request::RenameFile { from: "a.md".into(), to: "b.md".into() }).result.is_err());
+    assert_eq!(bench.storage.get("a.md").as_deref(), Some("new"));
+    assert_eq!(bench.storage.get("b.md").as_deref(), Some("old"));
+}
+
+#[test]
+fn delete_checks_again_at_removal() {
+    let mut bench = Bench::new(&[("a.md", "old")]);
+    bench.storage.write_in_between("a.md", "new");
+    assert!(bench.ask(Request::DeleteFile { path: "a.md".into(), base_hash: hash_text("old") }).result.is_err());
+    assert_eq!(bench.storage.get("a.md").as_deref(), Some("new"));
+}

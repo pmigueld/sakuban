@@ -27,6 +27,9 @@ import hashlib, pathlib, re, sys
 
 page, out = map(pathlib.Path, sys.argv[1:])
 
+for name in ("app.d.ts", "app_bg.wasm.d.ts"):
+    (out / name).unlink(missing_ok=True)
+
 def mark(data):
     return hashlib.sha256(data).hexdigest()[:16]
 

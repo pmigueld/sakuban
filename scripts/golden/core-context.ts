@@ -19,7 +19,7 @@ import {
   resolveMerge,
 } from '../../src/core';
 import { alignmentTargets, buildColumns, cardLights, columnNeighbor, withChildSlot } from '../../src/lib/columns';
-import { previewDrop } from '../../src/lib/drop';
+import { placementAt, previewDrop } from '../../src/lib/drop';
 
 const root = resolve(import.meta.dir, '..', '..');
 const out = join(root, 'crates', 'sakuban-core', 'tests', 'golden');
@@ -267,7 +267,16 @@ function contextGolden(): void {
     return { files: files.map((file) => [file.path, file.content]), specDir: specDir ?? null, edited: [at, edited.content], rows };
   });
 
-  save('context-compile.json', { chapters, workspaces });
+  const twinFiles = [
+    ['a.MD', 'The first twin.\n\n# Shouted\n\n## Below'],
+    ['a.md', 'The second twin.\n\n# Quiet\n\nSee [[c]].'],
+    ['b.md', '---\nparent: "[[a#quiet]]"\n---\n# Reader\n\nSee [[c]], [[a]] and [[a.MD]].\n\n## Deeper\n\nSee [[a#shouted]] and [[a#quiet]].'],
+    ['c.md', '# Last\n\nSee [[a]] and [[b]].'],
+  ];
+  const twinSpec = buildWorkspace(twinFiles.map(([path, content]) => fileOf(path, content)));
+  const twinRows = twinSpec.sections.flatMap((section) => SCOPES.map((scope) => describeContext(twinSpec, section.ref, scope, undefined, { parts: 10_000, text: 10_000 })));
+
+  save('context-compile.json', { chapters, workspaces, twins: [{ files: twinFiles, rows: twinRows }] });
 }
 
 const PLACEMENTS: readonly Placement[] = ['before', 'after', 'child'];
@@ -323,6 +332,18 @@ function describeColumns(ws: SpecWorkspace, limit: number) {
   };
 }
 
+function placementRows(): [number, number, string][] {
+  const letter = { before: 'B', after: 'A', child: 'C' } as const;
+  return [0, 1, 50, 100, 200, 256.5, 257, 257.5, 300, 640].flatMap((width) =>
+    [0, 1, 40, 64.5].map((height): [number, number, string] => {
+      const across = Array.from({ length: 4 * 90 }, (_, step) => width + 2 - step / 4);
+      const down = [-1, 0, height / 2 - 0.125, height / 2, height / 2 + 0.125, height, height + 1];
+      const box = { left: 0, top: 0, width, height };
+      return [width, height, down.map((y) => across.map((x) => letter[placementAt(box, x, y)]).join('')).join(' ')];
+    })
+  );
+}
+
 function columnsGolden(): void {
   const ws = buildWorkspace(spec.map((file) => fileOf(file.path, file.content)));
   const random = randomOf(5150);
@@ -330,7 +351,7 @@ function columnsGolden(): void {
     const files = randomFiles(random);
     return { files: files.map((file) => [file.path, file.content]), ...describeColumns(buildWorkspace(files), 0) };
   });
-  save('context-columns.json', { chapters: [describeColumns(ws, 100_000)], workspaces });
+  save('context-columns.json', { chapters: [describeColumns(ws, 100_000)], workspaces, placements: placementRows() });
 }
 
 const SHAPE_LINES = [

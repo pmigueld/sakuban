@@ -81,6 +81,10 @@ impl<S: Storage> Desk<S> {
         Self { storage, place, cache: BTreeMap::new(), known: BTreeMap::new() }
     }
 
+    pub fn carry_on(&mut self, before: Self) {
+        self.known = before.known;
+    }
+
     pub fn place(&self) -> &Place {
         &self.place
     }

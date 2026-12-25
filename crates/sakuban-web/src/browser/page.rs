@@ -57,8 +57,8 @@ impl Page {
     pub fn announce(&self, change: impl FnOnce(&mut HostReply)) {
         let reply = {
             let mut standing = self.standing.borrow_mut();
-            standing.problem = None;
-            standing.notice = None;
+            let recent = std::mem::take(&mut standing.recent);
+            *standing = HostReply { recent, ..HostReply::default() };
             change(&mut standing);
             standing.clone()
         };

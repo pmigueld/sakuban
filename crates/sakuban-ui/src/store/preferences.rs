@@ -1,5 +1,4 @@
 use rune::Tx;
-use sakuban_core::RunScope;
 
 use crate::backend::{Backend, HostRequest};
 use crate::state::{AppState, Layout};
@@ -7,7 +6,6 @@ use crate::state::{AppState, Layout};
 pub const LAYOUT: &str = "sakuban_layout";
 pub const CONTENTS_OPEN: &str = "sakuban_contents_open";
 pub const MARGIN_OPEN: &str = "sakuban_margin_open";
-pub const SCOPE: &str = "sakuban_scope";
 pub const READ_ONLY: &str = "sakuban_read_only";
 pub const RUN_TARGETS: &str = "sakuban_run_targets";
 
@@ -16,7 +14,6 @@ pub struct Kept {
     pub layout: Layout,
     pub contents_open: bool,
     pub margin_open: bool,
-    pub scope: RunScope,
     pub read_only: bool,
 }
 
@@ -27,7 +24,6 @@ impl Kept {
             layout: if backend.preference(LAYOUT).as_deref() == Some("page") { Layout::Page } else { Layout::Columns },
             contents_open: flag(CONTENTS_OPEN, true),
             margin_open: flag(MARGIN_OPEN, true),
-            scope: if backend.preference(SCOPE).as_deref() == Some("chain") { RunScope::Chain } else { RunScope::Slice },
             read_only: flag(READ_ONLY, false),
         }
     }

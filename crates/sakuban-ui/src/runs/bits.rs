@@ -40,7 +40,11 @@ pub fn verdict_word(look: &'static Look, verdict: RunVerdict) -> El {
         RunVerdict::Adopted => (&icons::THUMBS_UP, "Adopted", c.ok),
         RunVerdict::Rejected => (&icons::THUMBS_DOWN, "Rejected", c.bad),
     };
-    row().center_y().gap(4.0).child(rune::icon(glyph, 12.0).color(ink).a11y_hidden()).child(text(word).font(look.text.ui).font_size(12.0).color(c.ink_2))
+    row()
+        .center_y()
+        .gap(4.0)
+        .child(rune::icon(glyph, 12.0).color(ink).a11y_hidden())
+        .child(text(word).font(TextStyle { size: 12.0, ..look.text.ui }).color(c.ink_2))
 }
 
 pub struct Figure {
@@ -74,7 +78,7 @@ pub fn token_meters(look: &'static Look, key: &str, usage: &TokenCounts, peak: &
     let name = TextStyle { size: 11.0, line_height: 16.5, ..look.text.ui };
     let number = TextStyle { size: 12.5, line_height: 18.75, ..look.text.figure };
     let half = GridTrack::fr(1.0);
-    rune::el().w_full().grid_columns(&[half, half]).gap_y(9.6).gap_x(14.4).children(FIGURES.iter().enumerate().map(|(at, figure)| {
+    rune::el().w_full().grid_columns(&[half, half]).gap(10.0).children(FIGURES.iter().enumerate().map(|(at, figure)| {
         let value = (figure.of)(usage);
         let most = (figure.of)(peak).unwrap_or(0);
         let shown = value.filter(|_| most > 0);

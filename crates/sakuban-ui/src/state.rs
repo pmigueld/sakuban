@@ -231,7 +231,7 @@ impl AppState {
             contents_open: kept.contents_open,
             margin_open: kept.margin_open,
             margin_tab: MarginTab::default(),
-            scope: kept.scope,
+            scope: RunScope::Slice,
             context_highlight: false,
             open_run: None,
             compare_ids: Vec::new(),

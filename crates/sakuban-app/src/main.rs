@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use sakuban_core::{ApiError, Request};
-use sakuban_ui::{Backend, Capabilities, HostRequest, Inbound, Inbox, Ticket};
+use sakuban_ui::{Backend, Capabilities, HostRequest, Inbound, Inbox, Opening, Ticket};
 
 struct Desktop {
     inbox: Inbox,
@@ -12,7 +12,7 @@ impl Backend for Desktop {
         Capabilities::DESKTOP
     }
 
-    fn send(&self, ticket: Ticket, _request: Request) {
+    fn send(&self, _opening: Opening, ticket: Ticket, _request: Request) {
         self.inbox.push(Inbound::Reply { ticket, result: Err(ApiError::Unsupported("Not built yet.".into())) });
     }
 

@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -156,6 +157,20 @@ impl Workspace {
     pub fn take_events(&self) -> Vec<ServerEvent> {
         std::mem::take(&mut self.events.lock().unwrap())
     }
+}
+
+pub fn rerun(test: &str, variables: &[(&str, &str)]) {
+    let child = Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture"]).envs(variables.iter().copied()).output().unwrap();
+    assert!(child.status.success(), "{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+}
+
+pub fn program(path: &Path, script: &str) {
+    write(path, script);
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+pub fn found_git() -> String {
+    String::from_utf8(Command::new("sh").args(["-c", "command -v git"]).output().unwrap().stdout).unwrap().trim().to_owned()
 }
 
 pub fn quiet() -> sakuban_engine::EventSink {

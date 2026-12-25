@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use sakuban_core::*;
-use sakuban_ui::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Ticket};
+use sakuban_ui::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Opening, Ticket};
 
 use super::data::file;
 
@@ -20,6 +20,10 @@ struct Disk {
     incoming: IncomingListing,
     preferences: BTreeMap<String, String>,
     sent: Vec<Request>,
+    openings: Vec<Opening>,
+    open: Option<(Opening, String)>,
+    pictures: Vec<String>,
+    refuses_pictures: bool,
     hosted: Vec<HostRequest>,
     address: Option<String>,
     shown_addresses: Vec<Option<String>>,
@@ -40,10 +44,11 @@ impl Backend for Fake {
         self.disk.borrow().capabilities
     }
 
-    fn send(&self, ticket: Ticket, request: Request) {
+    fn send(&self, opening: Opening, ticket: Ticket, request: Request) {
         let holds = {
             let mut disk = self.disk.borrow_mut();
             disk.sent.push(request.clone());
+            disk.openings.push(opening);
             disk.holding.as_ref().is_some_and(|holding| holding(&request))
         };
         if holds {
@@ -74,6 +79,12 @@ impl Backend for Fake {
         disk.address = section.map(Into::into);
         disk.shown_addresses.push(section.map(Into::into));
     }
+
+    fn fetch_picture(&self, url: &str) -> bool {
+        let mut disk = self.disk.borrow_mut();
+        disk.pictures.push(url.into());
+        !disk.refuses_pictures
+    }
 }
 
 impl Fake {
@@ -97,6 +108,10 @@ impl Fake {
             incoming: IncomingListing::default(),
             preferences: BTreeMap::new(),
             sent: Vec::new(),
+            openings: Vec::new(),
+            open: None,
+            pictures: Vec::new(),
+            refuses_pictures: false,
             hosted: Vec::new(),
             address: None,
             shown_addresses: Vec::new(),
@@ -200,6 +215,32 @@ impl Fake {
         self.disk.borrow().held.iter().map(|(_, request)| request.clone()).collect()
     }
 
+    pub fn opening(&self) -> Opening {
+        self.disk.borrow().open.as_ref().map(|(opening, _)| *opening).unwrap_or_default()
+    }
+
+    pub fn opens(&self, root: &str) {
+        let opening = match &self.disk.borrow().open {
+            Some((opening, open)) if open == root => *opening,
+            Some((opening, _)) => Opening(opening.0 + 1),
+            None => Opening(1),
+        };
+        self.disk.borrow_mut().open = Some((opening, root.into()));
+        self.host_says(HostReply { open: Some(root.into()), opening, ..HostReply::default() });
+    }
+
+    pub fn pictures(&self) -> Vec<String> {
+        self.disk.borrow().pictures.clone()
+    }
+
+    pub fn refuse_pictures(&self) {
+        self.disk.borrow_mut().refuses_pictures = true;
+    }
+
+    pub fn openings(&self) -> Vec<Opening> {
+        self.disk.borrow().openings.clone()
+    }
+
     pub fn release(&self, at: usize) {
         let (ticket, request) = self.disk.borrow_mut().held.remove(at);
         self.reply(ticket, &request);
@@ -219,7 +260,7 @@ impl Fake {
     }
 
     pub fn push(&self, event: ServerEvent) {
-        self.inbox.push(Inbound::Event(event));
+        self.inbox.push(Inbound::Event { opening: self.opening(), event });
     }
 
     pub fn connect(&self, up: bool) {
@@ -359,7 +400,7 @@ impl Disk {
                 let compiled = compile_context(&workspace, section_ref, *scope, &CompileOptions { spec_dir: Some("spec".into()) })
                     .ok_or_else(|| ApiError::NotFound("No such section".into()))?;
                 if expected_revision.as_ref().is_some_and(|expected| *expected != compiled.revision) {
-                    return Err(ApiError::Conflict { file: None });
+                    return Err(ApiError::Outdated { revision: compiled.revision });
                 }
                 let title = workspace.section(section_ref).map(|section| section.title.clone()).unwrap_or_default();
                 let started: Vec<Run> = targets

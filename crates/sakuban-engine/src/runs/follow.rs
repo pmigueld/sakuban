@@ -1,0 +1,698 @@
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, PipeWriter, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use sakuban_core::{ApiError, Run, RunEndReason, RunEnding, RunEventKind, RunIsolation, RunStatus};
+
+use super::desk::{Flight, Landing, Link, Output, Report, complain, on_a_thread};
+use super::ending::{Facts, judge};
+use super::lifecycle::{Event, StopReason, Unstarted};
+use super::output::{LineReader, last_lines};
+use super::processes::{self, Ask, Process};
+use super::store::{ExitInfo, ProcInfo, RunPaths, RunText, plain, read_json, remove_quietly};
+use super::{clock, scripts, work, wrapper};
+use crate::agents::{Detected, LaunchInput, LaunchIsolation, ReadBackInput, ReadBackOutcome, agent_env, agent_specs, get_agent};
+use crate::context::{Context, ParserKind};
+use crate::git::{RepoPaths, repository_paths};
+use crate::parsers::{AgentParser, ParsedEvent, create_parser};
+use crate::places::PlaceLaunch;
+use crate::{Fallible, failed};
+
+const READ_LIMIT: usize = 4 * 1024 * 1024;
+const STDERR_EVENTS: usize = 400;
+const QUICK: Duration = Duration::from_millis(40);
+const QUIET: Duration = Duration::from_millis(250);
+const SESSION_SLACK_MS: i64 = 250;
+
+pub(crate) enum Order {
+    Exited(ExitInfo),
+    Finish(Option<StopReason>, Landing),
+    Leave,
+}
+
+enum Leader {
+    Child,
+    Adopted(Process),
+    Gone,
+}
+
+enum Watching {
+    UntilTheLimit(Option<Instant>),
+    PastTheLimit,
+    Ended,
+}
+
+pub(crate) struct Follow {
+    link: Link,
+    id: String,
+    parser: Box<dyn AgentParser>,
+    paths: RunPaths,
+    pid: u32,
+    process: Option<Process>,
+    leader: Leader,
+    exited: Option<ExitInfo>,
+    out: LineReader,
+    err: LineReader,
+    stderr_events: usize,
+    limit: Option<Instant>,
+    orders: Receiver<Order>,
+}
+
+pub(crate) struct Recovered {
+    pub run: Run,
+    pub proc: Option<ProcInfo>,
+    pub process: Option<Process>,
+    pub parser: Box<dyn AgentParser>,
+    pub paths: RunPaths,
+    pub offsets: (u64, u64),
+}
+
+pub(crate) fn parser_kind(ctx: &Context, agent_id: &str) -> ParserKind {
+    agent_specs(ctx).iter().find(|spec| spec.id == agent_id).map_or(ParserKind::Text, |spec| spec.adapter.parser())
+}
+
+pub(crate) fn start_agent(link: &Link, id: &str, landing: Landing) {
+    let (worker, run) = (link.clone(), id.to_owned());
+    let started = on_a_thread("sakuban-run", move || {
+        let launched = catch_unwind(AssertUnwindSafe(|| launch(&worker, &run))).unwrap_or_else(|_| Err(failed("Sakuban made a mistake")));
+        drop(landing);
+        match launched {
+            Ok(follow) => {
+                worker.tell(&run, Event::Started);
+                follow.go_carefully();
+            }
+            Err(ApiError::Refused(why)) => worker.tell(&run, Event::Failed(Unstarted::failed(why))),
+            Err(error) => worker.tell(&run, Event::Failed(Unstarted::failed(format!("The agent could not be started: {error}")))),
+        }
+    });
+    if let Err(error) = started {
+        link.tell(id, Event::Failed(Unstarted::failed(format!("The agent could not be started: {error}"))));
+    }
+}
+
+fn refused(text: impl Into<String>) -> ApiError {
+    ApiError::Refused(text.into())
+}
+
+fn stop_place_quietly(link: &Link, id: &str, isolation: &RunIsolation) {
+    if let Err(error) = link.shared.places.stop(link.ctx(), isolation) {
+        complain(id, "its place could not be stopped", &error);
+    }
+}
+
+pub(crate) const fn mode_of(isolation: &RunIsolation) -> &'static str {
+    match isolation {
+        RunIsolation::Container { .. } => "container",
+        RunIsolation::Sandbox { .. } => "sandbox",
+    }
+}
+
+fn prepare_place(link: &Link, run: &Run, repo: Option<&RepoPaths>, executable: &Path) -> Fallible<Option<PlaceLaunch>> {
+    let Some(isolation) = &run.isolation else { return Ok(None) };
+    let repo = repo.ok_or_else(|| refused("The repository is missing."))?;
+    link.shared.places.prepare(link.ctx(), repo, run, isolation, executable, &repo.prefix).map(Some).map_err(|error| {
+        stop_place_quietly(link, &run.id, isolation);
+        refused(format!("The run’s {} could not be started: {error}", mode_of(isolation)))
+    })
+}
+
+fn size_of(file: &Path) -> u64 {
+    fs::metadata(file).map_or(0, |info| info.len())
+}
+
+fn launch(link: &Link, id: &str) -> Fallible<Follow> {
+    let ctx = link.ctx();
+    let not_waiting = || refused("The run is no longer waiting to start.");
+    let run = link.run(id)?.filter(|run| run.status == RunStatus::Queued).ok_or_else(not_waiting)?;
+
+    let agent = get_agent(ctx, &run.agent_id).ok();
+    let reason = agent.as_ref().and_then(|agent| agent.info.reason.clone()).unwrap_or_else(|| "it is no longer configured".into());
+    let unavailable = || refused(format!("{} is not available: {reason}", run.agent_label));
+    let Detected { spec, info, executable } = agent.ok_or_else(unavailable)?;
+    let executable = executable.filter(|_| info.available).ok_or_else(unavailable)?;
+
+    let repo = repository_paths(&ctx.root)?;
+    let prefix = repo.as_ref().map_or("", |repo| repo.prefix.as_str());
+    let cwd = run.worktree_path.as_ref().filter(|_| !run.worktree_removed).map(|path| crate::context::normal(&Path::new(path).join(prefix)));
+    let cwd = cwd.filter(|cwd| cwd.exists()).ok_or_else(|| refused("The run’s worktree is missing."))?;
+
+    if let Some(parent) = run.parent_run_id.clone()
+        && let Some(collected) = link.look(move |desk| desk.landing_of(Flight::Collecting, &parent))?
+    {
+        let _ = collected.recv();
+    }
+    let place = prepare_place(link, &run, repo.as_ref(), &executable)?;
+    if !link.look(|desk| desk.is_open() && desk.is_owner())? {
+        if let (Some(_), Some(isolation)) = (&place, &run.isolation) {
+            stop_place_quietly(link, id, isolation);
+        }
+        return Err(refused("Sakuban stopped before the agent could be started."));
+    }
+
+    let run_id = id.to_owned();
+    let (paths, prompt) = link.ask(move |desk| Ok((desk.store.paths(&run_id)?, desk.store.read_text(&run_id, RunText::Context))))?;
+    let session_dir = ctx.state_dir.join("pi-sessions");
+    if place.is_none() {
+        make_private(&session_dir)?;
+    }
+    let input = LaunchInput {
+        model: run.model.clone(),
+        effort: run.effort.clone(),
+        session_id: run.session_id.clone(),
+        resume: run.parent_run_id.is_some(),
+        prompt_file: paths.context.clone(),
+        prompt: prompt.unwrap_or_default(),
+        isolation: place.as_ref().map_or(LaunchIsolation::Off { session_dir: Some(session_dir) }, |place| place.isolation.clone()),
+    };
+    let plan = spec.adapter.build_launch(&spec, &input).map_err(|error| refused(error.to_string()))?;
+    let program = executable.to_string_lossy().into_owned();
+    let wrapped = |argv: &[String]| match &place {
+        Some(place) => place.wrap.argv(argv),
+        None => std::iter::once(program.clone()).chain(argv.iter().skip(1).cloned()).collect(),
+    };
+    let (argv, display) = (wrapped(&plan.argv), wrapped(&plan.display));
+    let agent_cwd = place.as_ref().map_or(&cwd, |place| &place.cwd);
+
+    let mut env = agent_env(id, agent_cwd);
+    env.extend(spec.adapter.env().iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())));
+    env.extend(place.iter().flat_map(|place| place.env.clone()));
+    let offsets = (size_of(&paths.stdout), size_of(&paths.stderr));
+    let child = spawn(link, &paths, &argv, plan.stdin, agent_cwd, &env);
+    let (child, mut go) = child.map_err(|error| refused(format!("The agent could not be started: {error}")))?;
+
+    let pid = child.id();
+    let start_time = processes::start_time(pid, true);
+    let process = Process::started_as(pid, start_time.as_deref());
+    let proc = ProcInfo { pid, start_time, spawned_at: clock::now(), stdout_offset: offsets.0, stderr_offset: offsets.1 };
+    let (sender, orders) = mpsc::channel();
+    reap(child, sender.clone());
+    let follow = Follow {
+        link: link.clone(),
+        id: id.to_owned(),
+        parser: create_parser(spec.adapter.parser()),
+        out: LineReader::new(paths.stdout.clone(), offsets.0),
+        err: LineReader::new(paths.stderr.clone(), offsets.1),
+        paths,
+        pid,
+        process: process.clone(),
+        leader: Leader::Child,
+        exited: None,
+        stderr_events: 0,
+        limit: Instant::now().checked_add(scripts::minutes(ctx.user.run_timeout_minutes)),
+        orders,
+    };
+    let model = run.model.as_ref().map(|model| format!(" ({model})")).unwrap_or_default();
+    let place = place.map_or_else(|| format!("in {}", cwd.display()), |place| place.place);
+    let told = format!("Started {}{model} {place}", run.agent_label);
+    let run_id = id.to_owned();
+    link.look(move |desk| {
+        if let Err(error) = desk.store.write_proc(&run_id, &proc) {
+            complain(&run_id, "what is known of its process could not be kept", &error);
+        }
+        desk.track(&run_id, pid, process, Some(proc), sender);
+        if let Some(run) = desk.store.get_mut(&run_id) {
+            run.status = RunStatus::Running;
+            run.started_at = Some(clock::now());
+            run.command = display;
+        }
+        if let Err(error) = desk.store.save(&run_id) {
+            complain(&run_id, "its record could not be saved", &error);
+        }
+        desk.status(&run_id, told, false);
+        desk.publish(&run_id);
+    })?;
+    let _ = go.write_all(b"g");
+    Ok(follow)
+}
+
+fn make_private(dir: &Path) -> Fallible<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir).map_err(|error| failed(format!("{}: {}", dir.display(), plain(&error))))
+}
+
+fn spawn(
+    link: &Link,
+    paths: &RunPaths,
+    argv: &[String],
+    takes_input: bool,
+    cwd: &Path,
+    env: &std::collections::BTreeMap<String, String>,
+) -> Result<(Child, PipeWriter), String> {
+    remove_quietly(&paths.exit).map_err(|error| error.to_string())?;
+    let append = |file: &PathBuf| OpenOptions::new().append(true).create(true).open(file);
+    let start = || -> io::Result<(Child, PipeWriter)> {
+        let (program, before) = link.shared.wrapper.split_first().ok_or_else(|| io::Error::other("there is no wrapper"))?;
+        let mut command = Command::new(program);
+        command.args(before).arg(&paths.exit).args(argv).current_dir(cwd).env_clear().envs(env);
+        command.stdin(if takes_input { Stdio::from(File::open(&paths.context)?) } else { Stdio::null() });
+        command.stdout(append(&paths.stdout)?).stderr(append(&paths.stderr)?);
+        processes::detach(&mut command);
+        let (waits, go) = io::pipe()?;
+        let handed = processes::hand_down(&mut command, &waits);
+        command.env(wrapper::GO, handed.to_string());
+        Ok((command.spawn()?, go))
+    };
+    start().map_err(|error| plain(&error))
+}
+
+fn reap(mut child: Child, orders: Sender<Order>) {
+    let waiting = move || {
+        let ended = child.wait().map_or_else(
+            |error| ExitInfo { error: Some(plain(&error)), ..ExitInfo::default() },
+            |status| {
+                let (code, signal) = wrapper::outcome(&status);
+                ExitInfo { code, signal, ..ExitInfo::default() }
+            },
+        );
+        let _ = orders.send(Order::Exited(ExitInfo { at: Some(clock::now()), ..ended }));
+    };
+    let _ = thread::Builder::new().name("sakuban-reaper".into()).stack_size(128 * 1024).spawn(waiting);
+}
+
+pub(crate) fn follow_again(link: &Link, recovered: Recovered) -> Fallible<()> {
+    let Recovered { run, proc, process, parser, paths, offsets } = recovered;
+    let started = run.started_at.as_deref().and_then(clock::parse).unwrap_or_else(clock::now_ms);
+    let spent = Duration::from_millis(u64::try_from(clock::now_ms() - started).unwrap_or(0));
+    let left = scripts::minutes(link.ctx().user.run_timeout_minutes).saturating_sub(spent);
+    let (sender, orders) = mpsc::channel();
+    let pid = proc.as_ref().map_or(0, |proc| proc.pid);
+    let follow = Follow {
+        link: link.clone(),
+        id: run.id.clone(),
+        parser,
+        out: LineReader::new(paths.stdout.clone(), offsets.0),
+        err: LineReader::new(paths.stderr.clone(), offsets.1),
+        paths,
+        pid,
+        process: process.clone(),
+        leader: process.clone().map_or(Leader::Gone, Leader::Adopted),
+        exited: None,
+        stderr_events: 0,
+        limit: Instant::now().checked_add(left),
+        orders,
+    };
+    let id = run.id;
+    link.look(move |desk| desk.track(&id, pid, process, proc, sender))?;
+    on_a_thread("sakuban-run", move || follow.go_carefully())
+}
+
+impl Follow {
+    fn go_carefully(self) {
+        let (link, id) = (self.link.clone(), self.id.clone());
+        if catch_unwind(AssertUnwindSafe(|| self.go())).is_err() {
+            let _ = link.look(move |desk| desk.give_up(&id, "Sakuban made a mistake while following this run, so it was stopped".into()));
+        }
+    }
+
+    fn go(mut self) {
+        let mut watching = if matches!(self.leader, Leader::Gone) { Watching::Ended } else { Watching::UntilTheLimit(self.limit) };
+        let mut pause = QUICK;
+        loop {
+            if !matches!(watching, Watching::Ended) {
+                let read = self.read(false);
+                if read >= READ_LIMIT {
+                    pause = Duration::ZERO;
+                } else {
+                    pause = if read > 0 { QUICK } else { pause.max(QUICK).mul_f32(1.5).min(QUIET) };
+                    if self.has_ended() {
+                        self.link.tell(&self.id, Event::Exited);
+                        watching = Watching::Ended;
+                    }
+                }
+            }
+            let left = match watching {
+                Watching::UntilTheLimit(Some(limit)) => limit.saturating_duration_since(Instant::now()),
+                Watching::UntilTheLimit(None) | Watching::PastTheLimit | Watching::Ended => Duration::MAX,
+            };
+            if left.is_zero() {
+                self.link.tell(&self.id, Event::Timeout);
+                watching = Watching::PastTheLimit;
+            }
+            let order = match watching {
+                Watching::Ended => self.orders.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                _ => self.orders.recv_timeout(pause.min(left)),
+            };
+            match order {
+                Ok(Order::Exited(exit)) => self.exited = Some(exit),
+                Ok(Order::Finish(stop, landing)) => return self.finish(stop, landing),
+                Err(RecvTimeoutError::Timeout) => {}
+                Ok(Order::Leave) | Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    fn has_ended(&mut self) -> bool {
+        if self.exited.is_none() && self.paths.exit.exists() {
+            self.exited = read_json(&self.paths.exit);
+        }
+        self.exited.is_some()
+            || match &self.leader {
+                Leader::Child => false,
+                Leader::Adopted(process) => !process.is_running(),
+                Leader::Gone => true,
+            }
+    }
+
+    fn read(&mut self, last: bool) -> usize {
+        let mut read = 0;
+        loop {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let taken = self.out.read(READ_LIMIT, &mut out);
+            let taken = taken + self.err.read(READ_LIMIT - taken.min(READ_LIMIT), &mut err);
+            read += taken;
+            let done = !last || taken == 0;
+            if last && done {
+                out.extend(self.out.finish());
+                err.extend(self.err.finish());
+            }
+            let mut events = out.iter().flat_map(|line| self.parser.feed(line)).collect::<Vec<_>>();
+            events.extend(err.iter().filter_map(|line| self.stderr_event(line)));
+            if !events.is_empty() || !out.is_empty() {
+                let output = Output { events, offsets: (self.out.offset(), self.err.offset()), report: self.report(), last };
+                let id = self.id.clone();
+                let _ = self.link.look(move |desk| desk.take_output(&id, output));
+            }
+            if done {
+                return read;
+            }
+        }
+    }
+
+    fn stderr_event(&mut self, line: &str) -> Option<ParsedEvent> {
+        if sakuban_core::text::is_blank(line) {
+            return None;
+        }
+        self.stderr_events += 1;
+        let event = |kind, text| Some(ParsedEvent { kind, text, tool: None, detail: None, is_error: None });
+        match self.stderr_events.cmp(&(STDERR_EVENTS + 1)) {
+            std::cmp::Ordering::Less => event(RunEventKind::Stderr, line.to_owned()),
+            std::cmp::Ordering::Equal => event(RunEventKind::Status, format!("Further standard error output is only in {}", self.paths.stderr.display())),
+            std::cmp::Ordering::Greater => None,
+        }
+    }
+
+    fn report(&self) -> Report {
+        Report {
+            usage: self.parser.usage(),
+            session_id: self.parser.session_id().map(str::to_owned),
+            session_saved: self.parser.session_saved(),
+            resolved_model: self.parser.resolved_model().map(str::to_owned),
+        }
+    }
+
+    fn finish(mut self, stop: Option<StopReason>, landing: Landing) {
+        let check = self.finalize(stop).unwrap_or_else(|error| {
+            let id = self.id.clone();
+            let _ = self.link.look(move |desk| desk.abandon(&id, format!("This run could not be finalised: {error}")));
+            false
+        });
+        let id = self.id.clone();
+        let _ = self.link.look(move |desk| desk.forget_agent(&id));
+        drop(landing);
+        self.link.tell(&self.id, Event::Finished { check });
+    }
+
+    fn finalize(&mut self, stop: Option<StopReason>) -> Fallible<bool> {
+        let link = self.link.clone();
+        self.read(true);
+        let Some(mut run) = link.run(&self.id)? else { return Ok(false) };
+        let exit = read_json::<ExitInfo>(&self.paths.exit).or_else(|| self.exited.clone());
+
+        self.read_session_back(&run);
+        self.stop_the_rest();
+
+        self.report().adopt_into(&mut run);
+        run.exit_code = exit.as_ref().and_then(|exit| exit.code);
+        run.agent_exited_at = exit.as_ref().and_then(|exit| exit.at.clone()).or_else(|| self.last_output_at());
+        let facts = Facts {
+            exit: exit.as_ref(),
+            stop,
+            expects_terminal: self.parser.expects_terminal(),
+            terminal: self.parser.terminal(),
+            failure: self.parser.failure(),
+            timeout_minutes: link.ctx().user.run_timeout_minutes,
+        };
+        let mut ending = judge(facts, || last_lines(&self.paths.stderr, 3));
+        let summary = self.parser.summary().map(str::to_owned);
+
+        let stranded = match &run.isolation {
+            Some(isolation) => bring_out(&link, &run, isolation),
+            None => {
+                commit_what_is_left(&link, &run);
+                None
+            }
+        };
+        if let Some(why) = stranded {
+            run.outcome = None;
+            run.agent_ending = Some(RunEnding { summary, ..ending });
+            ending = RunEnding { status: RunStatus::Failed, end_reason: Some(RunEndReason::BringOutFailed), error: Some(why), resets_at: None, summary: None };
+        } else {
+            if run.isolation.is_some() {
+                settle_parent(&link, &run);
+            }
+            match work::measure(&link, &run, summary) {
+                Ok(outcome) => run.outcome = outcome,
+                Err(error) => link.say_error(&run.id, format!("The changes could not be measured: {error}")),
+            }
+        }
+        let check = ending.status == RunStatus::Succeeded && is_checkable(&link, &run);
+        self.save_ending(run, ending)?;
+        Ok(check)
+    }
+
+    fn save_ending(&self, found: Run, ending: RunEnding) -> Fallible<()> {
+        let (id, report) = (self.id.clone(), self.report());
+        self.link.look(move |desk| {
+            let Some(run) = desk.store.get_mut(&id) else { return };
+            report.adopt_into(run);
+            run.exit_code = found.exit_code;
+            run.agent_exited_at = found.agent_exited_at;
+            run.agent_ending = found.agent_ending;
+            run.outcome = found.outcome;
+            run.status = ending.status;
+            run.end_reason = ending.end_reason;
+            run.error.clone_from(&ending.error);
+            run.resets_at = ending.resets_at;
+            run.finished_at = Some(clock::now());
+            if let Err(error) = desk.store.save(&id) {
+                complain(&id, "its record could not be saved", &error);
+            }
+            let why = ending.error.map(|error| format!(" ({error})")).unwrap_or_default();
+            desk.status(&id, format!("Finished: {}{why}", status_name(ending.status)), ending.status == RunStatus::Failed);
+            desk.publish(&id);
+        })
+    }
+
+    fn stop_the_rest(&self) {
+        let is_ours = match &self.leader {
+            Leader::Child => true,
+            Leader::Adopted(process) => process.is_running(),
+            Leader::Gone => false,
+        };
+        if is_ours {
+            processes::ask_group(self.pid, Ask::Stop);
+            let (pid, process) = (self.pid, self.process.clone());
+            let _ = self.link.look(move |desk| desk.kill_later(pid, process));
+        }
+    }
+
+    fn last_output_at(&self) -> Option<String> {
+        let changed = |file: &Path| fs::metadata(file).and_then(|info| info.modified()).ok();
+        changed(&self.paths.stdout).max(changed(&self.paths.stderr)).map(|at| clock::iso(clock::millis(at)))
+    }
+
+    fn read_session_back(&mut self, run: &Run) {
+        let ctx = self.link.ctx();
+        let reads_back = agent_specs(ctx).iter().any(|spec| spec.id == run.agent_id && spec.adapter.capabilities().read_back);
+        if !reads_back {
+            return;
+        }
+        let Some(Detected { spec, executable: Some(executable), .. }) = get_agent(ctx, &run.agent_id).ok() else { return };
+        let Some(worktree) = &run.worktree_path else { return };
+        let cwd = if Path::new(worktree).exists() { PathBuf::from(worktree) } else { ctx.root.clone() };
+        let mut env = agent_env(&run.id, &cwd);
+        env.extend(spec.adapter.env().iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())));
+        let session = self.parser.session_id().map(str::to_owned).or_else(|| run.session_id.clone());
+        let started = run.started_at.as_deref().filter(|_| run.parent_run_id.is_some()).and_then(clock::parse);
+        let outcome = spec.adapter.read_back(ReadBackInput {
+            executable: &executable,
+            cwd: &cwd,
+            env: &env,
+            session_id: session.as_deref(),
+            since_ms: started.map(|ms| ms - SESSION_SLACK_MS),
+            parser: self.parser.as_mut(),
+        });
+        let counts = self.parser.usage().counts;
+        let unknown = counts.input_tokens.is_none() && counts.output_tokens.is_none();
+        let action = match outcome {
+            ReadBackOutcome::Skipped => return,
+            ReadBackOutcome::Read if unknown => return self.link.say(&run.id, format!("{}’s token counts are unknown", spec.label)),
+            ReadBackOutcome::Read => return,
+            ReadBackOutcome::Unreadable => "read",
+            ReadBackOutcome::Unparsable => "parsed",
+        };
+        let counts = if unknown { "unknown" } else { "from its output only" };
+        self.link.say(&run.id, format!("{}’s session record could not be {action}; token counts are {counts}", spec.label));
+    }
+}
+
+pub(crate) const fn status_name(status: RunStatus) -> &'static str {
+    match status {
+        RunStatus::Queued => "queued",
+        RunStatus::Running => "running",
+        RunStatus::Succeeded => "succeeded",
+        RunStatus::Failed => "failed",
+        RunStatus::Cancelled => "cancelled",
+    }
+}
+
+pub(crate) fn reason_name(reason: RunEndReason) -> String {
+    serde_json::to_value(reason).ok().and_then(|name| name.as_str().map(str::to_owned)).unwrap_or_default()
+}
+
+fn commit_what_is_left(link: &Link, run: &Run) {
+    let Some(worktree) = work::worktree_at(run) else { return };
+    match work::commit_leftovers(run, worktree) {
+        Ok(true) => link.say(&run.id, "Committed the changes the agent left uncommitted"),
+        Ok(false) => {}
+        Err(error) => link.say_error(&run.id, format!("Uncommitted changes could not be committed: {error}")),
+    }
+}
+
+fn is_checkable(link: &Link, run: &Run) -> bool {
+    if run.isolation.is_some() || link.ctx().scripts.check.is_none() {
+        return false;
+    }
+    let looked_at = run.clone();
+    let has_workdir = link.look(move |desk| desk.workdir(&looked_at).is_some()).unwrap_or(false);
+    let Some(worktree) = work::worktree_at(run).filter(|_| has_workdir) else { return false };
+    if work::is_clean(worktree).unwrap_or(false) {
+        return true;
+    }
+    link.say_error(&run.id, "The check was not run: the worktree has changes that could not be committed");
+    false
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Try {
+    First,
+    Again,
+}
+
+pub(crate) fn bring_out_work(link: &Link, run: &Run, isolation: &RunIsolation, which: Try) -> Option<String> {
+    let place = format!("its {}", mode_of(isolation));
+    let collect = || {
+        let repo = repository_paths(&link.ctx().root)?.ok_or_else(|| failed("the repository is missing"))?;
+        link.shared.places.collect(link.ctx(), &repo, run, isolation)
+    };
+    match collect() {
+        Ok(collected) => {
+            if collected.committed {
+                link.say(&run.id, format!("Committed the changes the agent left uncommitted, in {place}"));
+            }
+            if let Some(warning) = collected.warning {
+                link.say(&run.id, warning);
+            }
+            let again = if which == Try::Again { " again" } else { "" };
+            let head = collected.head.get(..8).unwrap_or(&collected.head);
+            let branch = run.branch.as_deref().unwrap_or_default();
+            link.say(&run.id, format!("Brought the work out of {place}{again}: {branch} is at {head}"));
+            None
+        }
+        Err(error) => Some(format!("The work could not be brought out of {place}: {error}")),
+    }
+}
+
+fn bring_out(link: &Link, run: &Run, isolation: &RunIsolation) -> Option<String> {
+    let why = bring_out_work(link, run, isolation, Try::First)?;
+    let message = format!("{why}. It is kept there; continuing the run, or bringing it out again, tries again.");
+    link.say_error(&run.id, message.clone());
+    Some(message)
+}
+
+pub(crate) fn restore_ending(link: &Link, run: &Run, ending: RunEnding) -> Fallible<()> {
+    let outcome = work::measure(link, run, ending.summary.clone()).unwrap_or_else(|error| {
+        link.say_error(&run.id, format!("The changes could not be measured: {error}"));
+        None
+    });
+    let id = run.id.clone();
+    link.ask(move |desk| {
+        let Some(run) = desk.store.get_mut(&id) else { return Ok(()) };
+        run.outcome = outcome;
+        run.status = ending.status;
+        run.end_reason = ending.end_reason;
+        run.error = ending.error;
+        run.resets_at = ending.resets_at;
+        run.agent_ending = None;
+        desk.store.save(&id)
+    })
+}
+
+fn settle_parent(link: &Link, child: &Run) {
+    let Some(parent) = child.parent_run_id.as_ref().and_then(|parent| link.run(parent).ok().flatten()) else { return };
+    let Some(ending) = parent.agent_ending.clone().filter(|_| parent.end_reason == Some(RunEndReason::BringOutFailed)) else { return };
+    if let Err(error) = restore_ending(link, &parent, ending) {
+        complain(&parent.id, "its own ending could not be put back", &error);
+    }
+    link.say(&parent.id, format!("Run {} brought out the work kept in its place, so its own ending is back", child.id));
+    let id = parent.id;
+    let _ = link.look(move |desk| desk.publish(&id));
+}
+
+pub(crate) fn finish_unstarted(link: &Link, id: &str, how: Unstarted, landing: Landing) {
+    let (worker, run) = (link.clone(), id.to_owned());
+    let started = on_a_thread("sakuban-run", move || {
+        if let Err(error) = record_unstarted(&worker, &run, &how) {
+            let id = run.clone();
+            let _ = worker.look(move |desk| desk.abandon(&id, format!("This run could not be finalised: {error}")));
+        }
+        drop(landing);
+        worker.tell(&run, Event::Finished { check: false });
+    });
+    if started.is_err() {
+        link.tell(id, Event::Finished { check: false });
+    }
+}
+
+pub(crate) fn record_unstarted(link: &Link, id: &str, how: &Unstarted) -> Fallible<()> {
+    let Some(run) = link.run(id)? else { return Ok(()) };
+    let mut isolation = run.isolation.clone();
+    if let Some(place) = run.isolation.as_ref().filter(|_| run.parent_run_id.is_none()) {
+        match link.shared.places.remove(link.ctx(), place) {
+            Ok(()) => isolation = None,
+            Err(error) => {
+                link.say_error(id, format!("The run’s {} could not be removed: {error}. Removing the run tries again.", mode_of(place)));
+            }
+        }
+    }
+    let outcome = work::measure(link, &run, None).unwrap_or(None);
+    let (id, status, reason, error) = (id.to_owned(), how.status(), how.end_reason(), how.error().map(str::to_owned));
+    link.look(move |desk| {
+        let Some(run) = desk.store.get_mut(&id) else { return };
+        run.isolation = isolation;
+        if error.is_some() {
+            run.error = error;
+        }
+        run.status = status;
+        run.end_reason = Some(reason);
+        run.finished_at = Some(clock::now());
+        run.outcome = outcome;
+        let error = run.error.clone();
+        if let Err(error) = desk.store.save(&id) {
+            complain(&id, "its record could not be saved", &error);
+        }
+        if let Some(error) = error {
+            desk.status(&id, error, true);
+        }
+        desk.status(&id, if status == RunStatus::Cancelled { "Cancelled before it started" } else { "Did not start" }, false);
+        desk.publish(&id);
+    })
+}

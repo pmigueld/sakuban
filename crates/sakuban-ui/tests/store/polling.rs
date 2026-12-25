@@ -1,5 +1,4 @@
 use sakuban_core::{Request, ServerEvent};
-use sakuban_ui::HostReply;
 use sakuban_ui::state::NoticeKind;
 use sakuban_ui::store;
 
@@ -43,7 +42,7 @@ fn a_connection_that_drops_is_shown_and_reading_again_the_same_workspace_is_not(
     assert!(desk.settle());
     store::load_workspace(&mut desk.state, &mut desk.tx);
     assert!(!desk.settle());
-    desk.fake.host_says(HostReply { open: Some("/ws".into()), ..HostReply::default() });
+    desk.fake.opens("/ws");
     assert!(!desk.settle());
 }
 

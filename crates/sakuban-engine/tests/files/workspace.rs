@@ -1,15 +1,14 @@
 use std::fs::{self, File, FileTimes};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
 use sakuban_core::{ApiError, IncomingEntry, ResolvedLink, ServerEvent, SpecFile, SpecWorkspace, hash_text};
 use sakuban_engine::incoming::{WHILE_SAVING, incoming_folder, read_queue};
 use sakuban_engine::workspace::{
-    SaveStep, delete_spec_file, delete_spec_file_observed, list_spec_files, read_spec_file, rename_chapter, resolve_inside_spec, spec_change, workspace_of,
-    write_spec_file, write_spec_file_observed,
+    SaveStep, delete_spec_file, delete_spec_file_observed, list_spec_files, read_spec_file, rename_chapter, rename_chapter_observed, resolve_inside_spec,
+    spec_change, workspace_of, write_spec_file, write_spec_file_observed,
 };
 
 use crate::files::support::{Dice, INTRO, Workspace, names_in, write};
@@ -78,7 +77,7 @@ fn assert_links_resolve(ws: &Workspace) {
     let built = SpecWorkspace::build(&list_spec_files(&ws.ctx).unwrap(), None);
     for section in built.sections() {
         for link in &section.links {
-            assert!(!matches!(built.resolve_link(&section.chapter_key, link), ResolvedLink::Broken { .. }), "{link:?} in {}", section.reference);
+            assert!(!matches!(built.resolve_link(&section.chapter_key, link), ResolvedLink::Broken), "{link:?} in {}", section.reference);
         }
     }
 }
@@ -113,28 +112,16 @@ fn a_rename_that_only_changes_the_number_still_rewrites_the_names_that_carry_it(
 
 #[test]
 fn a_rename_names_the_chapters_it_could_not_rewrite() {
-    let ws = Workspace::holding(&[("spec/01-a.md", "# A\n\n[[03-c]]\n"), ("spec/02-b.md", "# B\n\n[[03-c]]\n"), ("spec/03-c.md", "# C\n")]);
-    list_spec_files(&ws.ctx).unwrap();
-    let (stop, root) = (Arc::new(AtomicBool::new(false)), ws.root.clone());
-    let writer = std::thread::spawn({
-        let stop = stop.clone();
-        move || {
-            let mut count = 0;
-            while !root.join("spec/04-d.md").exists() && !stop.load(Ordering::Relaxed) {
-                count += 1;
-                fs::write(root.join("spec/02-b.md"), format!("# B\n\n[[03-c]]\n\n{count}\n")).unwrap();
-            }
+    let files = [("spec/01-a.md", "# A\n\n[[03-c]]\n"), ("spec/02-b.md", "# B\n\n[[03-c]]\n"), ("spec/03-c.md", "# C\n")];
+    let ws = Workspace::without_repository(&files);
+    let meddle = |step: SaveStep| {
+        if step == SaveStep::Check {
+            ws.write("spec/02-b.md", "# B, changed\n\n[[03-c]]\n")
         }
-    });
-    let result = rename_chapter(&ws.ctx, "03-c.md", "04-d.md");
-    stop.store(true, Ordering::Relaxed);
-    writer.join().unwrap();
-    let result = result.unwrap();
-    assert_eq!(ws.read("spec/01-a.md"), "# A\n\n[[04-d]]\n");
-    let rewritten = paths(&result.rewritten).contains(&"02-b.md");
-    assert_ne!(rewritten, result.skipped.contains(&"02-b.md".to_owned()), "{result:?}");
-    let on_disk = ws.read("spec/02-b.md");
-    assert_eq!(on_disk.contains("[[04-d]]"), rewritten, "{on_disk}");
+    };
+    let result = rename_chapter_observed(&ws.ctx, "03-c.md", "04-d.md", &meddle).unwrap();
+    assert_eq!((paths(&result.rewritten), result.skipped), (vec!["01-a.md"], vec!["02-b.md".to_owned()]));
+    assert_eq!((ws.read("spec/01-a.md").as_str(), ws.read("spec/02-b.md").as_str()), ("# A\n\n[[04-d]]\n", "# B, changed\n\n[[03-c]]\n"));
 }
 
 #[test]
@@ -218,23 +205,23 @@ fn a_write_keeps_the_permissions_and_leaves_nothing_else_behind() {
 #[test]
 fn a_reader_never_sees_half_a_chapter() {
     let ws = Workspace::holding(&[("spec/01-a.md", &"a".repeat(400_000))]);
-    let (done, file) = (AtomicBool::new(false), ws.root.join("spec/01-a.md"));
+    let (done, reads, file) = (AtomicBool::new(false), AtomicU32::new(0), ws.root.join("spec/01-a.md"));
     std::thread::scope(|scope| {
-        let reader = scope.spawn(|| {
-            let mut reads = 0;
+        scope.spawn(|| {
             while !done.load(Ordering::Relaxed) {
                 let text = fs::read(&file).unwrap();
                 assert!(text.len() == 400_000 && text.iter().all(|byte| *byte == text[0]), "{} bytes", text.len());
-                reads += 1;
+                reads.fetch_add(1, Ordering::Relaxed);
             }
-            reads
         });
         let mut hash = hash_text(&"a".repeat(400_000));
-        for letter in "bcdefghijklmnopqrstuvwxyz".chars() {
-            hash = write_spec_file(&ws.ctx, "01-a.md", &letter.to_string().repeat(400_000), Some(&hash)).unwrap().hash;
+        for letter in ["b", "c"].into_iter().cycle() {
+            hash = write_spec_file(&ws.ctx, "01-a.md", &letter.repeat(400_000), Some(&hash)).unwrap().hash;
+            if reads.load(Ordering::Relaxed) >= 40 {
+                break;
+            }
         }
         done.store(true, Ordering::Relaxed);
-        assert!(reader.join().unwrap() > 0);
     });
 }
 

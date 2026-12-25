@@ -1,8 +1,7 @@
 use std::collections::HashMap;
 
-use sakuban_core::{RunUsage, TokenCounts};
+use sakuban_core::{RunUsage, TokenCounts, order_names, whole_count};
 
-use super::js;
 use super::json::{Json, Lookup};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -23,7 +22,7 @@ pub(super) fn plus(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 }
 
 pub(super) fn whole(value: Option<f64>) -> Option<u64> {
-    value.filter(|value| *value >= 0.0).map(|value| value.round() as u64)
+    value.and_then(whole_count)
 }
 
 impl Counts {
@@ -82,7 +81,7 @@ impl PerModel {
 
     pub(super) fn total(&self) -> Counts {
         let mut ordered = self.models.clone();
-        js::order_keys(&mut ordered);
+        order_names(&mut ordered);
         let mut total = Counts::default();
         for (_, counts) in &ordered {
             total.add(counts);

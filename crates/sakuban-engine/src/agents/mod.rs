@@ -11,13 +11,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sakuban_core::text::{trim, utf16_len};
-use sakuban_core::{AgentInfo, ApiError, IsolationMode};
+use sakuban_core::{AgentInfo, ApiError, IsolationMode, order_names};
 
 use crate::Fallible;
 use crate::context::{AgentConfig, Context, ParserKind, PromptMode};
 use crate::parsers::AgentParser;
-use crate::parsers::js::{is_word, order_keys};
+use crate::parsers::js::is_word;
 
+pub(crate) use detect::private_folder;
 pub use detect::{find_executable, get_agent, list_agents};
 pub(crate) use remembered::Remembered;
 
@@ -208,7 +209,7 @@ pub fn agent_specs(ctx: &Context) -> Vec<AgentSpec> {
     let user = &ctx.user;
     let mut specs: Vec<AgentSpec> = BUILT_IN.iter().map(|agent| agent.spec(user.agents.get(agent.id).cloned().unwrap_or_default())).collect();
     let mut written: Vec<(String, ())> = user.agent_order.iter().filter(|id| BUILT_IN.iter().all(|agent| agent.id != *id)).map(|id| (id.clone(), ())).collect();
-    order_keys(&mut written);
+    order_names(&mut written);
     specs.extend(written.iter().filter_map(|(id, ())| custom_spec(id, user.agents.get(id)?)));
     specs
 }

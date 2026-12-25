@@ -32,6 +32,10 @@ impl Unstarted {
         Self::Failed { cause: Cause::Interrupted, error: Some(error.into()) }
     }
 
+    pub const fn unexplained() -> Self {
+        Self::Failed { cause: Cause::Interrupted, error: None }
+    }
+
     pub const fn status(&self) -> RunStatus {
         match self {
             Self::Cancelled => RunStatus::Cancelled,
@@ -325,8 +329,8 @@ mod tests {
         let cancelled = Effect::Finish(Ending::NeverStarted(Unstarted::Cancelled));
         let (life, effects) = after(Begin::Preparing, false, &[Event::Cancel]);
         assert_eq!((life.phase(), effects), (&Phase::Preparing(Work::Cancelling), vec![]));
-        assert_eq!(after(Begin::Preparing, false, &[Event::Cancel, Event::Ready]).1, [cancelled.clone()]);
-        assert_eq!(after(Begin::Waiting, false, &[Event::Cancel]).1, [cancelled.clone()]);
+        assert_eq!(after(Begin::Preparing, false, &[Event::Cancel, Event::Ready]).1, std::slice::from_ref(&cancelled));
+        assert_eq!(after(Begin::Waiting, false, &[Event::Cancel]).1, std::slice::from_ref(&cancelled));
         let done = Event::ScriptDone { passed: true, error: None };
         assert_eq!(
             after(Begin::Waiting, true, &[Event::Launch, Event::Cancel, Event::Cancel, done]).1,

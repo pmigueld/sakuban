@@ -16,6 +16,8 @@ export const PARSE_LINES = ['# A', '## A', '## B <!-- section:id="a" -->', '### 
 
 export const EDIT_LINES = ['# A', '## A', '## B <!-- section:id="b" -->', '### C', '', 'text', '```', 'See [[#a]]'];
 
+export const RETURN_LINES = ['# A', '# A\r', '## B', 'text', '', '\r', 'text\r'];
+
 export const FORM_LINES = [
   '---',
   'title: The Engine',

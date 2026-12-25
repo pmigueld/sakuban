@@ -1,0 +1,629 @@
+use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use sakuban_core::{ApiError, Run, RunEndReason, RunEvent, RunEventKind, RunStatus, RunUsage, RunsAvailability, RunsBlocker, ScriptResult, ServerEvent};
+
+use super::follow::{self, Order};
+use super::lifecycle::{Begin, Effect, Ending, Event, Lifecycle, StopReason, Unstarted};
+use super::lock::{self, LockFile};
+use super::processes::{self, Ask, Process};
+use super::scripts::{self, ScriptHandle};
+use super::store::{ProcInfo, RunStore, ScriptKind};
+use super::{clock, command};
+use crate::context::Context;
+use crate::parsers::ParsedEvent;
+use crate::places::Places;
+use crate::{Fallible, failed};
+
+const SAVE_EVERY: Duration = Duration::from_secs(1);
+const GONE: &str = "Sakuban has closed this workspace.";
+const UNANSWERED: &str = "Sakuban could not finish this request.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Flight {
+    Recovering,
+    Making,
+    Launching,
+    Command,
+    Collecting,
+}
+
+type Task = Box<dyn FnOnce(&mut Desk) + Send>;
+
+pub(crate) enum Message {
+    Do(Task),
+    Tell(String, Event),
+    Landed(Flight, String),
+}
+
+pub(crate) struct Shared {
+    pub ctx: Context,
+    pub places: Arc<dyn Places>,
+    pub wrapper: Vec<String>,
+    pub grace: Duration,
+    pub instance: String,
+    pub lock_file: PathBuf,
+    pub takeover: Mutex<()>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Link {
+    pub shared: Arc<Shared>,
+    desk: Sender<Message>,
+}
+
+impl Link {
+    pub fn ctx(&self) -> &Context {
+        &self.shared.ctx
+    }
+
+    pub fn ask<T: Send + 'static>(&self, task: impl FnOnce(&mut Desk) -> Fallible<T> + Send + 'static) -> Fallible<T> {
+        let (answer, answered) = mpsc::channel();
+        let task: Task = Box::new(move |desk| {
+            let _ = answer.send(task(desk));
+        });
+        self.desk.send(Message::Do(task)).map_err(|_| failed(GONE))?;
+        answered.recv().map_err(|_| failed(UNANSWERED))?
+    }
+
+    pub fn look<T: Send + 'static>(&self, task: impl FnOnce(&mut Desk) -> T + Send + 'static) -> Fallible<T> {
+        self.ask(move |desk| Ok(task(desk)))
+    }
+
+    pub fn tell(&self, id: &str, event: Event) {
+        let _ = self.desk.send(Message::Tell(id.to_owned(), event));
+    }
+
+    pub fn say(&self, id: &str, text: impl Into<String>) {
+        self.write_log(id, text.into(), false);
+    }
+
+    pub fn say_error(&self, id: &str, text: impl Into<String>) {
+        self.write_log(id, text.into(), true);
+    }
+
+    fn write_log(&self, id: &str, text: String, is_error: bool) {
+        let id = id.to_owned();
+        let _ = self.look(move |desk| desk.status(&id, text, is_error));
+    }
+
+    pub fn run(&self, id: &str) -> Fallible<Option<Run>> {
+        let id = id.to_owned();
+        self.look(move |desk| desk.store.get(&id).cloned())
+    }
+
+    pub fn change(&self, id: &str, change: impl FnOnce(&mut Run) + Send + 'static) -> Fallible<()> {
+        let id = id.to_owned();
+        self.ask(move |desk| {
+            if let Some(run) = desk.store.get_mut(&id) {
+                change(run);
+                desk.keep(&id)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+pub(crate) struct Landing {
+    link: Link,
+    flight: Flight,
+    id: String,
+}
+
+impl Drop for Landing {
+    fn drop(&mut self) {
+        let _ = self.link.desk.send(Message::Landed(self.flight, std::mem::take(&mut self.id)));
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum Ownership {
+    Standing(Option<LockFile>),
+    Recovering,
+    Owner,
+}
+
+enum Door {
+    Open,
+    Closing(Vec<Sender<()>>),
+}
+
+struct Life {
+    machine: Lifecycle,
+    kill_at: Option<Instant>,
+    script: Option<ScriptHandle>,
+    waiting: Vec<Sender<()>>,
+}
+
+struct Agent {
+    pid: u32,
+    process: Option<Process>,
+    proc: Option<ProcInfo>,
+    orders: Sender<Order>,
+    saved_at: Option<Instant>,
+}
+
+struct Straggler {
+    pid: u32,
+    leader: Option<Process>,
+    kill_at: Instant,
+}
+
+pub(crate) struct Output {
+    pub events: Vec<ParsedEvent>,
+    pub offsets: (u64, u64),
+    pub report: Report,
+    pub last: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Report {
+    pub usage: RunUsage,
+    pub session_id: Option<String>,
+    pub session_saved: Option<bool>,
+    pub resolved_model: Option<String>,
+}
+
+impl Report {
+    pub fn adopt_into(self, run: &mut Run) {
+        run.usage = self.usage;
+        if run.session_id.is_none() {
+            run.session_id = self.session_id;
+        }
+        if self.session_saved.is_some() && run.parent_run_id.is_none() {
+            run.session_saved = self.session_saved;
+        }
+        if self.resolved_model.is_some() {
+            run.resolved_model = self.resolved_model;
+        }
+    }
+}
+
+pub(crate) enum Cancelling {
+    Over(Box<Run>),
+    Waiting(Receiver<()>),
+}
+
+pub(crate) struct Desk {
+    link: Link,
+    pub store: RunStore,
+    pub ownership: Ownership,
+    door: Door,
+    lives: HashMap<String, Life>,
+    agents: HashMap<String, Agent>,
+    in_flight: HashMap<(Flight, String), Vec<Sender<()>>>,
+    pub continuing: HashSet<String>,
+    stragglers: Vec<Straggler>,
+    pub prefix: String,
+}
+
+pub(crate) fn open(shared: Shared) -> Fallible<Link> {
+    let (desk, inbox) = mpsc::channel();
+    let link = Link { shared: Arc::new(shared), desk };
+    let ctx = link.ctx();
+    let desk = Desk {
+        store: RunStore::new(ctx.data_dir.join("runs"), ctx.state_dir.clone(), ctx.worktree_dir.clone()),
+        ownership: Ownership::Standing(None),
+        door: Door::Open,
+        lives: HashMap::new(),
+        agents: HashMap::new(),
+        in_flight: HashMap::new(),
+        continuing: HashSet::new(),
+        stragglers: Vec::new(),
+        prefix: String::new(),
+        link: link.clone(),
+    };
+    thread::Builder::new().name("sakuban-runs".into()).spawn(move || desk.work(inbox)).map_err(failed)?;
+    Ok(link)
+}
+
+impl Desk {
+    fn work(mut self, inbox: Receiver<Message>) {
+        loop {
+            let message = match self.next_wake() {
+                None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                Some(at) => inbox.recv_timeout(at.saturating_duration_since(Instant::now())),
+            };
+            match message {
+                Ok(message) => {
+                    let _ = catch_unwind(AssertUnwindSafe(|| self.take(message)));
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            self.look_at_the_clock();
+            if matches!(self.door, Door::Closing(_)) && self.in_flight.is_empty() {
+                break;
+            }
+        }
+        if !matches!(self.ownership, Ownership::Standing(_)) {
+            self.ownership = Ownership::Standing(None);
+            lock::release(&self.link.shared.lock_file, &self.link.shared.instance);
+        }
+        drop(inbox);
+        self.door = Door::Closing(Vec::new());
+        while let Some(at) = self.stragglers.iter().map(|straggler| straggler.kill_at).max() {
+            thread::sleep(at.saturating_duration_since(Instant::now()));
+            self.look_at_the_clock();
+        }
+    }
+
+    fn take(&mut self, message: Message) {
+        match message {
+            Message::Do(task) => task(self),
+            Message::Tell(id, event) => self.advance(&id, event),
+            Message::Landed(flight, id) => {
+                self.in_flight.remove(&(flight, id));
+            }
+        }
+    }
+
+    fn next_wake(&self) -> Option<Instant> {
+        self.lives.values().filter_map(|life| life.kill_at).chain(self.stragglers.iter().map(|straggler| straggler.kill_at)).min()
+    }
+
+    fn look_at_the_clock(&mut self) {
+        let now = Instant::now();
+        let due = self.lives.iter().filter(|(_, life)| life.kill_at.is_some_and(|at| at <= now)).map(|(id, _)| id.clone()).collect::<Vec<_>>();
+        for id in due {
+            if let Some(life) = self.lives.get_mut(&id) {
+                life.kill_at = None;
+            }
+            self.advance(&id, Event::GraceOver);
+        }
+        self.stragglers.retain(|straggler| {
+            if straggler.kill_at > now {
+                return true;
+            }
+            if !straggler.leader.as_ref().is_some_and(Process::was_replaced) {
+                processes::ask_group(straggler.pid, Ask::Kill);
+            }
+            false
+        });
+    }
+
+    pub const fn is_owner(&self) -> bool {
+        !matches!(self.ownership, Ownership::Standing(_))
+    }
+
+    pub const fn is_open(&self) -> bool {
+        matches!(self.door, Door::Open)
+    }
+
+    pub fn close(&mut self) -> Receiver<()> {
+        let (done, closed) = mpsc::channel();
+        match &mut self.door {
+            Door::Closing(waiting) => waiting.push(done),
+            Door::Open => self.door = Door::Closing(vec![done]),
+        }
+        for (_, life) in self.lives.drain() {
+            if let Some(script) = life.script {
+                script.stop(scripts::Because::Shutdown);
+            }
+        }
+        for (_, agent) in self.agents.drain() {
+            let _ = agent.orders.send(Order::Leave);
+        }
+        closed
+    }
+
+    pub fn not_owner_reason(&self) -> String {
+        let process = match &self.ownership {
+            Ownership::Standing(Some(holder)) => format!(" (process {})", holder.pid),
+            _ => String::new(),
+        };
+        format!("Another Sakuban server{process} is managing runs for this workspace. Use that one, or stop it first.")
+    }
+
+    pub fn standing_by(&self) -> RunsAvailability {
+        RunsAvailability { available: false, reason: Some(self.not_owner_reason()), blocker: Some(RunsBlocker::OtherServer) }
+    }
+
+    pub fn reread(&mut self) {
+        if !self.is_owner() {
+            self.store.load(true);
+        }
+    }
+
+    pub fn take_off(&mut self, flight: Flight, id: &str) -> Landing {
+        self.in_flight.entry((flight, id.to_owned())).or_default();
+        Landing { link: self.link.clone(), flight, id: id.to_owned() }
+    }
+
+    pub fn is_under_way(&self, flight: Flight, id: &str) -> bool {
+        self.in_flight.contains_key(&(flight, id.to_owned()))
+    }
+
+    pub fn landing_of(&mut self, flight: Flight, id: &str) -> Option<Receiver<()>> {
+        let waiting = self.in_flight.get_mut(&(flight, id.to_owned()))?;
+        let (landed, landing) = mpsc::channel();
+        waiting.push(landed);
+        Some(landing)
+    }
+
+    pub fn has_life(&self, id: &str) -> bool {
+        self.lives.contains_key(id)
+    }
+
+    pub fn in_use(&self, run: &Run) -> bool {
+        run.is_active() || self.has_life(&run.id)
+    }
+
+    pub fn workdir(&self, run: &Run) -> Option<PathBuf> {
+        let dir = Path::new(run.worktree_path.as_ref().filter(|_| !run.worktree_removed)?).join(&self.prefix);
+        dir.exists().then_some(dir)
+    }
+
+    pub fn announce(&self, event: ServerEvent) {
+        self.link.ctx().publish(event);
+    }
+
+    pub fn publish(&self, id: &str) {
+        if let Some(run) = self.store.get(id) {
+            self.link.ctx().publish(ServerEvent::Run(Box::new(run.clone())));
+        }
+    }
+
+    pub fn keep(&self, id: &str) -> Fallible<()> {
+        self.store.save(id)?;
+        self.publish(id);
+        Ok(())
+    }
+
+    pub fn keep_or_complain(&self, id: &str) {
+        if let Err(error) = self.store.save(id) {
+            complain(id, "its record could not be saved", &error);
+        }
+        self.publish(id);
+    }
+
+    pub fn status(&mut self, id: &str, text: impl Into<String>, is_error: bool) {
+        let kind = if is_error { RunEventKind::Error } else { RunEventKind::Status };
+        self.emit(id, vec![ParsedEvent { kind, text: text.into(), tool: None, detail: None, is_error: is_error.then_some(true) }]);
+    }
+
+    pub fn emit(&mut self, id: &str, events: Vec<ParsedEvent>) {
+        let at = clock::now();
+        let stamped = events.into_iter().map(|event| {
+            let ParsedEvent { kind, text, tool, detail, is_error } = event;
+            Ok(RunEvent { seq: self.store.next_seq(id)?, at: at.clone(), kind, text, tool, detail, is_error })
+        });
+        let written = stamped.collect::<Fallible<Vec<_>>>().and_then(|events| self.store.append_events(id, &events).map(|()| events));
+        match written {
+            Ok(events) => {
+                for event in events {
+                    self.link.ctx().publish(ServerEvent::RunEvent { run_id: id.to_owned(), event });
+                }
+            }
+            Err(error) => complain(id, "its log could not be written", &error),
+        }
+    }
+
+    pub fn begin(&mut self, id: &str, from: Begin, setup: bool) -> Receiver<()> {
+        let (ended, end) = mpsc::channel();
+        if self.is_open() {
+            let (machine, effects) = Lifecycle::start(from, setup);
+            self.lives.insert(id.to_owned(), Life { machine, kill_at: None, script: None, waiting: vec![ended] });
+            self.perform(id, effects);
+        }
+        end
+    }
+
+    pub fn advance(&mut self, id: &str, event: Event) {
+        let Some(life) = self.lives.get_mut(id) else { return };
+        let effects = life.machine.on(event);
+        let ended = life.machine.has_ended();
+        self.perform(id, effects);
+        if ended {
+            self.lives.remove(id);
+            self.pump();
+        }
+    }
+
+    pub fn pump(&mut self) {
+        if !self.is_owner() || !self.is_open() {
+            return;
+        }
+        let taken = self.lives.values().filter(|life| life.machine.holds_slot()).count();
+        let free = self.link.ctx().config.max_parallel_runs.saturating_sub(taken);
+        let mut waiting = self
+            .lives
+            .iter()
+            .filter(|(_, life)| life.machine.is_waiting())
+            .filter_map(|(id, _)| self.store.get(id).map(|run| (run.created_at.clone(), id.clone())))
+            .collect::<Vec<_>>();
+        waiting.sort_unstable();
+        for (_, id) in waiting.into_iter().take(free) {
+            self.advance(&id, Event::Launch);
+        }
+    }
+
+    pub fn cancel(&mut self, id: &str) -> Fallible<Cancelling> {
+        let run = self.store.require(id)?;
+        let Some(life) = self.lives.get_mut(id) else {
+            if run.is_active() {
+                return Err(ApiError::Refused("This run is not being followed by this server".into()));
+            }
+            return Ok(Cancelling::Over(Box::new(run.clone())));
+        };
+        let (ended, end) = mpsc::channel();
+        life.waiting.push(ended);
+        self.advance(id, Event::Cancel);
+        Ok(Cancelling::Waiting(end))
+    }
+
+    fn perform(&mut self, id: &str, effects: Vec<Effect>) {
+        for effect in effects {
+            match effect {
+                Effect::Launch => {
+                    let landing = self.take_off(Flight::Launching, id);
+                    follow::start_agent(&self.link, id, landing);
+                }
+                Effect::AnnounceStop(reason) => {
+                    let text = match reason {
+                        StopReason::Timeout => format!("Stopping: the run exceeded {} minutes", self.link.ctx().user.run_timeout_minutes),
+                        StopReason::Cancelled => "Cancelling".into(),
+                    };
+                    self.status(id, text, false);
+                }
+                Effect::AskToStop => {
+                    self.signal(id, Ask::Stop);
+                    if let Some(life) = self.lives.get_mut(id) {
+                        life.kill_at = Instant::now().checked_add(self.link.shared.grace);
+                    }
+                }
+                Effect::Kill => self.signal(id, Ask::Kill),
+                Effect::RunScript(kind) => self.run_script(id, kind),
+                Effect::StopScript => {
+                    if let Some(script) = self.lives.get(id).and_then(|life| life.script.as_ref()) {
+                        script.stop(scripts::Because::Cancelled);
+                    }
+                }
+                Effect::Finish(ending) => self.finish(id, ending),
+            }
+        }
+    }
+
+    fn signal(&self, id: &str, ask: Ask) {
+        let Some(agent) = self.agents.get(id) else { return };
+        if !agent.process.as_ref().is_some_and(Process::was_replaced) {
+            processes::ask_group(agent.pid, ask);
+        }
+    }
+
+    fn finish(&mut self, id: &str, ending: Ending) {
+        if let Some(life) = self.lives.get_mut(id) {
+            life.kill_at = None;
+        }
+        let stop = match &ending {
+            Ending::AgentEnded(stop) => *stop,
+            Ending::NeverStarted(_) => None,
+        };
+        let landing = self.take_off(Flight::Collecting, id);
+        if let Some(agent) = self.agents.get(id) {
+            let _ = agent.orders.send(Order::Finish(stop, landing));
+            return;
+        }
+        let how = match ending {
+            Ending::NeverStarted(how) => how,
+            Ending::AgentEnded(_) => Unstarted::unexplained(),
+        };
+        follow::finish_unstarted(&self.link, id, how, landing);
+    }
+
+    pub fn track(&mut self, id: &str, pid: u32, process: Option<Process>, proc: Option<ProcInfo>, orders: Sender<Order>) {
+        self.agents.insert(id.to_owned(), Agent { pid, process, proc, orders, saved_at: None });
+        if !self.is_open()
+            && let Some(agent) = self.agents.remove(id)
+        {
+            let _ = agent.orders.send(Order::Leave);
+        }
+    }
+
+    pub fn forget_agent(&mut self, id: &str) {
+        self.agents.remove(id);
+        if let Err(error) = self.store.remove_proc(id) {
+            complain(id, "what was kept of its process could not be removed", &error);
+        }
+    }
+
+    pub fn kill_later(&mut self, pid: u32, leader: Option<Process>) {
+        if let Some(kill_at) = Instant::now().checked_add(self.link.shared.grace) {
+            self.stragglers.push(Straggler { pid, leader, kill_at });
+        }
+    }
+
+    pub fn take_output(&mut self, id: &str, output: Output) {
+        if !output.last && !self.agents.contains_key(id) {
+            return;
+        }
+        self.emit(id, output.events);
+        let Some(agent) = self.agents.get_mut(id) else { return };
+        if let Some(proc) = &mut agent.proc {
+            (proc.stdout_offset, proc.stderr_offset) = output.offsets;
+            if let Err(error) = self.store.write_proc(id, proc) {
+                complain(id, "how far its output was read could not be kept", &error);
+            }
+        }
+        let due = output.last || agent.saved_at.is_none_or(|at| at.elapsed() > SAVE_EVERY);
+        if due {
+            agent.saved_at = Some(Instant::now());
+        }
+        let Some(run) = self.store.get_mut(id) else { return };
+        output.report.adopt_into(run);
+        if due {
+            self.keep_or_complain(id);
+        }
+    }
+
+    fn run_script(&mut self, id: &str, kind: ScriptKind) {
+        let scripts = &self.link.ctx().scripts;
+        let config = match kind {
+            ScriptKind::Setup => scripts.setup.clone(),
+            ScriptKind::Check => scripts.check.clone(),
+        };
+        let cwd = self.store.get(id).and_then(|run| self.workdir(run));
+        let (Some(config), Some(cwd), Ok(paths)) = (config, cwd, self.store.paths(id)) else {
+            let error = format!("The {} command could not run: the run's worktree is missing", kind.as_str());
+            self.link.tell(id, Event::ScriptDone { passed: false, error: Some(error) });
+            return;
+        };
+        let landing = self.take_off(Flight::Command, id);
+        let told = format!("{}: {}", kind.label(), config.command.join(" "));
+        let handle = command::start(&self.link, id, kind, config, cwd, paths.log(kind).to_path_buf(), landing);
+        self.record_script(id, kind, handle.started.clone());
+        self.status(id, told, false);
+        if let Some(life) = self.lives.get_mut(id) {
+            life.script = Some(handle);
+        }
+    }
+
+    pub fn record_script(&mut self, id: &str, kind: ScriptKind, result: ScriptResult) {
+        let Some(run) = self.store.get_mut(id) else { return };
+        match kind {
+            ScriptKind::Setup => run.setup = Some(result),
+            ScriptKind::Check => run.check = Some(result),
+        }
+        self.keep_or_complain(id);
+    }
+
+    pub fn abandon(&mut self, id: &str, message: String) {
+        eprintln!("[sakuban] run {id}: {message}");
+        let Some(run) = self.store.get_mut(id).filter(|run| run.is_active()) else { return };
+        run.status = RunStatus::Failed;
+        run.end_reason = Some(RunEndReason::Interrupted);
+        run.error = Some(message);
+        run.finished_at = Some(clock::now());
+        self.keep_or_complain(id);
+    }
+
+    pub fn give_up(&mut self, id: &str, message: String) {
+        if let Some(agent) = self.agents.remove(id)
+            && !agent.process.as_ref().is_some_and(Process::was_replaced)
+        {
+            processes::ask_group(agent.pid, Ask::Stop);
+            self.kill_later(agent.pid, agent.process);
+        }
+        self.abandon(id, message);
+        self.forget_agent(id);
+        self.lives.remove(id);
+        self.pump();
+    }
+}
+
+pub(crate) fn complain(id: &str, what: &str, error: &ApiError) {
+    eprintln!("[sakuban] run {id}: {what}: {error}");
+}
+
+pub(crate) fn on_a_thread(name: &str, work: impl FnOnce() + Send + 'static) -> Fallible<()> {
+    thread::Builder::new().name(name.to_owned()).spawn(work).map(drop).map_err(failed)
+}
+
+pub(crate) fn turn(lock: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}

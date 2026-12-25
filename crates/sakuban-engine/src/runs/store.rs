@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -95,14 +96,42 @@ pub enum Reading {
     NotThisRecord,
 }
 
+fn decode<T: DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+    serde_json::from_str(text).or_else(|error| whole_letters(text).map_or(Err(error), |text| serde_json::from_str(&text)))
+}
+
+fn whole_letters(text: &str) -> Option<String> {
+    let unit = |at: usize| {
+        let digits = text.get(at..at + 6)?.strip_prefix("\\u")?;
+        u16::from_str_radix(digits, 16).ok().filter(|_| digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    };
+    let (mut whole, mut from, mut at) = (String::new(), 0, 0);
+    while let Some(found) = text[at..].find('\\') {
+        at += found;
+        let (first, second) = (unit(at), unit(at + 6));
+        at += match (first, second) {
+            (Some(0xd800..=0xdbff), Some(0xdc00..=0xdfff)) => 12,
+            (Some(0xd800..=0xdfff), _) => {
+                whole.push_str(&text[from..at]);
+                whole.push_str("\\ufffd");
+                from = at + 6;
+                6
+            }
+            (Some(_), _) => 6,
+            (None, _) => 1 + text[at + 1..].chars().next().map_or(0, char::len_utf8),
+        };
+    }
+    (from > 0).then(|| whole + &text[from..])
+}
+
 pub fn read_record(text: &str, id: &str, worktree_dir: &Path) -> Reading {
-    match serde_json::from_str::<Run>(text) {
+    match decode::<Run>(text) {
         Ok(run) if run.id != id => Reading::NotThisRecord,
         Ok(run) => match record_problem(&run, worktree_dir) {
             Some(problem) => Reading::Foreign(problem),
             None => Reading::Good(Box::new(run)),
         },
-        Err(_) => match serde_json::from_str::<Value>(text) {
+        Err(_) => match decode::<Value>(text) {
             Ok(value) if value.get("id").and_then(Value::as_str) == Some(id) => Reading::Foreign("shape"),
             _ => Reading::NotThisRecord,
         },
@@ -207,13 +236,24 @@ pub enum RunText {
 }
 
 pub(crate) fn write_atomic(file: &Path, content: &[u8]) -> Fallible<()> {
-    let mut name = file.as_os_str().to_owned();
-    name.push(format!(".{}.tmp", std::process::id()));
-    let temp = PathBuf::from(name);
-    fs::write(&temp, content).and_then(|()| fs::rename(&temp, file)).map_err(|error| {
-        let _ = fs::remove_file(&temp);
-        failed(format!("{}: {}", file.display(), plain(&error)))
-    })
+    let written = create_beside(file).and_then(|(mut open, temp)| {
+        let moved = open.write_all(content).and_then(|()| fs::rename(&temp, file));
+        moved.inspect_err(|_| drop(fs::remove_file(&temp)))
+    });
+    written.map_err(|error| failed(format!("{}: {}", file.display(), plain(&error))))
+}
+
+fn create_beside(file: &Path) -> io::Result<(File, PathBuf)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let mut name = file.as_os_str().to_owned();
+        name.push(format!(".{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let temp = PathBuf::from(name);
+        match OpenOptions::new().write(true).create_new(true).open(&temp) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            opened => return opened.map(|open| (open, temp)),
+        }
+    }
 }
 
 pub(crate) fn plain(error: &io::Error) -> String {
@@ -256,7 +296,7 @@ fn last_sequence(file: &Path) -> Option<u64> {
         }
         end = start;
     }
-    serde_json::from_slice::<Value>(&line).ok()?.get("seq")?.as_u64()
+    decode::<Value>(&String::from_utf8_lossy(&line)).ok()?.get("seq")?.as_u64()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -457,7 +497,7 @@ impl RunStore {
 
     pub fn read_events(&self, id: &str) -> Vec<RunEvent> {
         let Some(bytes) = self.paths(id).ok().and_then(|paths| fs::read(paths.events).ok()) else { return Vec::new() };
-        bytes.split(|byte| *byte == b'\n').filter_map(|line| serde_json::from_str(&String::from_utf8_lossy(line)).ok()).collect()
+        bytes.split(|byte| *byte == b'\n').filter_map(|line| decode(&String::from_utf8_lossy(line)).ok()).collect()
     }
 
     pub fn read_proc(&self, id: &str) -> Option<ProcInfo> {

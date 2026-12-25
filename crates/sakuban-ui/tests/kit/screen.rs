@@ -4,7 +4,7 @@ use std::rc::Rc;
 use rune::rune_json::Value;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use sakuban_core::Request;
-use sakuban_ui::backend::{Backend, Capabilities, HostRequest, Inbox, Ticket};
+use sakuban_ui::backend::{Backend, Capabilities, HostRequest, Inbox, Opening, Ticket};
 use sakuban_ui::{AppState, app, kit};
 
 const FRAME: f64 = 1.0 / 60.0;
@@ -19,7 +19,7 @@ impl Backend for Desk {
         Capabilities::DESKTOP
     }
 
-    fn send(&self, _: Ticket, _: Request) {}
+    fn send(&self, _: Opening, _: Ticket, _: Request) {}
 
     fn host(&self, request: HostRequest) {
         self.asked.borrow_mut().push(request);

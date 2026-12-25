@@ -9,11 +9,12 @@ use sakuban_core::{
     SpecWorkspace,
 };
 
-use crate::backend::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Ticket};
+use crate::backend::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Opening, Ticket};
 use crate::store::edit_queue::EditQueue;
 use crate::store::edit_session::{EditSession, Editing};
 use crate::store::glance::Glance;
 use crate::store::history::EditHistory;
+use crate::store::pictures::{Pictures, follow_pictures, picture_arrived};
 use crate::store::session::Session;
 use crate::{columns, compare, contents, document, incoming, kit, margin, shell, store, theme};
 
@@ -179,10 +180,17 @@ pub struct AppState {
     pub(crate) next_edit: u64,
     pub(crate) attempts: Seq,
     pub(crate) settling: Vec<Then<bool>>,
-    waiting: BTreeMap<Ticket, Then<ApiResult>>,
+    pub(crate) leaving: Option<HostRequest>,
+    pub(crate) pictures: Pictures,
+    waiting: BTreeMap<Ticket, Waiting>,
     next_ticket: u64,
     view_answered: bool,
     addressed: Option<Option<String>>,
+}
+
+struct Waiting {
+    writes: bool,
+    then: Then<ApiResult>,
 }
 
 struct NoBackend;
@@ -192,7 +200,7 @@ impl Backend for NoBackend {
         Capabilities::DESKTOP
     }
 
-    fn send(&self, _ticket: Ticket, _request: Request) {}
+    fn send(&self, _opening: Opening, _ticket: Ticket, _request: Request) {}
 
     fn host(&self, _request: HostRequest) {}
 
@@ -262,6 +270,8 @@ impl AppState {
             next_edit: 0,
             attempts: Seq::new(),
             settling: Vec::new(),
+            leaving: None,
+            pictures: Pictures::default(),
             waiting: BTreeMap::new(),
             next_ticket: 0,
             view_answered: false,
@@ -283,9 +293,10 @@ impl AppState {
     pub(crate) fn request(&mut self, request: Request, then: impl FnOnce(&mut Self, &mut Tx, ApiResult) + 'static) {
         self.next_ticket += 1;
         let ticket = Ticket(self.next_ticket);
-        self.waiting.insert(ticket, Box::new(then));
+        let writes = matches!(request, Request::WriteFile { .. } | Request::RenameFile { .. } | Request::DeleteFile { .. });
+        self.waiting.insert(ticket, Waiting { writes, then: Box::new(then) });
         if self.capabilities.answers(&request) {
-            self.backend.send(ticket, request);
+            self.backend.send(self.host.opening, ticket, request);
         } else {
             let refusal = ApiError::Unsupported("This copy of Sakuban cannot do that.".into());
             self.inbox.push(Inbound::Reply { ticket, result: Err(refusal) });
@@ -296,9 +307,15 @@ impl AppState {
         !self.waiting.is_empty()
     }
 
+    pub(crate) fn is_writing(&self) -> bool {
+        !self.edits.is_idle() || self.waiting.values().any(|waiting| waiting.writes)
+    }
+
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = self.receive(tx);
         changed |= store::expire_notices(self, now, tx);
+        changed |= follow_pictures(self, now);
+        store::leave_when_saved(self, tx);
         for follow in
             [kit::follow, theme::follow, shell::follow, contents::follow, columns::follow, document::follow, margin::follow, compare::follow, incoming::follow]
         {
@@ -318,13 +335,16 @@ impl AppState {
         for message in messages {
             match message {
                 Inbound::Reply { ticket, result } => {
-                    if let Some(then) = self.waiting.remove(&ticket) {
-                        then(self, tx, result);
+                    if let Some(waiting) = self.waiting.remove(&ticket) {
+                        (waiting.then)(self, tx, result);
                     }
                 }
-                Inbound::Event(event) => store::receive_event(self, tx, event),
+                Inbound::Event { opening, event } if opening == self.host.opening => store::receive_event(self, tx, event),
+                Inbound::Event { .. } => {}
                 Inbound::Connected(connected) => store::set_connected(self, tx, connected),
                 Inbound::Host(reply) => store::host_answered(self, tx, reply),
+                Inbound::Chosen(folder) => store::open_another(self, tx, HostRequest::OpenFolder(folder)),
+                Inbound::Picture { url, result } => picture_arrived(self, &url, result),
             }
         }
         self.view_answered || before.differs(&Glance::at(self))
@@ -340,6 +360,8 @@ impl AppState {
     pub(crate) fn leave_workspace(&mut self) {
         self.waiting.clear();
         self.settling.clear();
+        self.leaving = None;
+        self.pictures = Pictures::default();
         self.edits = EditQueue::default();
         self.history.clear();
         self.editing = None;

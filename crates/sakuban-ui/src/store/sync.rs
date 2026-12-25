@@ -7,6 +7,7 @@ use sakuban_core::{ApiError, ApiResult, IncomingListing, Reply, Request, Run, Se
 
 use super::files::{apply_files, close_orphaned_editing};
 use super::notices::notify;
+use super::opening::say_what_is_lost;
 use super::selection::select;
 use super::session::{SessionEffect, SessionEvent};
 use crate::backend::HostReply;
@@ -51,7 +52,7 @@ pub(crate) fn apply_incoming(state: &mut AppState, listing: IncomingListing) {
 }
 
 pub fn host_answered(state: &mut AppState, tx: &mut Tx, reply: HostReply) {
-    let HostReply { open, recent, problem, notice } = reply;
+    let HostReply { open, opening, recent, problem, notice } = reply;
     if let Some(text) = notice {
         notify(state, tx, NoticeKind::Info, text);
     }
@@ -66,11 +67,13 @@ pub fn host_answered(state: &mut AppState, tx: &mut Tx, reply: HostReply) {
         return;
     };
     state.host.problem = problem;
-    if state.host.open.as_ref() != Some(&root) {
+    if state.host.open.as_ref() != Some(&root) || state.host.opening != opening {
         if state.host.open.is_some() {
+            say_what_is_lost(state, tx);
             state.leave_workspace();
         }
         state.host.open = Some(root);
+        state.host.opening = opening;
         session(state, tx, SessionEvent::Open);
     } else if matches!(state.phase, Phase::Failed(_)) {
         load_workspace(state, tx);

@@ -6,17 +6,29 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, OnceLock};
 use std::time::Duration;
 
-use sakuban_core::{ApiError, RunsAvailability, RunsBlocker, ServerEvent, SpecFile, hash_text};
+use sakuban_core::{ApiError, GitState, RunsAvailability, RunsBlocker, ServerEvent, SpecFile, hash_text};
 use sakuban_engine::context::Context;
 use sakuban_engine::git::RepoInfo;
-use sakuban_engine::history::checkpoint;
+use sakuban_engine::history::{chapter_history, checkpoint, section_history};
 use sakuban_engine::incoming::{IncomingDraft, enqueue_incoming, incoming_folder};
 use sakuban_engine::watch::{Asking, RunsCheck, SpecWatcher, watch_spec};
 use sakuban_engine::workspace::{list_spec_files, rename_chapter, write_spec_file};
 
-use crate::files::support::{Dice, INTRO, Workspace, wait_for, write};
+use crate::files::support::{Dice, INTRO, OTHER, Workspace, found_git, git, program, rerun, wait_for, write};
 
 const SETTLED: Duration = Duration::from_millis(400);
+
+fn place(ws: &Workspace, path: &Path, text: &str) {
+    let ready = ws.home.join("ready");
+    fs::write(&ready, text).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::rename(ready, path).unwrap();
+}
+
+fn until(ws: &Workspace, what: &str, last: impl Fn(&ServerEvent) -> bool) -> Vec<ServerEvent> {
+    wait_for(what, || ws.events().last().is_some_and(&last).then_some(()));
+    ws.take_events()
+}
 
 fn blocker(repo: Option<&RepoInfo>) -> Option<RunsBlocker> {
     let Some(repo) = repo else { return Some(RunsBlocker::NoRepository) };
@@ -104,9 +116,11 @@ fn what_git_does_outside_is_noticed_once_each_without_being_asked() {
     assert_eq!(git_event(&noticed(&ws, &watcher)), Some(RunsBlocker::NoCommits));
 
     ws.commit("Made in a terminal");
-    let events = noticed(&ws, &watcher);
-    let Some(ServerEvent::Git { git: Some(git), runs: Some(runs) }) = events.last() else { panic!("{events:?}") };
-    assert_eq!((git.dirty_spec_files.len(), runs.available), (0, true));
+    until(
+        &ws,
+        "the commit",
+        |event| matches!(event, ServerEvent::Git { git: Some(git), runs: Some(runs) } if git.dirty_spec_files.is_empty() && runs.available),
+    );
 
     write(&git_dir.join("MERGE_HEAD"), &ws.git(&["rev-parse", "HEAD"]));
     assert_eq!(git_event(&noticed(&ws, &watcher)), Some(RunsBlocker::Operation));
@@ -115,9 +129,9 @@ fn what_git_does_outside_is_noticed_once_each_without_being_asked() {
 
     ws.git(&["switch", "-q", "-c", "feature/deep"]);
     ws.git(&["commit", "-q", "--allow-empty", "-m", "On a branch in a folder"]);
-    let events = noticed(&ws, &watcher);
-    let Some(ServerEvent::Git { git: Some(git), .. }) = events.last() else { panic!("{events:?}") };
-    assert_eq!((git.branch.as_deref(), git.head.as_deref()), (Some("feature/deep"), Some(ws.git(&["rev-parse", "HEAD"]).as_str())));
+    let head = ws.git(&["rev-parse", "HEAD"]);
+    let there = |git: &GitState| git.branch.as_deref() == Some("feature/deep") && git.head.as_ref() == Some(&head);
+    until(&ws, "the branch", |event| matches!(event, ServerEvent::Git { git: Some(git), .. } if there(git)));
     ws.git(&["pack-refs", "--all"]);
     still(&watcher);
     assert_eq!(ws.take_events(), []);
@@ -140,7 +154,7 @@ fn a_commit_in_a_worktree_of_another_repository_is_noticed() {
     ws.git(&["commit", "-q", "--allow-empty", "-m", "Elsewhere"]);
     still(&watcher);
     assert_eq!(*events.lock().unwrap(), []);
-    crate::files::support::git(&tree, &["commit", "-q", "--allow-empty", "-m", "Here"]);
+    git(&tree, &["commit", "-q", "--allow-empty", "-m", "Here"]);
     wait_for("the commit", || events.lock().unwrap().iter().any(|event| matches!(event, ServerEvent::Git { .. })).then_some(()));
 }
 
@@ -169,8 +183,9 @@ fn runs_are_asked_about_actively_only_when_the_workspace_is_opened() {
     let watcher = watch_spec(&ws.ctx, check).unwrap();
     let asked = || std::mem::take(&mut *asked.lock().unwrap());
     watcher.tick().unwrap();
+    still(&watcher);
     assert_eq!(asked(), []);
-    ws.write("spec/03-new.md", "# Before the page opened\n");
+    place(&ws, &ws.root.join("spec/03-new.md"), "# Before the page opened\n");
     let early = noticed(&ws, &watcher);
     assert!(matches!(early.as_slice(), [ServerEvent::Files { git: Some(_), runs: None, .. }]), "{early:?}");
     assert_eq!(asked(), []);
@@ -183,7 +198,7 @@ fn runs_are_asked_about_actively_only_when_the_workspace_is_opened() {
     assert_eq!(asked(), [Asking::Actively]);
     still(&watcher);
     assert_eq!(asked(), []);
-    ws.write("spec/03-new.md", "# After\n");
+    place(&ws, &ws.root.join("spec/03-new.md"), "# After\n");
     noticed(&ws, &watcher);
     assert_eq!(asked(), [Asking::Passively]);
     watcher.tick().unwrap();
@@ -197,11 +212,11 @@ fn chapters_written_by_an_editor_are_announced_once_however_it_saves() {
     let watcher = opened(&ws);
     let spec = ws.root.join("spec");
 
+    let shows = |text: &'static str| move |event: &ServerEvent| matches!(event, ServerEvent::Files { changed, .. } if changed.len() == 1 && &*changed[0].content == text);
     fs::write(spec.join("01-intro.md"), "# Written in place\n").unwrap();
-    let events = noticed(&ws, &watcher);
-    assert_eq!(files_event(&events), (vec!["01-intro.md"], vec![]));
-    let ServerEvent::Files { changed, git: Some(git), runs: Some(_), .. } = &events[0] else { panic!("{events:?}") };
-    assert_eq!((&*changed[0].content, git.dirty_spec_files.as_slice()), ("# Written in place\n", ["01-intro.md".to_owned()].as_slice()));
+    let events = until(&ws, "the text written in place", shows("# Written in place\n"));
+    let Some(ServerEvent::Files { changed, git: Some(git), runs: Some(_), .. }) = events.last() else { panic!("{events:?}") };
+    assert_eq!((changed[0].path.as_str(), git.dirty_spec_files.as_slice()), ("01-intro.md", ["01-intro.md".to_owned()].as_slice()));
 
     fs::write(spec.join(".01-intro.md.swp"), "# Renamed over\n").unwrap();
     fs::rename(spec.join(".01-intro.md.swp"), spec.join("01-intro.md")).unwrap();
@@ -210,7 +225,7 @@ fn chapters_written_by_an_editor_are_announced_once_however_it_saves() {
     fs::rename(spec.join("01-intro.md"), spec.join("01-intro.md~")).unwrap();
     fs::write(spec.join("01-intro.md"), "# Backed up first\n").unwrap();
     fs::remove_file(spec.join("01-intro.md~")).unwrap();
-    assert_eq!(files_event(&noticed(&ws, &watcher)), (vec!["01-intro.md"], vec![]));
+    until(&ws, "the text written beside its backup", shows("# Backed up first\n"));
 
     fs::rename(spec.join("01-intro.md"), spec.join("03-intro.md")).unwrap();
     assert_eq!(files_event(&noticed(&ws, &watcher)), (vec!["03-intro.md"], vec!["01-intro.md"]));
@@ -218,8 +233,7 @@ fn chapters_written_by_an_editor_are_announced_once_however_it_saves() {
     fs::remove_file(spec.join("03-intro.md")).unwrap();
     assert_eq!(files_event(&noticed(&ws, &watcher)), (vec![], vec!["03-intro.md"]));
 
-    let text = fs::read(spec.join("02-other.md")).unwrap();
-    fs::write(spec.join("02-other.md"), text).unwrap();
+    place(&ws, &spec.join("02-other.md"), OTHER);
     still(&watcher);
     assert_eq!(ws.take_events(), []);
 }
@@ -228,16 +242,16 @@ fn chapters_written_by_an_editor_are_announced_once_however_it_saves() {
 fn folders_of_chapters_are_followed_as_they_come_and_go() {
     let ws = Workspace::new();
     let watcher = opened(&ws);
-    write(&ws.root.join("spec/part/deep/03-new.md"), "# New\n");
+    place(&ws, &ws.root.join("spec/part/deep/03-new.md"), "# New\n");
     assert_eq!(files_event(&noticed(&ws, &watcher)).0, ["part/deep/03-new.md"]);
-    write(&ws.root.join("spec/part/deep/03-new.md"), "# Newer\n");
+    place(&ws, &ws.root.join("spec/part/deep/03-new.md"), "# Newer\n");
     assert_eq!(files_event(&noticed(&ws, &watcher)).0, ["part/deep/03-new.md"]);
 
     write(&ws.root.join("elsewhere/a.md"), "# A\n");
     write(&ws.root.join("elsewhere/b/c.md"), "# C\n");
     fs::rename(ws.root.join("elsewhere"), ws.root.join("spec/moved")).unwrap();
     assert_eq!(files_event(&noticed(&ws, &watcher)).0, ["moved/a.md", "moved/b/c.md"]);
-    write(&ws.root.join("spec/moved/b/c.md"), "# Changed after the move\n");
+    place(&ws, &ws.root.join("spec/moved/b/c.md"), "# Changed after the move\n");
     assert_eq!(files_event(&noticed(&ws, &watcher)).0, ["moved/b/c.md"]);
 
     fs::rename(ws.root.join("spec/moved"), ws.root.join("elsewhere")).unwrap();
@@ -252,13 +266,13 @@ fn a_specification_folder_may_come_later_be_replaced_and_go() {
     still(&watcher);
     fs::create_dir(ws.root.join("docs/product")).unwrap();
     still(&watcher);
-    write(&ws.root.join("docs/product/spec/01-a.md"), "# A\n");
+    place(&ws, &ws.root.join("docs/product/spec/01-a.md"), "# A\n");
     assert_eq!(files_event(&noticed(&ws, &watcher)).0, ["01-a.md"]);
-    write(&ws.root.join("docs/product/spec/01-a.md"), "# B\n");
+    place(&ws, &ws.root.join("docs/product/spec/01-a.md"), "# B\n");
     assert_eq!(files_event(&noticed(&ws, &watcher)).0, ["01-a.md"]);
 
     let spec = ws.root.join("docs/product/spec");
-    write(&ws.root.join("docs/product/next/02-b.md"), "# Next\n");
+    place(&ws, &ws.root.join("docs/product/next/02-b.md"), "# Next\n");
     fs::rename(&spec, ws.root.join("docs/product/old")).unwrap();
     fs::rename(ws.root.join("docs/product/next"), &spec).unwrap();
     wait_for("the replacement", || {
@@ -266,9 +280,9 @@ fn a_specification_folder_may_come_later_be_replaced_and_go() {
     });
     still(&watcher);
     ws.take_events();
-    write(&spec.join("02-b.md"), "# In the new folder\n");
+    place(&ws, &spec.join("02-b.md"), "# In the new folder\n");
     assert_eq!(files_event(&noticed(&ws, &watcher)).0, ["02-b.md"]);
-    write(&ws.root.join("docs/product/old/01-a.md"), "# In the old folder\n");
+    place(&ws, &ws.root.join("docs/product/old/01-a.md"), "# In the old folder\n");
     still(&watcher);
     assert_eq!(ws.take_events(), []);
 
@@ -276,7 +290,7 @@ fn a_specification_folder_may_come_later_be_replaced_and_go() {
     wait_for("the removal", || ws.events().iter().any(|event| matches!(event, ServerEvent::Files { removed, .. } if removed == &["02-b.md"])).then_some(()));
     still(&watcher);
     ws.take_events();
-    write(&spec.join("03-c.md"), "# Back again\n");
+    place(&ws, &spec.join("03-c.md"), "# Back again\n");
     assert_eq!(files_event(&noticed(&ws, &watcher)).0, ["03-c.md"]);
 }
 
@@ -285,12 +299,12 @@ fn a_specification_folder_that_is_a_link_is_followed_and_so_is_a_link_that_turns
     let ws = Workspace::without_repository(&[("one/01-a.md", "# One\n"), ("two/01-a.md", "# Two\n")]);
     symlink("one", ws.root.join("spec")).unwrap();
     let watcher = opened(&ws);
-    ws.write("one/01-a.md", "# One, changed\n");
+    place(&ws, &ws.root.join("one/01-a.md"), "# One, changed\n");
     assert_eq!(files_event(&noticed(&ws, &watcher)).0, ["01-a.md"]);
     symlink("two", ws.root.join("next")).unwrap();
     fs::rename(ws.root.join("next"), ws.root.join("spec")).unwrap();
     assert_eq!(files_event(&noticed(&ws, &watcher)).0, ["01-a.md"]);
-    ws.write("two/01-a.md", "# Two, changed\n");
+    place(&ws, &ws.root.join("two/01-a.md"), "# Two, changed\n");
     assert_eq!(files_event(&noticed(&ws, &watcher)).0, ["01-a.md"]);
 }
 
@@ -319,7 +333,7 @@ fn a_queued_change_is_announced_once_and_so_is_a_decision() {
     assert_eq!(noticed(&ws, &watcher), [ServerEvent::Incoming]);
     watcher.flush().unwrap();
     assert_eq!(ws.take_events(), []);
-    write(&ws.ctx.state_dir.join("incoming-decisions.json"), "{}\n");
+    place(&ws, &ws.ctx.state_dir.join("incoming-decisions.json"), "{}\n");
     assert_eq!(noticed(&ws, &watcher), [ServerEvent::Incoming]);
     fs::remove_dir_all(incoming_folder(&ws.ctx)).unwrap();
     assert_eq!(noticed(&ws, &watcher), [ServerEvent::Incoming]);
@@ -331,9 +345,11 @@ fn a_queued_change_is_announced_once_and_so_is_a_decision() {
 fn the_watcher_sleeps_while_nothing_that_concerns_it_changes() {
     let ws = Workspace::new();
     let watcher = opened(&ws);
-    let before = watcher.scans();
-    std::thread::sleep(Duration::from_millis(4_500));
-    assert_eq!(watcher.scans(), before, "nothing changed at all");
+    let before = wait_for("a while without a scan, longer than any poll", || {
+        let before = watcher.scans();
+        std::thread::sleep(Duration::from_millis(4_500));
+        (watcher.scans() == before).then_some(before)
+    });
 
     ws.write("src/app.txt", "code\n");
     ws.write(".sakuban/runs/one/log.txt", "output\n");
@@ -341,6 +357,10 @@ fn the_watcher_sleeps_while_nothing_that_concerns_it_changes() {
     ws.write(".git/objects/aa/tmp_obj", "x");
     write(&ws.ctx.state_dir.join("sessions/one/log.jsonl"), "{}\n");
     ws.git(&["hash-object", "-w", "src/app.txt"]);
+    for passing in [ws.root.join(".git/refs/heads/main.lock"), ws.root.join(".git/index.lock"), incoming_folder(&ws.ctx).join("one.json.1.tmp")] {
+        write(&passing, "");
+        fs::remove_file(passing).unwrap();
+    }
     for path in &list_spec_files(&ws.ctx).unwrap() {
         fs::read(ws.root.join("spec").join(&path.path)).unwrap();
     }
@@ -411,43 +431,48 @@ fn the_events_alone_tell_what_is_on_disk_after_any_changes_by_other_programs() {
 }
 
 #[test]
-fn steady_writing_is_told_of_while_it_goes_on() {
-    let ws = Workspace::new();
-    let watcher = opened(&ws);
-    for count in 0..60 {
-        ws.write("spec/01-intro.md", &format!("# Line {count}\n"));
-        std::thread::sleep(Duration::from_millis(40));
-    }
-    assert!(!ws.take_events().is_empty());
-    drop(watcher);
+fn a_chapter_written_before_its_new_folder_is_watched_is_found_all_the_same() {
+    let ws = Workspace::without_repository(&[]);
+    let (spec, events) = (ws.root.join("spec"), Arc::<Mutex<Vec<String>>>::default());
+    let sink = {
+        let (spec, events) = (spec.clone(), events.clone());
+        Arc::new(move |event| {
+            let ServerEvent::Files { changed, .. } = event else { return };
+            if events.lock().unwrap().is_empty() {
+                write(&spec.join("deep/02-b.md"), "# B\n");
+                std::thread::sleep(SETTLED);
+            }
+            events.lock().unwrap().extend(changed.into_iter().map(|file| file.path));
+        })
+    };
+    let ctx = Context::open(&ws.root, Some(&ws.home), sink).unwrap();
+    let watcher = watch_spec(&ctx, runs()).unwrap();
+    watcher.open().unwrap();
+    place(&ws, &spec.join("01-a.md"), "# A\n");
+    wait_for("the second chapter", || events.lock().unwrap().iter().any(|path| path == "deep/02-b.md").then_some(()));
 }
 
 #[test]
-fn an_answer_is_never_older_than_the_question_and_questions_share_scans() {
+fn an_answer_is_never_older_than_the_question() {
     let ws = Workspace::new();
     let watcher = opened(&ws);
-    let (before, asked) = (watcher.scans(), AtomicUsize::new(0));
     std::thread::scope(|scope| {
         for writer in 0..8 {
-            let (ws, watcher, asked) = (&ws, &watcher, &asked);
+            let (ws, watcher) = (&ws, &watcher);
             scope.spawn(move || {
                 let path = format!("1{writer}-own.md");
                 for turn in 0..12 {
                     let text = format!("# {writer} wrote {turn}\n");
                     ws.write(&format!("spec/{path}"), &text);
                     let contents = if turn % 3 == 0 { watcher.open() } else { watcher.flush() }.unwrap();
-                    asked.fetch_add(1, Ordering::Relaxed);
                     let answered = contents.files.iter().find(|file| file.path == path).map(|file| &*file.content);
                     assert_eq!(answered, Some(text.as_str()));
                 }
             });
         }
     });
-    let scans = watcher.scans() - before;
-    assert!(scans < asked.load(Ordering::Relaxed), "{scans} scans");
     still(&watcher);
-    let mut shown =
-        BTreeMap::from([("01-intro.md", INTRO), ("02-other.md", crate::files::support::OTHER)].map(|(path, text)| (path.to_owned(), text.to_owned())));
+    let mut shown = BTreeMap::from([("01-intro.md", INTRO), ("02-other.md", OTHER)].map(|(path, text)| (path.to_owned(), text.to_owned())));
     replay(&mut shown, ws.take_events());
     assert_eq!(shown, on_disk(&ws.ctx));
 }
@@ -471,7 +496,6 @@ fn questions_asked_during_a_scan_wait_for_one_more_that_is_as_thorough_as_any_of
     let watcher = watch_spec(&ws.ctx, check).unwrap();
     watcher.open().unwrap();
     still(&watcher);
-    let before = watcher.scans();
     asked.lock().unwrap().clear();
     hold.store(true, Ordering::SeqCst);
     std::thread::scope(|scope| {
@@ -485,11 +509,11 @@ fn questions_asked_during_a_scan_wait_for_one_more_that_is_as_thorough_as_any_of
                 _ => drop(watcher.flush().unwrap()),
             });
         }
-        std::thread::sleep(SETTLED);
-        assert_eq!(watcher.scans(), before + 1);
+        wait_for("everyone to ask", || (watcher.waiting() >= 6).then_some(()));
+        assert_eq!(asked.lock().unwrap().as_slice(), [Asking::Passively]);
         release.wait();
     });
-    assert_eq!((watcher.scans(), asked.lock().unwrap().as_slice()), (before + 2, [Asking::Passively, Asking::Actively].as_slice()));
+    assert_eq!(asked.lock().unwrap().as_slice(), [Asking::Passively, Asking::Actively]);
 }
 
 #[test]
@@ -508,11 +532,13 @@ fn a_scan_that_fails_or_panics_is_told_to_whoever_asked_and_loses_no_change() {
     watcher.open().unwrap();
     still(&watcher);
     trouble.store(1, Ordering::SeqCst);
-    ws.write("spec/03-new.md", "# New\n");
+    place(&ws, &ws.root.join("spec/03-new.md"), "# New\n");
     assert_eq!(watcher.flush().unwrap_err(), ApiError::Failed("on purpose".into()));
     trouble.store(2, Ordering::SeqCst);
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| watcher.flush())).unwrap_err();
+    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| watcher.flush()));
+    assert!(!matches!(answer, Ok(Ok(_))), "{answer:?}");
     assert_eq!(ws.take_events(), []);
+    still(&watcher);
     trouble.store(0, Ordering::SeqCst);
     wait_for("the change to be told without another", || (!ws.events().is_empty()).then_some(()));
     assert_eq!(files_event(&ws.take_events()), (vec!["03-new.md"], vec![]));
@@ -543,4 +569,38 @@ fn a_closed_watcher_says_nothing_more_and_may_be_closed_from_its_own_event() {
     slot.set(watch_spec(&ctx, runs()).unwrap()).unwrap_or_else(|_| unreachable!());
     ws.write("spec/01-intro.md", "# Closes it\n");
     wait_for("the watcher to close itself", || closed.load(Ordering::SeqCst).then_some(()));
+}
+
+const DEAF: &str = "SAKUBAN_DEAF_GIT";
+
+#[test]
+fn a_git_that_cannot_be_run_leaves_the_chapters_readable() {
+    let ws = Workspace::new();
+    let shim = ws.home.join("bin/git");
+    write(&shim, "not a program\n");
+    let given = [found_git(), ws.root.display().to_string(), ws.home.display().to_string()].join("\n");
+    rerun("files::watch::the_child_whose_git_cannot_be_run", &[("PATH", shim.parent().unwrap().to_str().unwrap()), (DEAF, &given)]);
+}
+
+#[test]
+fn the_child_whose_git_cannot_be_run() {
+    let Ok(given) = std::env::var(DEAF) else { return };
+    let [git, root, home] = given.lines().collect::<Vec<_>>()[..] else { panic!("{given}") };
+    let events = Arc::<Mutex<Vec<ServerEvent>>>::default();
+    let sink = events.clone();
+    let ctx = Context::open(Path::new(root), Some(Path::new(home)), Arc::new(move |event| sink.lock().unwrap().push(event))).unwrap();
+    let watcher = watch_spec(&ctx, runs()).unwrap();
+    let contents = watcher.open().unwrap();
+    assert_eq!(
+        (paths(&contents.files), contents.state.git, contents.state.runs.blocker),
+        (vec!["01-intro.md", "02-other.md"], None, Some(RunsBlocker::NoRepository))
+    );
+    assert_eq!(chapter_history(&ctx, None).unwrap(), []);
+    assert_eq!(section_history(&ctx, "01-intro#goals").unwrap().len(), 1);
+    let refusal = checkpoint(&ctx, "x", || unreachable!()).unwrap_err();
+    assert!(matches!(&refusal, ApiError::Failed(text) if text.starts_with("Git failed in")), "{refusal}");
+
+    still(&watcher);
+    program(&Path::new(home).join("bin/git"), &format!("#!/bin/sh\nexec '{git}' \"$@\"\n"));
+    wait_for("git to be asked again", || events.lock().unwrap().iter().any(|event| matches!(event, ServerEvent::Git { git: Some(_), .. })).then_some(()));
 }

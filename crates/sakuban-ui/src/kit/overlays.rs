@@ -30,6 +30,8 @@ pub struct Item {
     tick: Tick,
     danger: bool,
     disabled: bool,
+    stays: bool,
+    swatch: Option<Color>,
     children: Vec<Entry>,
     act: Option<Act>,
 }
@@ -50,6 +52,8 @@ pub fn item(key: impl Into<String>, label: impl Into<String>, act: impl Fn(&mut 
         tick: Tick::None,
         danger: false,
         disabled: false,
+        stays: false,
+        swatch: None,
         children: Vec::new(),
         act: Some(Rc::new(act)),
     }
@@ -83,6 +87,14 @@ impl Item {
     pub fn disabled(self, disabled: bool) -> Self {
         Self { disabled, ..self }
     }
+
+    pub fn stays(self) -> Self {
+        Self { stays: true, ..self }
+    }
+
+    pub fn swatch(self, swatch: Color) -> Self {
+        Self { swatch: Some(swatch), ..self }
+    }
 }
 
 impl From<Item> for Entry {
@@ -95,7 +107,7 @@ pub fn section(label: impl Into<String>) -> Entry {
     Entry::Section(label.into())
 }
 
-fn entry(state: &AppState, menu: &str, entry: Entry) -> MenuEntry {
+fn entry(look: &Look, state: &AppState, menu: &str, entry: Entry) -> MenuEntry {
     match entry {
         Entry::Rule => MenuEntry::Separator,
         Entry::Section(label) => MenuEntry::Label(label.to_uppercase()),
@@ -104,6 +116,10 @@ fn entry(state: &AppState, menu: &str, entry: Entry) -> MenuEntry {
             let mut built = MenuItem::new(item.label).key(key.clone()).danger(item.danger).aria_disabled(item.disabled);
             if let Some(icon) = item.icon {
                 built = built.icon(icon);
+            }
+            if let Some(swatch) = item.swatch {
+                let edge = Shadow { spread: 1.0, color: look.color.rule_strong, inset: true, ..Shadow::default() };
+                built = built.lead(el().size(12.0, 12.0).radius(look.radius.pill).fill(swatch).box_shadow(edge).a11y_hidden());
             }
             if let Some(shortcut) = item.shortcut {
                 built = built.shortcut(shortcut);
@@ -115,16 +131,18 @@ fn entry(state: &AppState, menu: &str, entry: Entry) -> MenuEntry {
             };
             if !item.children.is_empty() {
                 let open = state.popup_open(&key);
-                let children = item.children.into_iter().map(|child| self::entry(state, &key, child)).collect();
+                let children = item.children.into_iter().map(|child| self::entry(look, state, &key, child)).collect();
                 built = built.submenu(children, open).on_submenu(
                     move |state: &mut AppState, open| {
                         if open { state.open_popup(&key) } else { state.close_popup(&key) }
                     },
                 );
             } else if let Some(act) = item.act {
-                let menu = menu.to_owned();
-                built = built.on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
-                    state.close_popup(menu.split('/').next().unwrap_or(&menu));
+                let menu = (!item.stays).then(|| menu.split('/').next().unwrap_or(menu).to_owned());
+                built = built.close_on_select(!item.stays).on_select_tx(move |state: &mut AppState, tx: &mut Tx| {
+                    if let Some(menu) = &menu {
+                        state.close_popup(menu);
+                    }
                     act(state, tx);
                 });
             }
@@ -156,7 +174,7 @@ pub fn menu(look: &'static Look, state: &AppState, key: &str, trigger: El, align
         .on_toggle_tx(move |state: &mut AppState, _: &mut Tx| state.toggle_popup(&toggled))
         .on_close_tx(move |state: &mut AppState, _: &mut Tx| state.close_popup(&closed));
     for item in entries {
-        menu = match entry(state, key, item) {
+        menu = match entry(look, state, key, item) {
             MenuEntry::Item(item) => menu.item(*item),
             MenuEntry::Separator => menu.separator(),
             MenuEntry::Label(label) => menu.group_label(label),
@@ -355,12 +373,34 @@ pub struct Found {
     pub key: String,
     pub label: String,
     pub detail: Option<String>,
+    pub beneath: Option<Beneath>,
+    pub tag: Option<String>,
     pub icon: Option<&'static Icon>,
     pub act: Act,
 }
 
+#[derive(Clone)]
+pub enum Beneath {
+    Words(String),
+    Code(String),
+}
+
+impl Found {
+    pub fn beneath(self, words: impl Into<String>) -> Self {
+        Self { beneath: Some(Beneath::Words(words.into())), ..self }
+    }
+
+    pub fn beneath_mono(self, code: impl Into<String>) -> Self {
+        Self { beneath: Some(Beneath::Code(code.into())), ..self }
+    }
+
+    pub fn tag(self, tag: impl Into<String>) -> Self {
+        Self { tag: Some(tag.into()), ..self }
+    }
+}
+
 pub fn found(key: impl Into<String>, label: impl Into<String>, act: impl Fn(&mut AppState, &mut Tx) + 'static) -> Found {
-    Found { key: key.into(), label: label.into(), detail: None, icon: None, act: Rc::new(act) }
+    Found { key: key.into(), label: label.into(), detail: None, beneath: None, tag: None, icon: None, act: Rc::new(act) }
 }
 
 pub struct Palette<'a> {
@@ -370,6 +410,10 @@ pub struct Palette<'a> {
     pub empty: &'a str,
     pub query: &'a TextEdit,
     pub results: Vec<(String, Vec<Found>)>,
+}
+
+pub fn start_palette(state: &mut AppState) {
+    state.kit_ui.highlighted = 0;
 }
 
 pub fn palette(
@@ -448,9 +492,23 @@ pub fn palette(
 
 fn option(look: &Look, key: &str, found: Found, (at, count): (usize, usize), on: bool, on_close: Act) -> El {
     let c = &look.color;
-    let Found { label, detail, icon: glyph, act, .. } = found;
-    let name = detail.as_ref().map_or_else(|| label.clone(), |detail| format!("{label}, {detail}"));
+    let Found { label, detail, beneath, tag, icon: glyph, act, .. } = found;
+    let under = beneath.as_ref().map(|beneath| match beneath {
+        Beneath::Words(words) | Beneath::Code(words) => words,
+    });
+    let name = [Some(&label), under, detail.as_ref(), tag.as_ref()].into_iter().flatten().cloned().collect::<Vec<_>>().join(", ");
     let ink = if on { c.ink } else { c.ink_2 };
+    let title = text(label).font(if beneath.is_some() { TextStyle { weight: 500.0, ..look.text.ui } } else { look.text.ui }).color(ink).truncate();
+    let title = match beneath {
+        None => title.grow(1.0),
+        Some(beneath) => {
+            let (words, font) = match beneath {
+                Beneath::Words(words) => (words, look.text.small),
+                Beneath::Code(words) => (words, TextStyle { family: look.text.code.family, ..look.text.small }),
+            };
+            col().grow(1.0).min_w(0.0).child(title).child(text(words).font(font).color(c.ink_3).truncate())
+        }
+    };
     row()
         .key(key.to_owned())
         .role("option")
@@ -475,8 +533,9 @@ fn option(look: &Look, key: &str, found: Found, (at, count): (usize, usize), on:
             act(state, tx);
         })
         .children(glyph.map(|glyph| icon(glyph, 14.0).color(c.ink_3).a11y_hidden()))
-        .child(text(label).font(look.text.ui).color(ink).truncate().grow(1.0).a11y_hidden())
+        .child(title.a11y_hidden())
         .children(detail.map(|detail| text(detail).font(look.text.small).color(c.ink_3).a11y_hidden()))
+        .children(tag.map(|tag| super::label(look, tag).a11y_hidden()))
 }
 
 fn step(state: &mut AppState, keys: &[String], by: usize, tx: &mut Tx) -> bool {

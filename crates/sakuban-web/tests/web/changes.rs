@@ -76,3 +76,13 @@ fn looking_at_a_folder_that_is_gone_forgets_nothing() {
     bench.storage.fail_with(None);
     assert_eq!(wait(bench.desk.look()), Ok(None));
 }
+
+#[test]
+fn opening_the_same_document_again_tells_what_changed_in_between() {
+    let mut bench = Bench::usual();
+    bench.open();
+    let mut again = Bench::new(&[("01-intro.md", "# Newer\n"), ("03-new.md", "# New\n")]);
+    again.desk.carry_on(bench.desk);
+    let event = wait(again.desk.look()).unwrap();
+    assert_eq!(changed(&event), (vec!["01-intro.md".into(), "03-new.md".into()], vec!["02-other.md".into()]));
+}

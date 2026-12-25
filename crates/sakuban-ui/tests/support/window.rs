@@ -1,5 +1,5 @@
 use rune::{Env, Runtime, Tx};
-use sakuban_ui::{AppState, HostReply};
+use sakuban_ui::AppState;
 
 use super::fake::{Fake, shared};
 
@@ -17,7 +17,7 @@ impl Window {
         let app = sakuban_ui::app(shared(&fake), fake.inbox.clone()).headless_runtime(size, Env::new(true, 1.0));
         let mut window = Self { app, fake };
         window.fake.connect(true);
-        window.fake.host_says(HostReply { open: Some("/ws".into()), ..HostReply::default() });
+        window.fake.opens("/ws");
         window.settle();
         window
     }

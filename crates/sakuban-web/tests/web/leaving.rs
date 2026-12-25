@@ -1,6 +1,6 @@
 use sakuban_core::hash_text;
 use sakuban_web::desk::PutBack;
-use sakuban_web::leaving::{Leftover, from_store, to_store};
+use sakuban_web::leaving::{Leftover, Unfinished, from_store, to_store};
 use sakuban_web::storage::StorageError;
 use sakuban_web::texts;
 
@@ -45,4 +45,44 @@ fn typed_text_waits_while_the_folder_cannot_be_written() {
 #[test]
 fn a_damaged_note_is_ignored() {
     assert_eq!(from_store("{ not json"), Vec::new());
+}
+
+fn on(path: &str, content: &str) -> Leftover {
+    Leftover { path: path.into(), ..typed(content) }
+}
+
+#[test]
+fn a_save_is_unfinished_until_it_has_landed() {
+    let mut unfinished = Unfinished::default();
+    unfinished.begin(1, on("a.md", "one"));
+    unfinished.begin(2, on("b.md", "two"));
+    assert_eq!(unfinished.at(0.0), [on("a.md", "one"), on("b.md", "two")]);
+    unfinished.landed(1);
+    assert_eq!(unfinished.at(0.0), [on("b.md", "two")]);
+}
+
+#[test]
+fn a_save_that_the_leaving_page_broke_is_still_unfinished() {
+    let mut unfinished = Unfinished::default();
+    unfinished.begin(1, on("a.md", "one"));
+    unfinished.failed(1, 1000.0);
+    assert_eq!(unfinished.at(1500.0), [on("a.md", "one")]);
+}
+
+#[test]
+fn a_save_that_failed_long_before_is_the_authors_to_repeat() {
+    let mut unfinished = Unfinished::default();
+    unfinished.begin(1, on("a.md", "one"));
+    unfinished.failed(1, 1000.0);
+    assert_eq!(unfinished.at(60_000.0), Vec::new());
+}
+
+#[test]
+fn a_newer_save_of_the_same_chapter_replaces_the_one_that_failed() {
+    let mut unfinished = Unfinished::default();
+    unfinished.begin(1, on("a.md", "one"));
+    unfinished.begin(2, on("b.md", "two"));
+    unfinished.failed(1, 1000.0);
+    unfinished.begin(3, on("a.md", "three"));
+    assert_eq!(unfinished.at(1000.0), [on("b.md", "two"), on("a.md", "three")]);
 }

@@ -10,7 +10,7 @@ mod stand_in;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use rune::{Cx, El, GrowthSpec, ScrollPos, ScrollSpec, ScrollSource, Shadow, TextStyle, Tx, col, el, row, text};
+use rune::{Cx, El, GrowthSpec, ScrollPos, ScrollSource, ScrollSpec, Shadow, TextStyle, Tx, col, el, row, text};
 use rune_kit::ScrollBarStyle;
 use sakuban_core::{Chapter, LineageStep};
 
@@ -70,8 +70,12 @@ pub fn follow(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if matches!(state.document_ui.reveal, Reveal::Asked { .. }) {
         tell(state, tx, RevealEvent::Drawn);
     }
-    let menu = state.popup_open(SECTION_ACTIONS);
-    let menu_opened = menu && !std::mem::replace(&mut state.document_ui.menu, menu);
+    let (menu, was_open) = (state.popup_open(SECTION_ACTIONS), state.document_ui.menu);
+    state.document_ui.menu = menu;
+    let menu_opened = menu && !was_open;
+    if was_open && !menu && state.editing.is_none() && !state.any_popup_open() && tx.focused().is_none_or(|key| key == section::MORE) {
+        focus_selected(state, tx);
+    }
     let scrolled = state.document_ui.shown.replace(state.scroll_nonce) != Some(state.scroll_nonce) && state.scroll_nonce != 0;
     let selected = || state.selected.as_deref().map(section_key);
     let edited = match &state.document_ui.edited {
@@ -121,6 +125,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .w_full()
         .growth(GrowthSpec::default())
         .instant_changes()
+        .selection_group(true)
         .virtual_rows(
             count,
             ESTIMATE,
@@ -178,9 +183,10 @@ fn draw(state: &AppState, look: &'static Look, row: &DocumentRow, marks: &HashMa
         DocumentRow::Preamble { chapter: key } => {
             col().w_full().px(SIDE).pb(8.0).children(chapter(key).map(|chapter| prose(state, look, key, &chapter.preamble)))
         }
-        DocumentRow::Section { reference } => state.spec.section(reference).map_or_else(el, |section| {
-            section_block(state, look, section, marks.get(reference).copied(), lit.is_some_and(|lit| !lit.contains(reference)))
-        }),
+        DocumentRow::Section { reference } => state
+            .spec
+            .section(reference)
+            .map_or_else(el, |section| section_block(state, look, section, marks.get(reference).copied(), lit.is_some_and(|lit| !lit.contains(reference)))),
         DocumentRow::Empty { chapter: key } => {
             let added = key.clone();
             let add = kit::button(look, "add-section", "Add a section").small().icon(&icons::PLUS);

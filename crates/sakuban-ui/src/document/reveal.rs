@@ -17,8 +17,14 @@ pub enum Need {
 pub enum Reveal {
     #[default]
     Resting,
-    Asked { key: String, need: Need },
-    Measuring { key: String, need: Need },
+    Asked {
+        key: String,
+        need: Need,
+    },
+    Measuring {
+        key: String,
+        need: Need,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

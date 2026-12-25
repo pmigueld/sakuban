@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use sakuban_core::SpecWorkspace;
 use sakuban_ui::document::{DocumentRow, document_rows, section_key};
 
-use crate::support::data::file;
+use crate::support::file;
 
 fn spec() -> SpecWorkspace {
     SpecWorkspace::build(

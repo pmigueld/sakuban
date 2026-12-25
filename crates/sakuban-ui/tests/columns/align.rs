@@ -51,7 +51,12 @@ fn a_second_look_at_the_selected_card_brings_it_back() {
 fn look() {
     let mut canvas = Canvas::with(&[("01-shop.md", SHOP)]);
     let show = |canvas: &Canvas, what: &str| {
-        println!("== {what}: across {} columns {:?} aligned {}", canvas.across(), [canvas.column(0), canvas.column(1), canvas.column(2)], canvas.app.state.columns_ui.is_aligned());
+        println!(
+            "== {what}: across {} columns {:?} aligned {}",
+            canvas.across(),
+            [canvas.column(0), canvas.column(1), canvas.column(2)],
+            canvas.app.state.columns_ui.is_aligned()
+        );
         for element in canvas.app.elements() {
             let Some(key) = &element.key else { continue };
             if key.starts_with("card:") || key.starts_with("column") || key == "rows" || key == "slot" || key == "before" {

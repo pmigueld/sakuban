@@ -129,10 +129,8 @@ pub(super) fn list(state: &AppState, cx: &Cx<AppState>, look: &'static Look) -> 
     let narrow = width < NARROW;
     let options = offer.found.iter().enumerate().map(|(at, section)| {
         let picked = at == offer.picked;
-        let parts = [
-            text(section.title.clone()).font(title).color(c.ink).truncate(),
-            text(section.reference.clone()).font(reference).color(c.ink_3).truncate(),
-        ];
+        let parts =
+            [text(section.title.clone()).font(title).color(c.ink).truncate(), text(section.reference.clone()).font(reference).color(c.ink_3).truncate()];
         let option = if narrow {
             col().children(parts)
         } else {

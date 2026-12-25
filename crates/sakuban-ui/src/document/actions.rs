@@ -1,16 +1,17 @@
-use rune::Tx;
+use rune::{Color, Tx};
 use sakuban_core::{MoveDirection, Section, SectionStatus};
 
 use crate::kit::{Entry, Question, icons, item};
 use crate::shell::shortcut_keys;
 use crate::state::AppState;
 use crate::store::{self, plural};
+use crate::theme::Look;
 
 pub const SECTION_ACTIONS: &str = "section-actions";
 
 type Act = fn(&mut AppState, &mut Tx, &str);
 
-pub fn section_menu(_state: &AppState, section: &Section) -> Vec<Entry> {
+pub fn section_menu(look: &Look, section: &Section) -> Vec<Entry> {
     let on = |act: Act| {
         let reference = section.reference.clone();
         move |state: &mut AppState, tx: &mut Tx| act(state, tx, &reference)
@@ -51,11 +52,23 @@ pub fn section_menu(_state: &AppState, section: &Section) -> Vec<Entry> {
         let next = (!current).then_some(status);
         let mark =
             item(format!("mark-{}", status.as_str()), format!("Mark {}", status.as_str()), move |state, tx| store::set_status(state, tx, &reference, next));
+        let mark = mark.swatch(status_ink(look, status));
         if current { mark.shortcut("current") } else { mark }.into()
     }));
     entries.push(Entry::Rule);
     entries.push(item("delete", "Delete section", on(|state, _, reference| ask_to_remove(state, reference))).icon(&icons::TRASH_2).danger().into());
     entries
+}
+
+fn status_ink(look: &Look, status: SectionStatus) -> Color {
+    let c = &look.on_page().color;
+    match status {
+        SectionStatus::Draft => c.pop,
+        SectionStatus::Ready => c.info,
+        SectionStatus::InProgress => c.warn,
+        SectionStatus::Done => c.ok,
+        SectionStatus::Blocked => c.bad,
+    }
 }
 
 fn ask_to_remove(state: &mut AppState, reference: &str) {

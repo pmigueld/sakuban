@@ -1,7 +1,7 @@
 use sakuban_core::SpecWorkspace;
 use sakuban_ui::document::{LinkQuery, link_query_at, match_sections};
 
-use crate::support::data::file;
+use crate::support::file;
 
 fn asked(value: &str) -> Option<LinkQuery> {
     link_query_at(value, value.len())

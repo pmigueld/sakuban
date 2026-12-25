@@ -163,7 +163,7 @@ fn what_was_typed_can_be_taken_back_in_the_field() {
 #[test]
 fn a_composition_keeps_return_and_escape_for_itself() {
     let mut page = editing(LOANS);
-    page.app.ime(Ime::Preedit("ほん".into(), None));
+    page.app.ime(Ime::Preedit("ほん".into(), None, Vec::new()));
     page.settle();
     page.press(Key::Escape);
     page.press(Key::Enter);
@@ -183,7 +183,7 @@ fn the_fields_hold_still_while_the_text_is_on_its_way() {
     page.write("lost");
     page.press(Key::Escape);
     assert_eq!(fields(&page).1, "Who has what. Yes.");
-    page.fake.release();
+    page.fake.release(0);
     page.settle();
     assert!(page.app.state.editing.is_none() && shelf(&page).contains("Who has what. Yes."));
 }
@@ -316,7 +316,7 @@ fn brackets_offer_sections_and_the_chosen_link_goes_into_the_text() {
     let mut page = editing(LOANS);
     page.write(" See [[mem");
     let list = page.see("draft-links");
-    assert_eq!((list.role.as_str(), list.name.as_str()), ("listbox", "Link to a section"));
+    assert_eq!((list.role.as_str(), list.name.as_str()), ("list-box", "Link to a section"));
     page.press(Key::Enter);
     assert_eq!(fields(&page).1, "Who has what. See [[02-members#members|Members]]");
     page.write(".");
@@ -330,8 +330,8 @@ fn brackets_offer_sections_and_the_chosen_link_goes_into_the_text() {
 fn a_link_in_the_same_chapter_leaves_the_chapter_out_and_the_arrows_go_round() {
     let mut page = editing(LOANS);
     page.write(" [[l");
-    let picked = |page: &Page| page.seen().into_iter().filter(|seen| seen.role == "option").position(|seen| seen.is("selected"));
-    let count = page.seen().iter().filter(|seen| seen.role == "option").count();
+    let picked = |page: &Page| page.seen().into_iter().filter(|seen| seen.role == "list-box-option").position(|seen| seen.is("selected"));
+    let count = page.seen().iter().filter(|seen| seen.role == "list-box-option").count();
     assert_eq!((picked(&page), count), (Some(0), 3));
     page.press(Key::Up);
     assert_eq!(picked(&page), Some(2));

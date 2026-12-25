@@ -12,6 +12,7 @@ use crate::store::{self, plural};
 use crate::theme::Look;
 
 pub(super) const SIDE: f32 = 56.0;
+pub(super) const MORE: &str = "section-more";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Mark {
@@ -55,6 +56,7 @@ pub(super) fn prose(state: &AppState, look: &'static Look, chapter: &str, source
         .links(|target| Linked::in_spec(&state.spec, chapter, target))
         .on_link(follow_link)
         .pictures(state.pictures())
+        .selectable(true)
         .el()
 }
 
@@ -98,13 +100,15 @@ fn written(state: &AppState, look: &'static Look, section: &Section, selected: b
         .ink(heading_ink(look, section.level))
         .links(|target| Linked::in_spec(&state.spec, &section.chapter_key, target))
         .on_link(follow_link)
+        .selectable(true)
         .el();
     let heading = col().key("heading").role("heading").level(section.level.into()).grow(1.0).min_w(0.0).pt(above).pb(below).child(title);
-    col()
-        .w_full()
-        .min_w(0.0)
-        .child(row().w_full().items_baseline().gap(12.0).child(heading).child(meta(state, look, section, selected)))
-        .child(prose(state, look, &section.chapter_key, &section.body))
+    col().w_full().min_w(0.0).child(row().w_full().items_baseline().gap(12.0).child(heading).child(meta(state, look, section, selected))).child(prose(
+        state,
+        look,
+        &section.chapter_key,
+        &section.body,
+    ))
 }
 
 fn show_runs(state: &mut AppState, tx: &mut Tx, reference: &str) {
@@ -169,11 +173,8 @@ fn key_strip(look: &'static Look) -> El {
 
 fn buttons(state: &AppState, look: &'static Look, section: &Section) -> El {
     let [ran, edited] = [(); 2].map(|()| section.reference.clone());
-    let more = kit::icon_button(look, "section-more", &icons::ELLIPSIS, "More actions")
-        .small()
-        .shortcut(shortcut_key("more"))
-        .lit(state.popup_open(SECTION_ACTIONS))
-        .el();
+    let more =
+        kit::icon_button(look, MORE, &icons::ELLIPSIS, "More actions").small().shortcut(shortcut_key("more")).lit(state.popup_open(SECTION_ACTIONS)).el();
     row()
         .gap(1.0)
         .child(
@@ -192,5 +193,5 @@ fn buttons(state: &AppState, look: &'static Look, section: &Section) -> El {
                 .on_press(move |state, tx| store::start_editing(state, tx, &edited))
                 .el(),
         )
-        .child(kit::menu(look, state, SECTION_ACTIONS, more, kit::Align::End, section_menu(state, section)))
+        .child(kit::menu(look, state, SECTION_ACTIONS, more, kit::Align::End, section_menu(look, section)))
 }

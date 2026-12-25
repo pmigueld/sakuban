@@ -160,12 +160,7 @@ fn column(state: &AppState, shown: Shown, width: f32, padding: f32, plan: Plan) 
         .key("rows")
         .w_full()
         .growth(GrowthSpec::default())
-        .virtual_rows_key_with(
-            count,
-            80.0,
-            move |_: &AppState, at, emit| emit(&named.rows[at].key),
-            move |state: &AppState, at| card::place(state, &shown, at),
-        )
+        .virtual_rows_key_with(count, 80.0, move |_: &AppState, at, emit| emit(&named.rows[at].key), move |state: &AppState, at| card::place(state, &shown, at))
         .virtual_row_estimates(move |_: &AppState, at| expected.estimates[at])
         .virtual_rows_version(keys)
         .virtual_row_estimates_version(estimates);

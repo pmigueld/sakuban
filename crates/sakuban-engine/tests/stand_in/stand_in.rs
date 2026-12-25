@@ -1,4 +1,5 @@
 mod agent;
+mod claude;
 mod host;
 
 use std::ffi::OsString;
@@ -11,6 +12,7 @@ fn main() {
     let code = match role.to_str() {
         Some("wrapper") => sakuban_engine::runs::wrapper::main(rest),
         Some("agent") => agent::main(&texts()),
+        Some("claude") => claude::main(&texts()),
         Some("host") => host::main(&texts()),
         _ => 64,
     };

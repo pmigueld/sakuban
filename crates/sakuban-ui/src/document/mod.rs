@@ -27,7 +27,7 @@ use crate::theme::Look;
 use links::Links;
 use reveal::{DOCUMENT, tell};
 use rows::{Kept, rule_key, viewed_section};
-use section::{Mark, SIDE, prose, section_block};
+use section::{Draw, Mark, SIDE, prose, section_block};
 
 const ROWS: &str = "document-rows";
 const ESTIMATE: f32 = 140.0;
@@ -117,8 +117,8 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let look = state.look(cx);
     let (_, window) = cx.window_size();
     let rows = state.document_ui.rows.of(state);
-    let (marks, lit) = (marks(state), lit(state));
     let (count, revision) = (rows.rows.len(), rows.revision);
+    let drawn = Draw { look, revision, marks: marks(state), lit: lit(state) };
     let named = Rc::clone(&rows);
     let list = col()
         .key(ROWS)
@@ -126,12 +126,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .growth(GrowthSpec::default())
         .instant_changes()
         .selection_group(true)
-        .virtual_rows(
-            count,
-            ESTIMATE,
-            move |_: &AppState, at| named.keys[at].clone().into(),
-            move |state: &AppState, at| draw(state, look, &rows.rows[at], &marks, lit.as_ref()),
-        )
+        .virtual_rows(count, ESTIMATE, move |_: &AppState, at| named.keys[at].clone().into(), move |state: &AppState, at| draw(state, &drawn, &rows.rows[at]))
         .virtual_rows_version(revision);
     let sheet = col()
         .key("sheet")
@@ -176,17 +171,15 @@ fn scrolled(state: &mut AppState, at: ScrollPos, tx: &mut Tx) {
     });
 }
 
-fn draw(state: &AppState, look: &'static Look, row: &DocumentRow, marks: &HashMap<String, Mark>, lit: Option<&HashSet<String>>) -> El {
+fn draw(state: &AppState, draw: &Draw, row: &DocumentRow) -> El {
+    let look = draw.look;
     let chapter = |key: &str| state.spec.chapter(key);
     match row {
         DocumentRow::Rule { chapter: key, first } => chapter(key).map_or_else(el, |chapter| rule(state, look, chapter, *first)),
         DocumentRow::Preamble { chapter: key } => {
-            col().w_full().px(SIDE).pb(8.0).children(chapter(key).map(|chapter| prose(state, look, key, &chapter.preamble)))
+            col().w_full().px(SIDE).pb(8.0).children(chapter(key).map(|chapter| prose(state, draw, key, &chapter.preamble)))
         }
-        DocumentRow::Section { reference } => state
-            .spec
-            .section(reference)
-            .map_or_else(el, |section| section_block(state, look, section, marks.get(reference).copied(), lit.is_some_and(|lit| !lit.contains(reference)))),
+        DocumentRow::Section { reference } => state.spec.section(reference).map_or_else(el, |section| section_block(state, draw, section)),
         DocumentRow::Empty { chapter: key } => {
             let added = key.clone();
             let add = kit::button(look, "add-section", "Add a section").small().icon(&icons::PLUS);

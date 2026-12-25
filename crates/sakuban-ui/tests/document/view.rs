@@ -395,3 +395,26 @@ fn the_list_of_links_shows_over_the_page() {
     page.press(Key::Enter);
     assert!(page.app.state.draft.body.text.ends_with(" [[#limits|Limits]]"));
 }
+
+#[test]
+fn a_drag_goes_on_from_one_section_into_the_next() {
+    let mut page = engine();
+    let clipboard = rune::clipboard::memory();
+    page.app.use_clipboard(&clipboard);
+    let [x, y, ..] = page.at(&key("usage"));
+    let [_, below, _, height] = page.at(&key("limits"));
+    let (from, to) = ((x + 57.0, y + 60.0), (x + 400.0, below + height - 14.0));
+    page.app.pointer_move(from.0, from.1);
+    page.app.pointer_down(from.0, from.1);
+    for step in 1..=10_u8 {
+        let part = f32::from(step) / 10.0;
+        page.app.pointer_move(from.0 + (to.0 - from.0) * part, from.1 + (to.1 - from.1) * part);
+        page.app.frame(1.0 / 60.0);
+    }
+    page.app.pointer_up(to.0, to.1);
+    page.settle();
+    page.press_with(Key::Command('c'), COMMAND);
+    let copied = clipboard.text().as_deref().map(String::to_owned).unwrap_or_default();
+    let at = |words: &str| copied.find(words).unwrap_or_else(|| panic!("{words} is not in {copied:?}"));
+    assert!(at("the runs") < at("Limits") && at("Limits") < at("Few."), "{copied:?}");
+}

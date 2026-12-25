@@ -61,6 +61,7 @@ pub(super) fn prose(state: &AppState, draw: &Draw, chapter: &str, source: &str) 
             .pictures(state.pictures())
             .selectable(true)
             .el()
+            .selection_group(false)
     };
     if source.contains("![") { col().key("text").w_full().child(written()) } else { memo("text", (draw.revision, draw.look.id), written) }
 }
@@ -117,6 +118,7 @@ fn written(state: &AppState, draw: &Draw, section: &Section, selected: bool) -> 
             .on_link(follow_link)
             .selectable(true)
             .el()
+            .selection_group(false)
     });
     let heading = col().key("heading").role("heading").level(section.level.into()).grow(1.0).min_w(0.0).pt(above).pb(below).child(title);
     col().w_full().min_w(0.0).child(row().w_full().items_baseline().gap(12.0).child(heading).child(meta(state, look, section, selected))).child(prose(

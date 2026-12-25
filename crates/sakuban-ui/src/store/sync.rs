@@ -51,7 +51,7 @@ pub(crate) fn apply_incoming(state: &mut AppState, listing: IncomingListing) {
 }
 
 pub fn host_answered(state: &mut AppState, tx: &mut Tx, reply: HostReply) {
-    let HostReply { open, recent, problem, notice } = reply;
+    let HostReply { open, opening, recent, problem, notice } = reply;
     if let Some(text) = notice {
         notify(state, tx, NoticeKind::Info, text);
     }
@@ -66,11 +66,12 @@ pub fn host_answered(state: &mut AppState, tx: &mut Tx, reply: HostReply) {
         return;
     };
     state.host.problem = problem;
-    if state.host.open.as_ref() != Some(&root) {
+    if state.host.open.as_ref() != Some(&root) || state.host.opening != opening {
         if state.host.open.is_some() {
             state.leave_workspace();
         }
         state.host.open = Some(root);
+        state.host.opening = opening;
         session(state, tx, SessionEvent::Open);
     } else if matches!(state.phase, Phase::Failed(_)) {
         load_workspace(state, tx);

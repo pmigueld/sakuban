@@ -1,4 +1,8 @@
 mod context;
 mod git;
 mod golden;
-mod support;
+mod history;
+mod incoming;
+pub mod support;
+mod watch;
+mod workspace;

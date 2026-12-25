@@ -1,16 +1,15 @@
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 
 use js_sys::{Date, Math};
-use sakuban_core::Request;
-use sakuban_ui::{HostReply, Inbound, Inbox, Ticket};
+use sakuban_core::{ApiResult, Request};
+use sakuban_ui::{HostReply, Inbound, Inbox, Opening, Ticket};
 use wasm_bindgen::prelude::*;
 use web_sys::BroadcastChannel;
 
 use super::database::Folder;
 use super::files::Read;
 use super::js::window;
-use crate::leaving::{Leftover, from_store, to_store};
+use crate::leaving::{Leftover, Unfinished, from_store, to_store};
 use crate::queue::Queue;
 
 pub const THIS_BROWSER: &str = "browser";
@@ -19,10 +18,10 @@ const UNFINISHED_KEY: &str = "sakuban_unfinished:";
 const CHANNEL: &str = "sakuban";
 
 pub enum Job {
-    Answer(Ticket, Request),
+    Answer(Opening, Ticket, Request),
     Look,
     Open(Option<Folder>),
-    Import(Read),
+    Import(Opening, Read),
     Export,
 }
 
@@ -31,9 +30,10 @@ pub struct Page {
     pub jobs: Queue<Job>,
     pub unsaved: Cell<bool>,
     pub folders: RefCell<Vec<Folder>>,
+    pub opening: Cell<Opening>,
     standing: RefCell<HostReply>,
     document: RefCell<Option<String>>,
-    unfinished: RefCell<BTreeMap<Ticket, Leftover>>,
+    unfinished: RefCell<Unfinished>,
     leaving: Cell<bool>,
     channel: Option<BroadcastChannel>,
     note_key: String,
@@ -46,6 +46,7 @@ impl Page {
             jobs: Queue::default(),
             unsaved: Cell::new(false),
             folders: RefCell::default(),
+            opening: Cell::default(),
             standing: RefCell::default(),
             document: RefCell::default(),
             unfinished: RefCell::default(),
@@ -58,8 +59,8 @@ impl Page {
     pub fn announce(&self, change: impl FnOnce(&mut HostReply)) {
         let reply = {
             let mut standing = self.standing.borrow_mut();
-            standing.problem = None;
-            standing.notice = None;
+            let recent = std::mem::take(&mut standing.recent);
+            *standing = HostReply { recent, ..HostReply::default() };
             change(&mut standing);
             standing.clone()
         };
@@ -79,6 +80,9 @@ impl Page {
     }
 
     pub fn opened(&self, document: &str) {
+        if !self.is_open(document) {
+            self.opening.set(Opening(self.opening.get().0 + 1));
+        }
         *self.document.borrow_mut() = Some(document.to_owned());
         store(OPEN_KEY, document);
     }
@@ -108,15 +112,14 @@ impl Page {
     pub fn begin(&self, ticket: Ticket, request: &Request) {
         if let (Request::WriteFile { path, content, base_hash }, Some(document)) = (request, self.document()) {
             let leftover = Leftover { document, path: path.clone(), content: content.clone(), base_hash: base_hash.clone() };
-            self.unfinished.borrow_mut().insert(ticket, leftover);
+            self.unfinished.borrow_mut().begin(ticket.0, leftover);
             self.note();
         }
     }
 
-    pub fn finish(&self, ticket: Ticket) {
-        if self.unfinished.borrow_mut().remove(&ticket).is_some() {
-            self.note();
-        }
+    pub fn finish(&self, ticket: Ticket, result: &ApiResult) {
+        self.unfinished.borrow_mut().answered(ticket.0, result, self.leaving.get(), Date::now());
+        self.note();
     }
 
     pub fn leave(&self) {
@@ -133,7 +136,7 @@ impl Page {
         if !self.leaving.get() {
             return;
         }
-        let leftovers: Vec<Leftover> = self.unfinished.borrow().values().cloned().collect();
+        let leftovers = self.unfinished.borrow().at(Date::now());
         if leftovers.is_empty() {
             forget(&self.note_key);
         } else {

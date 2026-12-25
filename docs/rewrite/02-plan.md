@@ -74,3 +74,26 @@ This Mac has 16 GB of memory and all workers share it. Build only your crate, ne
 - `.github/workflows` tests on both systems and builds every artefact on a tag.
 - The old stack is gone, and the README, `spec/` and the decision records say what is true now.
 - GPT-6.3-Astra has read every package, and what it found is fixed or answered.
+
+## Contract rules added after the first review
+
+- **An opening has a number.** The host counts up `Opening` each time it opens another folder and names it in `HostReply.opening`. The interface sends every request with the opening it shows, and every event carries the opening it came from. A host refuses a request or an import from another opening, and the interface ignores its events. Opening the folder that is already open keeps the number.
+- **Recent folders have an id.** `HostRequest::OpenRecent` carries `RecentFolder.id`, never a position. The desktop uses the path; the browser uses its own id, or `browser` for the document kept in the browser.
+- **A start on an old revision** answers `ApiError::Outdated { revision }`. `Conflict` is only for chapters.
+- **`DiffScope::default()` is `All`**, as the old server treated a request without a scope.
+
+## First review: who fixes what
+
+The review is numbered 1 to 28. Whoever owns a finding first writes a test that fails because of it. When the test shows that the finding is wrong, the owner says so in the report.
+
+| Findings | Owner |
+| --- | --- |
+| 1, 18, 19, 20 | done in the contract; each host keeps to it |
+| 3, 9, 27 | engine-files (`process.rs`, `git.rs`) |
+| 4, 5, 6, 10, 13 | engine-runs (`store.rs`, `lock.rs`, record types in `sakuban-core`) |
+| 17, 28 | engine-agents (parsers, `context.rs`, usage types) |
+| 7, 11, 22, 23, 24, 25 | core fixes |
+| 13, 14 | desktop (taking over from another process; the login shell's environment, read once before Rune starts) |
+| 15 | store (the request), then desktop and web (fetching) |
+| 2, 8, 12, 21 | web |
+| 16, 26 | packaging |

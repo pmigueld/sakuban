@@ -9,7 +9,7 @@ use sakuban_core::{
     SpecWorkspace,
 };
 
-use crate::backend::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Ticket};
+use crate::backend::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Opening, Ticket};
 use crate::store::edit_queue::EditQueue;
 use crate::store::edit_session::{EditSession, Editing};
 use crate::store::glance::Glance;
@@ -192,7 +192,7 @@ impl Backend for NoBackend {
         Capabilities::DESKTOP
     }
 
-    fn send(&self, _ticket: Ticket, _request: Request) {}
+    fn send(&self, _opening: Opening, _ticket: Ticket, _request: Request) {}
 
     fn host(&self, _request: HostRequest) {}
 
@@ -285,7 +285,7 @@ impl AppState {
         let ticket = Ticket(self.next_ticket);
         self.waiting.insert(ticket, Box::new(then));
         if self.capabilities.answers(&request) {
-            self.backend.send(ticket, request);
+            self.backend.send(self.host.opening, ticket, request);
         } else {
             let refusal = ApiError::Unsupported("This copy of Sakuban cannot do that.".into());
             self.inbox.push(Inbound::Reply { ticket, result: Err(refusal) });
@@ -299,7 +299,9 @@ impl AppState {
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = self.receive(tx);
         changed |= store::expire_notices(self, now, tx);
-        for follow in [shell::follow, contents::follow, columns::follow, document::follow, margin::follow, compare::follow, incoming::follow] {
+        for follow in
+            [kit::follow, theme::follow, shell::follow, contents::follow, columns::follow, document::follow, margin::follow, compare::follow, incoming::follow]
+        {
             changed |= follow(self, now, tx);
         }
         self.show_address();
@@ -320,7 +322,8 @@ impl AppState {
                         then(self, tx, result);
                     }
                 }
-                Inbound::Event(event) => store::receive_event(self, tx, event),
+                Inbound::Event { opening, event } if opening == self.host.opening => store::receive_event(self, tx, event),
+                Inbound::Event { .. } => {}
                 Inbound::Connected(connected) => store::set_connected(self, tx, connected),
                 Inbound::Host(reply) => store::host_answered(self, tx, reply),
             }

@@ -66,7 +66,7 @@ fn a_dropped_project_gives_only_its_specification() {
 
 #[test]
 fn folders_with_the_same_name_are_told_apart() {
-    let recent = named_apart(vec!["spec".into(), "app".into(), "spec".into(), "spec".into()]);
+    let recent = named_apart([("a", "spec"), ("b", "app"), ("c", "spec"), ("d", "spec")].map(|(id, name)| (id.into(), name.into())).to_vec());
     assert_eq!(recent.iter().map(|folder| folder.path.as_str()).collect::<Vec<_>>(), ["spec", "app", "spec (2)", "spec (3)"]);
-    assert_eq!(recent[2].name, "spec");
+    assert_eq!((&*recent[2].id, &*recent[2].name), ("c", "spec"));
 }

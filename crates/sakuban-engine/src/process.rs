@@ -1,4 +1,5 @@
 use std::ffi::OsStr;
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -34,6 +35,8 @@ impl Finished {
 pub struct Run<'a> {
     pub command: Command,
     pub input: Option<&'a [u8]>,
+    pub from: Option<File>,
+    pub into: Option<File>,
     pub timeout: Option<Duration>,
     pub max_output: usize,
 }
@@ -42,7 +45,7 @@ impl<'a> Run<'a> {
     pub fn new(program: impl AsRef<OsStr>, cwd: &Path) -> Self {
         let mut command = Command::new(program);
         command.current_dir(cwd);
-        Self { command, input: None, timeout: None, max_output: MAX_OUTPUT }
+        Self { command, input: None, from: None, into: None, timeout: None, max_output: MAX_OUTPUT }
     }
 
     pub fn args<S: AsRef<OsStr>>(mut self, args: impl IntoIterator<Item = S>) -> Self {
@@ -63,6 +66,16 @@ impl<'a> Run<'a> {
         self
     }
 
+    pub fn reading(mut self, file: File) -> Self {
+        self.from = Some(file);
+        self
+    }
+
+    pub fn writing(mut self, file: File) -> Self {
+        self.into = Some(file);
+        self
+    }
+
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
         self
@@ -70,8 +83,10 @@ impl<'a> Run<'a> {
 
     pub fn finish(mut self) -> io::Result<Finished> {
         own_group(&mut self.command);
-        let mut child =
-            self.command.stdin(if self.input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let given = if self.input.is_some() { Stdio::piped() } else { Stdio::null() };
+        let reads = self.from.take().map_or(given, Stdio::from);
+        let writes = self.into.take().map_or_else(Stdio::piped, Stdio::from);
+        let mut child = self.command.stdin(reads).stdout(writes).stderr(Stdio::piped()).spawn()?;
         let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
         let (input, limit, deadline) = (self.input, self.max_output, self.timeout.map(|timeout| Instant::now() + timeout));
         thread::scope(|scope| {
@@ -203,6 +218,19 @@ mod tests {
         let input = vec![b'x'; 300_000];
         let done = sh("cat").input(&input).finish().unwrap();
         assert_eq!(done.stdout, input);
+    }
+
+    #[test]
+    fn a_command_can_read_one_file_and_write_another() {
+        let folder = std::env::temp_dir().join(format!("sakuban-process-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (from, into) = (folder.join("from"), folder.join("into"));
+        std::fs::write(&from, vec![b'x'; 300_000]).unwrap();
+        let done = sh("tr x y; echo done >&2").reading(File::open(&from).unwrap()).writing(File::create(&into).unwrap()).finish().unwrap();
+        let written = std::fs::read(&into).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((done.stdout.len(), done.error_text().as_str(), done.success()), (0, "done\n", true));
+        assert!(written == vec![b'y'; 300_000]);
     }
 
     #[test]

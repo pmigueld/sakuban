@@ -16,7 +16,6 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="page.css?v=@page.css@">
 <link rel="modulepreload" href="app.js?v=@app.js@">
-<link rel="preload" as="fetch" href="app_bg.wasm?v=@app_bg.wasm@" crossorigin>
 </head>
 <body>
 <main id="status" aria-live="polite">
@@ -26,6 +25,10 @@
 <p class="slow">This takes longer than it should. Sakuban needs a browser from 2023 or later, and its folder has to come from a web server: opened as a file on your disk, it cannot start.</p>
 <noscript><p>Sakuban is an editor and needs JavaScript. Turn it on for this page and load it again.</p></noscript>
 </main>
+<div id="stopped" role="alert" hidden>
+<p>Sakuban stopped because of a fault in the program. Everything saved is safe; text you had not saved yet is not. Load the page again to go on.</p>
+<button type="button">Load again</button>
+</div>
 <script type="module" src="boot.js?v=@boot.js@"></script>
 </body>
 </html>

@@ -140,7 +140,7 @@ fn actions(state: &AppState, look: &'static Look, section: &Section) -> El {
         .mr(-6.0)
         .child(run.on_press(|state, tx| store::open_margin(state, tx, Some(MarginTab::Runs))).el())
         .child(edit.on_press(move |state, tx| store::start_editing(state, tx, &reference)).el())
-        .child(kit::menu(look, state, SECTION_ACTIONS, more, Align::End, section_menu(state, section)))
+        .child(kit::menu(look, state, SECTION_ACTIONS, more, Align::End, section_menu(look, section)))
 }
 
 fn keys(look: &'static Look) -> El {

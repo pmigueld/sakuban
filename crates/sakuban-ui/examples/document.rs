@@ -17,6 +17,7 @@ const FILES: [(&str, &str); 7] = [
     ("06-desktop.md", include_str!("../../../spec/06-desktop.md")),
 ];
 const SELECTED: &str = "03-execution#lifecycle";
+const EDITED: &str = "02-context#scope";
 const CARD: &str = "card";
 
 fn open(state: &mut AppState, files: &[(&str, &str)]) {
@@ -36,9 +37,10 @@ fn on(state: &mut AppState, reference: &str) {
 }
 
 fn writing(state: &mut AppState, body: &str) {
-    on(state, SELECTED);
+    on(state, EDITED);
     let tx = &mut Tx::default();
-    store::start_editing(state, tx, SELECTED);
+    store::start_editing(state, tx, EDITED);
+    state.draft.body.focused = true;
     state.draft.body.replace_text(format!("{}{body}", state.draft.body.text));
     store::draft_changed(state, tx);
 }

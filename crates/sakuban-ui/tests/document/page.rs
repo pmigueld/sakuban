@@ -125,6 +125,36 @@ impl Page {
         self.seen().iter().any(|seen| seen.name.contains(text) || seen.value.contains(text))
     }
 
+    pub fn at(&self, key: &str) -> [f32; 4] {
+        let shown = self.app.elements().into_iter().find(|element| element.key.as_deref() == Some(key));
+        shown.unwrap_or_else(|| panic!("{key} is not built")).rect
+    }
+
+    pub fn is_built(&self, key: &str) -> bool {
+        self.app.elements().iter().any(|element| element.key.as_deref() == Some(key))
+    }
+
+    pub fn within(&self, outer: &str, inner: &str) -> bool {
+        let (outer, inner) = (format!("{outer}/"), format!("/{inner}"));
+        self.app.elements().iter().any(|element| element.path.contains(&outer) && element.path.ends_with(&inner))
+    }
+
+    pub fn press_at(&mut self, (x, y): (f32, f32), times: usize) {
+        self.app.pointer_move(x, y);
+        self.app.frame(FRAME);
+        for _ in 0..times {
+            self.app.pointer_down(x, y);
+            self.app.pointer_up(x, y);
+            self.app.frame(FRAME);
+        }
+        self.settle();
+    }
+
+    pub fn wheel(&mut self, by: f32) {
+        self.app.wheel(400.0, 300.0, by);
+        self.settle();
+    }
+
     pub fn focused(&self) -> String {
         self.seen().into_iter().rfind(|seen| seen.is("focused") && !seen.key.is_empty()).map(|seen| seen.key).unwrap_or_default()
     }

@@ -57,18 +57,6 @@ pub(crate) fn number_text(value: f64) -> String {
     if value < 0.0 { format!("-{body}") } else { body }
 }
 
-pub(crate) fn order_keys<T>(fields: &mut [(String, T)]) {
-    fields.sort_by_key(|(key, _)| array_index(key).unwrap_or(u32::MAX));
-}
-
-fn array_index(key: &str) -> Option<u32> {
-    let plain = !key.is_empty() && key.len() <= 10 && key.bytes().all(|byte| byte.is_ascii_digit()) && (key == "0" || !key.starts_with('0'));
-    if !plain {
-        return None;
-    }
-    key.parse::<u32>().ok().filter(|&index| index < u32::MAX)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,13 +88,5 @@ mod tests {
         for (value, text) in cases {
             assert_eq!(number_text(value), text);
         }
-    }
-
-    #[test]
-    fn keys_that_are_array_indexes_come_first_and_in_order() {
-        let mut fields: Vec<(String, ())> = ["b", "10", "2", "01", "4294967294", "4294967295", "-1"].map(|key| (key.to_owned(), ())).into();
-        order_keys(&mut fields);
-        let keys: Vec<&str> = fields.iter().map(|(key, ())| key.as_str()).collect();
-        assert_eq!(keys, ["2", "10", "4294967294", "b", "01", "4294967295", "-1"]);
     }
 }

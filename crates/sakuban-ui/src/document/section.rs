@@ -1,4 +1,6 @@
-use rune::{Color, Current, El, TextCase, TextStyle, Tx, col, el, row, text};
+use std::collections::{HashMap, HashSet};
+
+use rune::{Color, Current, El, TextCase, TextStyle, Tx, col, el, memo, row, text};
 use sakuban_core::{RunStatus, Section};
 
 use super::actions::{SECTION_ACTIONS, section_menu};
@@ -12,6 +14,7 @@ use crate::store::{self, plural};
 use crate::theme::Look;
 
 pub(super) const SIDE: f32 = 56.0;
+pub(super) const MORE: &str = "section-more";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Mark {
@@ -50,15 +53,30 @@ pub(super) fn follow_link(state: &mut AppState, reference: &str, tx: &mut Tx) {
     store::select(state, tx, Some(reference), true);
 }
 
-pub(super) fn prose(state: &AppState, look: &'static Look, chapter: &str, source: &str) -> El {
-    kit::markdown(look, "text", source, Prose::Document)
-        .links(|target| Linked::in_spec(&state.spec, chapter, target))
-        .on_link(follow_link)
-        .pictures(state.pictures())
-        .el()
+pub(super) fn prose(state: &AppState, draw: &Draw, chapter: &str, source: &str) -> El {
+    let written = || {
+        kit::markdown(draw.look, "prose", source, Prose::Document)
+            .links(|target| Linked::in_spec(&state.spec, chapter, target))
+            .on_link(follow_link)
+            .pictures(state.pictures())
+            .selectable(true)
+            .el()
+            .selection_group(false)
+    };
+    if source.contains("![") { col().key("text").w_full().child(written()) } else { memo("text", (draw.revision, draw.look.id), written) }
 }
 
-pub(super) fn section_block(state: &AppState, look: &'static Look, section: &Section, mark: Option<Mark>, dim: bool) -> El {
+pub(super) struct Draw {
+    pub look: &'static Look,
+    pub revision: u64,
+    pub marks: HashMap<String, Mark>,
+    pub lit: Option<HashSet<String>>,
+}
+
+pub(super) fn section_block(state: &AppState, draw: &Draw, section: &Section) -> El {
+    let look = draw.look;
+    let mark = draw.marks.get(&section.reference).copied();
+    let dim = draw.lit.as_ref().is_some_and(|lit| !lit.contains(&section.reference));
     let c = &look.color;
     let selected = mark == Some(Mark::Selected);
     let editing = !state.read_only && state.editing_ref() == Some(&section.reference);
@@ -68,11 +86,9 @@ pub(super) fn section_block(state: &AppState, look: &'static Look, section: &Sec
         Some(Mark::Within) => rail(c.accent.alpha(0.22), None).key("rail-within"),
         None => rail(Color::TRANSPARENT, Some(c.rule_strong)),
     };
-    let content = if editing { editor(state, look, Ground::Page) } else { written(state, look, section, selected) };
-    let mut surface = col().key("surface").w_full().px(SIDE).py(1.0).child(content);
-    if dim {
-        surface = surface.group_opacity(0.28, 0.6);
-    }
+    let content = if editing { editor(state, look, Ground::Page) } else { written(state, draw, section, selected) };
+    let faded = |part: El| if dim { part.group_opacity(0.28, 0.6) } else { part };
+    let mut surface = faded(col().key("surface").w_full().px(SIDE).py(1.0).child(content));
     if !editing {
         let [pressed, opened] = [(); 2].map(|()| section.reference.clone());
         surface = surface.on_background_press(move |state: &mut AppState, tx: &mut Tx| {
@@ -84,7 +100,7 @@ pub(super) fn section_block(state: &AppState, look: &'static Look, section: &Sec
             surface = surface.on_double_press(move |state: &mut AppState, tx: &mut Tx| store::start_editing(state, tx, &opened));
         }
     }
-    let block = col().key(section_key(&section.reference)).role("region").w_full().hover_group_pointer().child(rail).child(surface);
+    let block = col().key(section_key(&section.reference)).role("region").w_full().hover_group_pointer().child(faded(rail)).child(surface);
     if selected {
         block.label(section.title.clone()).current(Current::True).focusable(!editing).focus_ring(2.0, -2.0, c.focus).focus_ring_radius(look.radius.card)
     } else {
@@ -92,17 +108,22 @@ pub(super) fn section_block(state: &AppState, look: &'static Look, section: &Sec
     }
 }
 
-fn written(state: &AppState, look: &'static Look, section: &Section, selected: bool) -> El {
+fn written(state: &AppState, draw: &Draw, section: &Section, selected: bool) -> El {
+    let look = draw.look;
     let (above, below) = heading_space(section.level);
-    let title = kit::markdown_line(look, "title", &section.title, heading_font(look, section.level))
-        .ink(heading_ink(look, section.level))
-        .links(|target| Linked::in_spec(&state.spec, &section.chapter_key, target))
-        .on_link(follow_link)
-        .el();
+    let title = memo("title", (draw.revision, look.id), || {
+        kit::markdown_line(look, "words", &section.title, heading_font(look, section.level))
+            .ink(heading_ink(look, section.level))
+            .links(|target| Linked::in_spec(&state.spec, &section.chapter_key, target))
+            .on_link(follow_link)
+            .selectable(true)
+            .el()
+            .selection_group(false)
+    });
     let heading = col().key("heading").role("heading").level(section.level.into()).grow(1.0).min_w(0.0).pt(above).pb(below).child(title);
     col().w_full().min_w(0.0).child(row().w_full().items_baseline().gap(12.0).child(heading).child(meta(state, look, section, selected))).child(prose(
         state,
-        look,
+        draw,
         &section.chapter_key,
         &section.body,
     ))
@@ -170,11 +191,8 @@ fn key_strip(look: &'static Look) -> El {
 
 fn buttons(state: &AppState, look: &'static Look, section: &Section) -> El {
     let [ran, edited] = [(); 2].map(|()| section.reference.clone());
-    let more = kit::icon_button(look, "section-more", &icons::ELLIPSIS, "More actions")
-        .small()
-        .shortcut(shortcut_key("more"))
-        .lit(state.popup_open(SECTION_ACTIONS))
-        .el();
+    let more =
+        kit::icon_button(look, MORE, &icons::ELLIPSIS, "More actions").small().shortcut(shortcut_key("more")).lit(state.popup_open(SECTION_ACTIONS)).el();
     row()
         .gap(1.0)
         .child(
@@ -193,5 +211,5 @@ fn buttons(state: &AppState, look: &'static Look, section: &Section) -> El {
                 .on_press(move |state, tx| store::start_editing(state, tx, &edited))
                 .el(),
         )
-        .child(kit::menu(look, state, SECTION_ACTIONS, more, kit::Align::End, section_menu(state, section)))
+        .child(kit::menu(look, state, SECTION_ACTIONS, more, kit::Align::End, section_menu(look, section)))
 }

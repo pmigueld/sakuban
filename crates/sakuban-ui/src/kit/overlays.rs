@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use rune::{Color, Curve, Easing, El, Icon, Key, PointerEvent, ScrollSpec, Shadow, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text};
+use rune::{Color, Curve, Easing, El, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, Shadow, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text};
 use rune_kit::{Menu, MenuCheckPlacement, MenuEntry, MenuItem, Placement, Popover};
 
 use super::{Act, DIALOGS, POPUPS, Variant, button, icon_button, icons, text_field};
@@ -136,8 +136,17 @@ fn entry(state: &AppState, menu: &str, entry: Entry) -> MenuEntry {
 pub fn menu(look: &'static Look, state: &AppState, key: &str, trigger: El, align: Align, entries: Vec<Entry>) -> El {
     let look = look.on_page();
     let mut layer = Vec::new();
-    let [toggled, closed] = [(); 2].map(|()| key.to_owned());
+    let [toggled, closed, opened] = [(); 3].map(|()| key.to_owned());
+    let name = trigger.label_ref().unwrap_or_default().to_owned();
+    let trigger = trigger.chain_on_key(move |state: &mut AppState, event: &KeyEvent, _: &mut Tx| {
+        let opens = event.key == Key::Down && !state.popup_open(&opened);
+        if opens {
+            state.open_popup(&opened);
+        }
+        opens
+    });
     let mut menu = Menu::new(key)
+        .label(name)
         .trigger(trigger)
         .open(state.popup_open(key))
         .placement(align.placement())
@@ -315,7 +324,6 @@ pub(super) fn toasts(look: &'static Look, notices: &[Notice]) -> El {
         let failed = notice.kind == NoticeKind::Error;
         let toast = row()
             .key(format!("toast-{id}"))
-            .role(if failed { "alert" } else { "status" })
             .w_full()
             .center_y()
             .gap(12.0)
@@ -329,7 +337,7 @@ pub(super) fn toasts(look: &'static Look, notices: &[Notice]) -> El {
             .transition(Transition::offset(0.0, 8.0))
             .transition_motion(TOAST, TOAST)
             .children(failed.then(|| icon(&icons::CIRCLE_ALERT, 15.0).color(c.bad).a11y_hidden()))
-            .child(text(notice.text.clone()).font(look.text.ui).color(c.ink).wrap().grow(1.0).selectable(true))
+            .child(text(notice.text.clone()).font(look.text.ui).color(c.ink).role(if failed { "alert" } else { "status" }).wrap().grow(1.0).selectable(true))
             .child(
                 icon_button(look, format!("toast-{id}-dismiss"), &icons::X, "Dismiss")
                     .small()

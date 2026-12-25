@@ -5185,6 +5185,10 @@
    "name": "awkward chapters",
    "files": [
     [
+     "traded.md",
+     "# P\n\n# A\n\n```\n# X\n```\n\n# S\n\n```\n"
+    ],
+    [
      "empty.md",
      ""
     ],
@@ -7779,6 +7783,78 @@
         "lineage": [],
         "moves": [
          "open-ended#a",
+         "traded#p",
+         null,
+         null
+        ],
+        "stored": null
+       }
+      ]
+     },
+     {
+      "key": "traded",
+      "path": "traded.md",
+      "hash": "e00cacd4dedbc118",
+      "preambleLinks": [],
+      "parent": null,
+      "sections": [
+       {
+        "ref": "traded#p",
+        "links": [],
+        "linksFromNowhere": [],
+        "ancestors": [],
+        "descendants": [],
+        "children": [],
+        "siblings": [
+         "traded#p",
+         "traded#a",
+         "traded#s"
+        ],
+        "lineage": [],
+        "moves": [
+         "spaces#a",
+         "traded#a",
+         null,
+         null
+        ],
+        "stored": null
+       },
+       {
+        "ref": "traded#a",
+        "links": [],
+        "linksFromNowhere": [],
+        "ancestors": [],
+        "descendants": [],
+        "children": [],
+        "siblings": [
+         "traded#p",
+         "traded#a",
+         "traded#s"
+        ],
+        "lineage": [],
+        "moves": [
+         "traded#p",
+         "traded#s",
+         null,
+         null
+        ],
+        "stored": null
+       },
+       {
+        "ref": "traded#s",
+        "links": [],
+        "linksFromNowhere": [],
+        "ancestors": [],
+        "descendants": [],
+        "children": [],
+        "siblings": [
+         "traded#p",
+         "traded#a",
+         "traded#s"
+        ],
+        "lineage": [],
+        "moves": [
+         "traded#a",
          "unclosed#a",
          null,
          null
@@ -7808,7 +7884,7 @@
          "unclosed"
         ],
         "moves": [
-         "spaces#a",
+         "traded#s",
          "untitled#section",
          null,
          null
@@ -8054,6 +8130,9 @@
      "mixed#b",
      "open-ended#a",
      "spaces#a",
+     "traded#p",
+     "traded#a",
+     "traded#s",
      "unclosed#a",
      "untitled#section",
      "untitled#section-2",
@@ -8835,11 +8914,19 @@
    "files": [
     [
      "intro.MD",
-     "# Top\n\n## Only here\n\n### Deep\n\n## Shared"
+     "# Top\n\n## Only here\n\n### Deep\n\n## Shared\n\n[[target#t]]\n\n## Last\n\n[[target#t]]"
     ],
     [
      "intro.md",
-     "Lead.\n\n# Shared\n\n## Deep\n\n[[#only-here]] [[intro#shared]]"
+     "Lead.\n\n# Shared\n\n## Deep\n\n[[#only-here]] [[intro#shared]]\n\n# Shared too\n\n[[target#t]]\n"
+    ],
+    [
+     "intro.Md",
+     "# Shared\n\n[[target#t]]"
+    ],
+    [
+     "target.md",
+     "# T"
     ]
    ],
    "relations": {
@@ -8847,7 +8934,7 @@
      {
       "key": "intro",
       "path": "intro.MD",
-      "hash": "3d033ac806a20c91",
+      "hash": "86668fca663990b2",
       "preambleLinks": [],
       "parent": null,
       "sections": [
@@ -8858,14 +8945,17 @@
         "ancestors": [],
         "descendants": [
          "intro#shared",
-         "intro#deep"
+         "intro#deep",
+         "intro#shared-too"
         ],
         "children": [
          "intro#only-here",
-         "intro#shared"
+         "intro#shared",
+         "intro#last"
         ],
         "siblings": [
-         "intro#shared"
+         "intro#shared",
+         "intro#shared-too"
         ],
         "lineage": [
          "intro"
@@ -8922,7 +9012,7 @@
         ],
         "moves": [
          "intro#shared",
-         null,
+         "intro#shared-too",
          "intro#shared",
          null
         ],
@@ -8930,8 +9020,60 @@
        },
        {
         "ref": "intro#shared",
-        "links": [],
-        "linksFromNowhere": [],
+        "links": [
+         {
+          "kind": "section",
+          "ref": "target#t",
+          "chapterKey": "target",
+          "sectionId": "t"
+         }
+        ],
+        "linksFromNowhere": [
+         {
+          "kind": "section",
+          "ref": "target#t",
+          "chapterKey": "target",
+          "sectionId": "t"
+         }
+        ],
+        "ancestors": [
+         "intro#top"
+        ],
+        "descendants": [
+         "intro#shared-too"
+        ],
+        "children": [],
+        "siblings": [],
+        "lineage": [
+         "intro",
+         "intro#top"
+        ],
+        "moves": [
+         "intro#shared",
+         "intro#deep",
+         null,
+         "intro#deep"
+        ],
+        "stored": null
+       },
+       {
+        "ref": "intro#last",
+        "links": [
+         {
+          "kind": "section",
+          "ref": "target#t",
+          "chapterKey": "target",
+          "sectionId": "t"
+         }
+        ],
+        "linksFromNowhere": [
+         {
+          "kind": "section",
+          "ref": "target#t",
+          "chapterKey": "target",
+          "sectionId": "t"
+         }
+        ],
         "ancestors": [
          "intro#top"
         ],
@@ -8941,6 +9083,53 @@
         "lineage": [
          "intro",
          "intro#top"
+        ],
+        "moves": [
+         "intro#shared",
+         "intro#shared",
+         "intro#top",
+         null
+        ],
+        "stored": null
+       }
+      ]
+     },
+     {
+      "key": "intro",
+      "path": "intro.Md",
+      "hash": "ee051efa7e537d93",
+      "preambleLinks": [],
+      "parent": null,
+      "sections": [
+       {
+        "ref": "intro#shared",
+        "links": [
+         {
+          "kind": "section",
+          "ref": "target#t",
+          "chapterKey": "target",
+          "sectionId": "t"
+         }
+        ],
+        "linksFromNowhere": [
+         {
+          "kind": "section",
+          "ref": "target#t",
+          "chapterKey": "target",
+          "sectionId": "t"
+         }
+        ],
+        "ancestors": [],
+        "descendants": [
+         "intro#shared"
+        ],
+        "children": [],
+        "siblings": [
+         "intro#shared",
+         "intro#shared-too"
+        ],
+        "lineage": [
+         "intro"
         ],
         "moves": [
          "intro#shared",
@@ -8955,7 +9144,7 @@
      {
       "key": "intro",
       "path": "intro.md",
-      "hash": "64c0562f358ccce5",
+      "hash": "70cd9efbb13fc937",
       "preambleLinks": [],
       "parent": null,
       "sections": [
@@ -8971,7 +9160,8 @@
          "intro#deep"
         ],
         "siblings": [
-         "intro#shared"
+         "intro#shared",
+         "intro#shared-too"
         ],
         "lineage": [
          "intro"
@@ -9028,8 +9218,72 @@
         ],
         "moves": [
          "intro#shared",
-         null,
+         "intro#shared-too",
          "intro#shared",
+         null
+        ],
+        "stored": null
+       },
+       {
+        "ref": "intro#shared-too",
+        "links": [
+         {
+          "kind": "section",
+          "ref": "target#t",
+          "chapterKey": "target",
+          "sectionId": "t"
+         }
+        ],
+        "linksFromNowhere": [
+         {
+          "kind": "section",
+          "ref": "target#t",
+          "chapterKey": "target",
+          "sectionId": "t"
+         }
+        ],
+        "ancestors": [],
+        "descendants": [],
+        "children": [],
+        "siblings": [
+         "intro#shared",
+         "intro#shared-too"
+        ],
+        "lineage": [
+         "intro"
+        ],
+        "moves": [
+         "intro#deep",
+         "target#t",
+         null,
+         null
+        ],
+        "stored": null
+       }
+      ]
+     },
+     {
+      "key": "target",
+      "path": "target.md",
+      "hash": "d0984ab70c35483e",
+      "preambleLinks": [],
+      "parent": null,
+      "sections": [
+       {
+        "ref": "target#t",
+        "links": [],
+        "linksFromNowhere": [],
+        "ancestors": [],
+        "descendants": [],
+        "children": [],
+        "siblings": [
+         "target#t"
+        ],
+        "lineage": [],
+        "moves": [
+         "intro#shared-too",
+         null,
+         null,
          null
         ],
         "stored": null
@@ -9042,8 +9296,12 @@
      "intro#only-here",
      "intro#deep",
      "intro#shared",
+     "intro#last",
      "intro#shared",
-     "intro#deep"
+     "intro#shared",
+     "intro#deep",
+     "intro#shared-too",
+     "target#t"
     ],
     "start": [
      "intro#top",
@@ -9082,6 +9340,14 @@
       "intro#shared",
       [
        "intro#deep"
+      ]
+     ],
+     [
+      "target#t",
+      [
+       "intro#shared",
+       "intro#last",
+       "intro#shared-too"
       ]
      ]
     ]

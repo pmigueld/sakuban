@@ -182,7 +182,8 @@ fn named_chapters_are_edited_as_before() {
         for (section, was) in chapter.sections.iter().zip(edits) {
             assert_eq!(digest(&every_edit(&chapter, section)), *was, "{name}: {}", section.reference);
         }
-        assert_eq!(some_relocations(&chapter), *relocations, "{name}");
+        let relocated = if chapter.sections.len() <= 8 { every_relocation(&chapter) } else { some_relocations(&chapter) };
+        assert_eq!(relocated, *relocations, "{name}");
     }
     for (title, was) in &golden.new_chapters {
         assert_eq!(new_chapter_content(title), *was);

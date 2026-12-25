@@ -1,12 +1,16 @@
 use std::rc::Rc;
 
-use rune::{El, Icon, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Dialog, Menu, MenuEntry, MenuItem, Placement, Popover};
+use rune::{Color, Curve, Easing, El, Icon, Key, PointerEvent, ScrollSpec, Shadow, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text};
+use rune_kit::{Menu, MenuCheckPlacement, MenuEntry, MenuItem, Placement, Popover};
 
 use super::{Act, DIALOGS, POPUPS, Variant, button, icon_button, icons, text_field};
 use crate::state::{AppState, Notice, NoticeKind};
 use crate::store;
 use crate::theme::Look;
+use crate::theme::colors::share;
+
+const FADE: Curve = Curve::tween(0.14, Easing::EASE);
+const TOAST: Curve = Curve::tween(0.2, Easing::EASE);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tick {
@@ -94,7 +98,7 @@ pub fn section(label: impl Into<String>) -> Entry {
 fn entry(state: &AppState, menu: &str, entry: Entry) -> MenuEntry {
     match entry {
         Entry::Rule => MenuEntry::Separator,
-        Entry::Section(label) => MenuEntry::Label(label),
+        Entry::Section(label) => MenuEntry::Label(label.to_uppercase()),
         Entry::Item(item) => {
             let key = format!("{menu}/{}", item.key);
             let mut built = MenuItem::new(item.label).key(key.clone()).danger(item.danger).aria_disabled(item.disabled);
@@ -139,7 +143,7 @@ pub fn menu(look: &'static Look, state: &AppState, key: &str, trigger: El, align
         .placement(align.placement())
         .gutter(4.0)
         .min_width(208.0)
-        .check_color(look.color.accent_ink)
+        .check_placement(MenuCheckPlacement::Leading)
         .on_toggle_tx(move |state: &mut AppState, _: &mut Tx| state.toggle_popup(&toggled))
         .on_close_tx(move |state: &mut AppState, _: &mut Tx| state.close_popup(&closed));
     for item in entries {
@@ -150,7 +154,9 @@ pub fn menu(look: &'static Look, state: &AppState, key: &str, trigger: El, align
             MenuEntry::Custom(row) => menu.custom(row),
         };
     }
-    let trigger = menu.build(&look.kit, &mut layer);
+    let mut kit = look.kit.clone();
+    kit.ty.small_medium = look.text.label;
+    let trigger = menu.build(&kit, &mut layer);
     layer.into_iter().fold(trigger, |trigger, overlay| trigger.portal(POPUPS, overlay))
 }
 
@@ -180,6 +186,8 @@ pub fn popover(look: &'static Look, state: &AppState, key: &str, label: &str, tr
         .trigger(trigger.on_press(move |state: &mut AppState, _: &mut Tx| state.toggle_popup(&toggled)))
         .open(open)
         .placement(align.placement())
+        .surface_fill(look.color.pop)
+        .shadows(look.shadow.pop.to_vec())
         .on_close(move |state: &mut AppState| state.close_popup(&closed));
     if open {
         popover = popover.child(content(look));
@@ -202,20 +210,52 @@ pub struct Sheet {
 
 pub fn dialog(look: &'static Look, key: &str, sheet: Sheet, on_close: impl Fn(&mut AppState, &mut Tx) + 'static) -> El {
     let look = look.on_page();
-    let mut layer = Vec::new();
-    let mut dialog = Dialog::new(key, sheet.title).open(true).fit().width(sheet.width).close_label("Close").on_close_tx(on_close).child(sheet.body);
-    if let Some(description) = sheet.description {
-        dialog = dialog.description(description);
-    }
-    if !sheet.actions.is_empty() {
-        dialog = dialog.footer(actions(sheet.actions));
-    }
-    dialog.build(&look.kit, &mut layer);
-    layer.into_iter().fold(el().key(format!("{key}-host")), |host, overlay| host.portal(DIALOGS, overlay))
+    let panel = panel(look, key, "dialog", &sheet.title, sheet.description.as_deref(), Some(sheet.body), sheet.actions);
+    modal(look, key, panel.w(sheet.width), true, Rc::new(on_close))
 }
 
-fn actions(actions: Vec<El>) -> El {
-    row().w_full().justify_end().gap(8.0).px(21.6).pb(20.0).children(actions)
+fn panel(look: &Look, key: &str, role: &'static str, title: &str, description: Option<&str>, body: Option<El>, actions: Vec<El>) -> El {
+    let c = &look.color;
+    let [named, described] = ["title", "description"].map(|part| format!("{key}-{part}"));
+    let heading = text(title).key(named.clone()).role("heading").level(2).font(look.text.title).color(c.ink).wrap();
+    let inside = col()
+        .w_full()
+        .px(21.6)
+        .pt(20.0)
+        .pb(17.6)
+        .child(heading)
+        .children(description.map(|body| text(body).key(described.clone()).font(TextStyle { line_height: 19.5, ..look.text.ui }).color(c.ink_2).wrap().pt(6.4)))
+        .children(body.map(|body| col().w_full().pt(14.4).child(body)))
+        .children((!actions.is_empty()).then(|| row().w_full().flex_wrap().justify_end().gap(8.0).pt(17.6).children(actions)));
+    let panel = col().role(role).labelled_by(named).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(inside);
+    if description.is_some() { panel.described_by(described) } else { panel }
+}
+
+fn modal(look: &Look, key: &str, panel: El, click_outside: bool, on_close: Act) -> El {
+    let c = &look.color;
+    let panel = panel
+        .key(key.to_owned())
+        .max_w_full()
+        .radius(look.radius.pop)
+        .clip_rounded(look.radius.pop)
+        .fill(c.pop)
+        .border(1.0, c.pop_border)
+        .box_shadow(look.shadow.pop[0])
+        .box_shadow(look.shadow.pop[1])
+        .transition(Transition::scale(0.96))
+        .transition_motion(FADE, FADE)
+        .modal_tx(click_outside, move |state: &mut AppState, tx: &mut Tx| on_close(state, tx));
+    let layer = col()
+        .key(format!("{key}-layer"))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .items_center()
+        .px(16.0)
+        .pb(16.0)
+        .fill(c.scrim)
+        .transition_motion(FADE, FADE)
+        .child(el().h_frac(0.14))
+        .child(panel);
+    el().key(format!("{key}-host")).portal(DIALOGS, layer)
 }
 
 pub struct Question {
@@ -251,7 +291,6 @@ impl AppState {
 
 pub(super) fn question_dialog(look: &'static Look, question: &Question) -> El {
     let look = look.on_page();
-    let mut layer = Vec::new();
     let then = Rc::clone(&question.then);
     let dismiss = |state: &mut AppState, _: &mut Tx| state.kit_ui.question = None;
     let confirm = button(look, "question-confirm", question.confirm.clone())
@@ -261,47 +300,46 @@ pub(super) fn question_dialog(look: &'static Look, question: &Question) -> El {
             then(state, tx);
         })
         .el();
-    let cancel = button(look, "question-cancel", question.cancel.clone()).on_press(dismiss).el();
-    Dialog::alert("question", question.title.clone())
-        .description(question.body.clone())
-        .open(true)
-        .fit()
-        .width(420.0)
-        .close_button(false)
-        .on_close_tx(dismiss)
-        .footer(actions(vec![cancel, confirm]))
-        .build(&look.kit, &mut layer);
-    layer.into_iter().fold(el().key("question-host"), |host, overlay| host.portal(DIALOGS, overlay))
+    let cancel = button(look, "question-cancel", question.cancel.clone()).on_press(dismiss).el().autofocus();
+    let body = (!question.body.is_empty()).then_some(question.body.as_str());
+    let panel = panel(look, "question", "alertdialog", &question.title, body, None, vec![cancel, confirm]);
+    modal(look, "question", panel.w(420.0), false, Rc::new(dismiss))
 }
 
 pub(super) fn toasts(look: &'static Look, notices: &[Notice]) -> El {
     let look = look.on_page();
     let c = &look.color;
-    let mut stack = col().key("toasts").role("region").label("Notifications").w(560.0).max_w_full().gap(8.0);
-    for notice in notices {
+    let edge = Shadow { x: 3.0, color: c.bad, inset: true, ..Shadow::default() };
+    let toast = |notice: &Notice| {
         let id = notice.id;
         let failed = notice.kind == NoticeKind::Error;
-        let mut toast = row()
+        let toast = row()
             .key(format!("toast-{id}"))
             .role(if failed { "alert" } else { "status" })
             .w_full()
-            .items_start()
-            .gap(10.0)
+            .center_y()
+            .gap(12.0)
             .px(12.8)
             .py(10.4)
-            .radius(look.radius.card)
+            .radius(look.radius.pop)
             .fill(c.pop)
-            .border(1.0, if failed { c.bad.alpha(0.55) } else { c.pop_border })
+            .border(1.0, if failed { share(c.bad, 55.0, c.rule) } else { c.pop_border })
             .box_shadow(look.shadow.pop[0])
-            .box_shadow(look.shadow.pop[1]);
-        if failed {
-            toast = toast.child(icon(&icons::CIRCLE_ALERT, 15.0).color(c.bad).mt(2.0).a11y_hidden());
-        }
-        stack = stack.child(toast.child(text(notice.text.clone()).font(look.text.ui).color(c.ink).wrap().grow(1.0).selectable(true)).child(
-            icon_button(look, format!("toast-{id}-dismiss"), &icons::X, "Dismiss").small().on_press(move |state, tx| store::dismiss_notice(state, tx, id)).el(),
-        ));
-    }
-    col().key("toast-layer").pin(None, Some(0.0), Some(20.0), Some(0.0)).items_center().px(16.0).child(stack)
+            .box_shadow(look.shadow.pop[1])
+            .transition(Transition::offset(0.0, 8.0))
+            .transition_motion(TOAST, TOAST)
+            .children(failed.then(|| icon(&icons::CIRCLE_ALERT, 15.0).color(c.bad).a11y_hidden()))
+            .child(text(notice.text.clone()).font(look.text.ui).color(c.ink).wrap().grow(1.0).selectable(true))
+            .child(
+                icon_button(look, format!("toast-{id}-dismiss"), &icons::X, "Dismiss")
+                    .small()
+                    .on_press(move |state, tx| store::dismiss_notice(state, tx, id))
+                    .el(),
+            );
+        if failed { toast.box_shadow(edge) } else { toast }
+    };
+    let stack = col().key("toasts").role("region").label("Notifications").w(560.0).max_w_full().gap(8.0).children(notices.iter().map(toast));
+    col().key("toast-layer").pin(Some(0.0), None, Some(0.0), Some(20.0)).items_center().px(16.0).children((!notices.is_empty()).then_some(stack))
 }
 
 #[derive(Clone)]
@@ -335,29 +373,42 @@ pub fn palette(
 ) -> El {
     let look = look.on_page();
     let c = &look.color;
-    let count = palette.results.iter().map(|(_, found)| found.len()).sum::<usize>();
+    let Palette { key: name, label, placeholder, empty, query, results } = palette;
+    let keys: Rc<[String]> = results.iter().flat_map(|(_, found)| found).map(|found| format!("{name}-{}", found.key)).collect();
+    let count = keys.len();
     let highlighted = state.kit_ui.highlighted.min(count.saturating_sub(1));
     let on_close: Act = Rc::new(on_close);
-    let chosen = palette.results.iter().flat_map(|(_, found)| found).nth(highlighted).map(|found| Rc::clone(&found.act));
+    let list_key = format!("{name}-list");
+    let chosen = results.iter().flat_map(|(_, found)| found).nth(highlighted).map(|found| Rc::clone(&found.act));
     let close = Rc::clone(&on_close);
-    let field = text_field(look, format!("{}-query", palette.key), palette.label, palette.query, lens)
+    let mut field = text_field(look, format!("{name}-query"), placeholder, query, lens)
         .bare()
+        .font(TextStyle { size: 14.0, ..look.text.ui })
         .autofocus()
-        .placeholder(palette.placeholder)
+        .placeholder(placeholder)
         .on_change(|state, _| state.kit_ui.highlighted = 0)
-        .on_key(move |state, event, tx| match event.key {
-            rune::Key::Down => step(state, count, 1),
-            rune::Key::Up => step(state, count, count.saturating_sub(1)),
-            rune::Key::Enter => {
-                if let Some(act) = &chosen {
-                    close(state, tx);
-                    act(state, tx);
+        .on_key({
+            let keys = Rc::clone(&keys);
+            move |state, event, tx| match event.key {
+                Key::Down => step(state, &keys, 1, tx),
+                Key::Up => step(state, &keys, count.saturating_sub(1), tx),
+                Key::Enter => {
+                    if let Some(act) = &chosen {
+                        close(state, tx);
+                        act(state, tx);
+                    }
+                    true
                 }
-                true
+                _ => false,
             }
-            _ => false,
         })
-        .el();
+        .el()
+        .role("combobox")
+        .expanded(count > 0)
+        .controls(list_key.clone());
+    if let Some(key) = keys.get(highlighted) {
+        field = field.active_descendant(key.clone());
+    }
     let search = row()
         .w_full()
         .h(44.0)
@@ -367,71 +418,63 @@ pub fn palette(
         .border_sides([0.0, 0.0, 1.0, 0.0], c.rule)
         .child(icon(&icons::SEARCH, 15.0).color(c.ink_3).a11y_hidden())
         .child(field);
-    let mut list = col().key(format!("{}-list", palette.key)).role("listbox").label(palette.label).w_full().padding(6.0);
+    let mut list = col().key(list_key).role("listbox").label(label).w_full().padding(6.0);
     let mut at = 0;
-    for (section, found) in palette.results {
+    for (section, found) in results {
         if !section.is_empty() && !found.is_empty() {
             list = list.child(super::label(look, section).px(10.4).pt(6.0).pb(3.0));
         }
-        for Found { key, label, detail, icon: glyph, act } in found {
-            let on = at == highlighted;
-            let close = Rc::clone(&on_close);
-            list = list.child(
-                row()
-                    .key(format!("{}-{key}", palette.key))
-                    .role("option")
-                    .label(label.clone())
-                    .a11y_selected(on)
-                    .position_in_set(at + 1, count)
-                    .w_full()
-                    .px(10.4)
-                    .py(8.0)
-                    .gap(8.0)
-                    .center_y()
-                    .radius(look.radius.control)
-                    .fill(if on { c.quiet_active } else { rune::Color::TRANSPARENT })
-                    .hover_fill(c.quiet_hover)
-                    .on_press(move |state: &mut AppState, tx: &mut Tx| {
-                        close(state, tx);
-                        act(state, tx);
-                    })
-                    .children(glyph.map(|glyph| icon(glyph, 14.0).color(c.ink_3).a11y_hidden()))
-                    .child(text(label).font(look.text.ui).color(c.ink).truncate().grow(1.0).a11y_hidden())
-                    .children(detail.map(|detail| text(detail).font(look.text.small).color(c.ink_3))),
-            );
+        for found in found {
+            list = list.child(option(look, &keys[at], found, (at, count), at == highlighted, Rc::clone(&on_close)));
             at += 1;
         }
     }
-    if count == 0 {
-        list = list.child(text(palette.empty).font(look.text.ui).color(c.ink_3).px(10.4).py(12.0).role("status"));
-    }
-    let panel = col()
-        .key(palette.key.to_owned())
-        .role("dialog")
-        .label(palette.label)
-        .w(600.0)
-        .max_h_frac(0.64)
-        .radius(look.radius.pop)
-        .fill(c.pop)
-        .border(1.0, c.pop_border)
-        .box_shadow(look.shadow.pop[0])
-        .box_shadow(look.shadow.pop[1])
-        .child(search)
-        .child(super::scroll_area(look, &format!("{}-results", palette.key), list));
-    let shut = Rc::clone(&on_close);
-    let layer = col()
-        .key(format!("{}-layer", palette.key))
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .items_center()
-        .fill(c.scrim)
-        .child(el().h_frac(0.14))
-        .child(panel.modal_tx(true, move |state: &mut AppState, tx: &mut Tx| shut(state, tx)));
-    el().key(format!("{}-host", palette.key)).portal(DIALOGS, layer)
+    let results = if count == 0 {
+        text(empty).role("status").font(look.text.ui).color(c.ink_3).wrap().align(rune::Align::Center).w_full().px(12.0).py(16.0)
+    } else {
+        col().key(format!("{name}-results")).w_full().shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(list)
+    };
+    let panel = col().role("dialog").label(label).w(600.0).shrink().min_h(0.0).max_h_frac(0.56).child(search).child(results);
+    modal(look, name, panel, true, on_close)
 }
 
-fn step(state: &mut AppState, count: usize, by: usize) -> bool {
-    if count > 0 {
-        state.kit_ui.highlighted = (state.kit_ui.highlighted + by) % count;
+fn option(look: &Look, key: &str, found: Found, (at, count): (usize, usize), on: bool, on_close: Act) -> El {
+    let c = &look.color;
+    let Found { label, detail, icon: glyph, act, .. } = found;
+    let name = detail.as_ref().map_or_else(|| label.clone(), |detail| format!("{label}, {detail}"));
+    let ink = if on { c.ink } else { c.ink_2 };
+    row()
+        .key(key.to_owned())
+        .role("option")
+        .label(name)
+        .a11y_selected(on)
+        .position_in_set(at + 1, count)
+        .w_full()
+        .px(10.4)
+        .py(8.0)
+        .gap(9.6)
+        .center_y()
+        .radius(look.radius.control)
+        .fill(if on { c.quiet_hover } else { Color::TRANSPARENT })
+        .on_pointer_move_local(move |state: &mut AppState, _: PointerEvent, tx: &mut Tx| {
+            if state.kit_ui.highlighted == at {
+                tx.live_only();
+            }
+            state.kit_ui.highlighted = at;
+        })
+        .on_press(move |state: &mut AppState, tx: &mut Tx| {
+            on_close(state, tx);
+            act(state, tx);
+        })
+        .children(glyph.map(|glyph| icon(glyph, 14.0).color(c.ink_3).a11y_hidden()))
+        .child(text(label).font(look.text.ui).color(ink).truncate().grow(1.0).a11y_hidden())
+        .children(detail.map(|detail| text(detail).font(look.text.small).color(c.ink_3).a11y_hidden()))
+}
+
+fn step(state: &mut AppState, keys: &[String], by: usize, tx: &mut Tx) -> bool {
+    if !keys.is_empty() {
+        state.kit_ui.highlighted = (state.kit_ui.highlighted + by) % keys.len();
+        tx.scroll_into_view(keys[state.kit_ui.highlighted].clone());
     }
     true
 }

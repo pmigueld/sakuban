@@ -107,6 +107,16 @@ export const DOCUMENT_LINES = [
   'key: a: b',
 ];
 
+export const EDIT_TITLES = ['New section', 'New section', 'Alpha', 'Café', 'Saving a link', 'alpha!', '', '策盤', '## odd', 'Trailing  ', '`code` <!-- section:id="typed" -->', 'Hash #'];
+
+export const EDIT_PIECES = [
+  ...EDIT_TITLES.map((title, index) => `${'#'.repeat(1 + (index % 4))} ${title}`),
+  ...EDIT_LINES,
+  '',
+  '',
+  ...DOCUMENT_LINES,
+];
+
 export const DOCUMENT_OPENERS = [
   '',
   '',
@@ -197,6 +207,7 @@ export const TEST_FILES: NamedText[] = [
 ];
 
 const AWKWARD: NamedText[] = [
+  { name: 'a move that hides one heading and shows another', path: 'traded.md', content: '# P\n\n# A\n\n```\n# X\n```\n\n# S\n\n```\n' },
   { name: 'empty', path: 'empty.md', content: '' },
   { name: 'only a byte-order mark', path: 'bom.md', content: '\uFEFF' },
   { name: 'only blank lines', path: 'blank.md', content: '\r\n\r\n' },
@@ -245,8 +256,10 @@ export function namedSpecs(): Array<{ name: string; files: NamedText[] }> {
     {
       name: 'two chapters with one key',
       files: [
-        { name: 'first', path: 'intro.MD', content: '# Top\n\n## Only here\n\n### Deep\n\n## Shared' },
-        { name: 'second', path: 'intro.md', content: 'Lead.\n\n# Shared\n\n## Deep\n\n[[#only-here]] [[intro#shared]]' },
+        { name: 'first', path: 'intro.MD', content: '# Top\n\n## Only here\n\n### Deep\n\n## Shared\n\n[[target#t]]\n\n## Last\n\n[[target#t]]' },
+        { name: 'second', path: 'intro.md', content: 'Lead.\n\n# Shared\n\n## Deep\n\n[[#only-here]] [[intro#shared]]\n\n# Shared too\n\n[[target#t]]\n' },
+        { name: 'third', path: 'intro.Md', content: '# Shared\n\n[[target#t]]' },
+        { name: 'target', path: 'target.md', content: '# T' },
       ],
     },
     { name: 'nothing', files: [] },

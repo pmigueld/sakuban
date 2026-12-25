@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 
 use sakuban_core::{IsolationMode, Run, RunIsolation};
 
-use crate::Fallible;
 use crate::agents::LaunchIsolation;
 use crate::context::Context;
 use crate::git::RepoPaths;
+use crate::{Fallible, failed};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlaceWrap {
@@ -50,8 +50,16 @@ pub trait Places: Send + Sync {
 
 pub struct RealPlaces;
 
-pub fn place_name(run_id: &str) -> String {
-    format!("sakuban-{run_id}")
+pub fn place_name(run_id: &str) -> Fallible<String> {
+    let name = format!("sakuban-{run_id}");
+    if is_place_name(&name) { Ok(name) } else { Err(failed(format!("Not a run id: {run_id}"))) }
+}
+
+fn is_place_name(name: &str) -> bool {
+    let Some(parts) = name.strip_prefix("sakuban-").map(|rest| rest.split('-').collect::<Vec<_>>()) else { return false };
+    let [day, time, tail] = parts.as_slice() else { return false };
+    let digits = |part: &str, length: usize| part.len() == length && part.bytes().all(|byte| byte.is_ascii_digit());
+    digits(day, 8) && digits(time, 9) && tail.len() == 6 && tail.bytes().all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase())
 }
 
 pub fn leftovers_message(_run: &Run) -> String {

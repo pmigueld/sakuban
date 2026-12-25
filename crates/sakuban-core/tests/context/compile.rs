@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, HashSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use sakuban_core::RunScope::{Chain, Slice};
 use sakuban_core::{
@@ -394,15 +394,15 @@ fn the_order_of_the_files_changes_nothing_and_an_edit_moves_only_the_contexts_th
     }
 }
 
-#[test]
-fn a_selection_is_compiled_and_lit_well_within_a_frame_on_two_thousand_sections() {
-    let files: Vec<(String, String)> = (0..40)
+fn two_thousand_sections(chapters: usize) -> SpecWorkspace {
+    let count = 2000 / chapters;
+    let files: Vec<(String, String)> = (0..chapters)
         .map(|chapter| {
-            let sections: Vec<String> = (0..50)
+            let sections: Vec<String> = (0..count)
                 .map(|section| {
                     let level = "#".repeat(1 + section % 4);
                     let pinned = if section % 25 == 24 { " context=\"always\"" } else { "" };
-                    let links = format!("See [[#s-{chapter}-{}]] and [[chapter-{:02}]].", (section + 7) % 50, (chapter + 3) % 40);
+                    let links = format!("See [[#s-{chapter}-{}]] and [[chapter-{:02}]].", (section + 7) % count, (chapter + 3) % chapters);
                     let body = "The author keeps the plan, and the run keeps to it. ".repeat(8);
                     format!("{level} Section {section} <!-- section:id=\"s-{chapter}-{section}\"{pinned} -->\n\n{body}\n\n{links}\n")
                 })
@@ -412,18 +412,38 @@ fn a_selection_is_compiled_and_lit_well_within_a_frame_on_two_thousand_sections(
         .collect();
     let ws = build(&files);
     assert_eq!(ws.sections().count(), 2000);
-    let targets: Vec<&str> = ws.sections().step_by(80).map(|section| section.reference.as_str()).collect();
-    let per_target = |work: &dyn Fn(&str)| {
-        let best = (0..5).map(|_| {
+    ws
+}
+
+fn slowest(targets: &[&str], limit: Duration, work: impl Fn(&str)) -> Duration {
+    let quickest = |target: &&str| {
+        let mut best = Duration::MAX;
+        for _ in 0..40 {
             let start = Instant::now();
-            targets.iter().for_each(|target| work(target));
-            start.elapsed() / targets.len() as u32
-        });
-        best.min().unwrap()
+            work(target);
+            best = best.min(start.elapsed());
+            if best < limit {
+                break;
+            }
+        }
+        best
     };
-    let compiled = per_target(&|target| assert!(compile(&ws, target, Chain).chars > 0));
-    let lit = per_target(&|target| assert!(!card_lights(&ws, Some(target)).is_empty()));
-    println!("compile {compiled:?}, lights {lit:?}");
-    assert!(compiled.as_millis() < 16, "{compiled:?}");
-    assert!(lit.as_millis() < 4, "{lit:?}");
+    targets.iter().map(quickest).max().unwrap()
+}
+
+#[test]
+fn a_selection_is_compiled_and_lit_within_a_frame_on_two_thousand_sections() {
+    let (frame, glance) = (Duration::from_millis(16), Duration::from_millis(4));
+    for chapters in [40, 1] {
+        let ws = two_thousand_sections(chapters);
+        let targets: Vec<&str> = ws.sections().step_by(37).map(|section| section.reference.as_str()).collect();
+        for scope in [Slice, Chain] {
+            let compiled = slowest(&targets, frame, |target| assert!(compile(&ws, target, scope).chars > 0));
+            println!("{chapters} chapters, {}: {compiled:?}", scope.as_str());
+            assert!(compiled < frame, "{compiled:?}");
+        }
+        let lit = slowest(&targets, glance, |target| assert!(!card_lights(&ws, Some(target)).is_empty()));
+        println!("{chapters} chapters, lights: {lit:?}");
+        assert!(lit < glance, "{lit:?}");
+    }
 }

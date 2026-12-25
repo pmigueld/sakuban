@@ -7,7 +7,7 @@ mod layout;
 mod markdown;
 mod overlays;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use rune::{Cursor, Cx, El, HelpLook, OverlayTarget, Tx, col, el};
@@ -31,9 +31,9 @@ pub struct State {
     open: Vec<String>,
     folded: BTreeMap<String, bool>,
     question: Option<Question>,
-    copied: BTreeSet<String>,
+    copied: Option<Copied>,
     highlighted: usize,
-    gallery: Option<gallery::Page>,
+    gallery: Option<gallery::Gallery>,
 }
 
 impl AppState {
@@ -80,8 +80,8 @@ pub fn root(state: &AppState, cx: &mut Cx<AppState>, view: ViewFn) -> El {
     cx.focus_into_popovers();
     cx.tab_into_view();
     cx.help_look(HelpLook::system(look.dark).fill(look.color.ink).ink(look.color.page).radius(look.radius.control).padding(7.0, 3.0).font(look.text.small));
-    let body = match state.kit_ui.gallery {
-        Some(page) => gallery::view(state, look, page),
+    let body = match &state.kit_ui.gallery {
+        Some(gallery) => gallery::view(state, look, gallery),
         None => view(state, cx),
     };
     let layer = |key: &str, target| el().key(key).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).overlay_target(target);

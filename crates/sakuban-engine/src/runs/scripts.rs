@@ -326,7 +326,9 @@ mod tests {
         ]
     }
 
-    fn walk() -> (HashSet<Phase>, Vec<(Phase, Event, Phase, Option<Effect>)>) {
+    type Step = (Phase, Event, Phase, Option<Effect>);
+
+    fn walk() -> (HashSet<Phase>, Vec<Step>) {
         let start = Phase::Starting { stop: None };
         let (mut seen, mut queue, mut edges) = (HashSet::from([start.clone()]), VecDeque::from([start]), Vec::new());
         while let Some(at) = queue.pop_front() {

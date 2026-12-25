@@ -8,6 +8,7 @@ pub mod leaving;
 pub mod links;
 pub mod login;
 pub mod menu;
+pub mod pictures;
 pub mod preferences;
 pub mod project;
 pub mod recent;

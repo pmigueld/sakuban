@@ -1,0 +1,78 @@
+use std::io::{Cursor, Read};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use rune_update::transport::{HttpRequest, HttpResponse, Transport, TransportError};
+use sakuban_app::pictures::{LONGEST_FETCH, fetch, may_fetch, transport};
+
+struct Site {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    asked: Mutex<Vec<HttpRequest>>,
+}
+
+impl Site {
+    fn with(status: u16, body: &[u8]) -> Self {
+        Self { status, headers: Vec::new(), body: body.to_vec(), asked: Mutex::default() }
+    }
+}
+
+impl Transport for Site {
+    fn get(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        self.asked.lock().unwrap().push(request.clone());
+        Ok(HttpResponse { status: self.status, headers: self.headers.clone(), body: Box::new(Cursor::new(self.body.clone())) })
+    }
+}
+
+struct Trickle;
+
+impl Read for Trickle {
+    fn read(&mut self, part: &mut [u8]) -> std::io::Result<usize> {
+        std::thread::sleep(Duration::from_millis(2));
+        part[0] = 1;
+        Ok(1)
+    }
+}
+
+impl Transport for Trickle {
+    fn get(&self, _: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        Ok(HttpResponse { status: 200, headers: Vec::new(), body: Box::new(Self) })
+    }
+}
+
+const PICTURE: &str = "https://example.com/a.png";
+
+#[test]
+fn a_picture_is_fetched_without_cookies_or_referrer() {
+    let site = Site::with(200, b"picture");
+    assert_eq!(fetch(&site, PICTURE, 7, LONGEST_FETCH).as_deref(), Ok(&b"picture"[..]));
+    let asked = site.asked.lock().unwrap();
+    assert_eq!((asked.len(), asked[0].url.as_str(), asked[0].timeout), (1, PICTURE, Some(LONGEST_FETCH)));
+    assert_eq!(asked[0].headers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["accept", "user-agent"]);
+    assert!(LONGEST_FETCH < Duration::from_secs(60));
+}
+
+#[test]
+fn a_picture_that_is_too_large_or_missing_or_slow_is_given_up() {
+    assert!(fetch(&Site::with(200, b"pictures"), PICTURE, 7, LONGEST_FETCH).is_err());
+    let told = Site { headers: vec![("Content-Length".into(), "8".into())], ..Site::with(200, b"") };
+    assert!(fetch(&told, PICTURE, 7, LONGEST_FETCH).is_err());
+    assert!(fetch(&Site::with(404, b"no"), PICTURE, 7, LONGEST_FETCH).is_err());
+    assert!(fetch(&Trickle, PICTURE, usize::MAX, Duration::from_millis(50)).is_err());
+}
+
+#[test]
+fn only_https_is_asked() {
+    for bad in ["http://example.com/a.png", "file:///a.png", "https://user@example.com/a.png", "https://", "data:image/png;base64,AA"] {
+        let site = Site::with(200, b"");
+        assert!(!may_fetch(bad) && fetch(&site, bad, 7, LONGEST_FETCH).is_err(), "{bad}");
+        assert!(site.asked.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn nothing_listens_and_the_real_transport_says_so() {
+    let refused = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    assert!(fetch(&transport(), &format!("https://127.0.0.1:{refused}/a.png"), 7, Duration::from_secs(10)).is_err());
+}

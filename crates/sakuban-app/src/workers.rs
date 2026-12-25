@@ -131,16 +131,11 @@ impl Workers {
 
     pub fn finish_writing(&self, longest: Option<Duration>) -> bool {
         let queue = held(&self.shared.queue);
-        match longest {
-            None => {
-                drop(self.shared.changed.wait_while(queue, |queue| queue.still_writes()).unwrap_or_else(PoisonError::into_inner));
-                true
-            }
-            Some(longest) => {
-                let (_, waited) = self.shared.changed.wait_timeout_while(queue, longest, |queue| queue.still_writes()).unwrap_or_else(PoisonError::into_inner);
-                !waited.timed_out()
-            }
-        }
+        let queue = match longest {
+            None => self.shared.changed.wait_while(queue, |queue| queue.still_writes()).unwrap_or_else(PoisonError::into_inner),
+            Some(longest) => self.shared.changed.wait_timeout_while(queue, longest, |queue| queue.still_writes()).unwrap_or_else(PoisonError::into_inner).0,
+        };
+        !queue.still_writes()
     }
 
     pub fn close(&self) {

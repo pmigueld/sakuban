@@ -1,4 +1,6 @@
 mod history;
+mod launch;
+mod list;
 use crate::{
     kit::{self, Size, choice},
     state::{AppState, MarginTab, View},
@@ -12,6 +14,7 @@ type L = &'static Look;
 #[derive(Default)]
 pub struct State {
     history: history::History,
+    launcher: launch::Launcher,
     now: i64,
 }
 
@@ -30,6 +33,7 @@ pub fn follow(s: &mut AppState, _now: f64, t: &mut Tx) -> bool {
             s.margin_tab = Context;
             true
         }
+        Runs => launch::follow(s),
         History => history::follow(s, t),
         _ => false,
     }
@@ -80,7 +84,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         (Context, Some(x)) => context(l, s, x),
         (Links, Some(x)) => links(l, s, x),
         (History, Some(x)) => history::body(l, s, x),
-        (Runs, Some(_)) => col(),
+        (Runs, Some(x)) => list::body(l, s, x),
         _ => stack().child(note(
             l,
             if s.capabilities.agents {

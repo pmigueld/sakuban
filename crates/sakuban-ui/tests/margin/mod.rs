@@ -36,3 +36,41 @@ fn history_reads_section_then_chapter_on_demand() {
     w.click("margin-commits");
     assert_eq!(w.fake.count(|r| matches!(r, Request::History { .. })), 1);
 }
+#[test]
+fn launch_only_available_models() {
+    let mut w = opened(Fake::desktop(FILES));
+    w.act(|s, _| {
+        s.run_mode = sakuban_core::RunMode::Execute;
+        s.runs_available.available = true;
+        s.agents = sakuban_ui::state::AgentDiscovery::Ready(vec![crate::support::agent("demo", "Demo")]);
+    });
+    w.click("margin-model-0-0");
+    w.click("margin-start");
+    assert_eq!(
+        w.fake.count(|r| matches!(r,Request::StartRuns{targets,expected_revision:Some(_),..} if targets.len()==1&&targets[0].model.as_deref()==Some("fable"))),
+        1
+    );
+}
+fn runs() -> Window {
+    let mut w = opened(Fake::desktop(FILES));
+    w.act(|s, _| {
+        s.run_mode = sakuban_core::RunMode::ReadOnly;
+        s.runs = ["a", "b"]
+            .into_iter()
+            .map(|id| {
+                let mut r = crate::support::finished_run(id);
+                r.section_ref = "01-shelf#shelf".into();
+                r.into()
+            })
+            .collect();
+    });
+    w
+}
+#[test]
+fn compare_two() {
+    let mut w = runs();
+    w.click("margin-check-0");
+    w.click("margin-check-1");
+    w.click("margin-compare");
+    assert_eq!(w.app.state.view, sakuban_ui::state::View::Compare);
+}

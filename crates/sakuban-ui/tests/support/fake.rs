@@ -21,6 +21,9 @@ struct Disk {
     preferences: BTreeMap<String, String>,
     sent: Vec<Request>,
     openings: Vec<Opening>,
+    open: Option<(Opening, String)>,
+    pictures: Vec<String>,
+    refuses_pictures: bool,
     hosted: Vec<HostRequest>,
     address: Option<String>,
     shown_addresses: Vec<Option<String>>,
@@ -76,6 +79,12 @@ impl Backend for Fake {
         disk.address = section.map(Into::into);
         disk.shown_addresses.push(section.map(Into::into));
     }
+
+    fn fetch_picture(&self, url: &str) -> bool {
+        let mut disk = self.disk.borrow_mut();
+        disk.pictures.push(url.into());
+        !disk.refuses_pictures
+    }
 }
 
 impl Fake {
@@ -100,6 +109,9 @@ impl Fake {
             preferences: BTreeMap::new(),
             sent: Vec::new(),
             openings: Vec::new(),
+            open: None,
+            pictures: Vec::new(),
+            refuses_pictures: false,
             hosted: Vec::new(),
             address: None,
             shown_addresses: Vec::new(),
@@ -203,6 +215,28 @@ impl Fake {
         self.disk.borrow().held.iter().map(|(_, request)| request.clone()).collect()
     }
 
+    pub fn opening(&self) -> Opening {
+        self.disk.borrow().open.as_ref().map(|(opening, _)| *opening).unwrap_or_default()
+    }
+
+    pub fn opens(&self, root: &str) {
+        let opening = match &self.disk.borrow().open {
+            Some((opening, open)) if open == root => *opening,
+            Some((opening, _)) => Opening(opening.0 + 1),
+            None => Opening(1),
+        };
+        self.disk.borrow_mut().open = Some((opening, root.into()));
+        self.host_says(HostReply { open: Some(root.into()), opening, ..HostReply::default() });
+    }
+
+    pub fn pictures(&self) -> Vec<String> {
+        self.disk.borrow().pictures.clone()
+    }
+
+    pub fn refuse_pictures(&self) {
+        self.disk.borrow_mut().refuses_pictures = true;
+    }
+
     pub fn openings(&self) -> Vec<Opening> {
         self.disk.borrow().openings.clone()
     }
@@ -226,7 +260,7 @@ impl Fake {
     }
 
     pub fn push(&self, event: ServerEvent) {
-        self.inbox.push(Inbound::Event { opening: Opening::default(), event });
+        self.inbox.push(Inbound::Event { opening: self.opening(), event });
     }
 
     pub fn connect(&self, up: bool) {

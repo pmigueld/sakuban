@@ -64,6 +64,8 @@ fn message(inbound: Inbound) -> Value {
         }
         Inbound::Event { event: ServerEvent::Files { changed, removed, .. }, .. } => json!({ "event": "files", "changed": changed, "removed": removed }),
         Inbound::Event { .. } => json!({ "event": "other" }),
+        Inbound::Picture { url, result } => json!({ "picture": url, "ok": result.is_ok() }),
+        Inbound::Chosen(folder) => json!({ "chosen": folder }),
         Inbound::Connected(connected) => json!({ "connected": connected }),
         Inbound::Host(reply) => json!({ "host": {
             "open": reply.open,

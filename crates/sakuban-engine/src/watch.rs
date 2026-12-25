@@ -70,13 +70,6 @@ struct Pulse {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Heed {
-    Only,
-    Chapters,
-    Records,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 struct Place {
     deep: bool,
     identity: Option<(u64, u64)>,
@@ -85,7 +78,7 @@ struct Place {
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Sights {
     places: BTreeMap<PathBuf, Place>,
-    heeded: Vec<(PathBuf, Heed)>,
+    heeded: Vec<PathBuf>,
     lost: bool,
 }
 
@@ -147,14 +140,10 @@ impl Sights {
         }
     }
 
-    fn heed(&mut self, path: PathBuf, how: Heed) {
-        self.heeded.push((path, how));
-    }
-
     fn from(ctx: &Context, repository: Option<Option<&RepoPaths>>) -> Self {
         let mut sights = Self::default();
         let spec = &ctx.spec_path;
-        sights.heed(spec.clone(), Heed::Chapters);
+        sights.heeded.push(spec.clone());
         match spec.ancestors().take_while(|folder| folder.starts_with(&ctx.root)).find(|folder| folder.is_dir()) {
             Some(folder) => sights.watch(folder, folder == spec),
             None => sights.lost = true,
@@ -166,35 +155,32 @@ impl Sights {
             None => {}
             Some(None) => {
                 sights.watch(&ctx.root, false);
-                sights.heed(ctx.root.join(".git"), Heed::Only);
+                sights.heeded.push(ctx.root.join(".git"));
             }
             Some(Some(RepoPaths { git_dir, common_dir, .. })) => {
                 sights.watch(git_dir, false);
                 sights.watch(common_dir, false);
                 sights.watch(&common_dir.join("refs/heads"), true);
-                sights.heed(common_dir.join("refs/heads"), Heed::Records);
-                sights.heed(common_dir.join("packed-refs"), Heed::Only);
+                sights.heeded.push(common_dir.join("refs/heads"));
+                sights.heeded.push(common_dir.join("packed-refs"));
                 for name in ["HEAD", "index"].into_iter().chain(OPERATION_MARKERS.iter().map(|(name, _)| *name)) {
-                    sights.heed(git_dir.join(name), Heed::Only);
+                    sights.heeded.push(git_dir.join(name));
                 }
             }
         }
         sights.watch(&ctx.state_dir, false);
         sights.watch(&incoming_folder(ctx), false);
-        sights.heed(incoming_folder(ctx), Heed::Records);
-        sights.heed(decisions_file(ctx), Heed::Only);
+        sights.heeded.push(incoming_folder(ctx));
+        sights.heeded.push(decisions_file(ctx));
         sights
     }
 
-    fn concern(&self, path: &Path) -> bool {
-        self.heeded.iter().any(|(heeded, how)| {
-            heeded.starts_with(path)
-                || path.strip_prefix(heeded).is_ok_and(|below| match how {
-                    Heed::Only => false,
-                    Heed::Chapters => !below.iter().any(|name| name.as_encoded_bytes().starts_with(b".")),
-                    Heed::Records => !below.extension().is_some_and(|ending| ending == "lock" || ending == "tmp"),
-                })
-        })
+    fn concern(&self, spec: &Path, path: &Path) -> bool {
+        let passing = match path.strip_prefix(spec) {
+            Ok(below) => below.iter().any(|name| name.as_encoded_bytes().starts_with(b".")),
+            Err(_) => path.extension().is_some_and(|ending| ending == "lock" || ending == "tmp"),
+        };
+        !passing && self.heeded.iter().any(|heeded| heeded.starts_with(path) || path.starts_with(heeded))
     }
 }
 
@@ -239,7 +225,7 @@ impl Shared {
     fn ask(&self, mode: Mode) -> Answer {
         let answer = self.request(mode);
         if self.look() != *held(&self.sights) {
-            self.wake();
+            self.wake(false);
         }
         answer
     }
@@ -295,22 +281,21 @@ impl Shared {
     }
 
     fn notice(&self, event: Result<WatchEvent, rune_fs_watch::Error>) {
-        let broken = event.is_err();
-        let matters = event.is_ok_and(|event| event.need_rescan() || event.paths.iter().any(|path| held(&self.sights).concern(path)));
-        if !broken && !matters {
-            return;
+        let concern = |path: &PathBuf| held(&self.sights).concern(&self.ctx.spec_path, path);
+        match event {
+            Ok(event) if event.need_rescan() || event.paths.iter().any(concern) => self.wake(false),
+            Ok(_) => {}
+            Err(_) => self.wake(true),
         }
+    }
+
+    fn wake(&self, broken: bool) {
         let (now, mut pulse) = (Instant::now(), held(&self.pulse));
         let latest = *pulse.latest.get_or_insert(now + LONGEST_WAIT);
         pulse.broken |= broken;
         if pulse.due.replace(latest.min(now + QUIET)).is_none() {
             self.beat.notify_all();
         }
-    }
-
-    fn wake(&self) {
-        held(&self.pulse).due = Some(Instant::now());
-        self.beat.notify_all();
     }
 
     fn close(&self) {
@@ -379,7 +364,7 @@ impl Eyes {
             }
         }
         if added {
-            self.shared.wake();
+            self.shared.wake(false);
         }
         sees_all
     }
@@ -418,6 +403,7 @@ pub fn watch_spec(ctx: &Context, runs: RunsCheck) -> Fallible<SpecWatcher> {
     });
     let mut eyes = Eyes { shared: shared.clone(), watcher: None, places: BTreeMap::new() };
     let sees_all = eyes.settle();
+    *held(&shared.pulse) = Pulse::default();
     *held(&shared.book) = Book { incoming: incoming_mark(ctx), known: hashes(&list_spec_files(ctx)?), seen: None };
     let thread = thread::Builder::new().name("sakuban-watch".into()).spawn(move || eyes.keep_watch(sees_all)).map_err(crate::failed)?;
     Ok(SpecWatcher { shared, thread: Mutex::new(Some(thread)) })

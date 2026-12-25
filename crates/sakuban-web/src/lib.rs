@@ -1,30 +1,20 @@
-use std::rc::Rc;
+#![forbid(unsafe_code)]
 
-use sakuban_core::{ApiError, Request};
-use sakuban_ui::{Backend, Capabilities, HostRequest, Inbound, Inbox, Ticket};
+pub mod desk;
+pub mod leaving;
+pub mod links;
+pub mod names;
+pub mod place;
+pub mod queue;
+pub mod storage;
+pub mod texts;
+pub mod zip;
 
-struct Browser {
-    inbox: Inbox,
-}
+#[cfg(target_arch = "wasm32")]
+mod browser;
 
-impl Backend for Browser {
-    fn capabilities(&self) -> Capabilities {
-        Capabilities::BROWSER
-    }
-
-    fn send(&self, ticket: Ticket, _request: Request) {
-        self.inbox.push(Inbound::Reply { ticket, result: Err(ApiError::Unsupported("Not built yet.".into())) });
-    }
-
-    fn host(&self, _request: HostRequest) {}
-
-    fn preference(&self, _key: &str) -> Option<String> {
-        None
-    }
-}
-
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen(start))]
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
-    let inbox = Inbox::default();
-    sakuban_ui::app(Rc::new(Browser { inbox: inbox.clone() }), inbox).run();
+    browser::start();
 }

@@ -306,8 +306,7 @@ impl<S: Storage> Desk<S> {
                     Arrival::AlreadyHere => None,
                 })
             }
-            Err(error @ ApiError::Failed(_)) => Err(error),
-            Err(_) => Ok(None),
+            Err(error) => Err(error),
         }
     }
 }

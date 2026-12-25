@@ -395,8 +395,12 @@ impl Worker {
         if let Some(before) = self.desk.take().filter(|_| self.page.is_open(document)) {
             desk.carry_on(before);
         }
-        let (done, event) = desk.put_back(self.page.take_leftovers(document)).await;
-        self.page.keep_waiting(&done.waiting);
+        let notes = self.page.notes();
+        let leftovers = notes.iter().flat_map(|(_, value)| crate::leaving::from_store(value)).filter(|note| note.document == document).collect();
+        let (done, event) = desk.put_back(leftovers).await;
+        if desk.storage().lasts() {
+            self.page.acknowledge(notes, document, &done.waiting);
+        }
         self.page.opened(document);
         let warning = match (&folder, desk.storage().lasts()) {
             (Some(_), _) => None,

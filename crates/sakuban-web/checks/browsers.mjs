@@ -171,6 +171,24 @@ async function keepsADocument(context, prepare, where) {
 }
 
 const checks = {
+  async 'draft remains during recovery until the write lands'({ context }) {
+    const tab = await Tab.open(context, () => {
+      localStorage.setItem('sakuban_unfinished:old', JSON.stringify([{ document: 'browser', path: 'a.md', content: 'saved', baseHash: null }]));
+      const write = FileSystemFileHandle.prototype.createWritable;
+      FileSystemFileHandle.prototype.createWritable = async function (...args) {
+        await new Promise((resolve) => { window.resumeWrite = resolve; });
+        return write.apply(this, args);
+      };
+    });
+    await tab.page.waitForFunction(() => window.resumeWrite !== undefined);
+    assert.ok(await tab.page.evaluate(() => localStorage.getItem('sakuban_unfinished:old')));
+    await tab.page.evaluate(() => window.resumeWrite());
+    await tab.opened();
+    assert.equal((await tab.files())['a.md'].content, 'saved');
+    assert.equal(await tab.page.evaluate(() => localStorage.getItem('sakuban_unfinished:old')), null);
+    return tab;
+  },
+
   async 'private files keep a document'({ context }) {
     return keepsADocument(context, null, privateFiles);
   },

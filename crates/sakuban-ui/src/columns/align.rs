@@ -41,23 +41,25 @@ pub struct Sight {
     pub expected: f32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Align {
     #[default]
     Idle,
     Asked {
         goal: Goal,
+        expected: f32,
         motion: Motion,
     },
     Settling {
         goal: Goal,
+        expected: f32,
         passes: u8,
     },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AlignEvent {
-    Ask { goal: Goal, motion: Motion },
+    Ask { goal: Goal, expected: f32, motion: Motion },
     Seen(Sight),
     Interrupt,
 }
@@ -90,24 +92,24 @@ fn landing(goal: &Goal, sight: &Sight) -> AlignEffect {
 impl Align {
     pub fn on(&mut self, event: AlignEvent) -> Effects<AlignEffect> {
         match (std::mem::take(self), event) {
-            (_, AlignEvent::Ask { goal, motion }) => {
-                *self = Self::Asked { goal, motion };
+            (_, AlignEvent::Ask { goal, expected, motion }) => {
+                *self = Self::Asked { goal, expected, motion };
                 Effects::none()
             }
             (Self::Idle, _) | (_, AlignEvent::Interrupt) => Effects::none(),
-            (Self::Asked { goal, motion }, AlignEvent::Seen(sight)) => match wanted(&goal, &sight) {
+            (Self::Asked { goal, expected, motion }, AlignEvent::Seen(sight)) => match wanted(&goal, &sight) {
                 Some(top) if (top - sight.offset).abs() <= CLOSE => Effects::none(),
                 Some(top) if motion == Motion::Glide => Effects::one(AlignEffect::Scroll { top, motion }),
-                _ => self.pass(goal, 0, &sight),
+                _ => self.pass(goal, expected, 0, &sight),
             },
-            (Self::Settling { goal, passes }, AlignEvent::Seen(sight)) => match wanted(&goal, &sight) {
+            (Self::Settling { goal, expected, passes }, AlignEvent::Seen(sight)) => match wanted(&goal, &sight) {
                 Some(top) if (top - sight.offset).abs() <= CLOSE => Effects::none(),
-                _ => self.pass(goal, passes, &sight),
+                _ => self.pass(goal, expected, passes, &sight),
             },
         }
     }
 
-    fn pass(&mut self, goal: Goal, passes: u8, sight: &Sight) -> Effects<AlignEffect> {
+    fn pass(&mut self, goal: Goal, expected: f32, passes: u8, sight: &Sight) -> Effects<AlignEffect> {
         if passes == PASS_LIMIT {
             return Effects::none();
         }
@@ -115,14 +117,18 @@ impl Align {
             Some(top) => AlignEffect::Scroll { top, motion: Motion::Jump },
             None => landing(&goal, sight),
         };
-        *self = Self::Settling { goal, passes: passes + 1 };
+        *self = Self::Settling { goal, expected, passes: passes + 1 };
         Effects::one(effect)
     }
 
-    pub fn waits(&self) -> Option<&Goal> {
+    pub fn waits(&self) -> Option<(&Goal, f32)> {
         match self {
             Self::Idle => None,
-            Self::Asked { goal, .. } | Self::Settling { goal, .. } => Some(goal),
+            Self::Asked { goal, expected, .. } | Self::Settling { goal, expected, .. } => Some((goal, *expected)),
         }
+    }
+
+    pub fn rests(&self) -> bool {
+        *self == Self::Idle
     }
 }

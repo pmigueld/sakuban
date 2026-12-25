@@ -19,10 +19,9 @@ use crate::state::{AppState, Layout, Phase, View};
 use crate::store;
 
 #[derive(Default)]
-struct Lines {
+struct Line {
     offset: f32,
     max: f32,
-    version: Option<u64>,
     align: Align,
 }
 
@@ -38,14 +37,15 @@ impl Default for Ghost {
 pub struct State {
     pub gesture: Gesture,
     ghost: Ghost,
-    canvas: Lines,
-    lines: BTreeMap<usize, Lines>,
+    across: f32,
+    aligned: Option<u64>,
+    lines: BTreeMap<usize, Line>,
     kept: scene::Kept,
 }
 
 impl State {
     pub fn is_aligned(&self) -> bool {
-        self.lines.values().all(|line| canvas::is_resting(&line.align))
+        self.lines.values().all(|line| line.align.rests())
     }
 }
 
@@ -64,7 +64,7 @@ pub fn focus_selected(state: &AppState, tx: &mut Tx) {
 }
 
 fn shows(state: &AppState) -> bool {
-    state.phase == Phase::Ready && state.view == View::Document && state.layout == Layout::Columns
+    state.phase == Phase::Ready && state.view == View::Document && (state.layout == Layout::Columns || state.spec.chapters.is_empty())
 }
 
 pub fn follow(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
@@ -73,6 +73,7 @@ pub fn follow(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
         return false;
     }
     let _ = state.columns_ui.gesture.on(GestureEvent::Settled);
+    canvas::settle(state, tx);
     if state.spec.chapters.is_empty() && !state.read_only && state.editing.is_none() {
         store::open_first_card(state, tx);
         return true;

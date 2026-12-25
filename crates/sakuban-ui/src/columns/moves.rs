@@ -1,9 +1,8 @@
 use rune::{Drag, Phase, Picked, Tx};
-use sakuban_core::preview_drop;
+use sakuban_core::{placement_at, preview_drop};
 
 use super::canvas::{CANVAS, column_key};
 use super::gesture::{Aim, Gesture, GestureEffect, GestureEvent, Grip, Press};
-use super::stand_in::placement_at;
 use super::{State, rows};
 use crate::state::AppState;
 use crate::store;

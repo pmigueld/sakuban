@@ -13,7 +13,7 @@ fn more(state: &AppState, cx: &mut Cx<AppState>) -> El {
         let look = state.look(cx);
         let section = state.selected.as_deref().and_then(|reference| state.spec.section(reference));
         let trigger = kit::icon_button(look, "more", &kit::icons::ELLIPSIS, "More actions").el();
-        rune::col().children(section.map(|section| kit::menu(look, state, SECTION_ACTIONS, trigger, kit::Align::End, section_menu(state, section))))
+        rune::col().children(section.map(|section| kit::menu(look, state, SECTION_ACTIONS, trigger, kit::Align::End, section_menu(look, section))))
     })
 }
 

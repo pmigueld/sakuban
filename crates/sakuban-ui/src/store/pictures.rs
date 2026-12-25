@@ -13,7 +13,7 @@ const AT_ONCE: usize = 6;
 const KNOWN: usize = 256;
 const MEMORY: usize = 192 * 1024 * 1024;
 const MOST_PIXELS: u64 = 24_000_000;
-const UNSEEN_SECONDS: f64 = 30.0;
+const GONE_SECONDS: f64 = 30.0;
 const ANSWER_SECONDS: f64 = 60.0;
 
 enum Picture {
@@ -25,7 +25,8 @@ enum Picture {
 
 struct Kept {
     picture: Picture,
-    seen: f64,
+    shown: bool,
+    gone_since: Option<f64>,
 }
 
 #[derive(Default)]
@@ -33,6 +34,7 @@ struct Shelf {
     kept: HashMap<String, Kept>,
     images: Option<ImageCache>,
     now: f64,
+    drawn: bool,
     turned_away: bool,
 }
 
@@ -41,22 +43,35 @@ pub(crate) struct Pictures(Rc<RefCell<Shelf>>);
 
 impl Shelf {
     fn show(&mut self, backend: &dyn Backend, url: &str) -> Option<Image> {
-        let now = self.now;
-        if let Some(kept) = self.kept.get_mut(url) {
-            let unseen = now - std::mem::replace(&mut kept.seen, now);
-            match &kept.picture {
-                Picture::Ready(image) => return Some(image.clone()),
-                Picture::Failed if unseen >= UNSEEN_SECONDS => {}
-                _ => return None,
-            }
+        let long_gone = self.long_gone();
+        if let Some(kept) = self.kept.get_mut(url).filter(|kept| !matches!(kept.picture, Picture::Failed) || !long_gone(kept)) {
+            kept.shown = true;
+            return if let Picture::Ready(image) = &kept.picture { Some(image.clone()) } else { None };
         }
-        self.turned_away = self.loading() >= AT_ONCE;
-        if self.turned_away || (self.kept.len() >= KNOWN && !self.kept.contains_key(url) && !self.let_one_go()) {
+        if self.loading() >= AT_ONCE {
+            self.turned_away = true;
             return None;
         }
-        let picture = if backend.fetch_picture(url) { Picture::Loading { since: now } } else { Picture::Failed };
-        self.kept.insert(url.into(), Kept { picture, seen: now });
+        if self.kept.len() >= KNOWN && !self.kept.contains_key(url) && !self.let_one_go() {
+            return None;
+        }
+        let picture = if backend.fetch_picture(url) { Picture::Loading { since: self.now } } else { Picture::Failed };
+        self.kept.insert(url.into(), Kept { picture, shown: true, gone_since: None });
         None
+    }
+
+    fn long_gone(&self) -> impl Fn(&Kept) -> bool + use<> {
+        let now = self.now;
+        move |kept| kept.gone_since.is_some_and(|since| now - since >= GONE_SECONDS)
+    }
+
+    fn notice_what_left(&mut self) {
+        if !std::mem::take(&mut self.drawn) {
+            return;
+        }
+        for kept in self.kept.values_mut() {
+            kept.gone_since = if std::mem::take(&mut kept.shown) { None } else { kept.gone_since.or(Some(self.now)) };
+        }
     }
 
     fn loading(&self) -> usize {
@@ -69,8 +84,10 @@ impl Shelf {
     }
 
     fn let_one_go(&mut self) -> bool {
-        let unseen = self.kept.iter().filter(|(_, kept)| self.now - kept.seen >= UNSEEN_SECONDS && !matches!(kept.picture, Picture::Loading { .. }));
-        let Some(url) = unseen.min_by(|a, b| a.1.seen.total_cmp(&b.1.seen)).map(|(url, _)| url.clone()) else { return false };
+        let long_gone = self.long_gone();
+        let gone = self.kept.iter().filter(|(_, kept)| long_gone(kept) && !matches!(kept.picture, Picture::Loading { .. }));
+        let oldest = gone.min_by(|(_, a), (_, b)| a.gone_since.unwrap_or(f64::MAX).total_cmp(&b.gone_since.unwrap_or(f64::MAX)));
+        let Some(url) = oldest.map(|(url, _)| url.clone()) else { return false };
         if let (Some(Kept { picture: Picture::Ready(image) | Picture::Decoding(image), .. }), Some(images)) = (self.kept.remove(&url), &self.images) {
             images.evict(image.id());
         }
@@ -93,6 +110,7 @@ impl Shelf {
 
     fn follow(&mut self, now: f64) -> bool {
         self.now = now;
+        self.notice_what_left();
         let mut changed = false;
         let decoded: Vec<String> =
             self.kept.iter().filter(|(_, kept)| matches!(&kept.picture, Picture::Decoding(image) if image.is_ready())).map(|(url, _)| url.clone()).collect();
@@ -113,7 +131,7 @@ impl Shelf {
         }
         for kept in self.kept.values_mut() {
             if matches!(kept.picture, Picture::Loading { since } if now - since >= ANSWER_SECONDS) {
-                *kept = Kept { picture: Picture::Failed, seen: now };
+                kept.picture = Picture::Failed;
             }
         }
         if self.turned_away && self.loading() < AT_ONCE {
@@ -125,6 +143,10 @@ impl Shelf {
 }
 
 impl AppState {
+    pub fn drawing(&self) {
+        self.pictures.0.borrow_mut().drawn = true;
+    }
+
     pub fn pictures(&self) -> impl Fn(&str) -> Option<Image> + use<> {
         let (shelf, backend) = (self.pictures.0.clone(), self.backend.clone());
         move |url| if url.starts_with("https://") { shelf.borrow_mut().show(backend.as_ref(), url) } else { None }

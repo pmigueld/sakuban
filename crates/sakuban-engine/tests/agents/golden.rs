@@ -61,8 +61,15 @@ pub fn state(parser: &dyn AgentParser) -> Map<String, Value> {
 
 fn usage(usage: &RunUsage) -> impl Iterator<Item = (String, Value)> {
     let RunUsage { counts, turns, by_model, complete, cost_is_estimate } = usage;
-    let models: Map<String, Value> = by_model.iter().map(|(model, counts)| (model.clone(), Value::Object(tokens(counts)))).collect();
-    let rest = [("turns", json!(turns)), ("byModel", Value::Object(models)), ("complete", json!(complete)), ("costIsEstimate", json!(cost_is_estimate))];
+    let models: Map<String, Value> = by_model.iter().map(|(model, counts)| (model.to_owned(), Value::Object(tokens(counts)))).collect();
+    let names = by_model.keys().map(packed).collect();
+    let rest = [
+        ("turns", json!(turns)),
+        ("byModel", Value::Object(models)),
+        ("models", names),
+        ("complete", json!(complete)),
+        ("costIsEstimate", json!(cost_is_estimate)),
+    ];
     tokens(counts).into_iter().chain(rest.map(|(key, value)| (key.to_owned(), value))).map(|(key, value)| (format!("usage.{key}"), value))
 }
 

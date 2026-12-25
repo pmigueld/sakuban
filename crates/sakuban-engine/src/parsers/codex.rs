@@ -179,7 +179,7 @@ impl AgentParser for CodexParser {
         let Some(counts) = &record.counts else { return };
         self.usage = RunUsage { counts: counts.clone(), turns: Some(record.turns), complete: true, ..RunUsage::default() };
         if let Some(model) = record.model.as_ref().filter(|model| !model.is_empty()) {
-            self.usage.by_model.insert(model.clone(), counts.clone());
+            self.usage.by_model.insert(model, counts.clone());
         }
     }
 

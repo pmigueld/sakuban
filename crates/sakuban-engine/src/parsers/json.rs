@@ -381,7 +381,7 @@ fn settle(fields: Vec<(String, Json)>) -> Vec<(String, Json)> {
             settled.push((key, value));
         }
     }
-    js::order_keys(&mut settled);
+    sakuban_core::order_names(&mut settled);
     settled
 }
 

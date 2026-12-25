@@ -305,6 +305,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-fs-watch"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
+dependencies = [
+ "libc",
+ "rune-win32",
+]
+
+[[package]]
 name = "rune-gpu"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=fe9b5cfd5409a32d66958d3ecad4645197ae2c75#fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
@@ -949,6 +958,7 @@ name = "sakuban-engine"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "rune-fs-watch",
  "sakuban-core",
  "serde",
  "serde_json",

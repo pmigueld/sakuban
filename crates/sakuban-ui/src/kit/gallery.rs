@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use rune::{El, TextEdit, Tx, col, el, row, text};
 
 use super::*;
@@ -20,7 +22,7 @@ pub enum Page {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Board {
+enum Shown {
     #[default]
     List,
     Grid,
@@ -29,11 +31,8 @@ enum Board {
 
 pub(super) struct Gallery {
     page: Page,
-    board: Board,
-    name: TextEdit,
-    empty: TextEdit,
-    note: TextEdit,
-    query: TextEdit,
+    board: Shown,
+    texts: BTreeMap<&'static str, TextEdit>,
     role: String,
     on: bool,
     ticked: bool,
@@ -43,15 +42,26 @@ pub(super) struct Gallery {
     answer: &'static str,
 }
 
+const TEXTS: [(&str, &str); 11] = [
+    ("empty", ""),
+    ("name", "Ada Lovelace"),
+    ("small-name", "Ada Lovelace"),
+    ("mono-name", "Ada Lovelace"),
+    ("locked-name", "Ada Lovelace"),
+    ("handle", "Ada Lovelace"),
+    ("email", "Ada Lovelace"),
+    ("note", "First line\nSecond line"),
+    ("empty-note", ""),
+    ("sheet-name", "Ada Lovelace"),
+    ("finder", ""),
+];
+
 impl Default for Gallery {
     fn default() -> Self {
         Self {
             page: Page::default(),
-            board: Board::default(),
-            name: TextEdit::new("Ada Lovelace"),
-            empty: TextEdit::default(),
-            note: TextEdit::new("First line\nSecond line"),
-            query: TextEdit::default(),
+            board: Shown::default(),
+            texts: TEXTS.iter().map(|(key, text)| (*key, TextEdit::new(*text))).collect(),
             role: "viewer".into(),
             on: false,
             ticked: true,
@@ -67,6 +77,10 @@ impl State {
     fn gallery(&mut self) -> &mut Gallery {
         self.gallery.get_or_insert_default()
     }
+}
+
+fn typed(key: &'static str) -> impl for<'s> Fn(&'s mut AppState) -> &'s mut TextEdit {
+    move |state| state.kit_ui.gallery().texts.entry(key).or_default()
 }
 
 fn show(state: &mut AppState, page: Page, mode: Mode) {
@@ -140,11 +154,11 @@ fn said(answer: &'static str) -> impl Fn(&mut AppState, &mut Tx) + 'static {
     move |state, _| state.kit_ui.gallery().answer = answer
 }
 
-fn boards() -> Vec<Choice<Board>> {
-    vec![choice(Board::List, "List"), choice(Board::Grid, "Grid"), choice(Board::Board, "Board").tip("Show as a board")]
+fn boards() -> Vec<Choice<Shown>> {
+    vec![choice(Shown::List, "List"), choice(Shown::Grid, "Grid"), choice(Shown::Board, "Board").tip("Show as a board")]
 }
 
-fn set_board(state: &mut AppState, board: Board, _: &mut Tx) {
+fn set_board(state: &mut AppState, board: Shown, _: &mut Tx) {
     state.kit_ui.gallery().board = board;
 }
 
@@ -211,7 +225,8 @@ fn actions(look: &'static Look, gallery: &Gallery) -> El {
 
 fn forms(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
     let wide = |field: El| col().w(196.0).child(field);
-    let name = |key: &str, label: &str| text_field(look, key, label, &gallery.name, |state| &mut state.kit_ui.gallery().name);
+    let name = |key: &'static str, label: &str| text_field(look, key, label, &gallery.texts[key], typed(key));
+    let area = |key: &'static str, label: &str| text_area(look, key, label, &gallery.texts[key], typed(key));
     let roles: Vec<(String, String)> = [("viewer", "Viewer"), ("editor", "Editor"), ("owner", "Owner")].map(|(id, name)| (id.into(), name.into())).to_vec();
     let role = |key, label, size, disabled| {
         let options = Options { key, label, options: &roles, value: &gallery.role, size, disabled };
@@ -222,7 +237,7 @@ fn forms(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
             look,
             "Text field",
             vec![
-                wide(text_field(look, "empty", "Empty", &gallery.empty, |state| &mut state.kit_ui.gallery().empty).placeholder("Type a name").el()),
+                wide(name("empty", "Empty").placeholder("Type a name").el()),
                 wide(name("name", "Name").on_submit(said("Submitted")).on_escape(said("Escaped")).el()),
                 wide(name("small-name", "Small").small().el()),
                 wide(name("mono-name", "Mono").mono().el()),
@@ -241,10 +256,8 @@ fn forms(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
             look,
             "Multi-line field that grows",
             vec![
-                col().w(320.0).child(text_area(look, "note", "Note", &gallery.note, |state| &mut state.kit_ui.gallery().note).rows(2.0, 5.0).el()),
-                col().w(320.0).child(
-                    text_area(look, "empty-note", "Empty note", &gallery.empty, |state| &mut state.kit_ui.gallery().empty).placeholder("Write a note").el(),
-                ),
+                col().w(320.0).child(area("note", "Note").rows(2.0, 5.0).el()),
+                col().w(320.0).child(area("empty-note", "Empty note").placeholder("Write a note").el()),
             ],
         ),
         specimen(
@@ -300,7 +313,7 @@ fn section_menu() -> Vec<Entry> {
 }
 
 fn overlays(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
-    let more = icon_button(look, "section-more", &icons::ELLIPSIS, "More actions").pressed(state.popup_open("section-menu")).el();
+    let more = icon_button(look, "section-more", &icons::ELLIPSIS, "More actions").lit(state.popup_open("section-menu")).el();
     let details = button(look, "details-button", "Details").trailing(rune::icon(&icons::CHEVRON_DOWN, 13.0).color(look.color.ink_3)).el();
     let mut parts = vec![
         specimen(
@@ -340,14 +353,14 @@ fn overlays(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
                 title: "Name this copy".into(),
                 description: Some("Everyone who opens the folder sees this name.".into()),
                 width: 420.0,
-                body: text_field(look, "sheet-name", "Name", &gallery.name, |state| &mut state.kit_ui.gallery().name).autofocus().el(),
+                body: text_field(look, "sheet-name", "Name", &gallery.texts["sheet-name"], typed("sheet-name")).autofocus().el(),
                 actions: vec![button(look, "sheet-cancel", "Cancel").on_press(shut).el(), button(look, "sheet-save", "Save").primary().on_press(shut).el()],
             },
             shut,
         ));
     }
     if gallery.searching {
-        let wanted = gallery.query.text.to_lowercase();
+        let wanted = gallery.texts["finder"].text.to_lowercase();
         let among = |names: &[(&'static str, &'static str)]| {
             names
                 .iter()
@@ -367,10 +380,10 @@ fn overlays(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
                 label: "Go to a section",
                 placeholder: "Find a section or a command",
                 empty: "Nothing matches.",
-                query: &gallery.query,
+                query: &gallery.texts["finder"],
                 results,
             },
-            |state| &mut state.kit_ui.gallery().query,
+            typed("finder"),
             |state, _| state.kit_ui.gallery().searching = false,
         ));
     }

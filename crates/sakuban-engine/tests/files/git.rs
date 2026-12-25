@@ -429,12 +429,12 @@ fn the_mark_of_a_repository_changes_with_anything_that_decides_whether_runs_can_
     let ws = Workspace::uncommitted(&[("spec/01-a.md", "# A\n")]);
     let look = || {
         let repo = repo_info(&ws.root).unwrap();
-        (repository_mark(&ws.root, repo.as_ref()), repo)
+        (repository_mark(&ws.root, repo.as_ref().map(|repo| &repo.paths)), repo)
     };
     let mut seen = vec![look().0];
     let mut changed = |what: &str| {
         let (mark, repo) = look();
-        assert_eq!(mark, repository_mark(&ws.root, repo.as_ref()), "{what} settles");
+        assert_eq!(mark, repository_mark(&ws.root, repo.as_ref().map(|repo| &repo.paths)), "{what} settles");
         assert!(!seen.contains(&mark), "{what}");
         seen.push(mark);
     };

@@ -50,15 +50,13 @@ impl Drop for Folder {
 fn isolate() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let home = std::env::temp_dir().join(format!("sakuban-files-home-{}", std::process::id()));
+        let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sakuban-files-home");
         fs::create_dir_all(&home).unwrap();
-        fs::write(home.join("gitconfig"), "[commit]\n\tgpgsign = false\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n").unwrap();
-        let set = [
-            ("HOME", home.clone()),
-            ("SAKUBAN_HOME", home.join("sakuban")),
-            ("GIT_CONFIG_GLOBAL", home.join("gitconfig")),
-            ("GIT_CONFIG_NOSYSTEM", PathBuf::from("1")),
-        ];
+        let (settings, temp) = (home.join("gitconfig"), home.join(format!("gitconfig-{}", std::process::id())));
+        fs::write(&temp, "[commit]\n\tgpgsign = false\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n").unwrap();
+        fs::rename(&temp, &settings).unwrap();
+        let set =
+            [("HOME", home.clone()), ("SAKUBAN_HOME", home.join("sakuban")), ("GIT_CONFIG_GLOBAL", settings), ("GIT_CONFIG_NOSYSTEM", PathBuf::from("1"))];
         for (key, value) in set {
             unsafe { std::env::set_var(key, value) };
         }

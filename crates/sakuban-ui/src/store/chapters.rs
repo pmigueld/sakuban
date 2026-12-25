@@ -42,7 +42,7 @@ pub(crate) fn write_chapter(
     let path = suggest_chapter_path(state, &title);
     let content = content.unwrap_or_else(|| new_chapter_content(&title));
     let request = Request::WriteFile { path: path.clone(), content, base_hash: None };
-    state.request(request, move |state, tx, result| {
+    state.call(request, move |state, tx, result| {
         let outcome = match result {
             Ok(Reply::File(file)) => {
                 apply_files(state, tx, vec![file], &[]);
@@ -110,7 +110,7 @@ fn rename_settled(state: &mut AppState, key: String, mut target: String) {
     if target == chapter.path {
         return;
     }
-    state.request(Request::RenameFile { from: chapter.path.clone(), to: target }, move |state, tx, result| match result {
+    state.call(Request::RenameFile { from: chapter.path.clone(), to: target }, move |state, tx, result| match result {
         Ok(Reply::Renamed { file, rewritten, skipped }) => {
             let now = chapter_key_of(&file.path);
             let sections = state.spec.chapter(&key).map(|chapter| chapter.sections.as_slice()).unwrap_or_default();
@@ -146,7 +146,7 @@ pub fn unless_changed(state: &AppState, key: &str, then: impl Fn(&mut AppState, 
 
 pub fn delete_chapter(state: &mut AppState, _tx: &mut Tx, key: &str) {
     let Some(chapter) = state.spec.chapter(key).cloned() else { return };
-    state.request(Request::DeleteFile { path: chapter.path.clone(), base_hash: chapter.hash.clone() }, move |state, tx, result| match result {
+    state.call(Request::DeleteFile { path: chapter.path.clone(), base_hash: chapter.hash.clone() }, move |state, tx, result| match result {
         Ok(_) => apply_files(state, tx, Vec::new(), std::slice::from_ref(&chapter.path)),
         Err(error) => notify(state, tx, NoticeKind::Error, reason_of(&error, NOT_DELETED)),
     });

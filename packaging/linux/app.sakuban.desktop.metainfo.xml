@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.sakuban.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Sakuban</name>
+  <summary>A living specification that agents build from</summary>
+  <developer id="app.sakuban">
+    <name>The Sakuban authors</name>
+  </developer>
+  <description>
+    <p>
+      You write one Markdown document, split across as many files as it needs. It opens as a tree of cards in columns, for working on its shape, and
+      switches to one flowing page for reading through.
+    </p>
+    <p>
+      Coding agents implement sections of it in the background, each in its own git worktree. You read their work side by side and keep what is good.
+    </p>
+  </description>
+  <launchable type="desktop-id">app.sakuban.desktop.desktop</launchable>
+  <url type="homepage">https://github.com/pmigueld/sakuban</url>
+  <url type="bugtracker">https://github.com/pmigueld/sakuban/issues</url>
+  <url type="vcs-browser">https://github.com/pmigueld/sakuban</url>
+  <categories>
+    <category>Development</category>
+    <category>TextEditor</category>
+  </categories>
+  <provides>
+    <binary>sakuban</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

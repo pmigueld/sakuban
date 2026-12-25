@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Sakuban
+GenericName=Specification editor
+Comment=A living specification that agents build from.
+Exec=sakuban %f
+Icon=app.sakuban.desktop
+Terminal=false
+Categories=Development;TextEditor;
+Keywords=specification;markdown;agent;
+MimeType=inode/directory;
+StartupNotify=true
+StartupWMClass=app.sakuban.desktop

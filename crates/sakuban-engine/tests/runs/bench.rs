@@ -1,6 +1,8 @@
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
@@ -300,4 +302,58 @@ pub fn refusal<T: std::fmt::Debug>(answer: Fallible<T>) -> String {
 
 pub fn ms(at: Option<&String>) -> i64 {
     sakuban_engine::runs::clock::parse(at.unwrap()).unwrap()
+}
+
+pub struct Host {
+    child: Child,
+    lines: BufReader<ChildStdout>,
+    pub runs: Vec<String>,
+    pub owns: bool,
+}
+
+impl Host {
+    pub fn start(bench: &Bench, count: usize, scenario: &str) -> Self {
+        let mut command = Command::new(STAND_IN);
+        command.arg("host").args([&bench.root, &bench.home]).arg(count.to_string()).arg(scenario);
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap());
+        let mut host = Self { child, lines, runs: Vec::new(), owns: false };
+        loop {
+            let line = host.line();
+            match line.split_once(' ') {
+                Some(("run", id)) => host.runs.push(id.to_owned()),
+                Some(("ready", owns)) => {
+                    host.owns = owns == "true";
+                    return host;
+                }
+                _ => panic!("the host said {line:?}"),
+            }
+        }
+    }
+
+    fn line(&mut self) -> String {
+        let mut line = String::new();
+        self.lines.read_line(&mut line).unwrap();
+        line.trim_end().to_owned()
+    }
+
+    pub fn ask(&mut self, what: &str) -> String {
+        writeln!(self.child.stdin.as_mut().unwrap(), "{what}").unwrap();
+        self.line()
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        self.kill();
+    }
 }

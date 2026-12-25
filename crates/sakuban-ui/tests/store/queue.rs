@@ -261,7 +261,9 @@ fn edits_undo_and_redo_compose_in_the_order_they_were_asked_whatever_order_the_w
             asks.push(ask);
             ghost.ask(ask);
             let told = answers.clone();
-            let tell = move |_: &mut _, _: &mut _, done: bool| drop(told.borrow_mut().insert(turn, done));
+            let tell = move |_: &mut _, _: &mut _, done: bool| {
+                told.borrow_mut().insert(turn, done);
+            };
             match ask {
                 Ask::Edit(reference, status) => set(&mut desk, reference, status),
                 Ask::Undo => desk.act(|state, tx| store::undo(state, tx, tell)),

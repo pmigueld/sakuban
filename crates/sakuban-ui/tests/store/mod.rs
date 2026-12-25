@@ -1,8 +1,10 @@
 mod edit_session;
 mod format;
 mod history;
+mod leaving;
 mod legacy;
 mod opening;
+mod pictures;
 mod polling;
 mod queue;
 mod resource;

@@ -1,4 +1,8 @@
+mod editor;
+
 use rune::{Cx, El, Tx, col};
+
+pub use editor::{EditorPlace, draft_editor};
 
 use crate::state::AppState;
 

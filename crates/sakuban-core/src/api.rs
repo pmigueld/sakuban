@@ -13,9 +13,9 @@ pub struct RunTarget {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum DiffScope {
-    #[default]
     Code,
     Spec,
+    #[default]
     All,
 }
 
@@ -71,6 +71,7 @@ pub enum Reply {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ApiError {
     Conflict { file: Option<SpecFile> },
+    Outdated { revision: String },
     Refused(String),
     Invalid(String),
     NotFound(String),
@@ -82,6 +83,9 @@ impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Conflict { .. } => f.write_str("The chapter changed on disk since it was read."),
+            Self::Outdated { .. } => f.write_str(
+                "The specification changed after the context was shown, so the runs were not started. Review the context again and start them once more.",
+            ),
             Self::Refused(text) | Self::Invalid(text) | Self::NotFound(text) | Self::Unsupported(text) | Self::Failed(text) => f.write_str(text),
         }
     }

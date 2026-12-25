@@ -122,8 +122,9 @@ fn a_slug_has_no_space_and_no_loose_hyphen_and_settles_when_slugged_again() {
 
 #[test]
 fn a_unique_id_is_never_one_that_was_taken() {
-    let taken: HashSet<String> = ["a", "a-2", "a-4", "b"].map(str::to_owned).into();
-    assert_eq!(["a", "b", "c"].map(|base| unique_id(base, &taken)), ["a-3", "b-2", "c"]);
+    let mut taken: HashSet<String> = ["a", "a-2", "a-4", "b"].map(str::to_owned).into();
+    assert_eq!(["a", "b", "c", "a", "a", "c", "a-3"].map(|base| unique_id(base, &mut taken)), ["a-3", "b-2", "c", "a-5", "a-6", "c-2", "a-3-2"]);
+    assert_eq!(taken.len(), 11);
 }
 
 type Shown = (String, u8, String);

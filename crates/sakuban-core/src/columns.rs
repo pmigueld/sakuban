@@ -165,6 +165,17 @@ pub fn alignment_targets(spec: &SpecWorkspace, selected: Option<&str>) -> BTreeM
     targets
 }
 
+const CHILD_ZONE_MAX: f64 = 72.0;
+const CHILD_ZONE_SHARE: f64 = 0.28;
+
+pub fn placement_at(x: f32, y: f32, width: f32, height: f32) -> Placement {
+    let [x, y, width, height] = [x, y, width, height].map(f64::from);
+    if x >= width - CHILD_ZONE_MAX.min(width * CHILD_ZONE_SHARE) {
+        return Placement::Child;
+    }
+    if y < height / 2.0 { Placement::Before } else { Placement::After }
+}
+
 pub fn preview_drop(spec: &SpecWorkspace, reference: &str, target_ref: &str, placement: Placement) -> DropPreview {
     let (Some(section), Some(target)) = (spec.section(reference), spec.section(target_ref)) else {
         return DropPreview::Gone;

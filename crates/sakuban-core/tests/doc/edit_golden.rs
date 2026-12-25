@@ -15,10 +15,18 @@ struct Golden {
     windows_edits: Vec<String>,
     relocations: Vec<String>,
     windows_relocations: Vec<String>,
+    returns: BareReturns,
     named: Vec<(Vec<String>, String)>,
     new_chapters: Vec<(String, String)>,
     titles: Vec<String>,
     random: RandomEdits,
+}
+
+#[derive(Deserialize)]
+struct BareReturns {
+    alphabet: Vec<String>,
+    edits: Vec<String>,
+    relocations: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +177,14 @@ fn every_relocation_in_every_short_document_lands_as_before() {
     check_batches(&golden, &every_document(&golden.alphabet, golden.most + 1), &golden.relocations, every_relocation);
     let documents: Vec<String> = every_document(&golden.alphabet, golden.most).iter().map(|content| windows(content)).collect();
     check_batches(&golden, &documents, &golden.windows_relocations, every_relocation);
+}
+
+#[test]
+fn text_after_a_bare_carriage_return_is_written_as_before() {
+    let golden: Golden = golden("doc-edit");
+    let documents = every_document(&golden.returns.alphabet, 3);
+    check_batches(&golden, &documents, &golden.returns.edits, every_edit_of_all);
+    check_batches(&golden, &documents, &golden.returns.relocations, every_relocation);
 }
 
 #[test]

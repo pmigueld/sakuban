@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use sakuban_core::{IsolationMode, ServerEvent};
 use serde::{Deserialize, Serialize};
 
+use crate::workspace::SpecMemory;
 use crate::{EventSink, Fallible};
 
 pub const DEFAULT_CONTAINER_IMAGE: &str = "node:24-bookworm";
@@ -83,7 +85,7 @@ pub struct UserConfig {
     pub agent_order: Vec<String>,
     pub worktree_root: Option<PathBuf>,
     pub run_timeout_minutes: f64,
-    pub workspaces: BTreeMap<String, WorkspaceScripts>,
+    pub workspaces: Vec<(PathBuf, WorkspaceScripts)>,
     pub container: ContainerConfig,
     pub sandbox: SandboxConfig,
 }
@@ -102,6 +104,8 @@ pub struct Context {
     pub user: UserConfig,
     pub scripts: WorkspaceScripts,
     pub events: EventSink,
+    #[allow(dead_code)]
+    pub(crate) memory: Arc<SpecMemory>,
 }
 
 impl Context {

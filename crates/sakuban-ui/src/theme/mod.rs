@@ -23,7 +23,7 @@ impl State {
     }
 
     pub fn look(&self, system_is_dark: bool) -> &'static Look {
-        let Preferences { mode, palette, accent, .. } = self.preferences;
+        let Preferences { mode, palette, accent } = self.preferences;
         Look::of(palette, mode.is_dark(system_is_dark), accent, Ground::Page)
     }
 }
@@ -31,10 +31,6 @@ impl State {
 impl AppState {
     pub fn look(&self, cx: &Cx<Self>) -> &'static Look {
         self.theme.look(cx.system_dark())
-    }
-
-    pub fn read_only(&self) -> bool {
-        self.theme.preferences.read_only
     }
 
     pub fn prefer(&mut self, event: PreferenceEvent) {

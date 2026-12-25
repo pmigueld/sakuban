@@ -2,8 +2,8 @@ use std::sync::OnceLock;
 
 use rune::{Color, Family, Shadow, TextStyle};
 use rune_kit::{
-    BySize, ButtonMetrics, CheckboxColors, DialogMetrics, FieldMetrics, FocusRingMetrics, IconButtonMetrics, Kit, MenuMetrics, PaletteFocus,
-    PaletteSeed, PopoverMetrics, PopupRowMetrics, Radius, StateColors,
+    ButtonMetrics, BySize, CheckboxColors, DialogMetrics, FieldMetrics, FocusRingMetrics, IconButtonMetrics, Kit, MenuMetrics, PaletteFocus, PaletteSeed,
+    PopoverMetrics, PopupRowMetrics, Radius, StateColors,
 };
 
 use super::colors::{self, Colors, Ground, share};

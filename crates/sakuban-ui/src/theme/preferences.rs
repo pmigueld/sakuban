@@ -3,7 +3,6 @@ use crate::backend::Backend;
 pub const MODE_KEY: &str = "sakuban_mode";
 pub const PALETTE_KEY: &str = "sakuban_palette";
 pub const ACCENT_KEY: &str = "sakuban_active_highlight_style";
-pub const READ_ONLY_KEY: &str = "sakuban_read_only";
 pub const LEGACY_THEME_KEY: &str = "sakuban_canvas_theme";
 
 macro_rules! choices {
@@ -51,8 +50,6 @@ pub enum PreferenceEvent {
     SetMode(Mode),
     SetPalette(Palette),
     SetAccent(Accent),
-    SetReadOnly(bool),
-    ToggleReadOnly,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,7 +63,6 @@ pub struct Preferences {
     pub mode: Mode,
     pub palette: Palette,
     pub accent: Accent,
-    pub read_only: bool,
 }
 
 fn mode_from_legacy_theme(legacy: Option<&str>) -> Mode {
@@ -95,7 +91,6 @@ impl Preferences {
                 None => palette_from_legacy_theme(legacy),
             },
             accent: stored(ACCENT_KEY).and_then(|id| Accent::from_id(&id)).unwrap_or_default(),
-            read_only: stored(READ_ONLY_KEY).as_deref() == Some("true"),
         }
     }
 
@@ -117,11 +112,6 @@ impl Preferences {
                 self.accent = accent;
                 Stored { key: ACCENT_KEY, value: accent.id() }
             }
-            PreferenceEvent::SetReadOnly(read_only) => {
-                self.read_only = read_only;
-                Stored { key: READ_ONLY_KEY, value: if read_only { "true" } else { "false" } }
-            }
-            PreferenceEvent::ToggleReadOnly => self.on(PreferenceEvent::SetReadOnly(!self.read_only)),
         }
     }
 }

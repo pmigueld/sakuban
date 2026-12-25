@@ -13,7 +13,7 @@ use crate::store::edit_queue::EditQueue;
 use crate::store::edit_session::{EditSession, Editing};
 use crate::store::history::EditHistory;
 use crate::store::session::Session;
-use crate::{columns, compare, contents, document, incoming, margin, shell, store, theme};
+use crate::{columns, compare, contents, document, incoming, kit, margin, shell, store, theme};
 
 pub type Then<T> = Box<dyn FnOnce(&mut AppState, &mut Tx, T)>;
 
@@ -160,6 +160,7 @@ pub struct AppState {
     pub notices: Vec<Notice>,
 
     pub theme: theme::State,
+    pub kit_ui: kit::State,
     pub shell_ui: shell::State,
     pub contents_ui: contents::State,
     pub columns_ui: columns::State,
@@ -197,6 +198,7 @@ impl AppState {
     pub fn new(backend: Rc<dyn Backend>, inbox: Inbox) -> Self {
         let capabilities = backend.capabilities();
         let kept = store::preferences::Kept::read(backend.as_ref());
+        let theme = theme::State::read(backend.as_ref());
         Self {
             backend,
             inbox,
@@ -237,7 +239,8 @@ impl AppState {
             compare_ids: Vec::new(),
             overlay: None,
             notices: Vec::new(),
-            theme: theme::State::default(),
+            theme,
+            kit_ui: kit::State::default(),
             shell_ui: shell::State::default(),
             contents_ui: contents::State::default(),
             columns_ui: columns::State::default(),

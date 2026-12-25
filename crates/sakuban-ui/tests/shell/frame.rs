@@ -41,9 +41,9 @@ fn either_side_column_can_be_closed() {
 fn an_empty_specification_is_left_to_the_columns_whatever_the_layout() {
     let mut window = open_over(Fake::desktop(&[]).with_preference("sakuban_layout", "page"));
     assert_eq!(window.app.state.layout, Layout::Page);
-    assert_eq!(parts(&window), ["columns"]);
+    assert!(parts(&window).is_empty() && window.shows("waiting"));
     window.act(store::toggle_contents);
-    assert_eq!(parts(&window), ["contents", "columns"]);
+    assert_eq!(parts(&window), ["contents"]);
 }
 
 #[test]

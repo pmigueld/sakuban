@@ -1,12 +1,19 @@
+mod contents;
+mod finding;
 mod frame;
+mod keys;
+mod top_bar;
+mod welcome;
 
 use rune::rune_json::Value;
 use rune::{Key, KeyEvent, Mods};
 
+use sakuban_core::{SpecFile, SpecWorkspace, hash_text};
+
 use crate::support::{Fake, Window};
 
 pub const ENGINE: &str =
-    "# Engine\n\nHow work is done.\n\n## Runs\n\nA run is one try.\n\n<!-- section:id=\"runs\" status=\"done\" -->\n\n## Agents\n\nWho does it.\n";
+    "# Engine\n\nHow work is done.\n\n## Runs <!-- section:id=\"runs\" status=\"done\" -->\n\nA run is one try.\n\n## Agents\n\nWho does it.\n";
 pub const INTERFACE: &str = "# Interface\n\nWhat a person sees.\n\n## Margin\n\nBeside the text.\n";
 
 pub fn files() -> [(&'static str, &'static str); 2] {
@@ -21,6 +28,7 @@ pub struct Seen {
     pub description: String,
     pub states: Vec<String>,
     pub level: Option<u64>,
+    pub bounds: Vec<f64>,
     pub under: Vec<String>,
 }
 
@@ -40,6 +48,7 @@ fn gather(node: &Value, under: &[String], all: &mut Vec<Seen>) {
         description: text("description"),
         states: states.filter_map(Value::as_str).map(str::to_owned).collect(),
         level: node.get("level").and_then(Value::as_u64),
+        bounds: node.get("bounds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_f64).collect(),
         under: under.to_vec(),
     };
     let mut beneath = under.to_vec();
@@ -114,8 +123,23 @@ impl Window {
         }
     }
 
+    pub fn hover(&mut self, key: &str) -> String {
+        let bounds: Vec<f32> = self.see(key).bounds.iter().map(|side| *side as f32).collect();
+        self.hover_at(bounds[0] + bounds[2] / 2.0, bounds[1] + bounds[3] / 2.0)
+    }
+
+    pub fn hover_at(&mut self, x: f32, y: f32) -> String {
+        self.app.pointer_move(1.0, 1.0);
+        self.rest();
+        self.app.pointer_move(x, y);
+        for _ in 0..3 {
+            self.rest();
+        }
+        self.app.help_tooltip().map(|(tip, _)| tip.to_owned()).unwrap_or_default()
+    }
+
     pub fn tip(&self, text: &str) -> bool {
-        self.app.help_regions().iter().any(|(_, tip)| tip == text)
+        self.all().iter().any(|seen| seen.description == text)
     }
 
     pub fn rest(&mut self) {
@@ -129,6 +153,11 @@ impl Window {
         self.app.click(key);
         self.rest();
     }
+}
+
+pub fn spec_of(files: &[(String, String)]) -> SpecWorkspace {
+    let file = |(path, content): &(String, String)| SpecFile { path: path.clone(), content: content.as_str().into(), hash: hash_text(content), mtime_ms: 0.0 };
+    SpecWorkspace::build(&files.iter().map(file).collect::<Vec<_>>(), None)
 }
 
 pub fn letter(char: char) -> Key {

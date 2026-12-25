@@ -10,7 +10,7 @@ use crate::theme::Look;
 static SEAL: Icon = Icon {
     name: "sakuban-seal",
     view: 64.0,
-    body: "<rect width='64' height='64' rx='13' fill='#d83c2d'/><path d='M40 12H23a10 10 0 0 0 0 20h18a10 10 0 0 1 0 20H17' fill='none' stroke='#fff4da' stroke-width='8'/><g fill='#fff4da'><rect x='31' y='4' width='28' height='17' rx='4'/><rect x='20' y='25' width='25' height='14' rx='3'/><rect x='5' y='44' width='29' height='16' rx='4'/></g><g fill='#242329'><rect x='36' y='8' width='6' height='8' rx='1.5'/><rect x='48' y='8' width='6' height='8' rx='1.5'/></g>",
+    body: r##"<rect width="64" height="64" rx="13" fill="#d83c2d"/><path d="M40 12H23a10 10 0 0 0 0 20h18a10 10 0 0 1 0 20H17" fill="none" stroke="#fff4da" stroke-width="8"/><g fill="#fff4da"><rect x="31" y="4" width="28" height="17" rx="4"/><rect x="20" y="25" width="25" height="14" rx="3"/><rect x="5" y="44" width="29" height="16" rx="4"/></g><g fill="#242329"><rect x="36" y="8" width="6" height="8" rx="1.5"/><rect x="48" y="8" width="6" height="8" rx="1.5"/></g>"##,
 };
 
 const ON_THE_DESKTOP: &str = "Open a project folder. Its specification is the markdown in its spec/ folder; Sakuban offers to start one if there is none.";

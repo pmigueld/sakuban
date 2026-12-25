@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 
 use js_sys::{Date, Math};
-use sakuban_core::Request;
+use sakuban_core::{ApiResult, Request};
 use sakuban_ui::{HostReply, Inbound, Inbox, Ticket};
 use wasm_bindgen::prelude::*;
 use web_sys::BroadcastChannel;
@@ -112,12 +112,8 @@ impl Page {
         }
     }
 
-    pub fn finish(&self, ticket: Ticket, landed: bool) {
-        if landed {
-            self.unfinished.borrow_mut().landed(ticket.0);
-        } else {
-            self.unfinished.borrow_mut().failed(ticket.0, Date::now());
-        }
+    pub fn finish(&self, ticket: Ticket, result: &ApiResult) {
+        self.unfinished.borrow_mut().answered(ticket.0, result, self.leaving.get(), Date::now());
         self.note();
     }
 

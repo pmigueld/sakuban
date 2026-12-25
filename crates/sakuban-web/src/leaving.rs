@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use sakuban_core::{ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,11 +38,17 @@ impl Unfinished {
         self.saves.insert(ticket, Save { leftover, failed_at: None });
     }
 
-    pub fn landed(&mut self, ticket: u64) {
-        self.saves.remove(&ticket);
+    pub fn answered(&mut self, ticket: u64, result: &ApiResult, leaving: bool, now_ms: f64) {
+        match result {
+            Err(ApiError::Failed(_)) => self.fail(ticket, now_ms),
+            Err(_) if leaving => self.fail(ticket, now_ms),
+            _ => {
+                self.saves.remove(&ticket);
+            }
+        }
     }
 
-    pub fn failed(&mut self, ticket: u64, now_ms: f64) {
+    fn fail(&mut self, ticket: u64, now_ms: f64) {
         if let Some(save) = self.saves.get_mut(&ticket) {
             save.failed_at = Some(now_ms);
         }

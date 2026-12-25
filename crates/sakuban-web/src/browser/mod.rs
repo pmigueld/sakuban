@@ -331,7 +331,7 @@ impl Worker {
             }
             None => (Err(ApiError::Failed(texts::NOTHING_IS_OPEN.into())), None),
         };
-        self.page.finish(ticket, result.is_ok());
+        self.page.finish(ticket, &result);
         self.publish(event);
         self.page.inbox.push(Inbound::Reply { ticket, result });
     }

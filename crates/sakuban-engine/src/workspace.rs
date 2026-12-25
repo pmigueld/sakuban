@@ -10,7 +10,7 @@ use sakuban_core::{ApiError, ServerEvent, SpecFile, SpecWorkspace, chapter_key_o
 
 use crate::Fallible;
 use crate::context::{Context, at, has_drive};
-use crate::incoming::{IncomingDraft, WHILE_SAVING, enqueue_incoming};
+use crate::incoming::{IncomingDraft, WHILE_SAVING, enqueue_incoming, hex, unique_id};
 use crate::runs::clock::{now_ms, random_bytes};
 use crate::serial::serial;
 
@@ -119,8 +119,7 @@ struct Passing(PathBuf);
 
 impl Passing {
     fn beside(target: &Path, stamp: &str, ending: &str) -> Self {
-        let random: String = random_bytes::<6>().iter().map(|byte| format!("{byte:02x}")).collect();
-        Self(target.with_file_name(format!(".{}-{stamp}{random}.{ending}", std::process::id())))
+        Self(target.with_file_name(format!(".{}-{stamp}{}.{ending}", std::process::id(), hex(&random_bytes::<6>()))))
     }
 }
 
@@ -141,6 +140,7 @@ fn write_temp(target: &Path, content: &str) -> Fallible<Passing> {
     Ok(temp)
 }
 
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveStep {
     Check,
@@ -152,6 +152,7 @@ pub enum SaveStep {
     ReadHeld,
 }
 
+#[doc(hidden)]
 pub type StepObserver<'a> = &'a dyn Fn(SaveStep);
 
 enum Hold {
@@ -219,8 +220,7 @@ fn held_outside(hold: &Hold, current: Option<&SpecFile>) -> Option<Outside> {
 
 fn rescue_outside(ctx: &Context, text: &str) -> Option<PathBuf> {
     fs::create_dir_all(&ctx.state_dir).ok()?;
-    let random: String = random_bytes::<6>().iter().map(|byte| format!("{byte:02x}")).collect();
-    let file = ctx.state_dir.join(format!("incoming-lost-{:x}-{random}.md", now_ms()));
+    let file = ctx.state_dir.join(format!("incoming-lost-{}.md", unique_id()));
     fs::write(&file, text).is_ok().then_some(file)
 }
 
@@ -320,6 +320,7 @@ pub fn write_spec_file(ctx: &Context, path: &str, content: &str, base_hash: Opti
     write_spec_file_observed(ctx, path, content, base_hash, &|_| {})
 }
 
+#[doc(hidden)]
 pub fn write_spec_file_observed(ctx: &Context, path: &str, content: &str, base_hash: Option<&str>, step: StepObserver<'_>) -> Fallible<SpecFile> {
     let path = safe_spec_path(path)?;
     let target = resolve_inside_spec(ctx, &path)?;
@@ -392,6 +393,7 @@ pub fn delete_spec_file(ctx: &Context, path: &str, base_hash: &str) -> Fallible<
     delete_spec_file_observed(ctx, path, base_hash, &|_| {})
 }
 
+#[doc(hidden)]
 pub fn delete_spec_file_observed(ctx: &Context, path: &str, base_hash: &str, step: StepObserver<'_>) -> Fallible<()> {
     let path = safe_spec_path(path)?;
     let target = resolve_inside_spec(ctx, &path)?;

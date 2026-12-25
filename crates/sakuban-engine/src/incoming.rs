@@ -141,14 +141,13 @@ pub fn enqueue_incoming(ctx: &Context, draft: IncomingDraft<'_>) -> Fallible<Inc
     if !rescue && read_queue(ctx).len() >= MAX_ENTRIES {
         return Err(ApiError::Failed(format!("The queue of outside changes is full ({MAX_ENTRIES} entries). Review it in Sakuban before queueing more.")));
     }
-    let now = clock::now_ms();
     let entry = IncomingEntry {
-        id: format!("{}-{}", base36(now.unsigned_abs()), hex(&clock::random_bytes::<6>())),
+        id: unique_id(),
         path: path.to_owned(),
         base: base.map(str::to_owned),
         proposed: proposed.map(str::to_owned),
         who: who.to_owned(),
-        when: clock::iso(now),
+        when: clock::now(),
     };
     let folder = incoming_folder(ctx);
     fs::create_dir_all(&folder).map_err(at(&folder))?;
@@ -160,15 +159,14 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-pub(crate) fn base36(mut number: u64) -> String {
+pub(crate) fn unique_id() -> String {
+    let mut now = clock::now_ms().unsigned_abs();
     let mut digits = Vec::new();
-    loop {
-        digits.push(char::from_digit((number % 36) as u32, 36).unwrap_or('0'));
-        number /= 36;
-        if number == 0 {
-            return digits.iter().rev().collect();
-        }
+    while now > 0 {
+        digits.extend(char::from_digit((now % 36) as u32, 36));
+        now /= 36;
     }
+    format!("{}-{}", digits.iter().rev().collect::<String>(), hex(&clock::random_bytes::<6>()))
 }
 
 fn write_atomically(file: &Path, value: &impl Serialize) -> Fallible<()> {

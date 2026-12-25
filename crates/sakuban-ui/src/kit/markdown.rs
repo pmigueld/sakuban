@@ -67,6 +67,7 @@ pub struct MarkdownView<'a> {
     ink: Color,
     first_heading: u8,
     italic: bool,
+    selectable: bool,
     resolve: Option<Resolve<'a>>,
     follow: Option<Follow>,
     pictures: Option<Pictures>,
@@ -81,6 +82,7 @@ pub fn markdown<'a>(look: &'static Look, key: impl Into<String>, source: impl In
         ink: look.color.ink,
         first_heading: 1,
         italic: false,
+        selectable: false,
         resolve: None,
         follow: None,
         pictures: None,
@@ -209,6 +211,10 @@ impl<'a> MarkdownView<'a> {
         Self { italic: true, ..self }
     }
 
+    pub fn selectable(self, selectable: bool) -> Self {
+        Self { selectable, ..self }
+    }
+
     pub fn links(self, resolve: impl Fn(&LinkTarget) -> Linked + 'a) -> Self {
         Self { resolve: Some(Box::new(resolve)), ..self }
     }
@@ -243,6 +249,7 @@ impl<'a> MarkdownView<'a> {
         Markdown::new(source)
             .key(self.key)
             .html_as_text(true)
+            .selectable(self.selectable)
             .autolink(true)
             .heading_level_offset(self.first_heading - 1)
             .missing_image(MissingImage::AltText)

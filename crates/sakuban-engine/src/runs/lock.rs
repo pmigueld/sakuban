@@ -1,6 +1,7 @@
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +10,8 @@ use super::{clock, processes};
 use crate::{Fallible, failed};
 
 const ATTEMPTS: usize = 2;
+
+static OWN_START: LazyLock<Option<String>> = LazyLock::new(|| processes::start_time(std::process::id(), true));
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,8 +31,9 @@ pub enum Claim {
 
 pub fn claim(file: &Path, instance: &str) -> Fallible<Claim> {
     let pid = std::process::id();
-    let own = LockFile { pid, start_time: processes::start_time(pid, true), instance: instance.to_owned(), started_at: clock::now() };
+    let own = LockFile { pid, start_time: OWN_START.clone(), instance: instance.to_owned(), started_at: clock::now() };
     let text = serde_json::to_vec(&own).map_err(failed)?;
+    let _turn = one_at_a_time(file);
     for _ in 0..ATTEMPTS {
         if create_whole(file, instance, &text)? {
             return Ok(Claim::Taken);
@@ -43,6 +47,12 @@ pub fn claim(file: &Path, instance: &str) -> Fallible<Claim> {
         }
     }
     Ok(Claim::Contended)
+}
+
+fn one_at_a_time(file: &Path) -> Option<File> {
+    let folder = File::open(file.parent()?).ok()?;
+    folder.lock().ok()?;
+    Some(folder)
 }
 
 pub fn release(file: &Path, instance: &str) {
@@ -129,7 +139,7 @@ mod tests {
 
     #[test]
     fn many_at_once_never_take_a_stale_lock_twice() {
-        for _ in 0..20 {
+        for _ in 0..25 {
             let file = lock_file();
             fs::write(&file, "half a lock").unwrap();
             let taken = std::thread::scope(|scope| {

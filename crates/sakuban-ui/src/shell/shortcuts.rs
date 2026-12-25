@@ -181,30 +181,17 @@ pub fn shortcut_groups(read_only: bool) -> Vec<(Group, Vec<&'static Shortcut>)> 
     Group::ALL.iter().map(|group| (*group, offered(*group))).filter(|(_, rows)| !rows.is_empty()).collect()
 }
 
-const ROLES_THAT_KEEP_THEIR_KEYS: [&str; 10] =
-    ["menu", "menubar", "listbox", "combobox", "tablist", "tree", "radiogroup", "toolbar", "dialog", "alertdialog"];
+const ROLES_THAT_KEEP_THEIR_KEYS: [&str; 10] = ["menu", "menubar", "listbox", "combobox", "tablist", "tree", "radiogroup", "toolbar", "dialog", "alertdialog"];
 
-const ROLES_THAT_TAKE_ENTER: [&str; 13] = [
-    "button",
-    "link",
-    "checkbox",
-    "switch",
-    "menuitem",
-    "menuitemcheckbox",
-    "menuitemradio",
-    "option",
-    "radio",
-    "tab",
-    "treeitem",
-    "textbox",
-    "searchbox",
-];
+const ROLES_THAT_TAKE_ENTER: [&str; 13] =
+    ["button", "link", "checkbox", "switch", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "radio", "tab", "treeitem", "textbox", "searchbox"];
 
 fn leaves_the_key(elements: &[ElementInfo], focused: &str, press: Option<Press>) -> bool {
     let holds = |path: &str| focused.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
-    elements.iter().filter(|element| holds(&element.path)).all(|element| {
-        !ROLES_THAT_KEEP_THEIR_KEYS.contains(&element.role) && !(press == Some(Press::Enter) && ROLES_THAT_TAKE_ENTER.contains(&element.role))
-    })
+    elements
+        .iter()
+        .filter(|element| holds(&element.path))
+        .all(|element| !ROLES_THAT_KEEP_THEIR_KEYS.contains(&element.role) && !(press == Some(Press::Enter) && ROLES_THAT_TAKE_ENTER.contains(&element.role)))
 }
 
 pub fn on_key_capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {

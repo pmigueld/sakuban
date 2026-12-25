@@ -16,36 +16,33 @@ pub use shortcuts::{Combo, Group, Held, Press, SHORTCUTS, Shortcut, on_key, on_k
 use crate::state::{AppState, Overlay, Phase};
 use crate::store;
 
-pub(crate) const FRAME: &str = "frame";
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Fit {
+enum SideColumns {
     #[default]
-    Unasked,
-    Asked,
+    AsKept,
+    Fitted,
 }
 
 #[derive(Default)]
 pub struct State {
-    fit: Fit,
+    side_columns: SideColumns,
     finder: switcher::Finder,
 }
 
-pub fn follow(state: &mut AppState, _now: f64, tx: &mut Tx) -> bool {
-    if state.shell_ui.fit == Fit::Unasked {
-        state.shell_ui.fit = Fit::Asked;
-        tx.read_layout(FRAME, |state: &mut AppState, rect, tx| {
-            if let Some([_, _, width, _]) = rect {
-                store::fit_width(state, tx, width);
-            }
-        });
-    }
+pub fn follow(_state: &mut AppState, _now: f64, _tx: &mut Tx) -> bool {
     false
+}
+
+fn fit_side_columns(state: &mut AppState, [_, _, width, _]: [f32; 4]) {
+    if state.shell_ui.side_columns == SideColumns::AsKept {
+        state.shell_ui.side_columns = SideColumns::Fitted;
+        store::fit_width(state, &mut Tx::default(), width);
+    }
 }
 
 pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let look = state.look(cx);
-    let frame = col().key(FRAME).w_full().h_full();
+    let frame = col().key("frame").w_full().h_full();
     if state.phase == Phase::Welcome {
         return frame.child(welcome::view(state, look));
     }
@@ -54,5 +51,5 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(Overlay::Shortcuts) => Some(sheet::view(state, cx, look)),
         None => None,
     };
-    frame.child(top_bar::view(state, cx, look)).child(frame::view(state, cx, look)).children(overlay)
+    frame.child(top_bar::view(state, cx, look).on_layout(fit_side_columns)).child(frame::view(state, cx, look)).children(overlay)
 }

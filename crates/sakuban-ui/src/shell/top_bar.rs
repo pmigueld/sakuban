@@ -22,7 +22,7 @@ pub(super) fn view(state: &AppState, cx: &Cx<AppState>, look: &'static Look) -> 
         .min_w(0.0)
         .items_baseline()
         .gap(8.0)
-        .child(text("Sakuban").font(TextStyle { letter_spacing: -0.325, ..look.text.ui_strong }).color(c.ink).help(KEIKAKU))
+        .child(text("Sakuban").font(TextStyle { tracking: -0.325, ..look.text.ui_strong }).color(c.ink).help(KEIKAKU))
         .children(state.info.as_ref().map(|info| text(info.name.clone()).key("workspace-name").color(c.ink_3).truncate().shrink().min_w(0.0)));
     let left = [
         icon_button(look, "toggle-contents", &icons::PANEL_LEFT, "Toggle the contents column")
@@ -175,21 +175,22 @@ fn small_glyph(glyph: &'static rune::Icon, ink: Color) -> El {
 fn files(state: &AppState, look: &'static Look) -> El {
     let trigger = icon_button(look, "files", &icons::FOLDER_OPEN, "Files").lit(state.popup_open("files-menu")).el();
     let ask = |request: HostRequest| move |state: &mut AppState, _: &mut Tx| state.backend.host(request.clone());
+    let open = |request: HostRequest| move |state: &mut AppState, tx: &mut Tx| store::open_another(state, tx, request.clone());
     let mut entries: Vec<Entry> = Vec::new();
     if state.capabilities.open_folder {
-        entries.push(item("open", "Open a folder…", ask(HostRequest::ChooseFolder)).icon(&icons::FOLDER_OPEN).into());
+        entries.push(item("open", "Open a folder…", open(HostRequest::ChooseFolder)).icon(&icons::FOLDER_OPEN).into());
     }
     entries.push(item("import", "Import .md files…", ask(HostRequest::ImportFiles)).icon(&icons::UPLOAD).into());
     entries.push(item("export", "Export a copy", ask(HostRequest::ExportFiles)).icon(&icons::DOWNLOAD).into());
-    let open = state.host.open.as_deref();
+    let here = state.host.open.as_deref();
     let others: Vec<Entry> = state
         .host
         .recent
         .iter()
-        .filter(|folder| Some(folder.path.as_str()) != open)
+        .filter(|folder| Some(folder.path.as_str()) != here)
         .map(|folder| {
             let glyph = if folder.id == THIS_BROWSER { &icons::FILE_TEXT } else { &icons::FOLDER_OPEN };
-            item(format!("recent-{}", folder.id), folder.path.clone(), ask(HostRequest::OpenRecent(folder.id.clone()))).icon(glyph).into()
+            item(format!("recent-{}", folder.id), folder.path.clone(), open(HostRequest::OpenRecent(folder.id.clone()))).icon(glyph).into()
         })
         .collect();
     if !others.is_empty() {

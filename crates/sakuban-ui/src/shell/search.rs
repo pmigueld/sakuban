@@ -110,7 +110,8 @@ fn rank_of(title: &str, query: &str, [exact, starts, holds]: [usize; 3]) -> usiz
 
 pub fn plain_line(line: &str) -> String {
     let line = without_links(&without_comments(line));
-    let line = line.trim_start_matches(|char: char| char.is_whitespace() || ">|*+-".contains(char)).trim_end_matches(|char: char| char.is_whitespace() || char == '|');
+    let line =
+        line.trim_start_matches(|char: char| char.is_whitespace() || ">|*+-".contains(char)).trim_end_matches(|char: char| char.is_whitespace() || char == '|');
     let line = without_number(line).replace("**", "").replace("__", "").replace('`', "");
     let cells: Vec<&str> = line.split('|').collect();
     let last = cells.len() - 1;

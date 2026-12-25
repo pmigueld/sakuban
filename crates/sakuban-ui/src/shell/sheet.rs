@@ -51,6 +51,6 @@ fn shortcut_group(look: &'static Look, group: Group, rows: &[&'static Shortcut])
             .min_w(0.0);
         [keys, what]
     });
-    let rows = row().role("list").label(group.name()).w_full().grid_columns(&[GridTrack::auto(), GridTrack::fr(1.0)]).gap_xy(9.6, 4.8).children(cells);
+    let rows = row().role("list").label(group.name()).w_full().grid_columns(&[GridTrack::auto(), GridTrack::fr(1.0)]).gaps(4.8, 9.6).children(cells);
     col().grow(1.0).w(0.0).min_w(0.0).child(label(look, group.name()).a11y_hidden().pb(5.6)).child(rows)
 }

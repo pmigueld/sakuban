@@ -31,7 +31,7 @@ fn failed(state: &AppState, look: &'static Look, reason: &str) -> El {
     let another = state
         .capabilities
         .open_folder
-        .then(|| button(look, "open-another", "Open another folder…").on_press(|state, _| state.backend.host(HostRequest::ChooseFolder)).el());
+        .then(|| button(look, "open-another", "Open another folder…").on_press(|state, tx| store::open_another(state, tx, HostRequest::ChooseFolder)).el());
     note(look)
         .key("could-not-open")
         .role("alert")

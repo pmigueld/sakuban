@@ -3,4 +3,5 @@ mod support;
 
 mod columns;
 mod kit;
+mod shell;
 mod store;

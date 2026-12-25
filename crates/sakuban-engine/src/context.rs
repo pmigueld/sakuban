@@ -4,8 +4,8 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use sakuban_core::text::{is_space, trim};
 use sakuban_core::{ApiError, IsolationMode, ServerEvent, hash_text};
 use serde::de::{DeserializeOwned, Deserializer, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
@@ -214,43 +214,8 @@ pub(crate) fn at(path: &Path) -> impl Fn(io::Error) -> ApiError + '_ {
     move |error| ApiError::Failed(format!("{}: {error}", path.display()))
 }
 
-fn is_js_space(c: char) -> bool {
-    c != '\u{85}' && (c.is_whitespace() || c == '\u{feff}')
-}
-
-pub(crate) fn js_trim(text: &str) -> &str {
-    text.trim_matches(is_js_space)
-}
-
-pub(crate) fn js_length(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
 pub(crate) fn has_drive(path: &str) -> bool {
     matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic())
-}
-
-pub(crate) fn since_epoch() -> Duration {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
-}
-
-pub fn iso_time(since_epoch: Duration) -> String {
-    let (seconds, millis) = (since_epoch.as_secs(), since_epoch.subsec_millis());
-    let (days, rest) = (seconds / 86_400, seconds % 86_400);
-    let shifted = days + 719_468;
-    let era = shifted / 146_097;
-    let day_of_era = shifted % 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z", rest / 3_600, rest / 60 % 60, rest % 60)
-}
-
-pub fn iso_now() -> String {
-    iso_time(since_epoch())
 }
 
 struct Fields(Vec<(String, Node)>);
@@ -370,7 +335,7 @@ pub fn load_workspace_config(root: &Path) -> Fallible<WorkspaceConfig> {
 
 pub fn parse_workspace_config(text: &str) -> Fallible<WorkspaceConfig> {
     let input = parse_settings(text, WORKSPACE_CONFIG)?.unwrap_or(Fields(Vec::new()));
-    let spec_dir = match input.text("specDir").map(js_trim).filter(|dir| !dir.is_empty()) {
+    let spec_dir = match input.text("specDir").map(trim).filter(|dir| !dir.is_empty()) {
         Some(dir) => {
             let dir = dir.replace('\\', "/");
             dir.strip_prefix("./").unwrap_or(&dir).trim_end_matches('/').to_owned()
@@ -438,7 +403,7 @@ fn agent_config(settings: &Fields) -> AgentConfig {
 }
 
 fn container_config(settings: &Fields) -> ContainerConfig {
-    let usable = |image: &&str| !image.is_empty() && !image.starts_with('-') && !image.contains(|c| c == '\0' || is_js_space(c));
+    let usable = |image: &&str| !image.is_empty() && !image.starts_with('-') && !image.contains(|c| c == '\0' || is_space(c));
     ContainerConfig { image: settings.text("image").filter(usable).unwrap_or(DEFAULT_CONTAINER_IMAGE).to_owned(), docker: settings.absolute_path("docker") }
 }
 

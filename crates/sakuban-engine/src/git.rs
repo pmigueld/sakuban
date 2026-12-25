@@ -6,10 +6,11 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, UNIX_EPOCH};
 
+use sakuban_core::text::{compare_utf16, trim};
 use sakuban_core::{ApiError, Commit, GitState};
 
 use crate::Fallible;
-use crate::context::{Context, js_trim};
+use crate::context::{Context, absolute};
 use crate::process::Run;
 use crate::serial::serial;
 use crate::workspace::is_markdown;
@@ -123,7 +124,7 @@ fn command_of<'a>(args: &[&'a str]) -> &'a str {
 }
 
 fn refusal(args: &[&str], detail: &str, code: i32) -> ApiError {
-    let detail = js_trim(detail);
+    let detail = trim(detail);
     let detail = if detail.is_empty() { format!("exit {code}") } else { detail.to_owned() };
     ApiError::Failed(format!("git {} failed: {detail}", command_of(args)))
 }
@@ -151,7 +152,7 @@ pub fn git_ok_with(cwd: &Path, args: &[&str], options: &GitOptions<'_>) -> Falli
 pub fn git_retry(cwd: &Path, args: &[&str], options: &GitOptions<'_>) -> Fallible<String> {
     for attempt in 0..LOCK_RETRIES {
         let done = git(cwd, args, options)?;
-        if done.success() || !names_a_lock(if done.stderr.is_empty() { "" } else { &done.stderr }) {
+        if done.success() || !names_a_lock(&done.stderr) {
             return answer(args, &done);
         }
         thread::sleep(Duration::from_millis((100 << attempt).min(2000)));
@@ -240,11 +241,11 @@ fn unless_missing<T>(result: Fallible<T>) -> Fallible<Option<T>> {
 
 fn read_branch(root: &Path) -> Fallible<Option<String>> {
     let symbolic = git(root, &["symbolic-ref", "--quiet", "--short", "HEAD"], &GitOptions::default())?;
-    Ok(symbolic.success().then(|| js_trim(&symbolic.text()).to_owned()))
+    Ok(symbolic.success().then(|| trim(&symbolic.text()).to_owned()))
 }
 
 fn branch_from(root: &Path, line: &str) -> Fallible<Option<String>> {
-    match js_trim(line) {
+    match trim(line) {
         "" => read_branch(root),
         "HEAD" => Ok(None),
         name => Ok(Some(name.to_owned())),
@@ -263,7 +264,7 @@ fn paths_from<'a>(root: &Path, lines: &mut impl Iterator<Item = &'a str>) -> Opt
     let toplevel = lines.next().filter(|top| !top.is_empty())?;
     let common = Path::new(lines.next()?);
     let git_dir = PathBuf::from(lines.next()?);
-    let common_dir = if common.is_absolute() { common.to_path_buf() } else { crate::context::absolute(&root.join(common)) };
+    let common_dir = if common.is_absolute() { common.to_path_buf() } else { absolute(&root.join(common)) };
     (inside == "true").then(|| RepoPaths { toplevel: PathBuf::from(toplevel), common_dir, git_dir, prefix: lines.next().unwrap_or_default().to_owned() })
 }
 
@@ -271,7 +272,7 @@ fn head_and_branch<'a>(root: &Path, found: bool, mut lines: impl Iterator<Item =
     if !found {
         return Ok((None, read_branch(root)?));
     }
-    let head = Some(js_trim(lines.next().unwrap_or_default()).to_owned()).filter(|head| !head.is_empty());
+    let head = Some(trim(lines.next().unwrap_or_default()).to_owned()).filter(|head| !head.is_empty());
     Ok((head, branch_from(root, lines.next().unwrap_or_default())?))
 }
 
@@ -361,22 +362,24 @@ pub fn repository_mark(root: &Path, repo: Option<&RepoInfo>) -> String {
 
 struct DirtyChapters<'a> {
     prefix: &'a str,
-    found: BTreeSet<Vec<u16>>,
+    found: Vec<String>,
 }
 
 impl<'a> DirtyChapters<'a> {
     fn below(prefix: &'a str) -> Self {
-        Self { prefix, found: BTreeSet::new() }
+        Self { prefix, found: Vec::new() }
     }
 
     fn add(&mut self, path: Option<&str>) {
         if let Some(chapter) = path.and_then(|path| path.strip_prefix(self.prefix)).filter(|chapter| is_markdown(chapter)) {
-            self.found.insert(chapter.encode_utf16().collect());
+            self.found.push(chapter.to_owned());
         }
     }
 
-    fn sorted(self) -> Vec<String> {
-        self.found.iter().map(|path| String::from_utf16_lossy(path)).collect()
+    fn sorted(mut self) -> Vec<String> {
+        self.found.sort_by(|a, b| compare_utf16(a, b));
+        self.found.dedup();
+        self.found
     }
 }
 
@@ -466,7 +469,7 @@ pub fn user_identity(cwd: &Path) -> Fallible<UserIdentity> {
 
 pub fn commit_identity_env(cwd: &Path) -> Fallible<Vec<(String, String)>> {
     let identity = user_identity(cwd)?;
-    let missing = |value: &Option<String>| value.as_deref().is_none_or(|value| js_trim(value).is_empty());
+    let missing = |value: &Option<String>| value.as_deref().is_none_or(|value| trim(value).is_empty());
     let mut env = Vec::new();
     for (value, part, fallback) in [(&identity.name, "NAME", "Sakuban"), (&identity.email, "EMAIL", "sakuban@localhost")] {
         if missing(value) {

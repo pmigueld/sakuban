@@ -3,16 +3,18 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{Current, Cursor, Cx, Drag, DragAutoScroll, El, GrowthSpec, PointerButton, ScrollPos, ScrollSource, ScrollSpec, Transition, Tx, col, el, icon, row, text};
+use rune::{
+    Current, Cursor, Cx, Drag, DragAutoScroll, El, GrowthSpec, PointerButton, ScrollPos, ScrollSource, ScrollSpec, Transition, Tx, col, el, icon, row, text,
+};
 use sakuban_core::{DropPreview, Section};
 
 use super::align::{AlignEffect, AlignEvent, Goal, Motion, Sight, Span};
 use super::card::{self, Shown};
 use super::gesture::{Aim, Gesture, Grip};
+use super::moves;
 use super::rows::Lane;
 use super::scene::Scene;
 use super::stand_in::new_chapters;
-use super::moves;
 use crate::document::{EditorPlace, draft_editor};
 use crate::kit::{self, icons};
 use crate::state::AppState;
@@ -154,12 +156,7 @@ fn column(state: &AppState, shown: Shown, width: f32, padding: f32) -> El {
         .key("rows")
         .w_full()
         .growth(GrowthSpec::default())
-        .virtual_rows_key_with(
-            count,
-            80.0,
-            move |_: &AppState, at, emit| emit(&named.rows[at].key),
-            move |state: &AppState, at| card::place(state, &shown, at),
-        )
+        .virtual_rows_key_with(count, 80.0, move |_: &AppState, at, emit| emit(&named.rows[at].key), move |state: &AppState, at| card::place(state, &shown, at))
         .virtual_row_estimates(move |_: &AppState, at| expected.estimates[at])
         .virtual_rows_version(keys)
         .virtual_row_estimates_version(estimates);

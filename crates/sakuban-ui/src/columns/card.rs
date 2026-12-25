@@ -131,11 +131,8 @@ fn actions(state: &AppState, look: &'static Look, section: &Section) -> El {
     let reference = section.reference.clone();
     let run = kit::icon_button(look, "run", &icons::PLAY, "Run this section").small().tip("Run this section (R)").shortcut(shortcut_key("run"));
     let edit = kit::icon_button(look, "edit", &icons::PENCIL, "Edit this section").small().tip("Edit (Enter)").shortcut(shortcut_key("edit"));
-    let more = kit::icon_button(look, "more", &icons::ELLIPSIS, "More actions")
-        .small()
-        .lit(state.popup_open(SECTION_ACTIONS))
-        .shortcut(shortcut_key("more"))
-        .el();
+    let more =
+        kit::icon_button(look, "more", &icons::ELLIPSIS, "More actions").small().lit(state.popup_open(SECTION_ACTIONS)).shortcut(shortcut_key("more")).el();
     row()
         .key("actions")
         .center_y()
@@ -143,7 +140,7 @@ fn actions(state: &AppState, look: &'static Look, section: &Section) -> El {
         .mr(-6.0)
         .child(run.on_press(|state, tx| store::open_margin(state, tx, Some(MarginTab::Runs))).el())
         .child(edit.on_press(move |state, tx| store::start_editing(state, tx, &reference)).el())
-        .child(kit::menu(look, state, SECTION_ACTIONS, more, Align::End, section_menu(state, section)))
+        .child(kit::menu(look, state, SECTION_ACTIONS, more, Align::End, section_menu(look, section)))
 }
 
 fn keys(look: &'static Look) -> El {
@@ -201,7 +198,16 @@ fn head(state: &AppState, shown: &Shown, section: &Section, ink: Color, badge: R
         .children(status)
         .children((badge.count > 0).then(|| runs(look, section, badge, ink)))
         .children((selected && movable).then(|| actions(state, look, section)));
-    let head = row().key("head").role("group").w_full().gap(8.0).pt(11.2).pl(20.0).pr(16.8).child(col().role("heading").grow(1.0).flex_basis(0.0).min_w(0.0).child(title)).child(meta);
+    let head = row()
+        .key("head")
+        .role("none")
+        .w_full()
+        .gap(8.0)
+        .pt(11.2)
+        .pl(20.0)
+        .pr(16.8)
+        .child(col().role("heading").grow(1.0).flex_basis(0.0).min_w(0.0).child(title))
+        .child(meta);
     if !movable {
         return head;
     }

@@ -135,7 +135,7 @@ impl Context {
             spec_dir: config.spec_dir.clone(),
             spec_path: normal(&root.join(&config.spec_dir)),
             data_dir: root.join(".sakuban"),
-            worktree_dir: user.worktree_root.clone().unwrap_or_else(|| home.join("worktrees")).join(&slug),
+            worktree_dir: normal(&user.worktree_root.clone().unwrap_or_else(|| home.join("worktrees")).join(&slug)),
             state_dir: home.join("state").join(&slug),
             scripts: scripts_for(&user, &root),
             memory: Arc::default(),

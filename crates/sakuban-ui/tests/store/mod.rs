@@ -1,4 +1,6 @@
+mod chapters;
 mod edit_session;
+mod editing;
 mod format;
 mod history;
 mod leaving;
@@ -6,8 +8,10 @@ mod legacy;
 mod opening;
 mod pictures;
 mod polling;
+mod proposals;
 mod queue;
 mod resource;
+mod run_actions;
 mod runs;
 mod section_draft;
 mod sections;

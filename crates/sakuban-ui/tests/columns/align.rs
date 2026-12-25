@@ -42,9 +42,8 @@ fn selecting_a_card_brings_its_relatives_into_line_with_it_and_its_column_to_the
 fn every_selection_ends_in_line_whatever_the_heights_of_the_cards() {
     Chance::each(6, |chance| {
         let mut chapter = |name: &str| {
-            let sections = chance.many(8, 22, |chance| {
-                format!("{} {name} {}\n\n{}\n", "#".repeat(chance.between(2, 4)), chance.words(1, 2), chance.words(0, 160))
-            });
+            let sections =
+                chance.many(8, 22, |chance| format!("{} {name} {}\n\n{}\n", "#".repeat(chance.between(2, 4)), chance.words(1, 2), chance.words(0, 160)));
             format!("# {name}\n\n{}", sections.concat())
         };
         let (one, two) = (chapter("One"), chapter("Two"));
@@ -58,7 +57,7 @@ fn every_selection_ends_in_line_whatever_the_heights_of_the_cards() {
             let [_, top, _, height] = window.view_of(spec.section(&reference).unwrap().depth);
             assert!(shown[1] < top + height && shown[1] + shown[3] > top, "{reference} is out of sight at {shown:?}");
             let depth = spec.section(&reference).unwrap().depth;
-            let (offset, goal) = wanted(&window, &[reference.clone()], window.furthest(depth), depth);
+            let (offset, goal) = wanted(&window, std::slice::from_ref(&reference), window.furthest(depth), depth);
             assert!(near(offset, goal), "{reference} is at {offset}, not at {goal}");
             assert!(window.app.state.columns_ui.is_aligned());
         }

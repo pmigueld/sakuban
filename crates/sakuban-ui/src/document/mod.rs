@@ -10,7 +10,7 @@ mod stand_in;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use rune::{Cx, El, GrowthSpec, ScrollPos, ScrollSpec, ScrollSource, Shadow, TextStyle, Tx, col, el, row, text};
+use rune::{Cx, El, GrowthSpec, ScrollPos, ScrollSource, ScrollSpec, Shadow, TextStyle, Tx, col, el, row, text};
 use rune_kit::ScrollBarStyle;
 use sakuban_core::{Chapter, LineageStep};
 
@@ -27,7 +27,7 @@ use crate::theme::Look;
 use links::Links;
 use reveal::{DOCUMENT, tell};
 use rows::{Kept, rule_key, viewed_section};
-use section::{Mark, SIDE, prose, section_block};
+use section::{Draw, Mark, SIDE, prose, section_block};
 
 const ROWS: &str = "document-rows";
 const ESTIMATE: f32 = 140.0;
@@ -70,8 +70,12 @@ pub fn follow(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if matches!(state.document_ui.reveal, Reveal::Asked { .. }) {
         tell(state, tx, RevealEvent::Drawn);
     }
-    let menu = state.popup_open(SECTION_ACTIONS);
-    let menu_opened = menu && !std::mem::replace(&mut state.document_ui.menu, menu);
+    let (menu, was_open) = (state.popup_open(SECTION_ACTIONS), state.document_ui.menu);
+    state.document_ui.menu = menu;
+    let menu_opened = menu && !was_open;
+    if was_open && !menu && state.editing.is_none() && !state.any_popup_open() && tx.focused().is_none_or(|key| key == section::MORE) {
+        focus_selected(state, tx);
+    }
     let scrolled = state.document_ui.shown.replace(state.scroll_nonce) != Some(state.scroll_nonce) && state.scroll_nonce != 0;
     let selected = || state.selected.as_deref().map(section_key);
     let edited = match &state.document_ui.edited {
@@ -113,20 +117,16 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let look = state.look(cx);
     let (_, window) = cx.window_size();
     let rows = state.document_ui.rows.of(state);
-    let (marks, lit) = (marks(state), lit(state));
     let (count, revision) = (rows.rows.len(), rows.revision);
+    let drawn = Draw { look, revision, marks: marks(state), lit: lit(state) };
     let named = Rc::clone(&rows);
     let list = col()
         .key(ROWS)
         .w_full()
         .growth(GrowthSpec::default())
         .instant_changes()
-        .virtual_rows(
-            count,
-            ESTIMATE,
-            move |_: &AppState, at| named.keys[at].clone().into(),
-            move |state: &AppState, at| draw(state, look, &rows.rows[at], &marks, lit.as_ref()),
-        )
+        .selection_group(true)
+        .virtual_rows(count, ESTIMATE, move |_: &AppState, at| named.keys[at].clone().into(), move |state: &AppState, at| draw(state, &drawn, &rows.rows[at]))
         .virtual_rows_version(revision);
     let sheet = col()
         .key("sheet")
@@ -171,16 +171,15 @@ fn scrolled(state: &mut AppState, at: ScrollPos, tx: &mut Tx) {
     });
 }
 
-fn draw(state: &AppState, look: &'static Look, row: &DocumentRow, marks: &HashMap<String, Mark>, lit: Option<&HashSet<String>>) -> El {
+fn draw(state: &AppState, draw: &Draw, row: &DocumentRow) -> El {
+    let look = draw.look;
     let chapter = |key: &str| state.spec.chapter(key);
     match row {
         DocumentRow::Rule { chapter: key, first } => chapter(key).map_or_else(el, |chapter| rule(state, look, chapter, *first)),
         DocumentRow::Preamble { chapter: key } => {
-            col().w_full().px(SIDE).pb(8.0).children(chapter(key).map(|chapter| prose(state, look, key, &chapter.preamble)))
+            col().w_full().px(SIDE).pb(8.0).children(chapter(key).map(|chapter| prose(state, draw, key, &chapter.preamble)))
         }
-        DocumentRow::Section { reference } => state.spec.section(reference).map_or_else(el, |section| {
-            section_block(state, look, section, marks.get(reference).copied(), lit.is_some_and(|lit| !lit.contains(reference)))
-        }),
+        DocumentRow::Section { reference } => state.spec.section(reference).map_or_else(el, |section| section_block(state, draw, section)),
         DocumentRow::Empty { chapter: key } => {
             let added = key.clone();
             let add = kit::button(look, "add-section", "Add a section").small().icon(&icons::PLUS);

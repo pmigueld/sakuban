@@ -174,6 +174,7 @@ fn the_selected_card_offers_its_controls_by_name_and_none_when_reading() {
     for control in controls {
         assert_eq!(names.iter().filter(|name| *name == control).count(), 1, "{control} among {names:?}");
     }
+    assert!(!names.contains(&String::new()), "every button says what it does: {names:?}");
     assert!(window.within("01-one#beta", "keys").is_some());
     assert!(window.within("01-one#beta", "grip").is_some());
     reads(&mut window);
@@ -226,7 +227,7 @@ fn more_actions_opens_the_menu_of_the_section() {
 
 #[test]
 fn a_card_shows_its_status_and_its_runs_and_the_runs_open_beside_it() {
-    let source = "# Engine\n\nHow.\n\n## Runs\n\nA run.\n\n<!-- section:id=\"runs\" status=\"done\" -->\n\n## Agents\n\nWho.\n";
+    let source = "# Engine\n\nHow.\n\n## Runs\n<!-- section:id=\"runs\" status=\"done\" -->\n\nA run.\n\n## Agents\n\nWho.\n";
     let fake = Fake::desktop(&[("01-engine.md", source)]).with_runs(vec![run("one"), finished_run("two")]);
     let mut window = open_over(fake, WINDOW_SIZE);
     window.choose("01-engine#agents");
@@ -244,8 +245,12 @@ fn a_card_shows_its_status_and_its_runs_and_the_runs_open_beside_it() {
 fn the_trail_names_the_way_to_the_selection_and_leads_back_along_it() {
     let mut window = open(&chapters());
     window.choose("01-one#deep");
-    let steps: Vec<(String, bool)> =
-        window.all().into_iter().filter(|seen| seen.key.starts_with("step-")).map(|seen| (seen.name.clone(), window.current().contains(&format!("trail/{}", seen.key)))).collect();
+    let steps: Vec<(String, bool)> = window
+        .all()
+        .into_iter()
+        .filter(|seen| seen.key.starts_with("step-"))
+        .map(|seen| (seen.name.clone(), window.current().contains(&format!("trail/{}", seen.key))))
+        .collect();
     assert_eq!(steps, [("One".into(), false), ("Alpha".into(), false), ("Deep".into(), true)]);
     assert_eq!(window.see("trail").name, "Path to the selected section");
     let at = window.middle_of("step-1");

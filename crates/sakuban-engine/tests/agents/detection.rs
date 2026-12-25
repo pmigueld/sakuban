@@ -16,21 +16,20 @@ use crate::files::support::Folder;
 
 const CHILD: &str = "SAKUBAN_TEST_SCENARIO";
 
-fn replaced(value: &Value, from: &str, to: &str) -> Value {
+pub fn replaced(value: &Value, from: &str, to: &str) -> Value {
     serde_json::from_str(&value.to_string().replace(from, to)).unwrap()
 }
 
-fn in_a_process_of_its_own(name: &str, folder: &Path, scenario: &Value, env: &BTreeMap<String, String>) -> Value {
+pub fn in_a_process_of_its_own(name: &str, folder: &Path, scenario: &Value, env: &BTreeMap<String, String>) -> Value {
     fs::write(folder.join("scenario.json"), scenario.to_string()).unwrap();
-    let test = format!("agents::detection::{name}");
     let mut child = Command::new(std::env::current_exe().unwrap());
-    child.args([&test, "--exact", "--include-ignored"]).env_clear().envs(env).env(CHILD, folder).stdin(Stdio::null());
+    child.args([&format!("agents::{name}"), "--exact", "--include-ignored"]).env_clear().envs(env).env(CHILD, folder).stdin(Stdio::null());
     let done = child.output().unwrap();
     assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stdout));
     serde_json::from_str(&fs::read_to_string(folder.join("answer.json")).unwrap()).unwrap()
 }
 
-fn as_the_child(work: impl FnOnce(&Path, &Value) -> Value) {
+pub fn as_the_child(work: impl FnOnce(&Path, &Value) -> Value) {
     let Some(folder) = std::env::var_os(CHILD).map(PathBuf::from) else { return };
     let scenario = serde_json::from_str(&fs::read_to_string(folder.join("scenario.json")).unwrap()).unwrap();
     fs::write(folder.join("answer.json"), work(&folder, &scenario).to_string()).unwrap();
@@ -110,7 +109,7 @@ fn agents_are_detected_with_the_same_calls_answers_and_refusals() {
         if scenario["path"] != "none" {
             env.insert("PATH".into(), scenario["path"].as_str().unwrap_or("<here>/bin").replace("<here>", &here));
         }
-        let said = in_a_process_of_its_own("a_scenario", folder.path(), &replaced(scenario, "<here>", &here), &env);
+        let said = in_a_process_of_its_own("detection::a_scenario", folder.path(), &replaced(scenario, "<here>", &here), &env);
         let state = PathBuf::from(said["state"].as_str().unwrap());
         let mode = fs::metadata(&state).ok().map(|found| found.permissions().mode() & 0o777);
         let new = json!({ "answers": said["answers"], "calls": calls(folder.path()), "stateMode": mode });
@@ -143,7 +142,7 @@ fn a_program_is_looked_for_on_the_path_it_is_given() {
 fn an_agent_inherits_everything_but_the_marks_of_a_parent_agent() {
     let golden = read("agents-detection.json");
     let (inherited, folder) = (&golden["inherited"], Folder::new());
-    let mut env = strings(&in_a_process_of_its_own("an_inherited_environment", folder.path(), inherited, &strings(&inherited["given"])));
+    let mut env = strings(&in_a_process_of_its_own("detection::an_inherited_environment", folder.path(), inherited, &strings(&inherited["given"])));
     env.retain(|key, _| inherited["given"].get(key).is_some());
     assert_eq!(json!(env), inherited["env"]);
 }

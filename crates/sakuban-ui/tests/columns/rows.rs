@@ -1,6 +1,6 @@
 use sakuban_core::{Section, SpecWorkspace, build_columns, with_child_slot};
-use sakuban_ui::columns::rows::{Lane, Row, RowKind, card_of, estimate, rows};
 use sakuban_ui::columns::card_key;
+use sakuban_ui::columns::rows::{Lane, Row, RowKind, card_of, estimate, rows};
 
 use super::canvas::chapters;
 use crate::support::{Chance, file};

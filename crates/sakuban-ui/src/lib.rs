@@ -35,7 +35,10 @@ const SCENES: &[kit::gallery::Scene] = &{
 };
 
 pub fn app(backend: Rc<dyn Backend>, inbox: Inbox) -> App<AppState> {
-    let mut spec = AppSpec::new("Sakuban", WINDOW_SIZE, AppState::for_scene, |state, cx| kit::root(state, cx, shell::view));
+    let mut spec = AppSpec::new("Sakuban", WINDOW_SIZE, AppState::for_scene, |state, cx| {
+        state.drawing();
+        kit::root(state, cx, shell::view)
+    });
     spec.min_size = Some((640.0, 420.0));
     spec.fonts = theme::fonts::FILES;
     spec.families = theme::fonts::FAMILIES;

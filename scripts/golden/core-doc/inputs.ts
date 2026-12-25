@@ -114,7 +114,7 @@ export const EDIT_PIECES = [
   ...EDIT_LINES,
   '',
   '',
-  ...DOCUMENT_LINES.filter((line) => !/^# (null|undefined)$/.test(line)),
+  ...DOCUMENT_LINES,
 ];
 
 export const DOCUMENT_OPENERS = [

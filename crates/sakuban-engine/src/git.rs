@@ -1,9 +1,12 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use sakuban_core::{GitState, RepositoryState};
+use sakuban_core::{ApiError, Commit, GitState};
 
 use crate::Fallible;
 use crate::context::Context;
+
+pub const COMMIT_FORMAT: &str = "%H%x1f%h%x1f%an%x1f%aI%x1f%s";
 
 pub const SAKUBAN_COMMIT_CONFIG: [&str; 4] = ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"];
 
@@ -13,6 +16,17 @@ pub enum RepoOperation {
     Rebase,
     CherryPick,
     Revert,
+}
+
+impl RepoOperation {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+            Self::CherryPick => "cherry-pick",
+            Self::Revert => "revert",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,10 +86,6 @@ pub fn spec_repo_path(_ctx: &Context, _repo: &RepoPaths) -> String {
     todo!()
 }
 
-pub fn repository_state(_ctx: &Context, _repo: Option<&RepoInfo>) -> Fallible<RepositoryState> {
-    todo!()
-}
-
 pub fn read_git_state(_ctx: &Context, _repo: Option<&RepoInfo>) -> Fallible<Option<GitState>> {
     todo!()
 }
@@ -85,5 +95,50 @@ pub fn commit_identity_env(_cwd: &Path) -> Fallible<Vec<(String, String)>> {
 }
 
 pub fn read_blobs(_cwd: &Path, _specs: &[String]) -> Fallible<Vec<Option<String>>> {
+    todo!()
+}
+
+pub fn git_is_missing(_error: &ApiError) -> bool {
+    todo!()
+}
+
+pub fn repo_info_uncached(_root: &Path) -> Fallible<Option<RepoInfo>> {
+    todo!()
+}
+
+pub fn existing_refs(_cwd: &Path, _refs: &[&str]) -> Fallible<BTreeSet<String>> {
+    todo!()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeadTree {
+    pub head: String,
+    pub tree: String,
+    pub branch: Option<String>,
+}
+
+pub fn head_tree_and_branch(_cwd: &Path) -> Fallible<HeadTree> {
+    todo!()
+}
+
+pub fn repository_mark(_root: &Path, _repo: Option<&RepoInfo>) -> String {
+    todo!()
+}
+
+pub fn worktree_status(_ctx: &Context) -> Fallible<Option<(RepoInfo, GitState)>> {
+    todo!()
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UserIdentity {
+    pub name: Option<String>,
+    pub email: Option<String>,
+}
+
+pub fn user_identity(_cwd: &Path) -> Fallible<UserIdentity> {
+    todo!()
+}
+
+pub fn parse_commit_line(_line: &str) -> Option<Commit> {
     todo!()
 }

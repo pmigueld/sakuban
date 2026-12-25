@@ -1,7 +1,6 @@
 use std::fs::{self, File, FileTimes};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
@@ -78,7 +77,7 @@ fn assert_links_resolve(ws: &Workspace) {
     let built = SpecWorkspace::build(&list_spec_files(&ws.ctx).unwrap(), None);
     for section in built.sections() {
         for link in &section.links {
-            assert!(!matches!(built.resolve_link(&section.chapter_key, link), ResolvedLink::Broken { .. }), "{link:?} in {}", section.reference);
+            assert!(!matches!(built.resolve_link(&section.chapter_key, link), ResolvedLink::Broken), "{link:?} in {}", section.reference);
         }
     }
 }
@@ -111,30 +110,36 @@ fn a_rename_that_only_changes_the_number_still_rewrites_the_names_that_carry_it(
     assert_links_resolve(&ws);
 }
 
+fn rename_amid_a_busy_program(ws: &Workspace) -> bool {
+    let done = AtomicBool::new(false);
+    let (busy, saving) = (ws.root.join("spec/02-b.md"), ws.root.join("spec/.saving"));
+    let result = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut count = 0;
+            while !done.load(Ordering::Relaxed) {
+                count += 1;
+                fs::write(&saving, format!("# B\n\n[[03-c]]\n\n{count}\n")).unwrap();
+                fs::rename(&saving, &busy).unwrap();
+            }
+        });
+        let result = rename_chapter(&ws.ctx, "03-c.md", "04-d.md");
+        done.store(true, Ordering::Relaxed);
+        result.unwrap()
+    });
+    assert_eq!(ws.read("spec/01-a.md"), "# A\n\n[[04-d]]\n");
+    let skipped = result.skipped == ["02-b.md"];
+    assert_eq!(paths(&result.rewritten), if skipped { vec!["01-a.md"] } else { vec!["01-a.md", "02-b.md"] });
+    assert!(!skipped || ws.read("spec/02-b.md").contains("[[03-c]]"));
+    skipped
+}
+
 #[test]
 fn a_rename_names_the_chapters_it_could_not_rewrite() {
-    let ws = Workspace::holding(&[("spec/01-a.md", "# A\n\n[[03-c]]\n"), ("spec/02-b.md", "# B\n\n[[03-c]]\n"), ("spec/03-c.md", "# C\n")]);
-    list_spec_files(&ws.ctx).unwrap();
-    let (stop, root) = (Arc::new(AtomicBool::new(false)), ws.root.clone());
-    let writer = std::thread::spawn({
-        let stop = stop.clone();
-        move || {
-            let mut count = 0;
-            while !root.join("spec/04-d.md").exists() && !stop.load(Ordering::Relaxed) {
-                count += 1;
-                fs::write(root.join("spec/02-b.md"), format!("# B\n\n[[03-c]]\n\n{count}\n")).unwrap();
-            }
-        }
+    let skipped = (0..40).any(|_| {
+        let files = [("spec/01-a.md", "# A\n\n[[03-c]]\n"), ("spec/02-b.md", "# B\n\n[[03-c]]\n"), ("spec/03-c.md", "# C\n")];
+        rename_amid_a_busy_program(&Workspace::without_repository(&files))
     });
-    let result = rename_chapter(&ws.ctx, "03-c.md", "04-d.md");
-    stop.store(true, Ordering::Relaxed);
-    writer.join().unwrap();
-    let result = result.unwrap();
-    assert_eq!(ws.read("spec/01-a.md"), "# A\n\n[[04-d]]\n");
-    let rewritten = paths(&result.rewritten).contains(&"02-b.md");
-    assert_ne!(rewritten, result.skipped.contains(&"02-b.md".to_owned()), "{result:?}");
-    let on_disk = ws.read("spec/02-b.md");
-    assert_eq!(on_disk.contains("[[04-d]]"), rewritten, "{on_disk}");
+    assert!(skipped, "a chapter that keeps changing is skipped sooner or later");
 }
 
 #[test]

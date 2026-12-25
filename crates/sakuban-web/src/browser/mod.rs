@@ -499,6 +499,9 @@ impl Worker {
         if opening != self.page.opening.get() {
             return self.page.trouble(texts::ANOTHER_IS_OPEN);
         }
+        if self.desk.is_none() && !read.imports.is_empty() {
+            self.open(None).await;
+        }
         let Some(desk) = &mut self.desk else { return self.page.trouble(texts::NOTHING_IS_OPEN) };
         let (mut outcome, event) = desk.take_in(read.imports).await;
         outcome.refused.extend(read.refused);

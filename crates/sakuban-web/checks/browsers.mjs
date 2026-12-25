@@ -171,6 +171,25 @@ async function keepsADocument(context, prepare, where) {
 }
 
 const checks = {
+  async 'import on the welcome page uses the browser document'({ context, engine }) {
+    if (engine !== 'chromium') return 'only Chromium has a folder chooser';
+    const tab = await Tab.open(context, withAPickedFolder);
+    await tab.opened();
+    await tab.click('chooseFolder');
+    await tab.opened();
+    await tab.page.addInitScript(() => { FileSystemHandle.prototype.queryPermission = async () => 'prompt'; });
+    await tab.load(() => tab.page.reload());
+    const waiting = await tab.until((message) => message.host, 'the list of folders');
+    assert.equal(waiting.host.open, null);
+    const chooser = tab.page.waitForEvent('filechooser');
+    await tab.click('import');
+    await (await chooser).setFiles({ name: 'a.md', mimeType: 'text/markdown', buffer: Buffer.from(ODD) });
+    const first = await tab.until((message) => message.host, 'the newly opened document');
+    assert.equal(first.host.open, 'In this browser');
+    assert.equal((await tab.files())['a.md'].content, ODD);
+    return tab;
+  },
+
   async 'pictures respect the protocol, privacy, timeout and byte limit'({ context }) {
     const tab = await Tab.open(context);
     await tab.opened();

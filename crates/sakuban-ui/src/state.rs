@@ -2,18 +2,20 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rune::{Cx, El, Tx, Waker};
+use rune::{Cx, El, TextEdit, Tx, Waker};
 use sakuban_core::{
-    AgentInfo, ApiError, ApiResult, GitState, IncomingEntry, ProposalDecision, Reply, Request, Run, RunEvent, RunScope, RunsAvailability, SpecFile,
+    AgentInfo, ApiError, ApiResult, GitState, IncomingEntry, ProposalDecision, Reply, Request, Run, RunEvent, RunMode, RunScope, RunsAvailability, SpecFile,
     SpecWorkspace,
 };
 
 use crate::backend::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Ticket};
-use crate::store::edit_session::EditSession;
+use crate::store::edit_queue::EditQueue;
+use crate::store::edit_session::{EditSession, Editing};
 use crate::store::history::EditHistory;
-use crate::{columns, compare, contents, document, incoming, margin, shell, theme};
+use crate::store::session::Session;
+use crate::{columns, compare, contents, document, incoming, margin, shell, store, theme};
 
-type Continuation = Box<dyn FnOnce(&mut AppState, &mut Tx, ApiResult)>;
+pub type Then<T> = Box<dyn FnOnce(&mut AppState, &mut Tx, T)>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
@@ -53,11 +55,12 @@ pub enum NoticeKind {
     Info,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
     pub id: u64,
     pub kind: NoticeKind,
     pub text: String,
+    pub until: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -90,6 +93,29 @@ pub enum Overlay {
     Shortcuts,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DraftField {
+    Title,
+    #[default]
+    Body,
+}
+
+impl DraftField {
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Title => "draft-title",
+            Self::Body => "draft-body",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct DraftFields {
+    pub title: TextEdit,
+    pub body: TextEdit,
+    pub last: DraftField,
+}
+
 pub struct AppState {
     pub backend: Rc<dyn Backend>,
     pub inbox: Inbox,
@@ -101,23 +127,28 @@ pub struct AppState {
     pub info: Option<WorkspaceInfo>,
     pub files: Vec<SpecFile>,
     pub spec: Arc<SpecWorkspace>,
-    pub backlinks: BTreeMap<String, Vec<String>>,
+    pub backlinks: Arc<BTreeMap<String, Vec<String>>>,
     pub git: Option<GitState>,
     pub runs: Vec<Arc<Run>>,
+    pub runs_read: u64,
     pub run_record: RunRecord,
     pub live_events: BTreeMap<String, Vec<RunEvent>>,
     pub runs_available: RunsAvailability,
+    pub run_mode: RunMode,
     pub agents: AgentDiscovery,
-    pub incoming: Option<Vec<IncomingEntry>>,
-    pub incoming_decisions: BTreeMap<String, BTreeMap<String, ProposalDecision>>,
+    pub incoming: Option<Arc<Vec<IncomingEntry>>>,
+    pub incoming_decisions: Arc<BTreeMap<String, BTreeMap<String, ProposalDecision>>>,
     pub history: EditHistory,
     pub host: HostReply,
 
     pub view: View,
     pub layout: Layout,
     pub selected: Option<String>,
+    pub scroll_nonce: u64,
     pub viewed: Option<String>,
     pub editing: Option<EditSession>,
+    pub draft: DraftFields,
+    pub read_only: bool,
     pub contents_open: bool,
     pub margin_open: bool,
     pub margin_tab: MarginTab,
@@ -137,7 +168,12 @@ pub struct AppState {
     pub compare_ui: compare::State,
     pub incoming_ui: incoming::State,
 
-    waiting: BTreeMap<Ticket, Continuation>,
+    pub(crate) session: Session,
+    pub(crate) edits: EditQueue,
+    pub(crate) derived: store::derived::Derived,
+    pub(crate) next_notice: u64,
+    pub(crate) next_edit: u64,
+    waiting: BTreeMap<Ticket, Then<ApiResult>>,
     next_ticket: u64,
 }
 
@@ -160,6 +196,7 @@ impl Backend for NoBackend {
 impl AppState {
     pub fn new(backend: Rc<dyn Backend>, inbox: Inbox) -> Self {
         let capabilities = backend.capabilities();
+        let kept = store::preferences::Kept::read(backend.as_ref());
         Self {
             backend,
             inbox,
@@ -170,26 +207,31 @@ impl AppState {
             info: None,
             files: Vec::new(),
             spec: Arc::default(),
-            backlinks: BTreeMap::new(),
+            backlinks: Arc::default(),
             git: None,
             runs: Vec::new(),
+            runs_read: 0,
             run_record: RunRecord::default(),
             live_events: BTreeMap::new(),
-            runs_available: RunsAvailability { available: false, reason: None, blocker: None },
+            runs_available: RunsAvailability::default(),
+            run_mode: RunMode::default(),
             agents: AgentDiscovery::default(),
             incoming: None,
-            incoming_decisions: BTreeMap::new(),
+            incoming_decisions: Arc::default(),
             history: EditHistory::default(),
             host: HostReply::default(),
             view: View::default(),
-            layout: Layout::default(),
+            layout: kept.layout,
             selected: None,
+            scroll_nonce: 0,
             viewed: None,
             editing: None,
-            contents_open: true,
-            margin_open: true,
+            draft: DraftFields::default(),
+            read_only: kept.read_only,
+            contents_open: kept.contents_open,
+            margin_open: kept.margin_open,
             margin_tab: MarginTab::default(),
-            scope: RunScope::Slice,
+            scope: kept.scope,
             context_highlight: false,
             open_run: None,
             compare_ids: Vec::new(),
@@ -203,6 +245,11 @@ impl AppState {
             margin_ui: margin::State::default(),
             compare_ui: compare::State::default(),
             incoming_ui: incoming::State::default(),
+            session: Session::new(capabilities.agents),
+            edits: EditQueue::default(),
+            derived: store::derived::Derived::default(),
+            next_notice: 0,
+            next_edit: 0,
             waiting: BTreeMap::new(),
             next_ticket: 0,
         }
@@ -216,7 +263,25 @@ impl AppState {
         self.next_ticket += 1;
         let ticket = Ticket(self.next_ticket);
         self.waiting.insert(ticket, Box::new(then));
-        self.backend.send(ticket, request);
+        if self.capabilities.answers(&request) {
+            self.backend.send(ticket, request);
+        } else {
+            let refusal = ApiError::Unsupported("This copy of Sakuban cannot do that.".into());
+            self.inbox.push(Inbound::Reply { ticket, result: Err(refusal) });
+        }
+    }
+
+    pub fn waits_for_a_reply(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let mut changed = self.receive(tx);
+        changed |= store::expire_notices(self, now, tx);
+        for follow in [shell::follow, contents::follow, columns::follow, document::follow, margin::follow, compare::follow, incoming::follow] {
+            changed |= follow(self, now, tx);
+        }
+        changed
     }
 
     pub fn receive(&mut self, tx: &mut Tx) -> bool {
@@ -229,16 +294,26 @@ impl AppState {
                         then(self, tx, result);
                     }
                 }
-                Inbound::Event(event) => crate::store::handle_event(self, tx, event),
-                Inbound::Connected(connected) => self.connected = connected,
-                Inbound::Host(reply) => self.host = reply,
+                Inbound::Event(event) => store::receive_event(self, tx, event),
+                Inbound::Connected(connected) => store::set_connected(self, tx, connected),
+                Inbound::Host(reply) => store::host_answered(self, tx, reply),
             }
         }
         changed
     }
 
-    pub fn waits_for_a_reply(&self) -> bool {
-        !self.waiting.is_empty()
+    pub fn editing_ref(&self) -> Option<&str> {
+        match self.editing.as_ref().map(EditSession::what) {
+            Some(Editing::Section { reference }) => Some(reference),
+            _ => None,
+        }
+    }
+
+    pub fn raw_chapter_key(&self) -> Option<&str> {
+        match self.editing.as_ref().map(EditSession::what) {
+            Some(Editing::Chapter { key, .. }) => Some(key),
+            _ => None,
+        }
     }
 }
 

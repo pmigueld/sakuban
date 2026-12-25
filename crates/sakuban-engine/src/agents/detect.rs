@@ -6,8 +6,9 @@ use sakuban_core::{AgentInfo, AgentModel, ApiError, IsolationMode};
 
 use super::Remembered;
 use super::{AgentSpec, Detected, agent_specs};
-use crate::context::Context;
+use crate::context::{Context, normal};
 use crate::isolation::isolation_problem;
+use crate::parsers::js::cut;
 use crate::process::{Finished, Run};
 use crate::workspace::SpecMemory;
 use crate::{Fallible, failed};
@@ -33,7 +34,7 @@ pub fn find_executable(program: &str, path: Option<&str>) -> Option<PathBuf> {
     }
     let inherited = search_path();
     let folders = std::env::split_paths(path.unwrap_or(&inherited)).filter(|folder| !folder.as_os_str().is_empty());
-    folders.map(|folder| folder.join(program)).find(|file| is_executable(file))
+    folders.map(|folder| folder.join(program)).find(|file| is_executable(file)).map(|file| if file.is_absolute() { normal(&file) } else { file })
 }
 
 fn search_path() -> String {
@@ -143,7 +144,7 @@ pub fn list_agents(ctx: &Context) -> Fallible<Vec<AgentInfo>> {
 
 pub fn get_agent(ctx: &Context, id: &str) -> Fallible<Detected> {
     let spec = agent_specs(ctx).into_iter().find(|spec| spec.id == id);
-    let named: String = id.chars().take(60).collect();
+    let named = cut(id, 60).map_or_else(|| id.to_owned(), |(named, _)| named);
     let spec = spec.ok_or_else(|| ApiError::Invalid(format!("Unknown agent: {named}")))?;
     remembered(ctx, &spec)
 }

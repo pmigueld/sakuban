@@ -44,13 +44,17 @@ fn sandbox_not_ready_message(detail: &str) -> String {
 fn probe(program: &Path, args: &[&str], timeout: Duration) -> Result<(), String> {
     let mut run = Run::new(program, Path::new(".")).args(args).timeout(timeout);
     run.max_output = PROBE_OUTPUT;
-    let command = || format!("{} {}", program.display(), args.join(" "));
     let done = run.finish().map_err(|error| format!("{}: {error}", program.display()))?;
     if done.success() {
         return Ok(());
     }
     let said = done.error_text();
-    Err(said.split('\n').map(trim).find(|line| !line.is_empty()).map_or_else(|| format!("Command failed: {}", command()), str::to_owned))
+    Err(match said.split('\n').map(trim).find(|line| !line.is_empty()) {
+        Some(line) => line.to_owned(),
+        None if done.overflowed => "stdout maxBuffer length exceeded".into(),
+        None if said.is_empty() => format!("Command failed: {} {}", program.display(), args.join(" ")),
+        None => format!("Command failed: {} {}\n{said}", program.display(), args.join(" ")),
+    })
 }
 
 pub fn isolation_problem(ctx: &Context, mode: IsolationMode) -> Option<String> {
@@ -71,4 +75,24 @@ pub fn isolation_problem(ctx: &Context, mode: IsolationMode) -> Option<String> {
             }
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_to_get_docker_running_depends_on_the_system_as_before() {
+        let golden: serde_json::Value = serde_json::from_str(include_str!("../tests/golden/agents-detection.json")).unwrap();
+        for old in golden["docker"].as_array().unwrap() {
+            let system = match old["system"].as_str().unwrap() {
+                "darwin" => "macos",
+                "win32" => "windows",
+                same => same,
+            };
+            assert_eq!(missing_docker_message(system), old["missing"]);
+            assert_eq!(stopped_docker_message("", system), old["stopped"]);
+            assert_eq!(stopped_docker_message("why", system), old["detailed"]);
+        }
+    }
 }

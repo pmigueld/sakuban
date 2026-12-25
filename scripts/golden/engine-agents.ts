@@ -2,6 +2,7 @@
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { adapterCases } from './engine-agents/adapters.ts';
+import { detectionCases } from './engine-agents/detection.ts';
 import { parserCases } from './engine-agents/parsers.ts';
 
 const out = resolve(process.env.SAKUBAN_GOLDEN_DIR ?? join(import.meta.dirname, '../../crates/sakuban-engine/tests/golden'));
@@ -25,4 +26,8 @@ if (asked('adapters')) {
   const adapters = await adapterCases(scale);
   const counts = Object.values(adapters).map((cases) => (Array.isArray(cases) ? cases.length : 0));
   await write('agents-adapters.json', adapters, counts.reduce((sum, count) => sum + count, 0));
+}
+if (asked('detection')) {
+  const detection = await detectionCases();
+  await write('agents-detection.json', detection, detection.scenarios.length + detection.found.cases.length + 1 + detection.docker.length);
 }

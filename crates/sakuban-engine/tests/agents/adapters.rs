@@ -99,13 +99,13 @@ fn plan(plan: LaunchPlan) -> Value {
     json!({ "argv": line(plan.argv), "display": line(plan.display), "stdin": plan.stdin })
 }
 
-fn compare(what: &str, wrong: &mut Vec<String>, new: &Value, old: &Value) {
+pub fn compare(what: &str, wrong: &mut Vec<String>, new: &Value, old: &Value) {
     if new != old {
         wrong.push(format!("{what}\n  new {new}\n  old {old}"));
     }
 }
 
-fn none_wrong(wrong: &[String], count: usize) {
+pub fn none_wrong(wrong: &[String], count: usize) {
     assert!(wrong.is_empty(), "{} of {count} differ:\n{}", wrong.len(), wrong.iter().take(6).cloned().collect::<Vec<_>>().join("\n"));
 }
 

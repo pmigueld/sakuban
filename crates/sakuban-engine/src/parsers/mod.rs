@@ -1,4 +1,4 @@
-use sakuban_core::{RunEventKind, RunUsage};
+use sakuban_core::{RunEventKind, RunUsage, TokenCounts};
 
 use crate::context::ParserKind;
 
@@ -31,6 +31,13 @@ pub struct ParsedFailure {
     pub resets_at: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionRecord {
+    pub counts: Option<TokenCounts>,
+    pub turns: u64,
+    pub model: Option<String>,
+}
+
 pub trait AgentParser: Send {
     fn kind(&self) -> ParserKind;
     fn expects_terminal(&self) -> bool;
@@ -43,9 +50,13 @@ pub trait AgentParser: Send {
     fn terminal(&self) -> Option<&Terminal>;
     fn failure(&self) -> Option<&ParsedFailure>;
 
-    fn read_export(&mut self, _export: &str) -> bool {
+    fn read_export(&mut self, _export: &str, _since_ms: Option<i64>) -> bool {
         false
     }
+
+    fn apply_session_record(&mut self, _record: &SessionRecord) {}
+
+    fn forget_usage(&mut self) {}
 }
 
 pub fn create_parser(_kind: ParserKind) -> Box<dyn AgentParser> {

@@ -51,33 +51,42 @@ enum Piece<'a> {
     Conflict { base: Vec<&'a str>, mine: Vec<&'a str>, theirs: Vec<&'a str> },
 }
 
+const TRACE_LIMIT: usize = 1 << 25;
+
+struct TraceRow {
+    lowest: isize,
+    start: usize,
+}
+
+#[derive(Default)]
 struct Trace {
-    bits: Vec<u64>,
+    rows: Vec<TraceRow>,
+    added: Vec<u64>,
+    len: usize,
 }
 
 impl Trace {
-    fn place(edits: usize, diagonal: isize) -> (usize, u32) {
-        let at = edits * (edits + 1) / 2 + edits.wrapping_add_signed(diagonal) / 2;
-        (at / 64, (at % 64) as u32)
+    fn begin_row(&mut self, lowest: isize) {
+        self.rows.push(TraceRow { lowest, start: self.len });
     }
 
-    fn mark_added(&mut self, edits: usize, diagonal: isize) {
-        let (word, bit) = Self::place(edits, diagonal);
-        if self.bits.len() <= word {
-            self.bits.resize(word + 1, 0);
+    fn push(&mut self, added: bool) -> Option<()> {
+        if self.len == TRACE_LIMIT {
+            return None;
         }
-        self.bits[word] |= 1 << bit;
+        if self.len.is_multiple_of(64) {
+            self.added.push(0);
+        }
+        self.added[self.len / 64] |= u64::from(added) << (self.len % 64);
+        self.len += 1;
+        Some(())
     }
 
-    fn added(&self, edits: usize, diagonal: isize) -> bool {
-        let (word, bit) = Self::place(edits, diagonal);
-        self.bits.get(word).is_some_and(|bits| bits >> bit & 1 == 1)
-    }
-
-    fn steps(&self, edits: usize, mut diagonal: isize) -> Vec<DiffKind> {
-        let mut steps = Vec::with_capacity(edits);
-        for edit in (1..=edits).rev() {
-            if self.added(edit, diagonal) {
+    fn steps(&self, mut diagonal: isize) -> Vec<DiffKind> {
+        let mut steps = Vec::with_capacity(self.rows.len());
+        for row in self.rows.iter().rev() {
+            let at = row.start + diagonal.abs_diff(row.lowest) / 2;
+            if self.added[at / 64] >> (at % 64) & 1 == 1 {
                 steps.push(DiffKind::Added);
                 diagonal += 1;
             } else {
@@ -94,43 +103,38 @@ fn common<T: PartialEq>(old: &[T], new: &[T], from_old: usize, from_new: usize) 
     old[from_old..].iter().zip(&new[from_new..]).take_while(|(a, b)| a == b).count()
 }
 
-fn shortest_edits<T: PartialEq>(old: &[T], new: &[T]) -> Vec<DiffKind> {
-    let start = common(old, new, 0, 0);
-    if start == old.len() && start == new.len() {
-        return Vec::new();
-    }
+fn common_end<T: PartialEq>(old: &[T], new: &[T]) -> usize {
+    old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count()
+}
+
+fn shortest_edits<T: PartialEq>(old: &[T], new: &[T], start: usize) -> Option<Vec<DiffKind>> {
     let longest = old.len() + new.len();
-    let slot = |diagonal: isize| (longest + 1).wrapping_add_signed(diagonal);
-    let mut reached: Vec<Option<usize>> = vec![None; 2 * longest + 3];
+    let slot = |diagonal: isize| (new.len() + 1).wrapping_add_signed(diagonal);
+    let mut reached: Vec<Option<usize>> = vec![None; longest + 3];
     reached[slot(0)] = Some(start);
-    let mut trace = Trace { bits: Vec::new() };
+    let mut trace = Trace::default();
     let (mut lowest, mut highest) = (isize::MIN, isize::MAX);
 
     for edits in 1..=longest {
         let reach = edits as isize;
         let mut diagonal = lowest.max(-reach);
+        trace.begin_row(diagonal);
         while diagonal <= highest.min(reach) {
             let removing = reached[slot(diagonal - 1)].take().filter(|at| *at < old.len());
             let adding = reached[slot(diagonal + 1)].filter(|at| at.wrapping_add_signed(-diagonal) <= new.len());
-            let mut at_old = match (removing, adding) {
-                (None, None) => {
-                    reached[slot(diagonal)] = None;
-                    diagonal += 2;
-                    continue;
-                }
-                (Some(removing), Some(adding)) if removing >= adding => removing + 1,
-                (Some(removing), None) => removing + 1,
-                (_, Some(adding)) => {
-                    trace.mark_added(edits, diagonal);
-                    adding
-                }
+            let added = adding.is_some_and(|adding| removing.is_none_or(|removing| removing < adding));
+            trace.push(added)?;
+            let Some(mut at_old) = (if added { adding } else { removing.map(|at| at + 1) }) else {
+                reached[slot(diagonal)] = None;
+                diagonal += 2;
+                continue;
             };
             let mut at_new = at_old.wrapping_add_signed(-diagonal);
             let same = common(old, new, at_old, at_new);
             at_old += same;
             at_new += same;
             if at_old == old.len() && at_new == new.len() {
-                return trace.steps(edits, diagonal);
+                return Some(trace.steps(diagonal));
             }
             reached[slot(diagonal)] = Some(at_old);
             if at_old == old.len() {
@@ -152,10 +156,19 @@ pub fn diff_slices<T: PartialEq>(old: &[T], new: &[T]) -> Vec<DiffPart> {
         Some(last) if last.kind == kind => last.count += count,
         _ => parts.push(DiffPart { kind, count }),
     };
-    let mut at_old = common(old, new, 0, 0);
-    let mut at_new = at_old;
-    push(DiffKind::Same, at_old);
-    for step in shortest_edits(old, new) {
+    let start = common(old, new, 0, 0);
+    push(DiffKind::Same, start);
+    let one_side_is_used_up = start == old.len() || start == new.len();
+    let steps = if one_side_is_used_up { None } else { shortest_edits(old, new, start) };
+    let Some(steps) = steps else {
+        let end = common_end(&old[start..], &new[start..]);
+        push(DiffKind::Removed, old.len() - start - end);
+        push(DiffKind::Added, new.len() - start - end);
+        push(DiffKind::Same, end);
+        return parts;
+    };
+    let (mut at_old, mut at_new) = (start, start);
+    for step in steps {
         push(step, 1);
         match step {
             DiffKind::Added => at_new += 1,

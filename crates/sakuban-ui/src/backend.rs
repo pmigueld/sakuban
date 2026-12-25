@@ -76,12 +76,16 @@ pub struct HostReply {
     pub notice: Option<String>,
 }
 
+pub const PICTURE_BYTES: usize = 16 * 1024 * 1024;
+
 #[derive(Debug)]
 pub enum Inbound {
     Reply { ticket: Ticket, result: ApiResult },
     Event { opening: Opening, event: ServerEvent },
     Connected(bool),
     Host(HostReply),
+    Chosen(PathBuf),
+    Picture { url: String, result: Result<Vec<u8>, String> },
 }
 
 pub trait Backend {
@@ -95,6 +99,10 @@ pub trait Backend {
     }
 
     fn show_address(&self, _section: Option<&str>) {}
+
+    fn fetch_picture(&self, _url: &str) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Default)]

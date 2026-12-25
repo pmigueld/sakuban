@@ -54,6 +54,7 @@ import {
   FRAGMENT_SETS,
   PARSE_LINES,
   PATHS,
+  RETURN_LINES,
   ROOT,
   WORKSPACE_LINES,
   WORKSPACE_OPENERS,
@@ -421,6 +422,11 @@ function editGolden() {
     windowsEdits: batched(windows.map(edits)),
     relocations: batched(everyDocument(EDIT_LINES, 4).map((content) => digest(everyRelocation(parseDoc(content))))),
     windowsRelocations: batched(windows.map((chapter) => digest(everyRelocation(chapter)))),
+    returns: {
+      alphabet: RETURN_LINES,
+      edits: batched(everyDocument(RETURN_LINES, 3).map((content) => edits(parseDoc(content)))),
+      relocations: batched(everyDocument(RETURN_LINES, 3).map((content) => digest(everyRelocation(parseDoc(content))))),
+    },
     named: namedTexts().map(({ path, content }) => {
       const chapter = parseChapter({ path, content });
       return [chapter.sections.map((section) => digest(everyEdit(chapter, section))), digest(chapter.sections.length <= 8 ? everyRelocation(chapter) : someRelocations(chapter))];

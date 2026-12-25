@@ -1,7 +1,9 @@
+use std::cell::Cell;
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
 use sakuban_core::MergeChoice::{Both, Mine, Theirs};
-use sakuban_core::{DiffKind, MergeChoice, MergeConflict, MergeResult, diff_slices, hash_text, merge, resolve_merge};
+use sakuban_core::{DiffKind, DiffPart, MergeChoice, MergeConflict, MergeResult, diff_slices, hash_text, merge, resolve_merge};
 use serde_json::Value;
 
 use super::golden;
@@ -298,4 +300,59 @@ fn a_long_chapter_rewritten_from_end_to_end_still_merges() {
     let theirs = format!("{base}\nlast");
     assert_eq!(conflicts(&base, &mine, &base.replace("base 7\n", "their 7\n")).len(), 1);
     assert_eq!(merge(&base, &base.replace("base 7\n", "my 7\n"), &theirs), clean(&theirs.replace("base 7\n", "my 7\n")));
+}
+
+fn counted(parts: &[DiffPart]) -> Vec<(DiffKind, usize)> {
+    parts.iter().map(|part| (part.kind, part.count)).collect()
+}
+
+fn numbers(range: std::ops::Range<u32>) -> Vec<u32> {
+    range.collect()
+}
+
+#[test]
+fn a_hundred_thousand_lines_on_one_side_only_are_told_at_once() {
+    let (long, replaced) = (&numbers(0..100_000)[..], &numbers(200_000..300_000)[..]);
+    let limit = Duration::from_millis(100);
+    let cases = [
+        (&long[..0], long, vec![(DiffKind::Added, 100_000)]),
+        (long, &long[..0], vec![(DiffKind::Removed, 100_000)]),
+        (&long[..1], long, vec![(DiffKind::Same, 1), (DiffKind::Added, 99_999)]),
+        (long, &long[..1], vec![(DiffKind::Same, 1), (DiffKind::Removed, 99_999)]),
+        (&long[..1], replaced, vec![(DiffKind::Removed, 1), (DiffKind::Added, 100_000)]),
+    ];
+    for (old, new, expected) in cases {
+        let mut quickest = Duration::MAX;
+        for _ in 0..5 {
+            let start = Instant::now();
+            let parts = diff_slices(old, new);
+            quickest = quickest.min(start.elapsed());
+            assert_eq!(counted(&parts), expected);
+        }
+        println!("{} to {}: {quickest:?}", old.len(), new.len());
+        assert!(quickest < limit, "{} to {}: {quickest:?}", old.len(), new.len());
+    }
+}
+
+struct Watched<'a> {
+    line: u32,
+    looks: &'a Cell<usize>,
+}
+
+impl PartialEq for Watched<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.looks.set(self.looks.get() + 1);
+        self.line == other.line
+    }
+}
+
+#[test]
+fn two_long_texts_with_nothing_in_common_are_replaced_whole_between_their_common_ends() {
+    let looks = Cell::new(0);
+    let text = |middle: std::ops::Range<u32>| -> Vec<Watched<'_>> {
+        [numbers(0..3), numbers(middle), numbers(3..7)].concat().into_iter().map(|line| Watched { line, looks: &looks }).collect()
+    };
+    let parts = diff_slices(&text(100_000..112_000), &text(200_000..211_000));
+    assert_eq!(counted(&parts), [(DiffKind::Same, 3), (DiffKind::Removed, 12_000), (DiffKind::Added, 11_000), (DiffKind::Same, 4)]);
+    assert!(looks.get() < 40_000_000, "{} looks", looks.get());
 }

@@ -1,0 +1,190 @@
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+
+use js_sys::{Date, Math};
+use sakuban_core::Request;
+use sakuban_ui::{HostReply, Inbound, Inbox, Ticket};
+use wasm_bindgen::prelude::*;
+use web_sys::BroadcastChannel;
+
+use super::database::Folder;
+use super::files::Read;
+use super::js::window;
+use crate::leaving::{Leftover, from_store, to_store};
+use crate::queue::Queue;
+
+pub const THIS_BROWSER: &str = "browser";
+const OPEN_KEY: &str = "sakuban_open_document";
+const UNFINISHED_KEY: &str = "sakuban_unfinished:";
+const CHANNEL: &str = "sakuban";
+
+pub enum Job {
+    Answer(Ticket, Request),
+    Look,
+    Open(Option<Folder>),
+    Import(Read),
+    Export,
+}
+
+pub struct Page {
+    pub inbox: Inbox,
+    pub jobs: Queue<Job>,
+    pub unsaved: Cell<bool>,
+    pub folders: RefCell<Vec<Folder>>,
+    standing: RefCell<HostReply>,
+    document: RefCell<Option<String>>,
+    unfinished: RefCell<BTreeMap<Ticket, Leftover>>,
+    leaving: Cell<bool>,
+    channel: Option<BroadcastChannel>,
+    note_key: String,
+}
+
+impl Page {
+    pub fn new(inbox: Inbox) -> Self {
+        Self {
+            inbox,
+            jobs: Queue::default(),
+            unsaved: Cell::new(false),
+            folders: RefCell::default(),
+            standing: RefCell::default(),
+            document: RefCell::default(),
+            unfinished: RefCell::default(),
+            leaving: Cell::new(false),
+            channel: BroadcastChannel::new(CHANNEL).ok(),
+            note_key: format!("{UNFINISHED_KEY}{:x}{:x}", Date::now() as u64, (Math::random() * f64::from(u32::MAX)) as u32),
+        }
+    }
+
+    pub fn announce(&self, change: impl FnOnce(&mut HostReply)) {
+        let reply = {
+            let mut standing = self.standing.borrow_mut();
+            standing.problem = None;
+            standing.notice = None;
+            change(&mut standing);
+            standing.clone()
+        };
+        self.inbox.push(Inbound::Host(reply));
+    }
+
+    pub fn trouble(&self, text: impl Into<String>) {
+        self.announce(|reply| reply.problem = Some(text.into()));
+    }
+
+    pub fn document(&self) -> Option<String> {
+        self.document.borrow().clone()
+    }
+
+    pub fn is_open(&self, document: &str) -> bool {
+        self.document.borrow().as_deref() == Some(document)
+    }
+
+    pub fn opened(&self, document: &str) {
+        *self.document.borrow_mut() = Some(document.to_owned());
+        store(OPEN_KEY, document);
+    }
+
+    pub fn last_document() -> Option<String> {
+        stored(OPEN_KEY)
+    }
+
+    pub fn tell_other_tabs(&self) {
+        if let (Some(channel), Some(document)) = (&self.channel, self.document()) {
+            channel.post_message(&document.into()).ok();
+        }
+    }
+
+    pub fn hear_other_tabs(&self, listener: &js_sys::Function) {
+        if let Some(channel) = &self.channel {
+            channel.set_onmessage(Some(listener));
+        }
+    }
+
+    pub fn look_soon(&self) {
+        if !self.jobs.holds(|job| matches!(job, Job::Look)) {
+            self.jobs.push(Job::Look);
+        }
+    }
+
+    pub fn begin(&self, ticket: Ticket, request: &Request) {
+        if let (Request::WriteFile { path, content, base_hash }, Some(document)) = (request, self.document()) {
+            let leftover = Leftover { document, path: path.clone(), content: content.clone(), base_hash: base_hash.clone() };
+            self.unfinished.borrow_mut().insert(ticket, leftover);
+            self.note();
+        }
+    }
+
+    pub fn finish(&self, ticket: Ticket) {
+        if self.unfinished.borrow_mut().remove(&ticket).is_some() {
+            self.note();
+        }
+    }
+
+    pub fn leave(&self) {
+        self.leaving.set(true);
+        self.note();
+    }
+
+    pub fn stay(&self) {
+        self.leaving.set(false);
+        forget(&self.note_key);
+    }
+
+    fn note(&self) {
+        if !self.leaving.get() {
+            return;
+        }
+        let leftovers: Vec<Leftover> = self.unfinished.borrow().values().cloned().collect();
+        if leftovers.is_empty() {
+            forget(&self.note_key);
+        } else {
+            store(&self.note_key, &to_store(&leftovers));
+        }
+    }
+
+    pub fn take_leftovers(&self, document: &str) -> Vec<Leftover> {
+        let mut taken = Vec::new();
+        for key in keys().into_iter().filter(|key| key.starts_with(UNFINISHED_KEY) && *key != self.note_key) {
+            let (here, elsewhere): (Vec<_>, Vec<_>) =
+                from_store(&stored(&key).unwrap_or_default()).into_iter().partition(|leftover| leftover.document == document);
+            taken.extend(here);
+            if elsewhere.is_empty() {
+                forget(&key);
+            } else {
+                store(&key, &to_store(&elsewhere));
+            }
+        }
+        taken
+    }
+
+    pub fn keep_waiting(&self, leftovers: &[Leftover]) {
+        if !leftovers.is_empty() {
+            store(&format!("{UNFINISHED_KEY}waiting-{:x}", Date::now() as u64), &to_store(leftovers));
+        }
+    }
+}
+
+pub fn stored(key: &str) -> Option<String> {
+    window().local_storage().ok()??.get_item(key).ok()?
+}
+
+pub fn store(key: &str, value: &str) {
+    if let Ok(Some(storage)) = window().local_storage() {
+        storage.set_item(key, value).ok();
+    }
+}
+
+fn forget(key: &str) {
+    if let Ok(Some(storage)) = window().local_storage() {
+        storage.remove_item(key).ok();
+    }
+}
+
+fn keys() -> Vec<String> {
+    let Ok(Some(storage)) = window().local_storage() else { return Vec::new() };
+    (0..storage.length().unwrap_or(0)).filter_map(|at| storage.key(at).ok().flatten()).collect()
+}
+
+pub fn listen(target: &web_sys::EventTarget, name: &str, capture: bool, listener: impl Fn(web_sys::Event) + 'static) {
+    let listener = Closure::<dyn Fn(web_sys::Event)>::new(listener).into_js_value();
+    target.add_event_listener_with_callback_and_bool(name, listener.unchecked_ref(), capture).ok();
+}

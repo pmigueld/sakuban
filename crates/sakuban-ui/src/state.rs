@@ -15,7 +15,7 @@ use crate::store::edit_session::{EditSession, Editing};
 use crate::store::glance::Glance;
 use crate::store::history::EditHistory;
 use crate::store::session::Session;
-use crate::{columns, compare, contents, document, incoming, margin, shell, store, theme};
+use crate::{columns, compare, contents, document, incoming, kit, margin, shell, store, theme};
 
 pub type Then<T> = Box<dyn FnOnce(&mut AppState, &mut Tx, T)>;
 pub type Decisions = BTreeMap<String, BTreeMap<String, ProposalDecision>>;
@@ -163,6 +163,7 @@ pub struct AppState {
     pub notices: Vec<Notice>,
 
     pub theme: theme::State,
+    pub kit_ui: kit::State,
     pub shell_ui: shell::State,
     pub contents_ui: contents::State,
     pub columns_ui: columns::State,
@@ -204,6 +205,7 @@ impl AppState {
     pub fn new(backend: Rc<dyn Backend>, inbox: Inbox) -> Self {
         let capabilities = backend.capabilities();
         let kept = store::preferences::Kept::read(backend.as_ref());
+        let theme = theme::State::read(backend.as_ref());
         Self {
             backend,
             inbox,
@@ -244,7 +246,8 @@ impl AppState {
             compare_ids: Vec::new(),
             overlay: None,
             notices: Vec::new(),
-            theme: theme::State::default(),
+            theme,
+            kit_ui: kit::State::default(),
             shell_ui: shell::State::default(),
             contents_ui: contents::State::default(),
             columns_ui: columns::State::default(),
@@ -271,13 +274,13 @@ impl AppState {
     }
 
     pub fn call(&mut self, request: Request, then: impl FnOnce(&mut Self, &mut Tx, ApiResult) + 'static) {
-        self.ask(request, |state, tx, result| {
+        self.request(request, |state, tx, result| {
             state.view_answered = true;
             then(state, tx, result);
         });
     }
 
-    pub(crate) fn ask(&mut self, request: Request, then: impl FnOnce(&mut Self, &mut Tx, ApiResult) + 'static) {
+    pub(crate) fn request(&mut self, request: Request, then: impl FnOnce(&mut Self, &mut Tx, ApiResult) + 'static) {
         self.next_ticket += 1;
         let ticket = Ticket(self.next_ticket);
         self.waiting.insert(ticket, Box::new(then));
@@ -354,6 +357,7 @@ impl AppState {
         self.open_run = None;
         self.compare_ids.clear();
         self.overlay = None;
+        self.kit_ui = kit::State::default();
         self.contents_ui = contents::State::default();
         self.columns_ui = columns::State::default();
         self.document_ui = document::State::default();

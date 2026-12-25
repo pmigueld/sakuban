@@ -35,3 +35,25 @@ fn a_window_runs_the_whole_interface_over_the_same_fake() {
     window.settle();
     assert_eq!((window.app.state.selected.as_deref(), window.app.state.spec.sections().count()), (None, 1));
 }
+
+#[test]
+fn a_question_about_a_chapter_is_only_carried_out_on_the_text_it_was_asked_about() {
+    use sakuban_ui::kit::Question;
+
+    let mut window = Window::with(&[("01-shelf.md", CHAPTER), ("02-loans.md", "# Loans")]);
+    let ask = |state: &mut sakuban_ui::AppState, _: &mut rune::Tx| {
+        let delete = store::unless_changed(state, "01-shelf", |state, tx| store::delete_chapter(state, tx, "01-shelf"));
+        state.ask(Question::new("Delete this chapter?", "", "Delete", delete));
+    };
+    window.act(ask);
+    window.fake.change("01-shelf.md", "# Shelf\n\nA line that nobody saw.\n");
+    window.settle();
+    window.click("question-confirm");
+    assert!(window.fake.on_disk("01-shelf.md").is_some());
+    assert!(window.app.state.notices[0].text.starts_with("01-shelf.md changed while the question was open"));
+
+    window.act(ask);
+    window.click("question-confirm");
+    assert_eq!(window.fake.on_disk("01-shelf.md"), None);
+    assert!(window.app.state.spec.chapter("01-shelf").is_none());
+}

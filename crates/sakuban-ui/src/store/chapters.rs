@@ -11,7 +11,7 @@ use super::preferences::keep;
 use super::section_draft::title_text;
 use super::selection::{select, select_now};
 use super::sync::{load_runs_and_agents, reason_of};
-use crate::state::{AppState, NoticeKind, Then};
+use crate::state::{AppState, NoticeKind};
 
 pub fn suggest_chapter_path(state: &AppState, title: &str) -> String {
     let chapters = &state.spec.chapters;
@@ -42,7 +42,7 @@ pub(crate) fn write_chapter(
     let path = suggest_chapter_path(state, &title);
     let content = content.unwrap_or_else(|| new_chapter_content(&title));
     let request = Request::WriteFile { path: path.clone(), content, base_hash: None };
-    state.ask(request, move |state, tx, result| {
+    state.request(request, move |state, tx, result| {
         let outcome = match result {
             Ok(Reply::File(file)) => {
                 apply_files(state, tx, vec![file], &[]);
@@ -110,7 +110,7 @@ fn rename_settled(state: &mut AppState, key: String, mut target: String) {
     if target == chapter.path {
         return;
     }
-    state.ask(Request::RenameFile { from: chapter.path.clone(), to: target }, move |state, tx, result| match result {
+    state.request(Request::RenameFile { from: chapter.path.clone(), to: target }, move |state, tx, result| match result {
         Ok(Reply::Renamed { file, rewritten, skipped }) => {
             let now = chapter_key_of(&file.path);
             let sections = state.spec.chapter(&key).map(|chapter| chapter.sections.as_slice()).unwrap_or_default();
@@ -132,30 +132,21 @@ fn rename_settled(state: &mut AppState, key: String, mut target: String) {
 const NOT_RENAMED: &str = "The chapter could not be renamed";
 const NOT_DELETED: &str = "The chapter could not be deleted";
 
-pub fn ask_about_chapter(
-    state: &mut AppState,
-    tx: &mut Tx,
-    key: &str,
-    ask: impl FnOnce(&mut AppState, &mut Tx, Then<bool>),
-    then: impl FnOnce(&mut AppState, &mut Tx, bool) + 'static,
-) {
-    let key = key.to_owned();
-    let shown = state.spec.chapter(&key).cloned();
-    let answer = move |state: &mut AppState, tx: &mut Tx, agreed: bool| {
-        let same = shown.as_ref().is_none_or(|shown| state.spec.chapter(&key).is_some_and(|now| now.hash == shown.hash));
-        if let (true, false, Some(shown)) = (agreed, same, &shown) {
+pub fn unless_changed(state: &AppState, key: &str, then: impl Fn(&mut AppState, &mut Tx) + 'static) -> impl Fn(&mut AppState, &mut Tx) + 'static {
+    let shown = state.spec.chapter(key).cloned();
+    move |state, tx| match &shown {
+        Some(shown) if state.spec.chapter(&shown.key).is_none_or(|now| now.hash != shown.hash) => {
             let text =
                 format!("{} changed while the question was open, so nothing was removed. Look at it again, and ask again if you still mean it.", shown.path);
             notify(state, tx, NoticeKind::Info, text);
         }
-        then(state, tx, agreed && same);
-    };
-    ask(state, tx, Box::new(answer));
+        _ => then(state, tx),
+    }
 }
 
 pub fn delete_chapter(state: &mut AppState, _tx: &mut Tx, key: &str) {
     let Some(chapter) = state.spec.chapter(key).cloned() else { return };
-    state.ask(Request::DeleteFile { path: chapter.path.clone(), base_hash: chapter.hash.clone() }, move |state, tx, result| match result {
+    state.request(Request::DeleteFile { path: chapter.path.clone(), base_hash: chapter.hash.clone() }, move |state, tx, result| match result {
         Ok(_) => apply_files(state, tx, Vec::new(), std::slice::from_ref(&chapter.path)),
         Err(error) => notify(state, tx, NoticeKind::Error, reason_of(&error, NOT_DELETED)),
     });

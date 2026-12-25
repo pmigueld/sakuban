@@ -34,7 +34,7 @@ pub fn load_incoming(state: &mut AppState, _tx: &mut Tx) {
     if !state.capabilities.queue {
         return;
     }
-    state.ask(Request::Incoming, |state, _, result| {
+    state.request(Request::Incoming, |state, _, result| {
         if let Ok(Reply::Incoming(listing)) = result {
             apply_incoming(state, listing);
         }
@@ -152,12 +152,12 @@ fn perform(state: &mut AppState, tx: &mut Tx, effects: Effects<SessionEffect>) {
             SessionEffect::ShowConnected(connected) => state.connected = connected,
             SessionEffect::ShowOpening => state.phase = Phase::Loading,
             SessionEffect::ShowFailed(reason) => state.phase = Phase::Failed(reason),
-            SessionEffect::ReadSnapshot(attempt) => state.ask(Request::Workspace, move |state, tx, result| {
+            SessionEffect::ReadSnapshot(attempt) => state.request(Request::Workspace, move |state, tx, result| {
                 let read = |reply| if let Reply::Workspace(snapshot) = reply { Some(snapshot) } else { None };
                 let result = answer(result, read, "Could not load the workspace");
                 session(state, tx, SessionEvent::Snapshot { attempt, result });
             }),
-            SessionEffect::ReadRuns(attempt) => state.ask(Request::Runs, move |state, tx, result| {
+            SessionEffect::ReadRuns(attempt) => state.request(Request::Runs, move |state, tx, result| {
                 let result = answer(result, |reply| if let Reply::Runs(runs) = reply { Some(runs) } else { None }, NO_ANSWER);
                 session(state, tx, SessionEvent::Runs { attempt, result });
             }),
@@ -165,7 +165,7 @@ fn perform(state: &mut AppState, tx: &mut Tx, effects: Effects<SessionEffect>) {
                 if !matches!(state.agents, AgentDiscovery::Ready(_)) {
                     state.agents = AgentDiscovery::Loading;
                 }
-                state.ask(Request::Agents, move |state, tx, result| {
+                state.request(Request::Agents, move |state, tx, result| {
                     let read = |reply| if let Reply::Agents(agents) = reply { Some(agents) } else { None };
                     let result = answer(result, read, "The agent list could not be read.");
                     session(state, tx, SessionEvent::Agents { attempt, result });

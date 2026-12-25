@@ -370,6 +370,10 @@ pub fn split_ref(reference: &str) -> (String, Option<String>) {
     }
 }
 
+pub fn section_in_chapter<'a>(chapter: &'a Chapter, id: &str) -> Option<&'a Section> {
+    chapter.sections.iter().find(|section| section.id == id)
+}
+
 fn chapter_names(key: &str) -> [&str; 3] {
     let base = file_name(key);
     [key, base, without_number(base)]

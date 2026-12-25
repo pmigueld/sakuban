@@ -342,7 +342,7 @@ pub fn relocate_section(chapter: &Chapter, section: &Section, target: &Section, 
     let mut rest = spliced(&shifted, moved.clone(), "");
     if moved.end == shifted.len() {
         rest.truncate(without_last_breaks(&rest).len());
-        if ends_with_break && !is_blank(&rest) {
+        if ends_with_break {
             rest.push_str(eol);
         }
     }

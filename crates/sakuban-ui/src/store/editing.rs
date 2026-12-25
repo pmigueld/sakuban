@@ -1,0 +1,254 @@
+use rune::{TextEdit, Tx};
+use sakuban_core::{Eol, NEW_SECTION_TITLE, parse_heading_line, section_source, text::is_blank};
+
+use super::chapters::write_chapter;
+use super::edit_queue::{Change, Outcome};
+use super::edit_session::{Destination, EditEffect, EditEvent, EditPhase, EditSession, Editing, SaveOutcome, Writing};
+use super::files::close_orphaned_editing;
+use super::preferences::{READ_ONLY, keep};
+use super::run_actions::show_run;
+use super::section_draft::{SectionDraft, draft_source, first_chapter_source, open_section};
+use super::sections::replace_source;
+use super::selection::{select_now, show_layout};
+use super::writing::ask_edit;
+use crate::state::{AppState, DraftField, DraftFields, Layout};
+
+pub(crate) const GONE: &str = "That section no longer exists in the file on disk, so the change was not applied.";
+const CHANGED_MEANWHILE: &str = "This section changed on disk while you were editing. Copy what you wrote, discard, and edit again.";
+const CHAPTER_CHANGED_MEANWHILE: &str = "This chapter changed on disk while you were editing. Copy what you wrote, discard, and edit again.";
+
+pub fn start_editing(state: &mut AppState, tx: &mut Tx, reference: &str) {
+    if state.editing.is_some() {
+        if state.editing_ref() != Some(reference) {
+            edit(state, tx, EditEvent::Leave(Destination::Edit { reference: reference.into() }));
+        }
+        return;
+    }
+    let Some(source) = source_of(state, reference) else { return };
+    if state.selected.as_deref() != Some(reference) {
+        select_now(state, Some(reference), false);
+    }
+    open(state, tx, Editing::Section { reference: reference.into() }, open_section(&source).draft, source);
+}
+
+fn source_of(state: &AppState, reference: &str) -> Option<String> {
+    let section = state.spec.section(reference)?;
+    let chapter = state.spec.chapter(&section.chapter_key)?;
+    Some(section_source(chapter, section))
+}
+
+pub fn open_first_card(state: &mut AppState, tx: &mut Tx) {
+    if state.editing.is_none() && state.spec.chapters.is_empty() {
+        open(state, tx, Editing::FirstCard, SectionDraft::default(), String::new());
+    }
+}
+
+pub fn open_raw_chapter(state: &mut AppState, tx: &mut Tx, key: Option<&str>) {
+    if state.editing.is_some() {
+        let open = state.raw_chapter_key();
+        let destination = match key {
+            None if open.is_some() => Destination::Rest,
+            Some(key) if open != Some(key) => Destination::Chapter { key: key.into() },
+            _ => return,
+        };
+        edit(state, tx, EditEvent::Leave(destination));
+        return;
+    }
+    let Some(chapter) = key.and_then(|key| state.spec.chapter(key)).cloned() else { return };
+    if state.layout != Layout::Page {
+        show_layout(state, tx, Layout::Page);
+    }
+    let inside = state.selected.as_ref().and_then(|reference| state.spec.section(reference)).is_some_and(|section| section.chapter_key == chapter.key);
+    if let (Some(first), false) = (chapter.sections.first(), inside) {
+        select_now(state, Some(&first.reference), true);
+    }
+    let what = Editing::Chapter { key: chapter.key.clone(), base_hash: chapter.hash.clone() };
+    open(state, tx, what, SectionDraft { title: String::new(), body: chapter.content.to_string() }, String::new());
+}
+
+fn open(state: &mut AppState, tx: &mut Tx, what: Editing, draft: SectionDraft, source: String) {
+    let raw = matches!(what, Editing::Chapter { .. });
+    let field = if !raw && (draft.title.is_empty() || draft.title == NEW_SECTION_TITLE) { DraftField::Title } else { DraftField::Body };
+    let mut title = TextEdit::new(draft.title.as_str());
+    title.set_selection(0, draft.title.len());
+    let mut body = TextEdit::new(draft.body.as_str());
+    body.set_caret(if raw { 0 } else { draft.body.len() });
+    state.draft = DraftFields { title, body, last: field };
+    state.editing = Some(EditSession::new(what, draft, state.attempts).written_from(source));
+    tx.focus_when_shown(field.key(), true);
+}
+
+pub fn edit(state: &mut AppState, tx: &mut Tx, event: EditEvent) {
+    let Some(session) = &mut state.editing else { return };
+    let before = session.phase().clone();
+    let effects = session.on(event);
+    state.attempts = session.seq();
+    let now = session.phase().clone();
+    if now != before {
+        show_phase(state, tx, &before, &now);
+    }
+    for effect in effects {
+        match effect {
+            EditEffect::Save { attempt, draft } => save(state, tx, draft, move |state, tx, outcome| {
+                edit(state, tx, EditEvent::Answered { attempt, outcome });
+                close_orphaned_editing(state, tx);
+            }),
+            EditEffect::Ended => {
+                state.editing = None;
+                state.draft = DraftFields::default();
+            }
+            EditEffect::Depart(destination) => depart(state, tx, destination),
+        }
+    }
+    if matches!(before, EditPhase::Saving { .. }) && !matches!(now, EditPhase::Saving { .. }) {
+        for then in std::mem::take(&mut state.settling) {
+            then(state, tx, now == EditPhase::Closed);
+        }
+    }
+}
+
+fn show_phase(state: &mut AppState, tx: &mut Tx, before: &EditPhase, now: &EditPhase) {
+    let field = match (before, now) {
+        (_, EditPhase::Writing(Writing::Untitled)) => DraftField::Title,
+        (EditPhase::Writing(Writing::ConfirmingDiscard), EditPhase::Writing(Writing::Open)) => state.draft.last,
+        (EditPhase::Saving { .. }, EditPhase::Writing(_)) => state.draft.last,
+        _ => return,
+    };
+    restore_fields(state);
+    state.draft.last = field;
+    tx.focus_when_shown(field.key(), true);
+}
+
+fn restore_fields(state: &mut AppState) {
+    let Some(session) = &state.editing else { return };
+    let SectionDraft { title, body } = session.draft();
+    if state.draft.title.text != *title {
+        state.draft.title.replace_text(title.as_str());
+    }
+    if state.draft.body.text != *body {
+        state.draft.body.replace_text(body.as_str());
+    }
+}
+
+pub fn draft_changed(state: &mut AppState, tx: &mut Tx) {
+    let Some(session) = &state.editing else { return };
+    if session.is_saving() {
+        restore_fields(state);
+        return;
+    }
+    let title = (state.draft.title.text != session.draft().title).then(|| state.draft.title.text.clone());
+    let body = (state.draft.body.text != session.draft().body).then(|| state.draft.body.text.clone());
+    if let Some(title) = title {
+        state.draft.last = DraftField::Title;
+        edit(state, tx, EditEvent::Title(title));
+    }
+    if let Some(body) = body {
+        state.draft.last = DraftField::Body;
+        edit(state, tx, EditEvent::Body(body));
+    }
+}
+
+fn depart(state: &mut AppState, tx: &mut Tx, destination: Destination) {
+    match destination {
+        Destination::Section { reference, scroll } => select_now(state, reference.as_deref(), scroll),
+        Destination::Edit { reference } => start_editing(state, tx, &reference),
+        Destination::Chapter { key } => open_raw_chapter(state, tx, Some(&key)),
+        Destination::View(view) => state.view = view,
+        Destination::Layout(layout) => show_layout(state, tx, layout),
+        Destination::Run { id } => show_run(state, &id),
+        Destination::Rest => {}
+    }
+}
+
+pub fn settle_editing(state: &mut AppState, tx: &mut Tx, then: impl FnOnce(&mut AppState, &mut Tx, bool) + 'static) {
+    edit(state, tx, EditEvent::Leave(Destination::Rest));
+    match &state.editing {
+        Some(session) if session.is_saving() => state.settling.push(Box::new(then)),
+        left => {
+            let closed = left.is_none();
+            then(state, tx, closed);
+        }
+    }
+}
+
+pub fn set_read_only(state: &mut AppState, tx: &mut Tx, read_only: bool) {
+    if !read_only {
+        keep_read_only(state, tx, false);
+        return;
+    }
+    settle_editing(state, tx, |state, tx, closed| {
+        if closed {
+            keep_read_only(state, tx, true);
+        }
+    });
+}
+
+fn keep_read_only(state: &mut AppState, tx: &mut Tx, read_only: bool) {
+    state.read_only = read_only;
+    keep(state, tx, READ_ONLY, read_only.to_string());
+}
+
+fn save(state: &mut AppState, tx: &mut Tx, draft: SectionDraft, then: impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static) {
+    let Some(session) = &state.editing else { return };
+    match session.what().clone() {
+        Editing::Section { reference } => {
+            let base = session.source().to_owned();
+            let source = draft_source(&open_section(&base), &draft);
+            save_section_source(state, tx, &reference, &base, &source, then);
+        }
+        Editing::FirstCard => {
+            let source = first_chapter_source(&draft);
+            write_chapter(state, tx, &draft.title, Some(source), then);
+        }
+        Editing::Chapter { key, base_hash } => save_raw_chapter(state, tx, key, base_hash, draft.body, then),
+    }
+}
+
+pub fn save_section_source(
+    state: &mut AppState,
+    tx: &mut Tx,
+    reference: &str,
+    base_source: &str,
+    source: &str,
+    then: impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static,
+) {
+    let refusal = match source.lines().find(|line| !is_blank(line)) {
+        None => Some("A section needs its heading. To remove the section, use Delete."),
+        Some(line) if parse_heading_line(line).is_none() => Some("A section needs a heading on its first line."),
+        Some(_) => None,
+    };
+    if let Some(reason) = refusal {
+        then(state, tx, SaveOutcome::Refused(Some(reason.into())));
+        return;
+    }
+    let Some((key, edit)) = replace_source(reference, base_source, source) else {
+        then(state, tx, SaveOutcome::Refused(Some(GONE.into())));
+        return;
+    };
+    ask_edit(state, tx, key, edit, |state, tx, outcome| then(state, tx, saved(outcome, CHANGED_MEANWHILE)));
+}
+
+fn save_raw_chapter(
+    state: &mut AppState,
+    tx: &mut Tx,
+    key: String,
+    base_hash: String,
+    content: String,
+    then: impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static,
+) {
+    let edit = move |chapter: &sakuban_core::Chapter| {
+        let whole = chapter.eol == Eol::CrLf && chapter.content.matches('\n').count() == chapter.content.matches("\r\n").count();
+        let content = if whole { content.replace("\r\n", "\n").replace('\n', "\r\n") } else { content.clone() };
+        if chapter.hash == base_hash || *chapter.content == *content { Change::write(content) } else { Change::Stale }
+    };
+    ask_edit(state, tx, key, edit, |state, tx, outcome| then(state, tx, saved(outcome, CHAPTER_CHANGED_MEANWHILE)));
+}
+
+fn saved(outcome: Outcome, stale: &str) -> SaveOutcome {
+    match outcome {
+        Outcome::Written { .. } => SaveOutcome::Saved,
+        Outcome::Stale => SaveOutcome::Refused(Some(stale.into())),
+        Outcome::Stopped(reason) | Outcome::Refused(reason) => SaveOutcome::Refused(Some(reason)),
+        Outcome::Missing => SaveOutcome::Refused(None),
+    }
+}

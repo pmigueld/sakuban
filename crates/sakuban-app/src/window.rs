@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::desk::{Desk, Window};
 use crate::host::{Desktop, Host, Screen};
-use crate::leaving::saves_before_quitting;
+use crate::leaving::{save_at_once, saves_before_quitting};
 use crate::links::Links;
 use crate::preferences::Preferences;
 use crate::project::Engines;
@@ -133,8 +133,7 @@ fn on_open_args(_: &mut AppState, launch: &LaunchArgs) {
 
 fn on_quit(state: &mut AppState, tx: &mut Tx) {
     if let (Some(host), true) = (host(), rune::session_ending()) {
-        sakuban_ui::store::settle_editing(state, tx, |_, _, _| {});
-        host.desk.finish_writing(SESSION_END);
+        save_at_once(state, tx, SESSION_END);
         host.preferences.flush();
     }
 }

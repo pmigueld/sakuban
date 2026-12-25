@@ -312,11 +312,6 @@ impl Desk {
         }
     }
 
-    pub fn finish_writing(&self, longest: Duration) -> bool {
-        let current = held(&self.shared.state).current.clone();
-        current.is_none_or(|current| current.workers.finish_writing(Some(longest)))
-    }
-
     pub fn close(&self) {
         let current = {
             let mut state = held(&self.shared.state);

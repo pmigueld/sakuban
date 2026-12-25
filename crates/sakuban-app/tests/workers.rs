@@ -49,7 +49,6 @@ fn closing_finishes_what_is_being_written_and_leaves_the_rest() {
         let seen = seen.clone();
         workers.send(lane, move || seen.lock().unwrap().push(name));
     }
-    assert!(!workers.finish_writing(Some(Duration::from_millis(5))));
     let closing = {
         let workers = workers.clone();
         thread::spawn(move || workers.close())

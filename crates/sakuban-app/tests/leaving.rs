@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rune::{Env, QuitReason, QuitResponse, Runtime};
 use sakuban_app::desk::Desk;
-use sakuban_app::leaving::saves_before_quitting;
+use sakuban_app::leaving::{save_at_once, saves_before_quitting};
 use sakuban_app::project::Engines;
 use sakuban_core::Request;
 use sakuban_ui::state::Phase;
@@ -158,5 +158,14 @@ fn a_folder_dropped_on_the_window_opens_after_the_text_is_saved() {
     window.rt.drop_files(vec![file], at);
     window.rt.drop_files(vec![other.clone()], at);
     window.until("the other folder", |state| state.host.open.as_deref() == other.to_str());
+    assert!(window.text().contains("Be kind."));
+}
+
+#[test]
+fn everything_is_written_at_once_when_the_computer_shuts_down() {
+    let temp = Folder::new();
+    let mut window = Window::over(&temp);
+    window.type_text("Be kind.");
+    assert!(save_at_once(&mut window.rt.state, &mut rune::Tx::default(), PATIENCE));
     assert!(window.text().contains("Be kind."));
 }

@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rune::{App, AppHandle, MessageButton, MessageDialog, MessageResult, QuitReason, QuitResponse, Tx};
 use sakuban_ui::AppState;
@@ -54,6 +54,16 @@ pub fn save_then(state: &mut AppState, tx: &mut Tx, then: impl FnOnce(&mut AppSt
             then(state, tx, Saved::Everything);
         }
     });
+}
+
+pub fn save_at_once(state: &mut AppState, tx: &mut Tx, longest: Duration) -> bool {
+    let clock = Instant::now();
+    settle_editing(state, tx, |_, _, _| {});
+    while state.is_writing() && clock.elapsed() < longest {
+        thread::sleep(Duration::from_millis(2));
+        state.poll(0.0, tx);
+    }
+    !state.is_writing() && !has_unsaved_text(state)
 }
 
 fn look_until_written(app: &AppHandle<AppState>) {

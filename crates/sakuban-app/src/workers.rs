@@ -2,7 +2,6 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
 
 use sakuban_core::Request;
 
@@ -129,23 +128,14 @@ impl Workers {
         true
     }
 
-    pub fn finish_writing(&self, longest: Option<Duration>) -> bool {
-        let queue = held(&self.shared.queue);
-        let queue = match longest {
-            None => self.shared.changed.wait_while(queue, |queue| queue.still_writes()).unwrap_or_else(PoisonError::into_inner),
-            Some(longest) => self.shared.changed.wait_timeout_while(queue, longest, |queue| queue.still_writes()).unwrap_or_else(PoisonError::into_inner).0,
-        };
-        !queue.still_writes()
-    }
-
     pub fn close(&self) {
-        {
-            let mut queue = held(&self.shared.queue);
-            queue.closed = true;
-            queue.waiting.retain(|waiting| waiting.lane != Lane::Free);
-        }
+        let mut queue = held(&self.shared.queue);
+        queue.closed = true;
+        queue.waiting.retain(|waiting| waiting.lane != Lane::Free);
         self.shared.changed.notify_all();
-        self.finish_writing(None);
+        while queue.still_writes() {
+            queue = self.shared.changed.wait(queue).unwrap_or_else(PoisonError::into_inner);
+        }
     }
 }
 

@@ -100,7 +100,13 @@ fn appimage(plan: &Plan, tree: &Path, to: &Path) -> Done {
     failed("linked", &folder, std::os::unix::fs::symlink(format!("{ID}.png"), folder.join(".DirIcon")))?;
     let tool = appimagetool().ok_or(NO_APPIMAGETOOL)?;
     let arch = if plan.arch == "aarch64" { "aarch64" } else { "x86_64" };
-    let args = ["--appimage-extract-and-run", "--no-appstream", &folder.to_string_lossy(), &to.to_string_lossy()];
+    let runtime = std::env::var("APPIMAGE_RUNTIME").unwrap_or_default();
+    let (folder, to) = (folder.to_string_lossy(), to.to_string_lossy());
+    let mut args = vec!["--appimage-extract-and-run", "--no-appstream"];
+    if !runtime.is_empty() {
+        args.extend(["--runtime-file", &runtime]);
+    }
+    args.extend([&*folder, &*to]);
     quiet(command(tool, &args, &plan.stage).env("ARCH", arch)).map(drop)
 }
 

@@ -268,17 +268,17 @@ impl Desk {
         self.shared.changed.notify_all();
     }
 
-    pub fn open_last(&self) -> bool {
-        let Some(last) = self.shared.recents.offered().into_iter().next() else {
-            self.welcome();
-            return false;
-        };
+    pub fn recent(&self) -> Vec<RecentFolder> {
+        self.shared.recents.offered()
+    }
+
+    pub fn open_last(&self) {
+        let Some(last) = self.recent().into_iter().next() else { return self.welcome() };
         let mut state = held(&self.shared.state);
         if !state.named {
             state.wanted = Some(Wanted::Last(last.path.into()));
             self.shared.changed.notify_all();
         }
-        true
     }
 
     pub fn open_recent(&self, id: &str) {

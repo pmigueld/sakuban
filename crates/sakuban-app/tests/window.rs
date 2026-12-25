@@ -1,5 +1,7 @@
 use rune::WindowPlacement;
+use sakuban_app::menu::{ACTIONS, items};
 use sakuban_app::window::{place_from, place_text, title};
+use sakuban_ui::shell::shortcut;
 
 fn place() -> WindowPlacement {
     WindowPlacement { position: (10, 20), content_position: (10, 48), content_size: (900, 700), scale: 2.0, ..WindowPlacement::default() }
@@ -28,4 +30,11 @@ fn a_damaged_place_is_ignored() {
 #[test]
 fn the_title_names_the_folder() {
     assert_eq!((title(None), title(Some("notes"))), ("Sakuban".into(), "notes — Sakuban".into()));
+}
+
+#[test]
+fn every_action_in_the_menus_is_one_the_window_knows() {
+    let ids = ACTIONS.map(|(_, id, _)| id);
+    assert!(ids.iter().all(|id| shortcut(id).is_some()), "{ids:?}");
+    assert_eq!(items(true, &[]).len(), ACTIONS.len() + 2);
 }

@@ -147,3 +147,16 @@ fn text_that_cannot_be_saved_is_not_thrown_away() {
     window.until("the reason", |state| state.notices.iter().any(|notice| notice.text.contains("could not be saved")));
     assert!(has_unsaved_text(&window.rt.state));
 }
+
+#[test]
+fn a_folder_dropped_on_the_window_opens_after_the_text_is_saved() {
+    let temp = Folder::new();
+    let mut window = Window::over(&temp);
+    window.type_text("Be kind.");
+    let (file, other) = (temp.write("note.txt", ""), temp.folder("other"));
+    let at = Some((500.0, 300.0));
+    window.rt.drop_files(vec![file], at);
+    window.rt.drop_files(vec![other.clone()], at);
+    window.until("the other folder", |state| state.host.open.as_deref() == other.to_str());
+    assert!(window.text().contains("Be kind."));
+}

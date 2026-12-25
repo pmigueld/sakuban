@@ -49,7 +49,7 @@ fn a_picture_is_fetched_without_cookies_or_referrer() {
     assert_eq!(fetch(&site, PICTURE, 7, LONGEST_FETCH).as_deref(), Ok(&b"picture"[..]));
     let asked = site.asked.lock().unwrap();
     assert_eq!((asked.len(), asked[0].url.as_str(), asked[0].timeout), (1, PICTURE, Some(LONGEST_FETCH)));
-    assert_eq!(asked[0].headers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["accept", "user-agent"]);
+    assert_eq!(asked[0].headers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["accept"]);
     assert!(LONGEST_FETCH < Duration::from_secs(60));
 }
 
@@ -75,4 +75,13 @@ fn only_https_is_asked() {
 fn nothing_listens_and_the_real_transport_says_so() {
     let refused = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     assert!(fetch(&transport(), &format!("https://127.0.0.1:{refused}/a.png"), 7, Duration::from_secs(10)).is_err());
+}
+
+#[test]
+#[ignore = "asks a real site: SAKUBAN_TEST_PICTURE=https://…"]
+fn a_real_picture_arrives() {
+    let url = std::env::var("SAKUBAN_TEST_PICTURE").unwrap();
+    let bytes = fetch(&transport(), &url, sakuban_ui::PICTURE_BYTES, LONGEST_FETCH).unwrap();
+    assert!(!bytes.is_empty());
+    assert!(fetch(&transport(), &url, bytes.len() - 1, LONGEST_FETCH).is_err());
 }

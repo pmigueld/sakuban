@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use rune::{AppHandle, FileDialogOptions, LaunchArgs, QuitCleanup, Tx, WindowPlacement};
+use rune::{AppHandle, Chrome, FileDialogOptions, LaunchArgs, QuitCleanup, Tx, WindowPlacement};
 use sakuban_ui::state::NoticeKind;
 use sakuban_ui::store::notify;
 use sakuban_ui::{AppState, Inbox, RecentFolder};
@@ -52,7 +52,7 @@ impl Window for RuneScreen {
         let title = title(name);
         self.update(move |_, tx| tx.set_title(title));
         if let Some(app) = self.app.get() {
-            let _ = app.set_menu(menu::items(recent));
+            let _ = app.set_menu(menu::items(name.is_some(), recent));
         }
     }
 }
@@ -196,12 +196,13 @@ pub fn run(folder: Option<PathBuf>) {
     let last_place = host.preferences.get(LAST_WINDOW).as_deref().and_then(place_from);
     let _ = HOST.set(Arc::clone(&host));
     let mut app = sakuban_ui::app(Rc::new(Desktop(Arc::clone(&host))), inbox);
+    for item in menu::items(false, &host.desk.recent()) {
+        app = app.menu_item(item);
+    }
     let _ = screen.app.set(app.handle());
     match folder {
         Some(folder) => host.desk.open(folder),
-        None => {
-            host.desk.open_last();
-        }
+        None => host.desk.open_last(),
     }
     if let Some(place) = last_place {
         app = app.window_placement(place);
@@ -210,10 +211,8 @@ pub fn run(folder: Option<PathBuf>) {
         app = app.keep_running();
     }
     let woken = app.handle();
-    for item in menu::items(&[]) {
-        app = app.menu_item(item);
-    }
     saves_before_quitting(app)
+        .chrome(Chrome { full_size_content: false, ..Chrome::DEFAULT })
         .on_placement(on_placement)
         .on_open_files(on_open_files)
         .on_open_args(|state, launch, _| on_open_args(state, &launch))

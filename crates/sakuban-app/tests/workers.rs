@@ -5,7 +5,7 @@ use std::time::Duration;
 use sakuban_app::workers::{Lane, MOST, Workers};
 use sakuban_core::Request;
 
-use super::support::{Gate, PATIENCE, write};
+use super::support::{Gate, PATIENCE, wait_until, write};
 
 #[test]
 fn a_save_is_never_held_up_by_slow_requests() {
@@ -54,6 +54,7 @@ fn closing_finishes_what_is_being_written_and_leaves_the_rest() {
         let workers = workers.clone();
         thread::spawn(move || workers.close())
     };
+    wait_until("the workers to close", || (!workers.send(Lane::Free, || {})).then_some(()));
     gate.open();
     closing.join().unwrap();
     assert_eq!(*seen.lock().unwrap(), ["file", "record"]);

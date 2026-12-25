@@ -14,7 +14,7 @@ pub fn fetch(transport: &dyn Transport, url: &str, most: usize, longest: Duratio
         return Err("Only pictures at an https address are shown.".into());
     }
     let until = Instant::now() + longest;
-    let headers = vec![("accept".into(), "image/*".into()), ("user-agent".into(), concat!("Sakuban/", env!("CARGO_PKG_VERSION")).into())];
+    let headers = vec![("accept".into(), "image/*".into())];
     let response = transport.get(&HttpRequest { url: url.into(), headers, timeout: Some(longest) }).map_err(|error| error.to_string())?;
     if response.status != 200 {
         return Err(format!("The site answered {}.", response.status));

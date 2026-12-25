@@ -145,7 +145,7 @@ fn every_event_says_which_opening_it_came_from() {
 #[test]
 fn the_last_folder_is_opened_again_unless_another_was_named() {
     let mut bench = Bench::new(Made::default());
-    assert!(!bench.desk.open_last());
+    bench.desk.open_last();
     assert_eq!(bench.host().open, None);
     let (a, b) = (bench.temp.folder("a"), bench.temp.folder("b"));
     bench.open(&a);
@@ -167,10 +167,10 @@ fn the_last_folder_is_opened_again_unless_another_was_named() {
     };
     let mut again = Bench::new(made);
     std::fs::copy(temp.path.join("home/desktop.json"), again.temp.path.join("home/desktop.json")).unwrap();
-    assert!(again.desk.open_last());
+    again.desk.open_last();
     assert_eq!(again.host().open.as_deref(), a.to_str());
     again.desk.open(b.clone());
-    assert!(again.desk.open_last());
+    again.desk.open_last();
     gate.open();
     assert_eq!(again.host().open.as_deref(), b.to_str());
     assert_eq!(again.made.logged()[..2], ["a opened", "b opened"]);

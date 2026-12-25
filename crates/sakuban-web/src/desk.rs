@@ -121,7 +121,7 @@ impl<S: Storage> Desk<S> {
         let mut found = self.storage.list().await?;
         found.retain(|entry| safe_spec_path(&entry.path).is_ok_and(|path| path == entry.path));
         found.sort_by(|a, b| a.path.cmp(&b.path));
-        self.cache.retain(|path, _| found.iter().any(|entry| entry.path == *path));
+        self.cache.retain(|path, _| found.binary_search_by(|entry| entry.path.cmp(path)).is_ok());
         let mut files = Vec::with_capacity(found.len());
         for entry in found {
             if let Some(file) = self.remembered(&entry.path, entry.stamp) {

@@ -124,3 +124,27 @@ fn explicit_file_listing_reads_through_old_stamps() {
     bench.storage.wait_ms(5000.0);
     assert_eq!(&*wait(bench.desk.files()).unwrap()[0].content, "new");
 }
+
+#[test]
+#[ignore = "timing check for large documents"]
+fn refresh_scales_better_than_quadratically() {
+    fn elapsed(n: usize) -> std::time::Duration {
+        let mut bench = Bench::new(&[]);
+        for index in 0..n {
+            bench.storage.put(&format!("chapter-{index:05}.md"), "text");
+        }
+        bench.storage.wait_ms(5000.0);
+        bench.open();
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                assert_eq!(wait(bench.desk.look()), Ok(None));
+                start.elapsed()
+            })
+            .min()
+            .unwrap()
+    }
+    let small = elapsed(1000);
+    let large = elapsed(4000);
+    assert!(large < small * 10, "{small:?} to {large:?}");
+}

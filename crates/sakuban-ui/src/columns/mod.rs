@@ -15,6 +15,7 @@ use rune::{Cx, El, Live, Tx};
 use self::align::Align;
 use self::gesture::{Gesture, GestureEvent};
 pub use self::rows::card_key;
+pub use self::scene::Work;
 use crate::state::{AppState, Layout, Phase, View};
 use crate::store;
 
@@ -44,6 +45,10 @@ pub struct State {
 }
 
 impl State {
+    pub fn work(&self) -> Work {
+        self.kept.work()
+    }
+
     pub fn is_aligned(&self) -> bool {
         self.lines.values().all(|line| line.align.rests())
     }

@@ -188,7 +188,10 @@ fn head(state: &AppState, shown: &Shown, section: &Section, ink: Color, badge: R
         .links(move |target| Linked::in_spec(&spec, &chapter_key, target))
         .on_link(go_to)
         .el();
-    let status = section.status.map(|status| kit::status_dot(look, status.into()).key("status").help(format!("Status: {}", status.as_str())));
+    let status = section.status.map(|status| {
+        let says = format!("Status: {}", status.as_str());
+        row().key("status").role("image").label(says.clone()).help(says).child(kit::status_dot(look, status.into()))
+    });
     let meta = row()
         .key("meta")
         .center_y()
@@ -198,7 +201,7 @@ fn head(state: &AppState, shown: &Shown, section: &Section, ink: Color, badge: R
         .children(status)
         .children((badge.count > 0).then(|| runs(look, section, badge, ink)))
         .children((selected && movable).then(|| actions(state, look, section)));
-    let head = row().key("head").w_full().gap(8.0).pt(11.2).pl(20.0).pr(16.8).child(col().role("heading").grow(1.0).flex_basis(0.0).min_w(0.0).child(title)).child(meta);
+    let head = row().key("head").role("group").w_full().gap(8.0).pt(11.2).pl(20.0).pr(16.8).child(col().role("heading").grow(1.0).flex_basis(0.0).min_w(0.0).child(title)).child(meta);
     if !movable {
         return head;
     }
@@ -212,6 +215,7 @@ fn head(state: &AppState, shown: &Shown, section: &Section, ink: Color, badge: R
 }
 
 fn card(state: &AppState, shown: &Shown, section: &Section, light: CardLight, ends: (bool, bool), badge: RunBadge, mark: Mark) -> El {
+    state.columns_ui.kept.built_a_card();
     let look = shown.look;
     let skin = skin(look, light);
     let selected = light == CardLight::Selected;

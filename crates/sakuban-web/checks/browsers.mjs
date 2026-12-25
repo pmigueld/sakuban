@@ -189,6 +189,20 @@ const checks = {
     return tab;
   },
 
+  async 'section addresses round trip without adding history'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    await tab.page.evaluate(() => history.replaceState(null, '', '#/s/intro%23caf%C3%A9'));
+    const length = await tab.page.evaluate(() => history.length);
+    assert.equal(await tab.probe('address'), 'intro#café');
+    await tab.probe('showAddress', { section: 'other#two' });
+    assert.equal(await tab.page.evaluate(() => location.hash), '#/s/other#two');
+    await tab.probe('showAddress');
+    assert.equal(await tab.page.evaluate(() => location.hash), '#/');
+    assert.equal(await tab.page.evaluate(() => history.length), length);
+    return tab;
+  },
+
   async 'private files keep a document'({ context }) {
     return keepsADocument(context, null, privateFiles);
   },

@@ -84,6 +84,19 @@ impl Backend for Browser {
         }
     }
 
+    fn address(&self) -> Option<String> {
+        let hash = window().location().hash().ok()?;
+        let hash = js_sys::decode_uri_component(&hash).map(String::from).unwrap_or(hash);
+        hash.strip_prefix("#/s/").map(str::to_owned)
+    }
+
+    fn show_address(&self, section: Option<&str>) {
+        let hash = section.map_or_else(|| "#/".to_owned(), |reference| format!("#/s/{}", reference.replace('%', "%25")));
+        if let Ok(history) = window().history() {
+            history.replace_state_with_url(&JsValue::NULL, "", Some(&hash)).ok();
+        }
+    }
+
     fn preference(&self, key: &str) -> Option<String> {
         stored(key)
     }

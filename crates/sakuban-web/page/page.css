@@ -1,0 +1,93 @@
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: pinch-zoom;
+  background: light-dark(#fbfbfc, #17171a);
+  color: light-dark(#242329, #ececef);
+}
+
+:focus-visible {
+  outline: 2px solid var(--rune-focus, Highlight);
+  outline-offset: 2px;
+}
+
+#status {
+  box-sizing: border-box;
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: 24vh 24px 24px;
+  font: 16px/1.5 system-ui, sans-serif;
+  text-align: center;
+}
+
+#status h1 {
+  margin: 12px 0 4px;
+  font-size: 20px;
+}
+
+#status p {
+  margin: 0 0 12px;
+}
+
+#status pre {
+  white-space: pre-wrap;
+  font-size: 12px;
+  text-align: left;
+  opacity: 0.75;
+}
+
+#status .slow {
+  visibility: hidden;
+  animation: show 0s 12s forwards;
+}
+
+#status[data-failed] .slow,
+[data-drawn] #status {
+  display: none;
+}
+
+@keyframes show {
+  to {
+    visibility: visible;
+  }
+}
+
+#stopped {
+  position: fixed;
+  z-index: 2147483647;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  box-sizing: border-box;
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 16px;
+  border: 1px solid light-dark(#d8d8dd, #3a3a40);
+  border-radius: 12px;
+  background: light-dark(#ffffff, #232327);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 25%);
+  font: 14px/1.5 system-ui, sans-serif;
+}
+
+#stopped[hidden] {
+  display: none;
+}
+
+#stopped p {
+  margin: 0 0 12px;
+}
+
+#stopped button {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: #c93325;
+  color: #ffffff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

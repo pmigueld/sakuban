@@ -1,29 +1,7 @@
-pub(crate) fn is_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
-    )
-}
-
-pub(crate) fn trim(text: &str) -> &str {
-    text.trim_matches(is_space)
-}
-
-pub(crate) fn trim_end(text: &str) -> &str {
-    text.trim_end_matches(is_space)
-}
-
-pub(crate) fn is_blank(text: &str) -> bool {
-    text.chars().all(is_space)
-}
+pub(crate) use sakuban_core::text::{is_blank, is_space, trim, trim_end, utf16_len};
 
 pub(crate) fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
-}
-
-pub(crate) fn units(text: &str) -> usize {
-    text.chars().map(char::len_utf16).sum()
 }
 
 pub(crate) fn cut(text: &str, limit: usize) -> Option<(String, usize)> {
@@ -41,7 +19,7 @@ pub(crate) fn cut(text: &str, limit: usize) -> Option<(String, usize)> {
         if taken < limit {
             kept.push(char::REPLACEMENT_CHARACTER);
         }
-        return Some((kept, taken + units(&text[at..]) - limit));
+        return Some((kept, taken + utf16_len(&text[at..]) - limit));
     }
     None
 }

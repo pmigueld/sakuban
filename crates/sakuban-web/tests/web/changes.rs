@@ -1,0 +1,88 @@
+use sakuban_core::{Request, hash_text};
+use sakuban_web::storage::StorageError;
+
+use super::{Bench, INTRO, OTHER, changed, wait, write};
+
+#[test]
+fn announces_chapters_changed_by_something_else() {
+    let mut bench = Bench::usual();
+    bench.open();
+    assert_eq!(wait(bench.desk.look()), Ok(None));
+
+    bench.storage.put("04-outside.md", "# Written by an editor\n");
+    bench.storage.put("01-intro.md", "# Shorter\n");
+    bench.storage.take("02-other.md");
+    let event = wait(bench.desk.look()).unwrap();
+    assert_eq!(changed(&event), (vec!["01-intro.md".into(), "04-outside.md".into()], vec!["02-other.md".into()]));
+    assert_eq!(wait(bench.desk.look()), Ok(None));
+}
+
+#[test]
+fn a_touch_without_an_edit_is_silent() {
+    let mut bench = Bench::usual();
+    bench.open();
+    bench.storage.wait_ms(5000.0);
+    bench.storage.put("01-intro.md", INTRO);
+    assert_eq!(wait(bench.desk.look()), Ok(None));
+}
+
+#[test]
+fn a_change_is_seen_even_when_time_and_size_look_the_same() {
+    let mut bench = Bench::new(&[("a.md", "one")]);
+    bench.open();
+    bench.storage.put("a.md", "two");
+    assert_eq!(changed(&wait(bench.desk.look()).unwrap()).0, ["a.md"]);
+}
+
+#[test]
+fn chapters_that_have_not_moved_are_not_read_again() {
+    let mut bench = Bench::usual();
+    bench.storage.wait_ms(5000.0);
+    bench.open();
+    let reads = bench.storage.reads();
+    wait(bench.desk.look()).unwrap();
+    wait(bench.desk.look()).unwrap();
+    assert_eq!(bench.storage.reads(), reads);
+}
+
+#[test]
+fn every_answer_that_changes_a_chapter_says_which() {
+    let mut bench = Bench::usual();
+    bench.open();
+    let saved = bench.ask(write("03-new.md", "See [[02-other]].\n", None));
+    assert_eq!(changed(&saved.event).0, ["03-new.md"]);
+    let renamed = bench.ask(Request::RenameFile { from: "02-other.md".into(), to: "02-rest.md".into() });
+    assert_eq!(changed(&renamed.event), (vec!["01-intro.md".into(), "02-rest.md".into(), "03-new.md".into()], vec!["02-other.md".into()]));
+    let deleted = bench.ask(Request::DeleteFile { path: "02-rest.md".into(), base_hash: hash_text(OTHER) });
+    assert_eq!(changed(&deleted.event), (Vec::new(), vec!["02-rest.md".into()]));
+}
+
+#[test]
+fn a_refused_write_still_brings_the_newer_text() {
+    let mut bench = Bench::usual();
+    bench.open();
+    bench.storage.put("01-intro.md", "Newer.\n");
+    let answer = bench.ask(write("01-intro.md", "Mine.\n", Some(&hash_text(INTRO))));
+    assert!(answer.result.is_err());
+    assert_eq!(changed(&answer.event).0, ["01-intro.md"]);
+}
+
+#[test]
+fn looking_at_a_folder_that_is_gone_forgets_nothing() {
+    let mut bench = Bench::usual();
+    bench.open();
+    bench.storage.fail_with(Some(StorageError::Gone));
+    assert_eq!(wait(bench.desk.look()), Err(StorageError::Gone));
+    bench.storage.fail_with(None);
+    assert_eq!(wait(bench.desk.look()), Ok(None));
+}
+
+#[test]
+fn opening_the_same_document_again_tells_what_changed_in_between() {
+    let mut bench = Bench::usual();
+    bench.open();
+    let mut again = Bench::new(&[("01-intro.md", "# Newer\n"), ("03-new.md", "# New\n")]);
+    again.desk.carry_on(bench.desk);
+    let event = wait(again.desk.look()).unwrap();
+    assert_eq!(changed(&event), (vec!["01-intro.md".into(), "03-new.md".into()], vec!["02-other.md".into()]));
+}

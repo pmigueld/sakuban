@@ -49,6 +49,9 @@ pub fn main(args: &[String]) -> i32 {
         let text = "You've hit your 5-hour limit · resets 3pm";
         let info = json!({ "status": "rejected", "resetsAt": 1_790_000_000, "rateLimitType": "five_hour" });
         emit(json!({ "type": "rate_limit_event", "rate_limit_info": info, "session_id": session }));
+        let usage = json!({ "input_tokens": 0, "output_tokens": 0 });
+        let message = json!({ "id": format!("msg_{}_limit", desk.run), "model": "<synthetic>", "content": [{ "type": "text", "text": text }], "usage": usage });
+        emit(json!({ "type": "assistant", "message": message, "parent_tool_use_id": null, "error": "rate_limit", "session_id": session }));
         result(json!({
             "subtype": "success", "is_error": true, "api_error_status": 429, "terminal_reason": "api_error", "num_turns": 1, "result": text,
             "total_cost_usd": 0, "modelUsage": {},

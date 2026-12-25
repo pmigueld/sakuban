@@ -150,7 +150,8 @@ fn text_cut_in_the_middle_of_a_letter_costs_neither_the_record_nor_the_line() {
         match read_record(text(row, "text"), id, home()) {
             Reading::Good(run) => {
                 assert!(row["problem"].is_null());
-                let shown = run.error.or_else(|| run.outcome?.summary).unwrap();
+                let summary = run.outcome.and_then(|outcome| outcome.summary);
+                let shown = run.error.or(summary).unwrap();
                 assert!(shown.contains('\u{fffd}') && !shown.contains("aaa\\ud83d"), "{shown}");
                 if shown.contains("stays") {
                     assert!(shown.ends_with("\u{fffd} and \\ud83d stays, \u{1f600} too, \u{fffd}"), "{shown}");

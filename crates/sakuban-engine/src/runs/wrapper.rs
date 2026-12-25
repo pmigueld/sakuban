@@ -6,6 +6,10 @@ use std::{env, fs, io};
 use super::clock;
 use super::store::{ExitInfo, plain};
 
+pub(crate) const GO: &str = "SAKUBAN_GO";
+
+const NEVER_TOLD_TO_START: &str = "Sakuban stopped before the agent could be started";
+
 pub const USAGE: &str = "usage: wrapper <exit-file> <program> [args...]";
 
 pub fn main(args: Vec<OsString>) -> i32 {
@@ -15,9 +19,14 @@ pub fn main(args: Vec<OsString>) -> i32 {
         return 2;
     };
     let exit_file = env::current_dir().map_or_else(|_| PathBuf::from(&exit_file), |cwd| cwd.join(&exit_file));
-    unix::close_inherited();
+    let go = env::var(GO).ok().and_then(|fd| fd.parse::<i32>().ok()).filter(|fd| *fd > 2);
+    unix::close_inherited(go);
+    if go.is_some_and(|go| !unix::told_to_start(go)) {
+        record(&exit_file, ExitInfo { error: Some(NEVER_TOLD_TO_START.into()), ..ExitInfo::default() });
+        return 1;
+    }
     unix::pass_signals_on();
-    match Command::new(&program).args(args).spawn() {
+    match Command::new(&program).args(args).env_remove(GO).spawn() {
         Ok(mut child) => {
             unix::now_running(child.id());
             unix::let_go();
@@ -120,9 +129,22 @@ mod unix {
         }
     }
 
-    pub fn close_inherited() {
+    pub fn told_to_start(go: i32) -> bool {
+        let mut word = 0_u8;
+        let read = loop {
+            let read = unsafe { libc::read(go, (&raw mut word).cast(), 1) };
+            if read >= 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                break read;
+            }
+        };
+        unsafe { libc::close(go) };
+        read == 1
+    }
+
+    pub fn close_inherited(kept: Option<i32>) {
         let Ok(open) = fs::read_dir("/dev/fd") else { return };
-        let extra = open.flatten().filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok()).filter(|fd| *fd > 2).collect::<Vec<_>>();
+        let extra =
+            open.flatten().filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok()).filter(|fd| *fd > 2 && Some(*fd) != kept).collect::<Vec<_>>();
         for fd in extra {
             unsafe { libc::close(fd) };
         }
@@ -162,7 +184,10 @@ mod unix {
 mod unix {
     pub fn pass_signals_on() {}
     pub fn now_running(_pid: u32) {}
-    pub fn close_inherited() {}
+    pub fn told_to_start(_go: i32) -> bool {
+        true
+    }
+    pub fn close_inherited(_kept: Option<i32>) {}
     pub fn let_go() {}
     pub fn wait_before_reaping(_pid: u32) -> std::io::Result<()> {
         Ok(())

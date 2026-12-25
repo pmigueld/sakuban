@@ -10,11 +10,6 @@ use serde_json::{Value, json};
 
 use super::bench::{Bench, Host, Runs, fakes, ms, paths_of, read_json, refusal, wait, wait_until};
 
-fn available(runs: &Runs, asking: Asking) -> bool {
-    let repo = sakuban_engine::git::repo_info(&runs.ctx.root).unwrap();
-    runs.availability(repo.as_ref(), asking).unwrap().available
-}
-
 fn sleeping(bench: &Bench, runs: &Runs) -> (Run, u32) {
     let run = runs.one("sleep");
     bench.wait_told(&run.id, "ready");
@@ -118,11 +113,11 @@ fn a_second_program_leaves_the_runs_of_the_first_alone_and_takes_over_once_it_is
     first.cancel(&run.id).unwrap();
     assert_eq!(second.now(&run.id).status, RunStatus::Cancelled);
     first.close();
-    assert!(!available(&second, Asking::Passively));
+    assert!(!second.available(Asking::Passively));
     assert!(!second.is_owner());
-    assert!(available(&second, Asking::Actively));
+    assert!(second.available(Asking::Actively));
     assert!(second.is_owner());
-    assert!(available(&second, Asking::Passively));
+    assert!(second.available(Asking::Passively));
 }
 
 #[test]
@@ -141,7 +136,7 @@ fn a_request_that_arrives_during_the_takeover_waits_until_the_runs_are_picked_up
     ask_group(pid, Ask::Kill);
     wait_until("the first agent to die", || !exists(pid));
     let (owns, cancelled) = thread::scope(|scope| {
-        let asked = scope.spawn(|| available(&second, Asking::Actively));
+        let asked = scope.spawn(|| second.available(Asking::Actively));
         let cancelled = second.cancel(living).unwrap();
         (asked.join().unwrap(), cancelled)
     });

@@ -1,0 +1,20 @@
+[package]
+name = "sakuban"
+description = "A living specification that agents build from."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "sakuban"
+path = "src/main.rs"
+
+[dependencies]
+sakuban-core.workspace = true
+sakuban-engine.workspace = true
+sakuban-ui.workspace = true
+rune = { workspace = true, features = ["default", "native-file-dialog"] }
+
+[lints]
+workspace = true

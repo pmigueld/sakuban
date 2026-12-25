@@ -1,7 +1,8 @@
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use rune::{El, LinkPaint, Span, TextStyle, Tx, col};
-use rune_kit::{Markdown, MarkdownStyle};
+use rune::{Color, El, Image, LinkPaint, Span, TextStyle, Tx, col};
+use rune_kit::{Markdown, MarkdownStyle, MissingImage};
 use sakuban_core::{LinkTarget, ResolvedLink, SpecWorkspace, code_spans, fenced_lines, to_link_target, wiki_links};
 
 use crate::backend::HostRequest;
@@ -14,11 +15,12 @@ const WIKI: &str = "sakuban-link:";
 pub enum Prose {
     #[default]
     Card,
+    Note,
     Compact,
     Document,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Linked {
     To { reference: Option<String>, title: Option<String>, help: String },
     Broken(String),
@@ -47,21 +49,66 @@ impl Linked {
 }
 
 type Resolve<'a> = Box<dyn Fn(&LinkTarget) -> Linked + 'a>;
-type Follow = Rc<dyn Fn(&mut AppState, &str, &mut Tx)>;
+type Follow = fn(&mut AppState, &str, &mut Tx);
+type Pictures = Rc<dyn Fn(&str) -> Option<Image>>;
+
+#[derive(Clone, Copy)]
+enum Shape {
+    Blocks(Prose),
+    Line(TextStyle),
+}
 
 #[must_use]
 pub struct MarkdownView<'a> {
     look: &'static Look,
     key: String,
     source: String,
-    size: Prose,
+    shape: Shape,
+    ink: Color,
     first_heading: u8,
     resolve: Option<Resolve<'a>>,
     follow: Option<Follow>,
+    pictures: Option<Pictures>,
 }
 
 pub fn markdown<'a>(look: &'static Look, key: impl Into<String>, source: impl Into<String>, size: Prose) -> MarkdownView<'a> {
-    MarkdownView { look, key: key.into(), source: source.into(), size, first_heading: 1, resolve: None, follow: None }
+    MarkdownView {
+        look,
+        key: key.into(),
+        source: source.into(),
+        shape: Shape::Blocks(size),
+        ink: look.color.ink,
+        first_heading: 1,
+        resolve: None,
+        follow: None,
+        pictures: None,
+    }
+}
+
+pub fn markdown_line<'a>(look: &'static Look, key: impl Into<String>, source: &str, font: TextStyle) -> MarkdownView<'a> {
+    MarkdownView { shape: Shape::Line(font), ..markdown(look, key, as_one_line(source), Prose::default()) }
+}
+
+fn as_one_line(source: &str) -> String {
+    let source = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    let digits = source.bytes().take_while(u8::is_ascii_digit).count();
+    let at = match source.as_bytes().get(digits) {
+        Some(b'.' | b')') if digits > 0 => digits,
+        Some(b'#' | b'>' | b'-' | b'+' | b'*' | b'=' | b'~' | b'`' | b'|') if digits == 0 && starts_a_block(&source) => 0,
+        _ => return source,
+    };
+    format!("{}\\{}", &source[..at], &source[at..])
+}
+
+fn starts_a_block(source: &str) -> bool {
+    let first = source.split(' ').next().unwrap_or_default();
+    let only = |mark: char| first.chars().all(|char| char == mark);
+    first.starts_with(['>', '|'])
+        || only('#')
+        || matches!(first, "-" | "+" | "*")
+        || (first.len() >= 3 && ['-', '*', '='].into_iter().any(only))
+        || first.starts_with("```")
+        || first.starts_with("~~~")
 }
 
 pub fn with_links(source: &str, mut resolve: impl FnMut(&LinkTarget) -> Linked) -> (String, Vec<Linked>) {
@@ -73,38 +120,59 @@ pub fn with_links(source: &str, mut resolve: impl FnMut(&LinkTarget) -> Linked) 
     let mut found = Vec::new();
     let mut out = Vec::with_capacity(lines.len());
     for (line, fenced) in lines.into_iter().zip(fenced) {
-        if fenced || !line.contains("[[") {
-            out.push(line.to_owned());
-            continue;
-        }
-        let code = code_spans(line);
-        let mut written = String::with_capacity(line.len() + 32);
-        let mut from = 0;
-        for link in wiki_links(line) {
-            let inside_code = code.iter().any(|span| span.start < link.range.end && link.range.start < span.end);
-            let Some(target) = to_link_target(Some(link.chapter), link.section, link.label).filter(|_| !inside_code) else { continue };
-            let linked = resolve(&target);
-            let named = match &linked {
-                Linked::To { title, .. } => title.clone(),
-                Linked::Broken(_) => None,
-            };
-            let shown = target.label.clone().or(named).unwrap_or_else(|| line[link.range.start + 2..link.range.end - 2].trim().to_owned());
-            written.push_str(&line[from..link.range.start]);
-            written.push('[');
-            for char in shown.chars() {
-                if matches!(char, '\\' | '[' | ']') {
-                    written.push('\\');
-                }
-                written.push(char);
-            }
-            written.push_str(&format!("]({WIKI}{})", found.len()));
-            found.push(linked);
-            from = link.range.end;
-        }
-        written.push_str(&line[from..]);
-        out.push(written);
+        out.push(if fenced || !line.contains("[[") { line.to_owned() } else { line_with_links(line, &mut resolve, &mut found) });
     }
     (out.join("\n"), found)
+}
+
+fn line_with_links(line: &str, resolve: &mut impl FnMut(&LinkTarget) -> Linked, found: &mut Vec<Linked>) -> String {
+    let mut written = String::with_capacity(line.len() + 32);
+    let mut code = code_spans(line);
+    let mut kept = 0;
+    let mut from = 0;
+    while let Some(link) = wiki_links(&line[from..]).next() {
+        let (start, end) = (from + link.range.start, from + link.range.end);
+        if let Some(span) = code.iter().find(|span| span.start < start && start < span.end) {
+            from = span.end;
+            continue;
+        }
+        if code.iter().any(|span| (start..end).contains(&span.start)) {
+            code = code_spans(&line[end..]).into_iter().map(|span| span.start + end..span.end + end).collect();
+        }
+        from = end;
+        let Some(target) = to_link_target(Some(link.chapter), link.section, link.label) else { continue };
+        let linked = resolve(&target);
+        let shown = match (&target.label, &linked) {
+            (Some(label), _) => label.clone(),
+            (None, Linked::To { title: Some(title), .. }) => title.clone(),
+            (None, _) => as_written(&target),
+        };
+        written.push_str(&line[kept..start]);
+        written.push('[');
+        for char in shown.chars() {
+            if matches!(char, '\\' | '[' | ']') {
+                written.push('\\');
+            }
+            written.push(char);
+        }
+        written.push_str(&format!("]({WIKI}{})", found.len()));
+        found.push(linked);
+        kept = end;
+    }
+    written.push_str(&line[kept..]);
+    written
+}
+
+fn as_written(target: &LinkTarget) -> String {
+    let section = target.section_id.as_ref().map(|id| format!("#{id}")).unwrap_or_default();
+    format!("{}{section}", target.chapter.as_deref().unwrap_or_default())
+}
+
+fn anchors(source: &str, resolve: impl Fn(&LinkTarget) -> Linked) -> BTreeMap<String, Linked> {
+    let ends = |char: char| char.is_whitespace() || matches!(char, ')' | '>');
+    let starts = source.match_indices("(#").chain(source.match_indices("<#")).chain(source.match_indices(": #"));
+    let ids = starts.filter_map(|(at, mark)| source[at + mark.len()..].split(ends).next());
+    ids.filter_map(|id| Some((format!("#{id}"), resolve(&to_link_target(None, Some(id), None)?)))).collect()
 }
 
 fn opens_outside(href: &str) -> bool {
@@ -112,17 +180,39 @@ fn opens_outside(href: &str) -> bool {
     scheme("https://") || scheme("http://")
 }
 
+struct Links {
+    written: Vec<Linked>,
+    anchors: BTreeMap<String, Linked>,
+}
+
+impl Links {
+    fn at(&self, href: &str) -> Option<&Linked> {
+        match href.strip_prefix(WIKI) {
+            Some(at) => at.parse::<usize>().ok().and_then(|at| self.written.get(at)),
+            None => self.anchors.get(href),
+        }
+    }
+}
+
 impl<'a> MarkdownView<'a> {
     pub fn first_heading(self, first_heading: u8) -> Self {
         Self { first_heading: first_heading.clamp(1, 6), ..self }
+    }
+
+    pub fn ink(self, ink: Color) -> Self {
+        Self { ink, ..self }
     }
 
     pub fn links(self, resolve: impl Fn(&LinkTarget) -> Linked + 'a) -> Self {
         Self { resolve: Some(Box::new(resolve)), ..self }
     }
 
-    pub fn on_link(self, follow: impl Fn(&mut AppState, &str, &mut Tx) + 'static) -> Self {
-        Self { follow: Some(Rc::new(follow)), ..self }
+    pub fn on_link(self, follow: fn(&mut AppState, &str, &mut Tx)) -> Self {
+        Self { follow: Some(follow), ..self }
+    }
+
+    pub fn pictures(self, pictures: impl Fn(&str) -> Option<Image> + 'static) -> Self {
+        Self { pictures: Some(Rc::new(pictures)), ..self }
     }
 
     pub fn el(self) -> El {
@@ -132,58 +222,72 @@ impl<'a> MarkdownView<'a> {
         let look = self.look;
         let c = &look.color;
         let (source, links) = match &self.resolve {
-            Some(resolve) => with_links(&self.source, resolve),
-            None => (self.source, Vec::new()),
+            Some(resolve) => {
+                let (source, written) = with_links(&self.source, resolve);
+                let anchors = anchors(&source, resolve);
+                (source, Links { written, anchors })
+            }
+            None => (self.source, Links { written: Vec::new(), anchors: BTreeMap::new() }),
         };
-        let links: Rc<[Linked]> = links.into();
-        let at = |links: &[Linked], href: &str| href.strip_prefix(WIKI).and_then(|at| at.parse::<usize>().ok()).and_then(|at| links.get(at).cloned());
-        let [styled, helped, followed] = [(); 3].map(|()| Rc::clone(&links));
-        let follow = self.follow;
-        let (accent, broken) = (c.accent_ink, c.bad);
+        let links = Rc::new(links);
+        let shown_as = (&links.written, &links.anchors);
+        let [allowed, styled, helped, followed] = [(); 4].map(|()| Rc::clone(&links));
+        let (follow, pictures) = (self.follow, self.pictures);
+        let (accent, line, broken) = (c.accent_ink, c.accent, c.bad);
         Markdown::new(source)
             .key(self.key)
             .html_as_text(true)
             .autolink(true)
             .heading_level_offset(self.first_heading - 1)
-            .link_targets(|href| href.starts_with(WIKI) || href.starts_with('#') || opens_outside(href))
-            .link_style(move |href| match at(&styled, href) {
-                Some(Linked::Broken(_)) => Some((Span::default().color(broken), LinkPaint::new().color(broken).underline(broken.alpha(0.55)))),
-                _ => Some((Span::default().color(accent), LinkPaint::new().color(accent).underline(accent.alpha(0.4)))),
+            .missing_image(MissingImage::AltText)
+            .images(move |source| pictures.as_ref().filter(|_| source.starts_with("https://")).and_then(|pictures| pictures(source)))
+            .link_targets(move |href| opens_outside(href) || allowed.at(href).is_some())
+            .link_style(move |href| match styled.at(href) {
+                Some(Linked::Broken(_)) => Some((Span::default().color(broken).underline(broken.alpha(0.55)), LinkPaint::new().color(broken))),
+                _ => Some((Span::default().color(accent).underline(line.alpha(0.4)), LinkPaint::new().color(accent).underline(line))),
             })
-            .link_help(move |href| match at(&helped, href) {
-                Some(Linked::Broken(why)) => Some(why),
-                Some(Linked::To { help, .. }) => Some(help),
-                None => None,
+            .link_help_key(shown_as)
+            .on_link_key((shown_as, follow.map(|follow| follow as usize)))
+            .link_help(move |href| {
+                helped.at(href).map(|linked| match linked {
+                    Linked::To { help, .. } => help.clone(),
+                    Linked::Broken(why) => why.clone(),
+                })
             })
-            .on_link_tx(move |state: &mut AppState, href: &str, tx: &mut Tx| match at(&followed, href) {
+            .on_link_tx(move |state: &mut AppState, href: &str, tx: &mut Tx| match followed.at(href) {
                 Some(Linked::To { reference: Some(reference), .. }) => {
-                    if let Some(follow) = &follow {
-                        follow(state, &reference, tx);
+                    if let Some(follow) = follow {
+                        follow(state, reference, tx);
                     }
                 }
                 Some(_) => {}
                 None if opens_outside(href) => state.backend.host(HostRequest::OpenLink(href.to_owned())),
-                None => {
-                    if let (Some(follow), Some(reference)) = (&follow, href.strip_prefix('#')) {
-                        follow(state, reference, tx);
-                    }
-                }
+                None => {}
             })
-            .render(&style(look, self.size))
+            .render(&match self.shape {
+                Shape::Blocks(size) => style(look, size, self.ink),
+                Shape::Line(font) => line_style(look, font, self.ink),
+            })
     }
 }
 
-fn style(look: &Look, size: Prose) -> MarkdownStyle {
+fn line_style(look: &Look, font: TextStyle, ink: Color) -> MarkdownStyle {
+    style(look, Prose::Card, ink).body_font(font).paragraph_margin(0.0, 0.0)
+}
+
+fn style(look: &Look, size: Prose, ink: Color) -> MarkdownStyle {
     let c = &look.color;
     let body = match size {
         Prose::Card => look.text.card,
+        Prose::Note => TextStyle { line_height: 21.0, ..look.text.card },
         Prose::Compact => TextStyle { size: 14.4, line_height: 23.04, ..look.text.document },
         Prose::Document => look.text.document,
     };
     let em = body.size;
+    let (code, block, edge) = if size == Prose::Card { (ink.alpha(0.09), ink.alpha(0.06), ink.alpha(0.14)) } else { (c.code_bg, c.code_bg, c.rule) };
     let base = MarkdownStyle::from_kit(&look.kit)
         .body_font(body)
-        .text(c.ink)
+        .text(ink)
         .muted(c.ink_2)
         .link(c.accent_ink)
         .link_underline(c.accent.alpha(0.4))
@@ -196,13 +300,13 @@ fn style(look: &Look, size: Prose) -> MarkdownStyle {
         .rule(c.rule)
         .rule_margin(2.0 * em, 2.0 * em)
         .image_margin(em, em)
-        .heading_color(c.ink)
-        .inline_code_bg(c.code_bg)
-        .inline_code_text(c.ink)
+        .heading_color(ink)
+        .inline_code_bg(code)
+        .inline_code_text(ink)
         .inline_code_font(0.82, 400.0)
         .shortcut_keycaps(false)
-        .code_block(c.code_bg, c.rule)
-        .code_block_text(c.ink)
+        .code_block(block, edge)
+        .code_block_text(ink)
         .code_block_font(TextStyle { size: 12.8, line_height: 20.48, ..look.text.code })
         .code_block_padding(16.0, 13.6)
         .code_block_radius(look.radius.control)

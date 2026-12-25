@@ -1,0 +1,115 @@
+use std::process::{Command, Stdio};
+
+pub fn start_time(pid: u32, fixed_wording: bool) -> Option<String> {
+    let mut command = Command::new("ps");
+    command.args(["-o", "lstart=", "-p", &pid.to_string()]).stdin(Stdio::null()).stderr(Stdio::null());
+    if fixed_wording {
+        command.envs([("LC_ALL", "C"), ("LANG", "C"), ("TZ", "UTC")]);
+    }
+    let output = command.output().ok().filter(|output| output.status.success())?;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!text.is_empty()).then_some(text)
+}
+
+pub fn alive(pid: u32, started: Option<&str>) -> bool {
+    if !exists(pid) {
+        return false;
+    }
+    let Some(started) = started else { return true };
+    match start_time(pid, true) {
+        Some(now) if now != started => start_time(pid, false).as_deref() == Some(started),
+        _ => true,
+    }
+}
+
+#[cfg(unix)]
+pub fn exists(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else { return false };
+    pid > 0 && (unsafe { libc::kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+}
+
+#[cfg(not(unix))]
+pub fn exists(_pid: u32) -> bool {
+    false
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark(u64);
+
+#[cfg(target_os = "macos")]
+pub fn mark(pid: u32) -> Option<Mark> {
+    let size = i32::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let read = unsafe { libc::proc_pidinfo(i32::try_from(pid).ok()?, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size) };
+    if read != size {
+        return None;
+    }
+    let info = unsafe { info.assume_init() };
+    Some(Mark(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec))
+}
+
+#[cfg(target_os = "linux")]
+pub fn mark(pid: u32) -> Option<Mark> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after_name = &stat[stat.rfind(')')? + 1..];
+    let fields = after_name.split_whitespace().collect::<Vec<_>>();
+    if fields.first() == Some(&"Z") {
+        return None;
+    }
+    fields.get(19)?.parse().ok().map(Mark)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn mark(pid: u32) -> Option<Mark> {
+    exists(pid).then_some(Mark(0))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Process {
+    pub pid: u32,
+    mark: Mark,
+}
+
+impl Process {
+    pub fn started_as(pid: u32, started: Option<&str>) -> Option<Self> {
+        let before = mark(pid)?;
+        if !alive(pid, started) {
+            return None;
+        }
+        (mark(pid) == Some(before)).then_some(Self { pid, mark: before })
+    }
+
+    pub fn is_running(&self) -> bool {
+        mark(self.pid) == Some(self.mark)
+    }
+
+    pub fn was_replaced(&self) -> bool {
+        mark(self.pid).is_some_and(|now| now != self.mark)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_is_known_by_its_start_time_in_either_wording() {
+        let own = std::process::id();
+        let fixed = start_time(own, true).unwrap();
+        assert!(alive(own, None) && alive(own, Some(&fixed)));
+        assert!(alive(own, start_time(own, false).as_deref()));
+        assert!(!alive(own, Some("Thu Jan  1 00:00:00 1970")));
+        assert_eq!(fixed.split_whitespace().count(), 5);
+    }
+
+    #[test]
+    fn a_process_that_ended_is_not_running_and_never_counts_as_another() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let process = Process::started_as(child.id(), start_time(child.id(), true).as_deref()).unwrap();
+        assert!(process.is_running() && !process.was_replaced());
+        assert_eq!(Process::started_as(child.id(), Some("Thu Jan  1 00:00:00 1970")), None);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!process.is_running() && !process.was_replaced());
+    }
+}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { adapterCases } from './engine-agents/adapters.ts';
 import { parserCases } from './engine-agents/parsers.ts';
 
 const out = resolve(process.env.SAKUBAN_GOLDEN_DIR ?? join(import.meta.dirname, '../../crates/sakuban-engine/tests/golden'));
@@ -13,5 +14,15 @@ async function write(name: string, value: unknown, count: number): Promise<void>
   console.log(`${name}  ${count} cases  ${(Bun.file(file).size / 1024).toFixed(0)} KB`);
 }
 
-const parsers = await parserCases(scale);
-await write('agents-parsers.json', parsers, parsers.cases.length);
+const wanted = process.argv.slice(2);
+const asked = (name: string) => wanted.length === 0 || wanted.includes(name);
+
+if (asked('parsers')) {
+  const parsers = await parserCases(scale);
+  await write('agents-parsers.json', parsers, parsers.cases.length);
+}
+if (asked('adapters')) {
+  const adapters = await adapterCases(scale);
+  const counts = Object.values(adapters).map((cases) => (Array.isArray(cases) ? cases.length : 0));
+  await write('agents-adapters.json', adapters, counts.reduce((sum, count) => sum + count, 0));
+}

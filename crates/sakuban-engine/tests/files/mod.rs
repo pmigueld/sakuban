@@ -1,4 +1,4 @@
 mod context;
 mod git;
 mod golden;
-mod support;
+pub mod support;

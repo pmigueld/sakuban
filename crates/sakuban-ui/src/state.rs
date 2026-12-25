@@ -2,20 +2,23 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use rune::machine::Seq;
 use rune::{Cx, El, TextEdit, Tx, Waker};
 use sakuban_core::{
-    AgentInfo, ApiError, ApiResult, GitState, IncomingEntry, ProposalDecision, Reply, Request, Run, RunEvent, RunMode, RunScope, RunsAvailability, SpecFile,
+    AgentInfo, ApiError, ApiResult, GitState, IncomingEntry, ProposalDecision, Request, Run, RunEvent, RunMode, RunScope, RunsAvailability, SpecFile,
     SpecWorkspace,
 };
 
 use crate::backend::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Ticket};
 use crate::store::edit_queue::EditQueue;
 use crate::store::edit_session::{EditSession, Editing};
+use crate::store::glance::Glance;
 use crate::store::history::EditHistory;
 use crate::store::session::Session;
-use crate::{columns, compare, contents, document, incoming, margin, shell, store, theme};
+use crate::{columns, compare, contents, document, incoming, kit, margin, shell, store, theme};
 
 pub type Then<T> = Box<dyn FnOnce(&mut AppState, &mut Tx, T)>;
+pub type Decisions = BTreeMap<String, BTreeMap<String, ProposalDecision>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
@@ -137,7 +140,7 @@ pub struct AppState {
     pub run_mode: RunMode,
     pub agents: AgentDiscovery,
     pub incoming: Option<Arc<Vec<IncomingEntry>>>,
-    pub incoming_decisions: Arc<BTreeMap<String, BTreeMap<String, ProposalDecision>>>,
+    pub incoming_decisions: Arc<Decisions>,
     pub history: EditHistory,
     pub host: HostReply,
 
@@ -160,6 +163,7 @@ pub struct AppState {
     pub notices: Vec<Notice>,
 
     pub theme: theme::State,
+    pub kit_ui: kit::State,
     pub shell_ui: shell::State,
     pub contents_ui: contents::State,
     pub columns_ui: columns::State,
@@ -173,8 +177,12 @@ pub struct AppState {
     pub(crate) derived: store::derived::Derived,
     pub(crate) next_notice: u64,
     pub(crate) next_edit: u64,
+    pub(crate) attempts: Seq,
+    pub(crate) settling: Vec<Then<bool>>,
     waiting: BTreeMap<Ticket, Then<ApiResult>>,
     next_ticket: u64,
+    view_answered: bool,
+    addressed: Option<Option<String>>,
 }
 
 struct NoBackend;
@@ -197,6 +205,7 @@ impl AppState {
     pub fn new(backend: Rc<dyn Backend>, inbox: Inbox) -> Self {
         let capabilities = backend.capabilities();
         let kept = store::preferences::Kept::read(backend.as_ref());
+        let theme = theme::State::read(backend.as_ref());
         Self {
             backend,
             inbox,
@@ -211,11 +220,11 @@ impl AppState {
             git: None,
             runs: Vec::new(),
             runs_read: 0,
-            run_record: RunRecord::default(),
+            run_record: if capabilities.agents { RunRecord::Pending } else { RunRecord::Read },
             live_events: BTreeMap::new(),
             runs_available: RunsAvailability::default(),
             run_mode: RunMode::default(),
-            agents: AgentDiscovery::default(),
+            agents: if capabilities.agents { AgentDiscovery::Loading } else { AgentDiscovery::Empty },
             incoming: None,
             incoming_decisions: Arc::default(),
             history: EditHistory::default(),
@@ -237,7 +246,8 @@ impl AppState {
             compare_ids: Vec::new(),
             overlay: None,
             notices: Vec::new(),
-            theme: theme::State::default(),
+            theme,
+            kit_ui: kit::State::default(),
             shell_ui: shell::State::default(),
             contents_ui: contents::State::default(),
             columns_ui: columns::State::default(),
@@ -250,8 +260,12 @@ impl AppState {
             derived: store::derived::Derived::default(),
             next_notice: 0,
             next_edit: 0,
+            attempts: Seq::new(),
+            settling: Vec::new(),
             waiting: BTreeMap::new(),
             next_ticket: 0,
+            view_answered: false,
+            addressed: None,
         }
     }
 
@@ -259,7 +273,14 @@ impl AppState {
         Self::new(Rc::new(NoBackend), Inbox::default())
     }
 
-    pub fn call(&mut self, request: Request, then: impl FnOnce(&mut Self, &mut Tx, Result<Reply, ApiError>) + 'static) {
+    pub fn call(&mut self, request: Request, then: impl FnOnce(&mut Self, &mut Tx, ApiResult) + 'static) {
+        self.request(request, |state, tx, result| {
+            state.view_answered = true;
+            then(state, tx, result);
+        });
+    }
+
+    pub(crate) fn request(&mut self, request: Request, then: impl FnOnce(&mut Self, &mut Tx, ApiResult) + 'static) {
         self.next_ticket += 1;
         let ticket = Ticket(self.next_ticket);
         self.waiting.insert(ticket, Box::new(then));
@@ -281,12 +302,17 @@ impl AppState {
         for follow in [shell::follow, contents::follow, columns::follow, document::follow, margin::follow, compare::follow, incoming::follow] {
             changed |= follow(self, now, tx);
         }
+        self.show_address();
         changed
     }
 
     pub fn receive(&mut self, tx: &mut Tx) -> bool {
         let messages = self.inbox.drain();
-        let changed = !messages.is_empty();
+        if messages.is_empty() {
+            return false;
+        }
+        let before = Glance::at(self);
+        self.view_answered = false;
         for message in messages {
             match message {
                 Inbound::Reply { ticket, result } => {
@@ -299,7 +325,48 @@ impl AppState {
                 Inbound::Host(reply) => store::host_answered(self, tx, reply),
             }
         }
-        changed
+        self.view_answered || before.differs(&Glance::at(self))
+    }
+
+    fn show_address(&mut self) {
+        if self.phase == Phase::Ready && self.addressed.as_ref() != Some(&self.selected) {
+            self.backend.show_address(self.selected.as_deref());
+            self.addressed = Some(self.selected.clone());
+        }
+    }
+
+    pub(crate) fn leave_workspace(&mut self) {
+        self.waiting.clear();
+        self.settling.clear();
+        self.edits = EditQueue::default();
+        self.history.clear();
+        self.editing = None;
+        self.draft = DraftFields::default();
+        self.info = None;
+        self.files.clear();
+        self.spec = Arc::default();
+        self.backlinks = Arc::default();
+        self.git = None;
+        self.runs.clear();
+        self.live_events.clear();
+        self.incoming = None;
+        self.incoming_decisions = Arc::default();
+        self.view = View::Document;
+        self.selected = None;
+        self.viewed = None;
+        self.open_run = None;
+        self.compare_ids.clear();
+        self.overlay = None;
+        self.kit_ui = kit::State::default();
+        self.contents_ui = contents::State::default();
+        self.columns_ui = columns::State::default();
+        self.document_ui = document::State::default();
+        self.margin_ui = margin::State::default();
+        self.compare_ui = compare::State::default();
+        self.incoming_ui = incoming::State::default();
+        if self.capabilities.agents {
+            self.run_record = RunRecord::Pending;
+        }
     }
 
     pub fn editing_ref(&self) -> Option<&str> {

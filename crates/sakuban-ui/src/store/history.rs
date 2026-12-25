@@ -18,8 +18,11 @@ pub struct EditHistory {
 }
 
 impl EditHistory {
-    pub fn record(&mut self, _entry: HistoryEntry) {
-        todo!()
+    pub fn record(&mut self, entry: HistoryEntry) {
+        self.redo.clear();
+        let at = self.undo.iter().position(|other| other.seq > entry.seq).unwrap_or(self.undo.len());
+        self.undo.insert(at, entry);
+        self.keep_latest();
     }
 
     pub fn take_undo(&mut self) -> Option<HistoryEntry> {
@@ -30,8 +33,14 @@ impl EditHistory {
         self.redo.pop()
     }
 
-    pub fn push_undo(&mut self, _entry: HistoryEntry) {
-        todo!()
+    pub fn push_undo(&mut self, entry: HistoryEntry) {
+        self.undo.push(entry);
+        self.keep_latest();
+    }
+
+    fn keep_latest(&mut self) {
+        let over = self.undo.len().saturating_sub(HISTORY_LIMIT);
+        self.undo.drain(..over);
     }
 
     pub fn push_redo(&mut self, entry: HistoryEntry) {

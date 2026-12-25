@@ -84,6 +84,12 @@ pub trait Backend {
     fn send(&self, ticket: Ticket, request: Request);
     fn host(&self, request: HostRequest);
     fn preference(&self, key: &str) -> Option<String>;
+
+    fn address(&self) -> Option<String> {
+        None
+    }
+
+    fn show_address(&self, _section: Option<&str>) {}
 }
 
 #[derive(Clone, Default)]
@@ -103,6 +109,10 @@ impl Inbox {
 
     pub fn set_waker(&self, waker: Waker) {
         *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
     }
 
     pub fn drain(&self) -> VecDeque<Inbound> {

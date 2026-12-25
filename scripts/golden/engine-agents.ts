@@ -1,0 +1,17 @@
+#!/usr/bin/env bun
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { parserCases } from './engine-agents/parsers.ts';
+
+const out = resolve(process.env.SAKUBAN_GOLDEN_DIR ?? join(import.meta.dirname, '../../crates/sakuban-engine/tests/golden'));
+const scale = Number(process.env.SAKUBAN_GOLDEN_SCALE ?? 1);
+mkdirSync(out, { recursive: true });
+
+async function write(name: string, value: unknown, count: number): Promise<void> {
+  const file = join(out, name);
+  await Bun.write(file, `${JSON.stringify(value)}\n`);
+  console.log(`${name}  ${count} cases  ${(Bun.file(file).size / 1024).toFixed(0)} KB`);
+}
+
+const parsers = await parserCases(scale);
+await write('agents-parsers.json', parsers, parsers.cases.length);

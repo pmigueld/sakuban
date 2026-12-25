@@ -78,7 +78,7 @@ pub trait AgentAdapter: Send + Sync {
     fn parser(&self) -> ParserKind;
     fn capabilities(&self) -> AgentCapabilities;
     fn default_isolation(&self) -> IsolationMode;
-    fn build_launch(&self, spec: &AgentSpec, input: &LaunchInput) -> LaunchPlan;
+    fn build_launch(&self, spec: &AgentSpec, input: &LaunchInput) -> Fallible<LaunchPlan>;
     fn default_model(&self, spec: &AgentSpec) -> Option<String>;
     fn not_found(&self, program: &str) -> String;
 
@@ -94,8 +94,8 @@ pub trait AgentAdapter: Send + Sync {
         None
     }
 
-    fn list_models(&self, _run: RunExecutable<'_>) -> Vec<String> {
-        Vec::new()
+    fn list_models(&self, _executable: &Path, _run: RunExecutable<'_>) -> Option<Vec<String>> {
+        None
     }
 
     fn read_back(&self, _input: ReadBackInput<'_>) -> ReadBackOutcome {

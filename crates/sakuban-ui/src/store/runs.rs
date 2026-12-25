@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use sakuban_core::{Run, RunEndReason, RunStatus, ScriptResult, TokenCounts};
 
+use super::format::parse_time;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckState {
     None,
@@ -64,54 +66,106 @@ pub const fn end_reason_label(reason: RunEndReason) -> &'static str {
     }
 }
 
-pub fn run_label(_run: &Run) -> String {
-    todo!()
+pub fn run_label(run: &Run) -> String {
+    let parts = [Some(run.agent_label.as_str()), run.model.as_deref(), run.effort.as_deref()];
+    parts.into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
-pub fn ending_label(_run: &Run) -> Option<&'static str> {
-    todo!()
+pub fn ending_label(run: &Run) -> Option<&'static str> {
+    run.end_reason.filter(|_| run.status == RunStatus::Failed).map(end_reason_label)
 }
 
-pub fn run_duration_ms(_run: &Run, _now_ms: i64) -> Option<i64> {
-    todo!()
+fn lasted(started: &str, ended: Option<&str>, now_ms: i64) -> Option<i64> {
+    let ended = ended.map_or(Some(now_ms), parse_time)?;
+    Some((ended - parse_time(started)?).max(0))
 }
 
-pub fn script_duration_ms(_script: &ScriptResult, _now_ms: i64) -> Option<i64> {
-    todo!()
+pub fn run_duration_ms(run: &Run, now_ms: i64) -> Option<i64> {
+    lasted(run.started_at.as_deref()?, run.agent_exited_at.as_deref().or(run.finished_at.as_deref()), now_ms)
 }
 
-pub fn check_state(_run: &Run) -> CheckState {
-    todo!()
+pub fn script_duration_ms(script: &ScriptResult, now_ms: i64) -> Option<i64> {
+    lasted(&script.started_at, script.finished_at.as_deref(), now_ms)
 }
 
-pub fn can_resume(_run: &Run, _runs: &[Arc<Run>], _stale: Staleness) -> bool {
-    todo!()
+pub fn check_state(run: &Run) -> CheckState {
+    match &run.check {
+        None => CheckState::None,
+        Some(check) if check.finished_at.is_none() => CheckState::Running,
+        Some(check) if check.passed => CheckState::Passed,
+        Some(_) => CheckState::Failed,
+    }
 }
 
-pub fn section_run_status(_runs: &[Arc<Run>]) -> Option<RunStatus> {
-    todo!()
+pub fn can_resume(run: &Run, runs: &[Arc<Run>], stale: Staleness) -> bool {
+    matches!(run.status, RunStatus::Failed | RunStatus::Cancelled)
+        && !matches!(run.end_reason, Some(RunEndReason::SetupFailed | RunEndReason::SpawnFailed))
+        && run.started_at.is_some()
+        && run.session_id.is_some()
+        && run.session_saved != Some(false)
+        && run.worktree_path.is_some()
+        && !run.worktree_removed
+        && !runs.iter().any(|other| other.parent_run_id.as_ref() == Some(&run.id))
+        && stale == Staleness::Current
+        && check_state(run) != CheckState::Running
 }
 
-pub fn section_run_dots(_runs: &[Arc<Run>]) -> BTreeMap<String, SectionRunDots> {
-    todo!()
+pub fn section_run_status(runs: &[Arc<Run>]) -> Option<RunStatus> {
+    let going = [RunStatus::Running, RunStatus::Queued].into_iter().find(|status| runs.iter().any(|run| run.status == *status));
+    going.or_else(|| runs.first().map(|run| run.status))
 }
 
-pub fn group_runs_by_ref(_runs: &[Arc<Run>]) -> BTreeMap<String, Vec<Arc<Run>>> {
-    todo!()
+pub fn section_run_dots(runs: &[Arc<Run>]) -> BTreeMap<String, SectionRunDots> {
+    let dots = |runs: Vec<Arc<Run>>| SectionRunDots { count: runs.len(), status: section_run_status(&runs) };
+    group_runs_by_ref(runs).into_iter().map(|(reference, runs)| (reference, dots(runs))).collect()
 }
 
-pub fn sum_tokens(_runs: &[Arc<Run>]) -> TokenCounts {
-    todo!()
+pub fn group_runs_by_ref(runs: &[Arc<Run>]) -> BTreeMap<String, Vec<Arc<Run>>> {
+    let mut newest_first = runs.to_vec();
+    newest_first.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    let mut groups: BTreeMap<String, Vec<Arc<Run>>> = BTreeMap::new();
+    for run in newest_first {
+        groups.entry(run.section_ref.clone()).or_default().push(run);
+    }
+    groups
 }
 
-pub fn run_badges(_runs: &[Arc<Run>]) -> BTreeMap<String, RunBadge> {
-    todo!()
+pub fn sum_tokens(runs: &[Arc<Run>]) -> TokenCounts {
+    fn sum<T: std::iter::Sum>(runs: &[Arc<Run>], count: impl Fn(&TokenCounts) -> Option<T>) -> Option<T> {
+        let mut known = runs.iter().filter_map(|run| count(&run.usage.counts)).peekable();
+        known.peek().is_some().then(|| known.sum())
+    }
+    TokenCounts {
+        input_tokens: sum(runs, |counts| counts.input_tokens),
+        output_tokens: sum(runs, |counts| counts.output_tokens),
+        cache_read_tokens: sum(runs, |counts| counts.cache_read_tokens),
+        cache_write_tokens: sum(runs, |counts| counts.cache_write_tokens),
+        reasoning_tokens: sum(runs, |counts| counts.reasoning_tokens),
+        cost_usd: sum(runs, |counts| counts.cost_usd),
+    }
 }
 
-pub fn active_run_menu(_runs: &[Arc<Run>]) -> Vec<ActiveRun> {
-    todo!()
+pub fn run_badges(runs: &[Arc<Run>]) -> BTreeMap<String, RunBadge> {
+    let mut badges = BTreeMap::new();
+    for run in runs {
+        let badge = badges.entry(run.section_ref.clone()).or_insert(RunBadge { count: 0, active: false });
+        badge.count += 1;
+        badge.active |= run.is_active();
+    }
+    badges
 }
 
-pub fn section_runs(_runs: &[Arc<Run>], _reference: &str) -> Vec<Arc<Run>> {
-    todo!()
+pub fn active_run_menu(runs: &[Arc<Run>]) -> Vec<ActiveRun> {
+    let item = |run: &Arc<Run>| ActiveRun {
+        id: run.id.clone(),
+        section_ref: run.section_ref.clone(),
+        section_title: run.section_title.clone(),
+        label: run_label(run),
+    };
+    runs.iter().filter(|run| run.is_active()).map(item).collect()
+}
+
+pub fn section_runs(runs: &[Arc<Run>], reference: &str) -> Vec<Arc<Run>> {
+    let concerns = |run: &&Arc<Run>| run.section_ref == reference || run.covered_refs.iter().any(|covered| covered == reference);
+    runs.iter().filter(concerns).cloned().collect()
 }

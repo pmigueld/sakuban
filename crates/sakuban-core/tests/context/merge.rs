@@ -5,6 +5,7 @@ use sakuban_core::{DiffKind, MergeChoice, MergeConflict, MergeResult, diff_slice
 use serde_json::Value;
 
 use super::golden;
+use super::random::Random;
 
 fn clean(text: &str) -> MergeResult {
     MergeResult::Clean(text.to_owned())
@@ -166,4 +167,135 @@ fn refuses_too_few_choices() {
 #[should_panic(expected = "There are more choices than overlapping parts.")]
 fn refuses_too_many_choices() {
     resolve_merge(BASE, MINE, THEIRS, &[Mine, Mine, Mine]);
+}
+
+fn lines(text: &str) -> Vec<&str> {
+    if text.is_empty() { Vec::new() } else { text.split('\n').collect() }
+}
+
+struct Change {
+    base: std::ops::Range<usize>,
+    added: usize,
+}
+
+fn changes<'a>(base: &str, side: &'a str) -> (Vec<Change>, Vec<&'a str>) {
+    let side = lines(side);
+    let (mut found, mut written): (Vec<Change>, Vec<&str>) = (Vec::new(), Vec::new());
+    let (mut at_base, mut at_side, mut joined) = (0, 0, false);
+    for part in diff_slices(&lines(base), &side) {
+        if part.kind == DiffKind::Same {
+            at_base += part.count;
+            at_side += part.count;
+            joined = false;
+            continue;
+        }
+        if !joined {
+            found.push(Change { base: at_base..at_base, added: 0 });
+            joined = true;
+        }
+        let change = found.last_mut().unwrap();
+        if part.kind == DiffKind::Added {
+            written.extend(&side[at_side..at_side + part.count]);
+            at_side += part.count;
+            change.added += part.count;
+        } else {
+            at_base += part.count;
+            change.base.end = at_base;
+        }
+    }
+    (found, written)
+}
+
+fn touch(a: &Change, b: &Change) -> bool {
+    let (a, b) = (&a.base, &b.base);
+    match (a.is_empty(), b.is_empty()) {
+        (true, true) => a.start == b.start,
+        (true, false) => b.start < a.start && a.start < b.end,
+        (false, true) => a.start < b.start && b.start < a.end,
+        (false, false) => a.start < b.end && b.start < a.end,
+    }
+}
+
+fn keeps(wanted: &[&str], text: &str) -> bool {
+    let mut rest = lines(text).into_iter();
+    text.is_empty() || wanted.iter().all(|line| rest.any(|other| other == *line))
+}
+
+fn assert_sound(base: &str, mine: &str, theirs: &str) {
+    let what = format!("{base:?} to {mine:?} and {theirs:?}");
+    let result = merge(base, mine, theirs);
+    if mine == base || theirs == base || mine == theirs {
+        assert_eq!(result, clean(if mine == base { theirs } else { mine }), "{what}");
+        return;
+    }
+    let ((ours, our_lines), (yours, your_lines)) = (changes(base, mine), changes(base, theirs));
+    let touching = ours.iter().any(|ours| yours.iter().any(|yours| touch(ours, yours)));
+    match (result, merge(base, theirs, mine)) {
+        (MergeResult::Clean(text), swapped) => {
+            assert_eq!(swapped, clean(&text), "{what}");
+            assert!(keeps(&our_lines, &text) && keeps(&your_lines, &text), "{what}");
+            if !touching && !text.is_empty() {
+                let (mut wanted, mut removed) = (lines(base).len(), 0);
+                for change in ours.iter().chain(&yours) {
+                    wanted += change.added;
+                    removed += change.base.len();
+                }
+                assert_eq!(lines(&text).len(), wanted - removed, "{what}");
+            }
+        }
+        (MergeResult::Conflicts(found), MergeResult::Conflicts(swapped)) => {
+            assert!(touching, "{what}");
+            let swap = |c: &MergeConflict| MergeConflict {
+                base: c.base.clone(),
+                mine: c.theirs.clone(),
+                theirs: c.mine.clone(),
+                mine_deleted: c.theirs_deleted,
+                theirs_deleted: c.mine_deleted,
+            };
+            assert_eq!(swapped.iter().map(swap).collect::<Vec<_>>(), found, "{what}");
+            for conflict in &found {
+                assert!((&conflict.mine, conflict.mine_deleted) != (&conflict.theirs, conflict.theirs_deleted), "{what}");
+                assert!(!conflict.mine_deleted || conflict.mine.is_empty(), "{what}");
+                assert!(!conflict.theirs_deleted || conflict.theirs.is_empty(), "{what}");
+            }
+            let everywhere = |choice| resolve_merge(base, mine, theirs, &vec![choice; found.len()]);
+            assert!(keeps(&our_lines, &everywhere(Mine)), "{what}");
+            assert!(keeps(&your_lines, &everywhere(Theirs)), "{what}");
+            assert!(keeps(&our_lines, &everywhere(Both)) && keeps(&your_lines, &everywhere(Both)), "{what}");
+        }
+        (found, swapped) => panic!("{what}: {found:?} but swapped {swapped:?}"),
+    }
+}
+
+#[test]
+fn a_merge_keeps_what_both_sides_wrote_and_does_not_care_which_side_is_which() {
+    let letters = ["A", "B", "C", ""];
+    let mut texts: Vec<String> = letters.iter().map(|line| (*line).to_owned()).collect();
+    for first in letters {
+        texts.extend(letters.iter().map(|second| format!("{first}\n{second}")));
+    }
+    for base in &texts {
+        for mine in &texts {
+            for theirs in &texts {
+                assert_sound(base, mine, theirs);
+            }
+        }
+    }
+    let mut random = Random::new(3);
+    for _ in 0..4000 {
+        let [base, mine, theirs] = std::array::from_fn(|_| {
+            let count = random.below(9);
+            (0..count).map(|_| *random.pick(&letters)).collect::<Vec<_>>().join("\n")
+        });
+        assert_sound(&base, &mine, &theirs);
+    }
+}
+
+#[test]
+fn a_long_chapter_rewritten_from_end_to_end_still_merges() {
+    let chapter = |word: &str| (0..3000).map(|line| format!("{word} {line}")).collect::<Vec<_>>().join("\n");
+    let (base, mine) = (chapter("base"), chapter("mine"));
+    let theirs = format!("{base}\nlast");
+    assert_eq!(conflicts(&base, &mine, &base.replace("base 7\n", "their 7\n")).len(), 1);
+    assert_eq!(merge(&base, &base.replace("base 7\n", "my 7\n"), &theirs), clean(&theirs.replace("base 7\n", "my 7\n")));
 }

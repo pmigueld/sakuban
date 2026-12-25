@@ -42,7 +42,7 @@ impl RepoOperation {
     }
 }
 
-const OPERATION_MARKERS: [(&str, RepoOperation); 5] = [
+pub(crate) const OPERATION_MARKERS: [(&str, RepoOperation); 5] = [
     ("rebase-merge", RepoOperation::Rebase),
     ("rebase-apply", RepoOperation::Rebase),
     ("MERGE_HEAD", RepoOperation::Merge),
@@ -350,9 +350,8 @@ fn stamp(path: &Path) -> String {
     format!("{}:{}", changed.as_nanos(), found.len())
 }
 
-pub fn repository_mark(root: &Path, repo: Option<&RepoInfo>) -> String {
-    let Some(repo) = repo else { return format!("none|{}", stamp(&root.join(".git"))) };
-    let RepoPaths { git_dir, common_dir, .. } = &repo.paths;
+pub fn repository_mark(root: &Path, paths: Option<&RepoPaths>) -> String {
+    let Some(RepoPaths { git_dir, common_dir, .. }) = paths else { return format!("none|{}", stamp(&root.join(".git"))) };
     let head = fs::read(git_dir.join("HEAD")).map(|text| String::from_utf8_lossy(&text).trim().to_owned()).unwrap_or_default();
     let branch = head.strip_prefix("ref: ").map_or_else(|| "-".into(), |name| stamp(&common_dir.join(name)));
     let mut marks = vec![branch, stamp(&common_dir.join("packed-refs")), stamp(&git_dir.join("index"))];
@@ -419,7 +418,10 @@ fn is_object_id(text: &str, shortest: usize) -> bool {
 }
 
 pub fn worktree_status(ctx: &Context) -> Fallible<Option<(RepoInfo, GitState)>> {
-    let Some(paths) = repository_paths(&ctx.root)? else { return Ok(None) };
+    repository_paths(&ctx.root)?.map_or(Ok(None), |paths| status_in(ctx, paths))
+}
+
+pub(crate) fn status_in(ctx: &Context, paths: RepoPaths) -> Fallible<Option<(RepoInfo, GitState)>> {
     let args = ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--", &ctx.spec_dir];
     let Some(status) = unless_missing(git(&ctx.root, &args, &GitOptions::default()))?.filter(GitOutput::success) else { return Ok(None) };
     let status = status.text();

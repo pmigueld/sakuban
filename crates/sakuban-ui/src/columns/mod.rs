@@ -5,6 +5,16 @@ use crate::state::AppState;
 #[derive(Default)]
 pub struct State {}
 
+pub fn card_key(reference: &str) -> String {
+    format!("card:{}", reference.replace('%', "%25").replace('/', "%2F"))
+}
+
+pub fn focus_selected(state: &AppState, tx: &mut Tx) {
+    if let Some(selected) = &state.selected {
+        tx.focus_when_shown(card_key(selected), true);
+    }
+}
+
 pub fn follow(_state: &mut AppState, _now: f64, _tx: &mut Tx) -> bool {
     false
 }

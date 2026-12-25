@@ -8,6 +8,9 @@ use sakuban_core::{ApiResult, Request, ServerEvent};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Ticket(pub u64);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Opening(pub u64);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capabilities {
     pub agents: bool,
@@ -50,7 +53,7 @@ impl Capabilities {
 pub enum HostRequest {
     ChooseFolder,
     OpenFolder(PathBuf),
-    OpenRecent(usize),
+    OpenRecent(String),
     OpenLink(String),
     ImportFiles,
     ExportFiles,
@@ -59,6 +62,7 @@ pub enum HostRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecentFolder {
+    pub id: String,
     pub name: String,
     pub path: String,
 }
@@ -66,6 +70,7 @@ pub struct RecentFolder {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostReply {
     pub open: Option<String>,
+    pub opening: Opening,
     pub recent: Vec<RecentFolder>,
     pub problem: Option<String>,
     pub notice: Option<String>,
@@ -74,14 +79,14 @@ pub struct HostReply {
 #[derive(Debug)]
 pub enum Inbound {
     Reply { ticket: Ticket, result: ApiResult },
-    Event(ServerEvent),
+    Event { opening: Opening, event: ServerEvent },
     Connected(bool),
     Host(HostReply),
 }
 
 pub trait Backend {
     fn capabilities(&self) -> Capabilities;
-    fn send(&self, ticket: Ticket, request: Request);
+    fn send(&self, opening: Opening, ticket: Ticket, request: Request);
     fn host(&self, request: HostRequest);
     fn preference(&self, key: &str) -> Option<String>;
 

@@ -9,6 +9,8 @@ pub const NOTHING_TO_EXPORT: &str = "There is no chapter to export yet.";
 pub const NOT_A_LINK: &str = "Only http and https links open from here.";
 pub const NO_FOLDERS_HERE: &str = "This browser cannot open a folder on your computer. Import the .md files, or use Chrome or Edge.";
 pub const NOTHING_IS_OPEN: &str = "No document is open.";
+pub const ANOTHER_IS_OPEN: &str = "Another document was opened in the meantime, so this was not done.";
+pub const NO_LONGER_LISTED: &str = "That folder is no longer in the list. Open it again from your computer.";
 pub const PERMISSION_REFUSED: &str = "Sakuban may not change that folder, so it was not opened. Open it again and allow the browser to edit files.";
 
 pub fn ask_again(folder: &str) -> String {

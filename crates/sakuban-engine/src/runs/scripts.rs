@@ -135,10 +135,14 @@ pub fn error_of(ending: &Ending, timeout_minutes: f64) -> Option<String> {
         Ending::CouldNotStart(error) => Some(format!("The command could not be started: {error}")),
         Ending::Ran { stopped: Some(Because::TimeUp), .. } => Some(format!("Stopped after {timeout_minutes} minutes")),
         Ending::Ran { stopped: Some(Because::Cancelled), .. } => Some("Stopped".into()),
-        Ending::Ran { stopped: Some(Because::Shutdown), .. } => Some("Sakuban stopped while it was running".into()),
+        Ending::Ran { stopped: Some(Because::Shutdown), .. } => Some(shutdown_error()),
         Ending::Ran { leftovers: Leftovers::LeftBehind, .. } => Some(LEFTOVER_ERROR.into()),
         Ending::Ran { .. } => None,
     }
+}
+
+pub fn shutdown_error() -> String {
+    "Sakuban stopped while it was running".into()
 }
 
 pub fn has_passed(ending: &Ending) -> bool {

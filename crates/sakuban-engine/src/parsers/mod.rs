@@ -11,6 +11,7 @@ mod text;
 
 use sakuban_core::{RunEventKind, RunUsage, TokenCounts};
 
+pub(crate) use codex::codex_counts;
 pub use event::first_line;
 
 use crate::context::ParserKind;

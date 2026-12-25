@@ -228,8 +228,8 @@ fn forms(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
             look,
             "Field with a description, and with an error",
             vec![
-                wide(field(look, "Handle", name("handle", "Handle").described_by("handle-note").el(), Some(Note::new("handle-note", "Shown on your public profile.")), None)),
-                wide(field(look, "Email", name("email", "Email").invalid(true).described_by("email-error").el(), None, Some(Note::new("email-error", "Enter an email address.")))),
+                wide(field(look, "Handle", name("handle", "Handle").el(), Some("Shown on your public profile."), None)),
+                wide(field(look, "Email", name("email", "Email").invalid(true).el(), None, Some("Enter an email address."))),
             ],
         ),
         specimen(
@@ -325,7 +325,7 @@ fn overlays(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
         ));
     }
     if gallery.searching {
-        let wanted = gallery.query.text().to_lowercase();
+        let wanted = gallery.query.text.to_lowercase();
         let among = |names: &[(&'static str, &'static str)]| {
             names
                 .iter()
@@ -444,7 +444,10 @@ fn main() {
 fn prose(look: &'static Look, size: Prose) -> El {
     let width = if size == Prose::Card { 440.0 } else { 720.0 };
     let view = markdown(look, "sample", SAMPLE, size)
-        .link(|href| (href == "wiki:#missing").then(|| LinkLook::Broken("This link does not point at any section or chapter.".into())))
+        .links(|target| match target.section_id.as_deref() {
+            Some("missing") => Linked::Broken("This link does not point at any section or chapter.".into()),
+            _ => Linked::To { reference: Some("runs#review".into()), title: Some("Reviewing a run".into()), help: "runs#review".into() },
+        })
         .on_link(|state, _, _| state.kit_ui.gallery().answer = "Followed a link")
         .el();
     scroll_area(look, "prose", row().w_full().justify_center().child(card(look).w(width).padding(24.0).child(view)))

@@ -1,5 +1,7 @@
 use rune::{Align, El, Icon, TextStyle, col, el, icon, row, text};
 
+use sakuban_core::{RunStatus, SectionStatus};
+
 use super::{Size, icon_button, icons};
 use crate::state::AppState;
 use crate::theme::Look;
@@ -35,6 +37,47 @@ pub enum Status {
     Succeeded,
     Failed,
     Cancelled,
+}
+
+impl Status {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Draft => "Draft",
+            Self::Ready => "Ready",
+            Self::InProgress => "In progress",
+            Self::Done => "Done",
+            Self::Blocked => "Blocked",
+            Self::Queued => "Queued",
+            Self::Running => "Running",
+            Self::Succeeded => "Succeeded",
+            Self::Failed => "Failed",
+            Self::Cancelled => "Cancelled",
+        }
+    }
+}
+
+impl From<SectionStatus> for Status {
+    fn from(status: SectionStatus) -> Self {
+        match status {
+            SectionStatus::Draft => Self::Draft,
+            SectionStatus::Ready => Self::Ready,
+            SectionStatus::InProgress => Self::InProgress,
+            SectionStatus::Done => Self::Done,
+            SectionStatus::Blocked => Self::Blocked,
+        }
+    }
+}
+
+impl From<RunStatus> for Status {
+    fn from(status: RunStatus) -> Self {
+        match status {
+            RunStatus::Queued => Self::Queued,
+            RunStatus::Running => Self::Running,
+            RunStatus::Succeeded => Self::Succeeded,
+            RunStatus::Failed => Self::Failed,
+            RunStatus::Cancelled => Self::Cancelled,
+        }
+    }
 }
 
 pub fn status_dot(look: &Look, status: Status) -> El {

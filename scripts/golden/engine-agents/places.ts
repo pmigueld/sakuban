@@ -256,7 +256,8 @@ const END = [
   'cd workspace',
   'git for-each-ref --format="%(refname) %(objectname)"',
   `git log --all --format='%H %an <%ae> | %cn <%ce> | %B'`,
-  'if [ -d ../tree ]; then git -C ../tree log -1 --format=%H; git -C ../tree status --porcelain; fi',
+  `off=$(for name in evil proc; do for value in smudge= clean= process= required=false; do printf ' -c filter.%s.%s' $name $value; done; done)`,
+  'if [ -d ../tree ]; then git -C ../tree log -1 --format=%H; git -C ../tree $off status --porcelain; fi',
 ].join('\n');
 
 function play(scenario: Scenario) {
@@ -297,7 +298,7 @@ function play(scenario: Scenario) {
         answers, told, calls, received: received.filter((name) => !['PWD', 'OLDPWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'].includes(name)),
         ran: listed(here)!.filter((name) => name.endsWith('-ran')), state: listed(ctx.stateDir), end: shell(here, END),
       };
-      const text = JSON.stringify(said).replaceAll(ctx.stateDir, '<state>').replaceAll(here, '<here>');
+      const text = JSON.stringify(said).replaceAll(ctx.stateDir, '<state>').replaceAll(here, '<here>').replaceAll(/bundle-\w+\//g, 'bundle-any/');
       return { ...scenario, config, run: JSON.parse(JSON.stringify(runOf(here, base, scenario.run ?? {})).replaceAll(here, '<here>')) as Run, said: JSON.parse(text) as typeof said };
     });
   });
@@ -314,7 +315,7 @@ async function take(
       source: packed(readFileSync(extensionFile, 'utf8')), mode: statSync(extensionFile).mode & 0o777, folderMode: statSync(dirname(extensionFile)).mode & 0o777,
       name: extensionFile.replace(/[0-9a-f]{16}\.ts$/, '<hash>.ts'), beside: readdirSync(dirname(extensionFile)).length,
     };
-    return { isolation: rest, extension: extension ?? null, cwd: launch.cwd, cwdMode: statSync(launch.cwd).mode & 0o777, env: launch.env, argv: launch.wrap(['pi', '--mode', 'json']), place: launch.where };
+    return { isolation: rest, extension: extension ?? null, cwd: launch.cwd, cwdMode: extension ? statSync(launch.cwd).mode & 0o777 : null, env: launch.env, argv: launch.wrap(['pi', '--mode', 'json']), place: launch.where };
   }
   switch (step) {
     case 'make': return makePlace(ctx, repo, run, scenario.mode ?? 'container', scenario.program ?? 'pi', say);
@@ -374,7 +375,7 @@ function repositories() {
   const set = (here: string, config: string) => {
     shell(here, 'rm -rf r more && git init -q r && printf "[filter \\"inc\\"]\\n\\tsmudge = cat\\n" > more');
     for (const line of config.split('\n').filter(Boolean)) {
-      const at = line.lastIndexOf(' ');
+      const at = line.indexOf(' ');
       const ran = Bun.spawnSync(['git', 'config', '--add', line.slice(0, at), line.slice(at + 1)], { cwd: join(here, 'r'), env: process.env as Record<string, string> });
       if (ran.exitCode !== 0) throw new Error(`${line}: ${ran.stderr}`);
     }

@@ -106,3 +106,11 @@ fn the_document_of_the_first_sakuban_is_imported_once() {
     desk.act(|state, tx| store::import_legacy(state, tx, |_, _, imported| assert!(!imported)));
     assert_eq!(desk.state.spec.chapters.len(), 1);
 }
+
+#[test]
+fn the_document_of_the_first_sakuban_can_be_declined_for_good() {
+    let mut desk = Desk::over(Fake::desktop(&[]).with_preference(LEGACY_KEY, "{}"));
+    desk.act(store::dismiss_legacy);
+    assert!(matches!(&desk.fake.hosted()[..], [HostRequest::StorePreference { key, value }] if key == LEGACY_HANDLED_KEY && !value.is_empty()));
+    assert!(desk.fake.writes().is_empty());
+}

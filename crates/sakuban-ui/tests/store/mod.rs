@@ -1,12 +1,17 @@
 mod edit_session;
 mod format;
 mod history;
+mod leaving;
 mod legacy;
 mod opening;
+mod pictures;
 mod polling;
+mod queue;
 mod resource;
 mod runs;
 mod section_draft;
+mod sections;
 mod selection;
 mod session;
+mod undo;
 mod usage;

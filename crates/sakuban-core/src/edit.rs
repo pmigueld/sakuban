@@ -146,8 +146,8 @@ fn marker_after_title_edit(chapter: &Chapter, section: &Section, title: &str) ->
         return Some(new_marker(&section.id, None));
     }
     let base = slugify(title);
-    let taken: HashSet<String> = chapter.sections.iter().map(|other| &other.id).filter(|id| **id != section.id).cloned().collect();
-    taken.contains(&base).then(|| new_marker(&unique_id(&base, &taken), None))
+    let mut taken: HashSet<String> = chapter.sections.iter().map(|other| &other.id).filter(|id| **id != section.id).cloned().collect();
+    taken.contains(&base).then(|| new_marker(&unique_id(&base, &mut taken), None))
 }
 
 fn source_lines(text: &str) -> Vec<&str> {
@@ -165,9 +165,9 @@ fn lead_of(head: &str, eol: &str) -> String {
     if head.is_empty() {
         return String::new();
     }
-    let unfinished = !head.ends_with('\n');
-    let crowded = !is_blank(head) && !ends_with_blank_line(head);
-    eol.repeat(usize::from(unfinished) + usize::from(crowded))
+    let missing = if head.ends_with('\n') { "" } else { eol };
+    let crowded = !is_blank(head) && !ends_with_blank_line(&[head, missing].concat());
+    [missing, if crowded { eol } else { "" }].concat()
 }
 
 fn tail_of(rest: &str, eol: &str) -> String {

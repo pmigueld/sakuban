@@ -1,7 +1,10 @@
+mod actions;
 mod editor;
+mod stand_in;
 
 use rune::{Cx, El, Tx, col};
 
+pub use actions::{SECTION_ACTIONS, section_menu};
 pub use editor::{EditorPlace, draft_editor};
 
 use crate::state::AppState;

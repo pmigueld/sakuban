@@ -42,7 +42,7 @@ fn shortcut_group(look: &'static Look, group: Group, rows: &[&'static Shortcut])
             keys = keys.child(key_hint(look, &[combo]));
         }
         let what = text(shortcut.label)
-            .key(shortcut.id)
+            .key(format!("shortcut-{}", shortcut.id))
             .role("listitem")
             .label(format!("{}: {}", shortcut.keys().join(" or "), shortcut.label))
             .font(TextStyle { size: 12.0, line_height: 17.4, ..look.text.ui })

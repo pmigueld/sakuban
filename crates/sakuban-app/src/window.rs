@@ -211,6 +211,7 @@ pub fn run(folder: Option<PathBuf>) {
     }
     let woken = app.handle();
     saves_before_quitting(app)
+        .args([])
         .chrome(Chrome { full_size_content: false, ..Chrome::DEFAULT })
         .on_placement(on_placement)
         .on_open_files(on_open_files)

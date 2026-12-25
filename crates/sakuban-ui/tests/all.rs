@@ -1,8 +1,8 @@
 #[allow(dead_code)]
 mod support;
 
-mod document;
 mod columns;
+mod document;
 mod kit;
 mod shell;
 mod store;

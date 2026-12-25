@@ -103,10 +103,7 @@ pub(super) fn editor(state: &AppState, look: &'static Look, ground: Ground) -> E
     };
 
     let label = subject.level.map(|level| {
-        text(format!("H{level}"))
-            .font(look.text.code_small)
-            .color(c.ink_3)
-            .help(format!("Heading level {level}. It follows the section's place in the tree."))
+        text(format!("H{level}")).font(look.text.code_small).color(c.ink_3).help(format!("Heading level {level}. It follows the section's place in the tree."))
     });
     let head = row().w_full().child(field(title, DraftField::Title, session)).children(label);
     let head = if on_page { head.items_baseline().gap(12.0) } else { head.items_start().gap(8.0) };
@@ -226,9 +223,7 @@ impl Bar<'_> {
                 .role("alert")
                 .label("Discard what you wrote? Esc again discards it.")
                 .child(question)
-                .child(
-                    kit::button(look, "draft-discard-now", "Discard").danger().small().on_press(|state, tx| store::edit(state, tx, EditEvent::Discard)).el(),
-                )
+                .child(kit::button(look, "draft-discard-now", "Discard").danger().small().on_press(|state, tx| store::edit(state, tx, EditEvent::Discard)).el())
                 .child(kit::button(look, "draft-keep", "Keep writing").quiet().small().on_press(|state, tx| store::edit(state, tx, EditEvent::Keep)).el());
         }
         let saving = session.is_saving();
@@ -248,11 +243,8 @@ impl Bar<'_> {
             .children(leavable.then(|| hint(look, &["Esc"], "discard")))
             .children(hints);
         let keys = if ground == (Ground::Card { narrow: true }) { keys.w_full() } else { keys.grow(1.0).justify_end() };
-        let wrong = if session.wants_a_title() {
-            Some("Give it a title first.".to_owned())
-        } else {
-            session.refusal().map(|reason| format!("Not saved. {reason}"))
-        };
+        let wrong =
+            if session.wants_a_title() { Some("Give it a title first.".to_owned()) } else { session.refusal().map(|reason| format!("Not saved. {reason}")) };
         bar.child(save.el())
             .children(discard)
             .child(keys)

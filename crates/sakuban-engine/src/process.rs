@@ -1,11 +1,17 @@
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io;
+#[cfg(unix)]
+use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::process::Stdio;
+use std::process::{Child, Command};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 pub const MAX_OUTPUT: usize = 256 * 1024 * 1024;
 
@@ -81,92 +87,150 @@ impl<'a> Run<'a> {
         self
     }
 
+    #[cfg(unix)]
     pub fn finish(mut self) -> io::Result<Finished> {
         own_group(&mut self.command);
         let given = if self.input.is_some() { Stdio::piped() } else { Stdio::null() };
         let reads = self.from.take().map_or(given, Stdio::from);
         let writes = self.into.take().map_or_else(Stdio::piped, Stdio::from);
         let mut child = self.command.stdin(reads).stdout(writes).stderr(Stdio::piped()).spawn()?;
-        let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        let (input, limit, deadline) = (self.input, self.max_output, self.timeout.map(|timeout| Instant::now() + timeout));
-        thread::scope(|scope| {
-            if let (Some(mut stdin), Some(input)) = (stdin, input) {
-                scope.spawn(move || {
-                    let _ = stdin.write_all(input);
-                });
-            }
-            let (done, ended) = mpsc::channel();
-            let (out_done, err_done) = (done.clone(), done);
-            let out = scope.spawn(move || collect(stdout, limit, &out_done));
-            let err = scope.spawn(move || collect(stderr, limit, &err_done));
-            let (mut timed_out, mut overflowed) = (false, false);
-            for _ in 0..2 {
-                let message = match deadline {
-                    Some(at) => ended.recv_timeout(at.saturating_duration_since(Instant::now())).map_err(|_| ()),
-                    None => ended.recv().map_err(|_| ()),
-                };
-                match message {
-                    Ok(true) => {}
-                    Ok(false) => overflowed = true,
-                    Err(()) => timed_out = true,
-                }
-                if timed_out || overflowed {
-                    kill_group(&mut child);
-                    break;
-                }
-            }
-            if !timed_out && !overflowed {
-                timed_out = !wait_until(&mut child, deadline)?;
-                if timed_out {
-                    kill_group(&mut child);
-                }
-            }
-            let status = child.wait()?;
-            Ok(Finished { code: status.code(), stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default(), timed_out, overflowed })
+        let mut pipes = Pipes {
+            stdin: child.stdin.take().map(|end| File::from(OwnedFd::from(end))),
+            input: self.input.unwrap_or_default(),
+            stdout: Outlet::from(child.stdout.take().map(OwnedFd::from)),
+            stderr: Outlet::from(child.stderr.take().map(OwnedFd::from)),
+        };
+        let ending = pipes.converse(&mut child, self.max_output, self.timeout.map(|timeout| Instant::now() + timeout));
+        let Pipes { stdin, stdout, stderr, .. } = pipes;
+        drop(stdin);
+        if !matches!(ending, Ok(Ending::Finished)) {
+            kill_group(&mut child);
+        }
+        let status = child.wait()?;
+        let ending = ending?;
+        Ok(Finished {
+            code: status.code(),
+            stdout: stdout.kept,
+            stderr: stderr.kept,
+            timed_out: ending == Ending::TimedOut,
+            overflowed: ending == Ending::Overflowed,
         })
     }
+
+    #[cfg(not(unix))]
+    pub fn finish(self) -> io::Result<Finished> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
-fn collect(from: Option<impl Read>, limit: usize, done: &mpsc::Sender<bool>) -> Vec<u8> {
-    let mut kept = Vec::new();
-    let Some(mut from) = from else {
-        let _ = done.send(true);
-        return kept;
-    };
-    let mut chunk = [0_u8; 16 * 1024];
-    loop {
-        match from.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(read) if kept.len() + read > limit => {
-                let _ = done.send(false);
-                return kept;
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    Finished,
+    TimedOut,
+    Overflowed,
+}
+
+#[cfg(unix)]
+struct Outlet {
+    end: Option<File>,
+    kept: Vec<u8>,
+}
+
+#[cfg(unix)]
+impl Outlet {
+    fn from(end: Option<OwnedFd>) -> Self {
+        Self { end: end.map(File::from), kept: Vec::new() }
+    }
+
+    fn read_some(&mut self, limit: usize) -> io::Result<bool> {
+        let Some(end) = &mut self.end else { return Ok(true) };
+        let mut chunk = [0_u8; 64 * 1024];
+        match end.read(&mut chunk) {
+            Ok(0) => self.end = None,
+            Ok(read) if self.kept.len() + read > limit => return Ok(false),
+            Ok(read) => self.kept.extend_from_slice(&chunk[..read]),
+            Err(error) if would_wait(&error) => {}
+            Err(error) => return Err(error),
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(unix)]
+struct Pipes<'a> {
+    stdin: Option<File>,
+    input: &'a [u8],
+    stdout: Outlet,
+    stderr: Outlet,
+}
+
+#[cfg(unix)]
+impl Pipes<'_> {
+    fn converse(&mut self, child: &mut Child, limit: usize, deadline: Option<Instant>) -> io::Result<Ending> {
+        for end in [&self.stdin, &self.stdout.end, &self.stderr.end].into_iter().flatten() {
+            never_wait(end)?;
+        }
+        let mut pause = Duration::from_millis(1);
+        loop {
+            self.stdin.take_if(|_| self.input.is_empty());
+            let told = self.stdout.end.is_none() && self.stderr.end.is_none();
+            if told && (child.try_wait()?.is_some() || deadline.is_none() && self.stdin.is_none() && child.wait().is_ok()) {
+                return Ok(Ending::Finished);
             }
-            Ok(read) => kept.extend_from_slice(&chunk[..read]),
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => break,
+            let left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+            if left == Some(Duration::ZERO) {
+                return Ok(Ending::TimedOut);
+            }
+            let patience = if told { Some(left.map_or(pause, |left| left.min(pause))) } else { left };
+            if told {
+                pause = (pause * 2).min(Duration::from_millis(50));
+            }
+            let [stdin, stdout, stderr] = ready([(&self.stdin, libc::POLLOUT), (&self.stdout.end, libc::POLLIN), (&self.stderr.end, libc::POLLIN)], patience)?;
+            if stdin {
+                self.write_some()?;
+            }
+            if stdout && !self.stdout.read_some(limit)? || stderr && !self.stderr.read_some(limit)? {
+                return Ok(Ending::Overflowed);
+            }
         }
     }
-    let _ = done.send(true);
-    kept
+
+    fn write_some(&mut self) -> io::Result<()> {
+        let Some(stdin) = &mut self.stdin else { return Ok(()) };
+        match stdin.write(self.input) {
+            Ok(written) => self.input = &self.input[written..],
+            Err(error) if would_wait(&error) => {}
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => self.stdin = None,
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
 }
 
-fn wait_until(child: &mut Child, deadline: Option<Instant>) -> io::Result<bool> {
-    let Some(deadline) = deadline else {
-        child.wait()?;
-        return Ok(true);
-    };
-    let mut pause = Duration::from_millis(1);
-    loop {
-        if child.try_wait()?.is_some() {
-            return Ok(true);
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Ok(false);
-        }
-        thread::sleep(pause.min(left));
-        pause = (pause * 2).min(Duration::from_millis(50));
+#[cfg(unix)]
+fn would_wait(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted)
+}
+
+#[cfg(unix)]
+fn never_wait(end: &File) -> io::Result<()> {
+    let flags = unsafe { libc::fcntl(end.as_raw_fd(), libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn ready<const N: usize>(ends: [(&Option<File>, i16); N], patience: Option<Duration>) -> io::Result<[bool; N]> {
+    let mut asked = ends.map(|(end, events)| libc::pollfd { fd: end.as_ref().map_or(-1, AsRawFd::as_raw_fd), events, revents: 0 });
+    let patience = patience.map_or(-1, |patience| i32::try_from(patience.as_millis() + 1).unwrap_or(i32::MAX));
+    if unsafe { libc::poll(asked.as_mut_ptr(), N as libc::nfds_t, patience) } < 0 {
+        let error = io::Error::last_os_error();
+        return if would_wait(&error) { Ok([false; N]) } else { Err(error) };
+    }
+    Ok(asked.map(|end| end.revents != 0))
 }
 
 #[cfg(unix)]
@@ -201,9 +265,11 @@ fn kill_group(child: &mut Child) {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::thread;
+
     use super::*;
 
-    fn sh(script: &str) -> Run<'static> {
+    fn sh<'a>(script: &str) -> Run<'a> {
         Run::new("sh", Path::new("/")).args(["-c", script])
     }
 
@@ -258,6 +324,74 @@ mod tests {
         run.max_output = 100_000;
         let done = run.finish().unwrap();
         assert!(done.overflowed && done.stdout.len() <= 100_000 && !done.success());
+    }
+
+    const ESCAPING: &str = "perl -e 'setpgrp(0, 0); exec \"sleep\", \"8\"'";
+
+    fn end(done: &Finished) {
+        let left = done.text().trim().parse::<i32>().unwrap();
+        unsafe { libc::kill(left, libc::SIGKILL) };
+    }
+
+    #[test]
+    fn a_timeout_holds_although_a_process_that_left_the_group_keeps_the_output_open() {
+        let started = Instant::now();
+        let done = sh(&format!("{ESCAPING} & echo $!")).timeout(Duration::from_millis(300)).finish().unwrap();
+        end(&done);
+        assert!(done.timed_out && started.elapsed() < Duration::from_secs(6), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_command_ends_although_something_it_started_keeps_its_input_open_unread() {
+        let (started, input) = (Instant::now(), vec![b'x'; 1_000_000]);
+        let done = sh(&format!("exec 3<&0; {ESCAPING} <&3 >/dev/null 2>&1 & echo $!")).input(&input).finish().unwrap();
+        end(&done);
+        assert!(done.success() && started.elapsed() < Duration::from_secs(6), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_timeout_holds_while_input_is_not_read() {
+        let (started, input) = (Instant::now(), vec![b'x'; 1_000_000]);
+        let done =
+            sh(&format!("exec 3<&0; {ESCAPING} <&3 >/dev/null 2>&1 & echo $!; sleep 30")).input(&input).timeout(Duration::from_millis(500)).finish().unwrap();
+        end(&done);
+        assert!(done.timed_out && started.elapsed() < Duration::from_secs(6), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn input_reaches_a_command_that_closed_its_output_first() {
+        let file = std::env::temp_dir().join(format!("sakuban-late-{}", std::process::id()));
+        let input = vec![b'x'; 1_000_000];
+        let done = sh(&format!("exec >&- 2>&-; sleep 0.2; cat > '{}'", file.display())).input(&input).finish().unwrap();
+        let read = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert!(done.success() && read == input);
+    }
+
+    #[test]
+    fn input_a_command_does_not_want_is_no_error() {
+        let done = sh("exec <&-; sleep 0.2; echo fine").input(&vec![b'x'; 1_000_000]).finish().unwrap();
+        assert_eq!((done.text().as_str(), done.success()), ("fine\n", true));
+    }
+
+    #[test]
+    fn a_pipe_that_fails_is_an_error_and_not_the_end_of_the_output() {
+        let mut child = Command::new("true").stdin(Stdio::null()).spawn().unwrap();
+        let broken = || Outlet { end: Some(File::open("/").unwrap()), kept: Vec::new() };
+        let whole = || Outlet { end: None, kept: Vec::new() };
+        for (stdout, stderr) in [(broken(), whole()), (whole(), broken())] {
+            Pipes { stdin: None, input: &[], stdout, stderr }.converse(&mut child, 100, None).unwrap_err();
+        }
+        let unwritable = Pipes { stdin: Some(File::open("/dev/null").unwrap()), input: b"x", stdout: broken(), stderr: whole() }.write_some();
+        unwritable.unwrap_err();
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn output_and_errors_larger_than_a_pipe_arrive_whole_while_input_is_still_being_read() {
+        let input: Vec<u8> = (0..1_000_000_u32).map(|index| (index % 251) as u8).collect();
+        let done = sh("tee /dev/stderr").input(&input).finish().unwrap();
+        assert!(done.success() && done.stdout == input && done.stderr == input);
     }
 
     #[test]

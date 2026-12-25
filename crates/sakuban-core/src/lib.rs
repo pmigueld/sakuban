@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+pub mod by_name;
 pub mod columns;
 pub mod context;
 pub mod edit;
@@ -14,6 +15,7 @@ pub mod types;
 pub mod workspace;
 
 pub use api::*;
+pub use by_name::*;
 pub use columns::*;
 pub use context::*;
 pub use edit::*;

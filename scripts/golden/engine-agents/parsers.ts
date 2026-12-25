@@ -303,6 +303,7 @@ const state = (parser: AgentParser): Record<string, unknown> => ({
   terminal: parser.terminal,
   failure: parser.failure,
   ...Object.fromEntries(Object.entries(parser.usage()).map(([key, value]) => [`usage.${key}`, value])),
+  'usage.models': Object.keys(parser.usage().byModel),
 });
 
 const textOf = (input: { line: string } | { pieces: Piece[] }): string => ('line' in input ? input.line : input.pieces.map(([text, times]) => text.repeat(times)).join(''));

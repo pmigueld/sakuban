@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::by_name::ByName;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -304,25 +306,40 @@ pub enum RunStatus {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct TokenCounts {
+    #[serde(deserialize_with = "count")]
     pub input_tokens: Option<u64>,
+    #[serde(deserialize_with = "count")]
     pub output_tokens: Option<u64>,
+    #[serde(deserialize_with = "count")]
     pub cache_read_tokens: Option<u64>,
+    #[serde(deserialize_with = "count")]
     pub cache_write_tokens: Option<u64>,
+    #[serde(deserialize_with = "count")]
     pub reasoning_tokens: Option<u64>,
     pub cost_usd: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct RunUsage {
     #[serde(flatten)]
     pub counts: TokenCounts,
+    #[serde(deserialize_with = "count")]
     pub turns: Option<u64>,
-    pub by_model: BTreeMap<String, TokenCounts>,
+    pub by_model: ByName<TokenCounts>,
     pub complete: bool,
     pub cost_is_estimate: bool,
+}
+
+pub fn whole_count(value: f64) -> Option<u64> {
+    (value >= 0.0).then(|| value.round() as u64)
+}
+
+fn count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    let written = Option::<serde_json::Number>::deserialize(deserializer)?;
+    Ok(written.and_then(|number| number.as_u64().or_else(|| number.as_f64().and_then(whole_count))))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -444,6 +461,7 @@ pub struct Run {
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_saved: Option<bool>,
+    #[serde(deserialize_with = "present")]
     pub parent_run_id: Option<String>,
     #[serde(default)]
     pub continuation: Option<Continuation>,
@@ -466,10 +484,14 @@ pub struct Run {
     pub setup: Option<ScriptResult>,
     #[serde(default)]
     pub check: Option<ScriptResult>,
+    #[serde(deserialize_with = "present")]
     pub start_commit: Option<String>,
     pub start_branch: Option<String>,
+    #[serde(deserialize_with = "present")]
     pub base_commit: Option<String>,
+    #[serde(deserialize_with = "present")]
     pub branch: Option<String>,
+    #[serde(deserialize_with = "present")]
     pub worktree_path: Option<String>,
     pub worktree_removed: bool,
     pub usage: RunUsage,
@@ -483,6 +505,10 @@ pub struct Run {
     pub isolation: Option<RunIsolation>,
     pub error: Option<String>,
     pub exit_code: Option<i32>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<String>, D::Error> {
+    Option::deserialize(value)
 }
 
 impl Run {

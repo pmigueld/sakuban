@@ -10,7 +10,7 @@ mod stand_in;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use rune::{Cx, El, GrowthSpec, ScrollPos, ScrollSpec, ScrollSource, Shadow, TextStyle, Tx, col, el, row, text};
+use rune::{Cx, El, GrowthSpec, ScrollPos, ScrollSource, ScrollSpec, Shadow, TextStyle, Tx, col, el, row, text};
 use rune_kit::ScrollBarStyle;
 use sakuban_core::{Chapter, LineageStep};
 
@@ -178,9 +178,10 @@ fn draw(state: &AppState, look: &'static Look, row: &DocumentRow, marks: &HashMa
         DocumentRow::Preamble { chapter: key } => {
             col().w_full().px(SIDE).pb(8.0).children(chapter(key).map(|chapter| prose(state, look, key, &chapter.preamble)))
         }
-        DocumentRow::Section { reference } => state.spec.section(reference).map_or_else(el, |section| {
-            section_block(state, look, section, marks.get(reference).copied(), lit.is_some_and(|lit| !lit.contains(reference)))
-        }),
+        DocumentRow::Section { reference } => state
+            .spec
+            .section(reference)
+            .map_or_else(el, |section| section_block(state, look, section, marks.get(reference).copied(), lit.is_some_and(|lit| !lit.contains(reference)))),
         DocumentRow::Empty { chapter: key } => {
             let added = key.clone();
             let add = kit::button(look, "add-section", "Add a section").small().icon(&icons::PLUS);

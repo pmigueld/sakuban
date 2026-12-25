@@ -5,7 +5,7 @@ use sakuban_core::{ApiError, Chapter, Commit, RepositoryState, Section, SectionV
 
 use crate::Fallible;
 use crate::context::Context;
-use crate::git::{COMMIT_FORMAT, GitOptions, git, parse_commit_line, read_blobs, repo_info, spec_repo_path, with_repo_lock};
+use crate::git::{COMMIT_FORMAT, GitOptions, git, observed, parse_commit_line, read_blobs, repo_info, spec_repo_path, with_repo_lock};
 use crate::workspace::{list_spec_files, safe_spec_path, workspace_of};
 
 const LOG_LIMIT: usize = 200;
@@ -14,7 +14,7 @@ const LONGEST_REF: usize = 1000;
 const LONGEST_MESSAGE: usize = 10_000;
 
 pub fn chapter_history(ctx: &Context, path: Option<&str>) -> Fallible<Vec<Commit>> {
-    let Some(repo) = repo_info(&ctx.root)?.filter(|repo| repo.head.is_some()) else { return Ok(Vec::new()) };
+    let Some(repo) = observed(repo_info(&ctx.root)).filter(|repo| repo.head.is_some()) else { return Ok(Vec::new()) };
     let spec = spec_repo_path(ctx, &repo.paths);
     let (limit, format) = (format!("-n{LOG_LIMIT}"), format!("--format={COMMIT_FORMAT}"));
     let mut args = vec!["--literal-pathspecs", "log", &limit, &format];
@@ -56,7 +56,7 @@ pub fn section_history(ctx: &Context, reference: &str) -> Fallible<Vec<SectionVe
     };
     let working = SectionVersion { commit: None, title: section.title.clone(), source: section_source(chapter, section) };
 
-    let Some(repo) = repo_info(&ctx.root)?.filter(|repo| repo.head.is_some()) else { return Ok(vec![working]) };
+    let Some(repo) = observed(repo_info(&ctx.root)).filter(|repo| repo.head.is_some()) else { return Ok(vec![working]) };
     let (spec, top) = (spec_repo_path(ctx, &repo.paths), &repo.paths.toplevel);
     let (limit, format, file) = (format!("-n{SECTION_LOG_LIMIT}"), format!("--format=%x1e{COMMIT_FORMAT}"), format!("{spec}/{}", chapter.path));
     let args = ["-c", "core.quotePath=false", "--literal-pathspecs", "log", "--follow", &limit, "--name-status", "-M", &format, "--", &file];

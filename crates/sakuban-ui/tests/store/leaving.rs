@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
+use rune::Tx;
 use sakuban_core::{ApiError, SectionStatus};
 use sakuban_ui::store::{self, EditEvent};
-use sakuban_ui::{HostRequest, Inbound};
+use sakuban_ui::{AppState, HostRequest, Inbound};
 
 use crate::support::*;
 
@@ -66,6 +67,25 @@ fn every_change_that_is_still_being_written_goes_first() {
     assert_eq!(desk.fake.hosted(), [HostRequest::ChooseFolder]);
     assert!(desk.fake.on_disk("01-doc.md").unwrap().contains("status=\"done\""));
     assert!(desk.fake.on_disk("02-more.md").is_none() && desk.fake.on_disk("03-new.md").is_some());
+}
+
+#[test]
+fn a_chapter_being_created_renamed_or_deleted_is_waited_for_too() {
+    let changes: [fn(&mut AppState, &mut Tx); 3] = [
+        |state, tx| store::create_chapter(state, tx, "New", None, |_, _, _| {}),
+        |state, tx| store::rename_chapter(state, tx, "01-doc", "05-doc.md"),
+        |state, tx| store::delete_chapter(state, tx, "01-doc"),
+    ];
+    for change in changes {
+        let mut desk = Desk::with(&[("01-doc.md", DOC)]);
+        desk.fake.hold(|_| true);
+        desk.act(change);
+        ask(&mut desk, HostRequest::ChooseFolder);
+        assert!(desk.fake.hosted().is_empty() && desk.fake.held().len() == 1);
+        desk.fake.stop_holding();
+        desk.settle();
+        assert_eq!(desk.fake.hosted(), [HostRequest::ChooseFolder]);
+    }
 }
 
 #[test]

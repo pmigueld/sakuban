@@ -40,11 +40,11 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>, look: &'static Look) -> El 
     };
     let column = col().key("column-0").w(width).h_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(col().w_full().min_h_frac(1.0).justify_center().py(32.0).children(inside));
     col()
-        .key("waiting")
+        .key("columns")
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
         .fill(look.color.desk)
         .child(row().h(36.0))
-        .child(row().w_full().grow(1.0).min_h(0.0).justify_center().child(column))
+        .child(row().key("waiting").w_full().grow(1.0).min_h(0.0).justify_center().child(column))
 }

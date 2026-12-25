@@ -5,6 +5,8 @@ import {
   chapterKeyOf,
   comparePaths,
   computeBacklinks,
+  deleteSection,
+  ensureSectionMarker,
   extractLinks,
   fencedLines,
   getAncestors,
@@ -13,24 +15,41 @@ import {
   getLineage,
   getSiblings,
   hashText,
+  insertSection,
+  insertSource,
+  keepsItsSections,
+  moveSection,
   navigate,
+  newChapterContent,
   parseChapter,
   parseHeadingLine,
   parseMarker,
+  relocateSection,
+  relocationPlan,
   renamedChapterName,
+  replaceSectionSource,
   resolveChapter,
   resolveChapterKey,
   resolveLink,
   resolveStoredRef,
+  rewriteLinkChapters,
+  sectionSource,
+  setSectionStatus,
+  shiftSectionLevel,
   slugify,
   splitRef,
+  structuralDamage,
   titleFromPath,
 } from '../../src/core';
-import type { Chapter, Section, SpecFileData, SpecWorkspace } from '../../src/core';
+import { HeadingDepthError, SECTION_STATUSES } from '../../src/core';
+import type { Chapter, InsertOptions, Section, SpecFileData, SpecWorkspace } from '../../src/core';
 import {
   CHAPTER_NAMES,
   DOCUMENT_LINES,
   DOCUMENT_OPENERS,
+  EDIT_LINES,
+  EDIT_PIECES,
+  EDIT_TITLES,
   FORM_LINES,
   FRAGMENT_SETS,
   PARSE_LINES,
@@ -265,5 +284,173 @@ function workspaceGolden() {
   };
 }
 
+const parseDoc = (content: string) => parseChapter({ path: 'doc.md', content });
+const PLACEMENTS = ['before', 'after', 'child'] as const;
+const STATUSES = [null, ...SECTION_STATUSES];
+
+function inserted(chapter: Chapter, options: InsertOptions): [string, number] | null {
+  try {
+    const { content, headingLine } = insertSection(chapter, options);
+    return [content, headingLine];
+  } catch (error) {
+    if (error instanceof HeadingDepthError) return null;
+    throw error;
+  }
+}
+
+function relocated(chapter: Chapter, section: Section, target: Section, placement: (typeof PLACEMENTS)[number]) {
+  const plan = relocationPlan(chapter, section, target, placement);
+  const result = relocateSection(chapter, section, target, placement);
+  return [
+    'refused' in plan ? plan.refused : [plan.level, plan.delta, plan.parentId],
+    'refused' in result ? result.refused : [result.level, result.delta, result.parentId, result.content, result.headingLine],
+  ];
+}
+
+const renamed = (name: string) => (name.includes('a') ? `${name.trim()}é` : null);
+
+function everyEdit(chapter: Chapter, section: Section) {
+  const source = sectionSource(chapter, section);
+  const typed = [source, `${source}\n\nmore text`, '', ' \n\t', '# Renamed', 'text only', `\n${source.replace(/\n/g, '\r\n')}\r\n\r\nmore\r\n`, `${source}\n\n\`\`\`\nnever closed`, '## New section\n\n# Two'];
+  return [
+    source,
+    typed.map((next) => {
+      const content = replaceSectionSource(chapter, section, next);
+      return [content, keepsItsSections(chapter, content), structuralDamage(chapter, parseDoc(content), section.id)];
+    }),
+    STATUSES.map((status) => setSectionStatus(chapter, section, status)),
+    ensureSectionMarker(chapter, section),
+    inserted(chapter, { after: null, level: 9 }),
+    inserted(chapter, { after: null, before: section, title: 'Ahead' }),
+    inserted(chapter, { after: section, title: '' }),
+    inserted(chapter, { after: section, asChild: true, title: 'Child' }),
+    deleteSection(chapter, section),
+    (['up', 'down'] as const).map((direction) => moveSection(chapter, section, direction)),
+    [-2, -1, 0, 1, 2].map((delta) => shiftSectionLevel(chapter, section, delta)),
+    [section, null].map((before) => insertSource(chapter, before, '## Pasted\r\nline\n\nend \n\ufeff')),
+    rewriteLinkChapters(chapter.content, renamed),
+  ];
+}
+
+function everyRelocation(chapter: Chapter) {
+  return chapter.sections.flatMap((section) =>
+    chapter.sections.flatMap((target) => PLACEMENTS.map((placement) => relocated(chapter, section, target, placement)))
+  );
+}
+
+function someRelocations(chapter: Chapter) {
+  const { sections } = chapter;
+  return sections.flatMap((section, index) =>
+    PLACEMENTS.map((placement, turn) => relocated(chapter, section, sections[(index * 7 + turn * 5 + 3) % sections.length], placement))
+  );
+}
+
+function randomSource(random: Random, chapter: Chapter, section: Section, documents: Alphabet): string {
+  const source = sectionSource(chapter, section);
+  const body = source.split('\n').slice(1);
+  switch (random.below(6)) {
+    case 0:
+      return source;
+    case 1:
+      return `${source}\n\n${random.pick(documents.pieces)}`;
+    case 2:
+      return [`${'#'.repeat(section.level)} ${random.pick(EDIT_TITLES)}`, ...body].join('\n');
+    case 3:
+      return randomDocument(random, documents);
+    case 4:
+      return `${source.replace(/\n/g, '\r\n')}\r\n${random.pick(documents.pieces)}\r\n`;
+    default:
+      return [random.pick(documents.pieces), ...body].join('\n');
+  }
+}
+
+function randomEdit(random: Random, chapter: Chapter, section: Section, documents: Alphabet): [unknown, string | null] {
+  const pasted = { ...documents, most: 4 };
+  const keep = (result: [string, number] | null): [unknown, string | null] => [result, result && result[0]];
+  const same = (content: string | null): [unknown, string | null] => [content, content];
+  switch (random.below(14)) {
+    case 0:
+    case 1:
+    case 2:
+      return same(replaceSectionSource(chapter, section, randomSource(random, chapter, section, pasted)));
+    case 3:
+      return same(setSectionStatus(chapter, section, random.pick(STATUSES)));
+    case 4:
+      return same(ensureSectionMarker(chapter, section));
+    case 5: {
+      const title = random.pick(EDIT_TITLES);
+      return keep(inserted(chapter, { after: null, title, level: random.below(8) }));
+    }
+    case 6: {
+      const title = random.pick(EDIT_TITLES);
+      const place = random.below(3);
+      if (place === 0) return keep(inserted(chapter, { after: null, before: section, title }));
+      return keep(inserted(chapter, { after: section, asChild: place === 2, title }));
+    }
+    case 7:
+      return same(deleteSection(chapter, section));
+    case 8:
+      return same(moveSection(chapter, section, random.pick(['up', 'down'] as const)));
+    case 9:
+      return same(shiftSectionLevel(chapter, section, random.below(5) - 2));
+    case 10:
+    case 11: {
+      const target = random.pick(chapter.sections);
+      const result = relocated(chapter, section, target, random.pick(PLACEMENTS));
+      return [result, typeof result[1] === 'string' ? null : (result[1]![3] as string)];
+    }
+    case 12: {
+      const before = random.below(2) === 0 ? section : null;
+      return same(insertSource(chapter, before, randomDocument(random, pasted)));
+    }
+    default:
+      return same(rewriteLinkChapters(chapter.content, renamed));
+  }
+}
+
+function editGolden() {
+  const documents = { openers: DOCUMENT_OPENERS, pieces: EDIT_PIECES, most: 14 };
+  const short = everyDocument(EDIT_LINES, 3).map(parseDoc);
+  const windows = everyDocument(EDIT_LINES, 3).map((content) => parseDoc(`\uFEFF${content.replace(/\n/g, '\r\n')}`));
+  const edits = (chapter: Chapter) => digest(chapter.sections.map((section) => everyEdit(chapter, section)));
+  return {
+    batch: BATCH,
+    alphabet: EDIT_LINES,
+    most: 3,
+    edits: batched(short.map(edits)),
+    windowsEdits: batched(windows.map(edits)),
+    relocations: batched(everyDocument(EDIT_LINES, 4).map((content) => digest(everyRelocation(parseDoc(content))))),
+    windowsRelocations: batched(windows.map((chapter) => digest(everyRelocation(chapter)))),
+    named: namedTexts().map(({ path, content }) => {
+      const chapter = parseChapter({ path, content });
+      return [chapter.sections.map((section) => digest(everyEdit(chapter, section))), digest(someRelocations(chapter))];
+    }),
+    newChapters: ['', '  ', 'A', ' \ufeffPadded\u3000', '策盤'].map((title) => [title, newChapterContent(title)]),
+    titles: EDIT_TITLES,
+    random: {
+      ...documents,
+      longest: 4000,
+      runs: Array.from({ length: 400 }, (_, index) => {
+        const seed = 90_001 + index * 53;
+        const random = new Random(seed);
+        const steps: string[] = [];
+        let chapter = parseDoc(randomDocument(random, documents));
+        while (steps.length < 30) {
+          if (chapter.sections.length === 0 || chapter.content.length > 4000) {
+            chapter = parseDoc(`# Fresh\n${randomDocument(random, documents)}`);
+          }
+          const section = random.pick(chapter.sections);
+          const [result, content] = randomEdit(random, chapter, section, documents);
+          const next = content === null ? chapter : parseDoc(content);
+          steps.push(digest([result, keepsItsSections(chapter, next.content), structuralDamage(chapter, next, section.id), plainChapter(next)]));
+          chapter = next;
+        }
+        return [seed, steps];
+      }),
+    },
+  };
+}
+
 save('doc-parse', parseGolden());
 save('doc-workspace', workspaceGolden());
+save('doc-edit', editGolden());

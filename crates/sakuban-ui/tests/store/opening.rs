@@ -1,7 +1,7 @@
 use sakuban_core::*;
 use sakuban_ui::state::{AgentDiscovery, Phase, RunRecord};
 use sakuban_ui::store;
-use sakuban_ui::{HostReply, RecentFolder};
+use sakuban_ui::{HostReply, Inbound, Opening, RecentFolder};
 
 use crate::support::*;
 
@@ -34,7 +34,7 @@ fn opens_the_folder_the_host_names_and_follows_the_connection() {
 #[test]
 fn waits_on_the_welcome_page_until_a_folder_is_open() {
     let mut desk = Desk::closed(Fake::desktop(&[]));
-    let recent = vec![RecentFolder { name: "ws".into(), path: "/ws".into() }];
+    let recent = vec![RecentFolder { id: "/ws".into(), name: "ws".into(), path: "/ws".into() }];
     desk.fake.connect(true);
     desk.fake.host_says(HostReply { recent: recent.clone(), problem: Some("That folder is gone.".into()), ..HostReply::default() });
     desk.settle();
@@ -336,4 +336,21 @@ fn opens_on_the_section_the_address_names_and_keeps_the_address_on_the_selection
     assert_eq!(shown, [Some("01-engine#runs".to_owned()), Some("01-engine#engine".to_owned()), None]);
     let desk = Desk::over(Fake::browser(&[("01-engine.md", ENGINE)]).with_address("01-engine#gone"));
     assert_eq!((desk.state.selected.as_deref(), desk.fake.shown_addresses()), (None, vec![None]));
+}
+
+#[test]
+fn news_from_a_folder_that_is_no_longer_open_changes_nothing() {
+    let mut desk = Desk::with(&[("01-engine.md", ENGINE)]);
+    let (first, second) = (desk.state.host.opening, Opening(7));
+    desk.fake.host_says(HostReply { open: Some("/elsewhere".into()), opening: second, ..HostReply::default() });
+    desk.settle();
+    let late = |opening, path: &str| Inbound::Event {
+        opening,
+        event: ServerEvent::Files { changed: vec![file(path, "# Late")], removed: Vec::new(), git: None, runs: None },
+    };
+    desk.fake.inbox.push(late(first, "08-first.md"));
+    desk.fake.inbox.push(late(second, "09-second.md"));
+    desk.settle();
+    assert_eq!(desk.state.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["01-engine.md", "09-second.md"]);
+    assert_eq!(desk.fake.openings().last(), Some(&second));
 }

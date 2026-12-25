@@ -455,7 +455,7 @@ const checks = {
     await tab.click('chooseFolder');
     assert.equal((await tab.opened()).recent.length, 2);
     assert.deepEqual((await tab.until((message) => message.event === 'files', 'what changed in between')).changed.map((file) => file.path), ['04-d.md']);
-    await tab.click('openRecent', { at: 1 });
+    await tab.click('openRecent', { id: 'browser' });
     assert.equal((await tab.opened()).open, 'In this browser');
     assert.deepEqual(await tab.files(), {});
     return tab;
@@ -481,10 +481,10 @@ const checks = {
     assert.equal((await tab.ask('workspace')).error, 'failed');
 
     await tab.page.evaluate(() => localStorage.setItem('refuse', 'denied'));
-    await tab.click('openRecent', { at: 0 });
+    await tab.click('openRecent', { id: waiting.host.recent[0].id });
     assert.match((await tab.said()).problem, /may not change that folder/);
     await tab.page.evaluate(() => localStorage.removeItem('refuse'));
-    await tab.click('openRecent', { at: 0 });
+    await tab.click('openRecent', { id: waiting.host.recent[0].id });
     assert.equal((await tab.opened()).open, 'spec');
     assert.deepEqual(Object.keys(await tab.files()), ['01-a.md']);
     return tab;

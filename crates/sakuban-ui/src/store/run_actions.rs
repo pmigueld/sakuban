@@ -104,7 +104,7 @@ fn start_marked(
                 then(state, tx, true);
                 return;
             }
-            Err(ApiError::Conflict { .. }) => {
+            Err(ApiError::Outdated { .. }) => {
                 load_workspace(state, tx);
                 SPEC_CHANGED.into()
             }

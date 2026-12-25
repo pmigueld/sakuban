@@ -5,7 +5,7 @@ use js_sys::{Date, Math, Promise};
 use rune::Tx;
 use sakuban_core::{ApiError, Request, ServerEvent};
 use sakuban_ui::store::{has_unsaved_text, settle_editing};
-use sakuban_ui::{AppState, Backend, Capabilities, HostRequest, Inbound, Inbox, Ticket};
+use sakuban_ui::{AppState, Backend, Capabilities, HostRequest, Inbound, Inbox, Opening, Ticket};
 use wasm_bindgen::prelude::*;
 use web_sys::{DragEvent, DragEventInit, FileSystemDirectoryHandle, MessageEvent, PageTransitionEvent, VisibilityState};
 
@@ -45,6 +45,11 @@ impl Browser {
         Self { page }
     }
 
+    #[cfg(feature = "probe")]
+    pub fn opening(&self) -> Opening {
+        self.page.opening.get()
+    }
+
     pub fn hold_unsaved_text(&self, unsaved: bool) {
         self.page.unsaved.set(unsaved);
     }
@@ -55,22 +60,23 @@ impl Backend for Browser {
         Capabilities { open_folder: opens_folders(), ..Capabilities::BROWSER }
     }
 
-    fn send(&self, ticket: Ticket, request: Request) {
+    fn send(&self, opening: Opening, ticket: Ticket, request: Request) {
         self.page.begin(ticket, &request);
-        self.page.jobs.push(Job::Answer(ticket, request));
+        self.page.jobs.push(Job::Answer(opening, ticket, request));
     }
 
     fn host(&self, request: HostRequest) {
         match request {
             HostRequest::ChooseFolder => choose_folder(&self.page),
-            HostRequest::OpenRecent(at) => open_recent(&self.page, at),
+            HostRequest::OpenRecent(id) => open_recent(&self.page, &id),
             HostRequest::OpenFolder(_) => self.page.trouble(texts::NO_FOLDERS_HERE),
             HostRequest::OpenLink(url) => open_link(&self.page, &url),
             HostRequest::ImportFiles => {
                 let page = Rc::clone(&self.page);
+                let opening = page.opening.get();
                 files::choose(move |files| {
                     let page = Rc::clone(&page);
-                    spawn_local(async move { page.jobs.push(Job::Import(files::read(files).await)) });
+                    spawn_local(async move { page.jobs.push(Job::Import(opening, files::read(files).await)) });
                 });
             }
             HostRequest::ExportFiles => self.page.jobs.push(Job::Export),
@@ -158,9 +164,12 @@ async fn known(page: &Page, handle: FileSystemDirectoryHandle) -> Folder {
     Folder { id, handle, opened_at: 0.0 }
 }
 
-fn open_recent(page: &Rc<Page>, at: usize) {
-    let folder = page.folders.borrow().get(at).cloned();
-    let Some(folder) = folder else { return page.jobs.push(Job::Open(None)) };
+fn open_recent(page: &Rc<Page>, id: &str) {
+    if id == THIS_BROWSER {
+        return page.jobs.push(Job::Open(None));
+    }
+    let folder = page.folders.borrow().iter().find(|folder| folder.id == id).cloned();
+    let Some(folder) = folder else { return page.trouble(texts::NO_LONGER_LISTED) };
     let asked = ask(&folder.handle, Permitted::request_permission);
     let page = Rc::clone(page);
     spawn_local(async move {
@@ -272,7 +281,8 @@ fn take_dropped_files(page: &Rc<Page>, event: web_sys::Event) {
         }
     }
     let page = Rc::clone(page);
-    spawn_local(async move { page.jobs.push(Job::Import(files::read_dropped(dropped).await)) });
+    let opening = page.opening.get();
+    spawn_local(async move { page.jobs.push(Job::Import(opening, files::read_dropped(dropped).await)) });
 }
 
 struct Worker {
@@ -315,16 +325,17 @@ impl Worker {
 
     async fn run(&mut self, job: Job) {
         match job {
-            Job::Answer(ticket, request) => self.answer(ticket, request).await,
+            Job::Answer(opening, ticket, request) => self.answer(opening, ticket, request).await,
             Job::Look => self.look().await,
             Job::Open(folder) => self.open(folder).await,
-            Job::Import(read) => self.import(read).await,
+            Job::Import(opening, read) => self.import(opening, read).await,
             Job::Export => self.export().await,
         }
     }
 
-    async fn answer(&mut self, ticket: Ticket, request: Request) {
+    async fn answer(&mut self, opening: Opening, ticket: Ticket, request: Request) {
         let (result, event) = match &mut self.desk {
+            _ if opening != self.page.opening.get() => (Err(ApiError::Refused(texts::ANOTHER_IS_OPEN.into())), None),
             Some(desk) => {
                 let answer = desk.answer(request).await;
                 (answer.result, answer.event)
@@ -338,7 +349,7 @@ impl Worker {
 
     fn publish(&self, event: Option<ServerEvent>) {
         if let Some(event) = event {
-            self.page.inbox.push(Inbound::Event(event));
+            self.page.inbox.push(Inbound::Event { opening: self.page.opening.get(), event });
             self.page.tell_other_tabs();
         }
     }
@@ -348,7 +359,7 @@ impl Worker {
         match desk.look().await {
             Ok(event) => {
                 if let Some(event) = event {
-                    self.page.inbox.push(Inbound::Event(event));
+                    self.page.inbox.push(Inbound::Event { opening: self.page.opening.get(), event });
                 }
                 self.connect(true);
             }
@@ -399,10 +410,12 @@ impl Worker {
         self.connected = true;
         let (notice, problem) = texts::put_back(&done);
         let recent = self.recent();
+        let opening = self.page.opening.get();
         let open = self.page.folders.borrow().iter().position(|folder| self.page.is_open(&folder.id)).unwrap_or(recent.len() - 1);
         let open = recent[open].path.clone();
         self.page.announce(|reply| {
             reply.open = Some(open);
+            reply.opening = opening;
             reply.recent = recent;
             reply.notice = texts::together(notice, warning.map(str::to_owned));
         });
@@ -439,12 +452,15 @@ impl Worker {
     }
 
     fn recent(&self) -> Vec<sakuban_ui::RecentFolder> {
-        let mut names: Vec<String> = self.page.folders.borrow().iter().map(|folder| folder.handle.name()).collect();
-        names.push(texts::IN_THIS_BROWSER.into());
+        let mut names: Vec<_> = self.page.folders.borrow().iter().map(|folder| (folder.id.clone(), folder.handle.name())).collect();
+        names.push((THIS_BROWSER.into(), texts::IN_THIS_BROWSER.into()));
         named_apart(names)
     }
 
-    async fn import(&mut self, read: Read) {
+    async fn import(&mut self, opening: Opening, read: Read) {
+        if opening != self.page.opening.get() {
+            return self.page.trouble(texts::ANOTHER_IS_OPEN);
+        }
         let Some(desk) = &mut self.desk else { return self.page.trouble(texts::NOTHING_IS_OPEN) };
         let (mut outcome, event) = desk.take_in(read.imports).await;
         outcome.refused.extend(read.refused);

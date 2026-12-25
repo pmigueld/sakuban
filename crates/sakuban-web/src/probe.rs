@@ -26,7 +26,7 @@ fn run(browser: &Browser, inbox: &Inbox, tickets: &Cell<u64>, asked: &Value) -> 
     let text = |name: &str| asked[name].as_str().unwrap_or_default().to_owned();
     let send = |request| {
         tickets.set(tickets.get() + 1);
-        browser.send(Ticket(tickets.get()), request);
+        browser.send(browser.opening(), Ticket(tickets.get()), request);
         json!(tickets.get())
     };
     let host = |request| {
@@ -41,7 +41,7 @@ fn run(browser: &Browser, inbox: &Inbox, tickets: &Cell<u64>, asked: &Value) -> 
         "delete" => send(Request::DeleteFile { path: text("path"), base_hash: text("base") }),
         "runs" => send(Request::Runs),
         "chooseFolder" => host(HostRequest::ChooseFolder),
-        "openRecent" => host(HostRequest::OpenRecent(asked["at"].as_u64().unwrap_or_default() as usize)),
+        "openRecent" => host(HostRequest::OpenRecent(text("id"))),
         "openLink" => host(HostRequest::OpenLink(text("url"))),
         "import" => host(HostRequest::ImportFiles),
         "export" => host(HostRequest::ExportFiles),
@@ -62,12 +62,12 @@ fn message(inbound: Inbound) -> Value {
         Inbound::Reply { ticket, result: Err(error) } => {
             json!({ "ticket": ticket.0, "error": refused(&error), "text": error.to_string(), "file": conflicting(&error) })
         }
-        Inbound::Event(ServerEvent::Files { changed, removed, .. }) => json!({ "event": "files", "changed": changed, "removed": removed }),
-        Inbound::Event(_) => json!({ "event": "other" }),
+        Inbound::Event { event: ServerEvent::Files { changed, removed, .. }, .. } => json!({ "event": "files", "changed": changed, "removed": removed }),
+        Inbound::Event { .. } => json!({ "event": "other" }),
         Inbound::Connected(connected) => json!({ "connected": connected }),
         Inbound::Host(reply) => json!({ "host": {
             "open": reply.open,
-            "recent": reply.recent.iter().map(|folder| json!({ "name": folder.name, "path": folder.path })).collect::<Value>(),
+            "recent": reply.recent.iter().map(|folder| json!({ "id": folder.id, "name": folder.name, "path": folder.path })).collect::<Value>(),
             "problem": reply.problem,
             "notice": reply.notice,
         } }),
@@ -86,6 +86,7 @@ fn replied(reply: Reply) -> Value {
 fn refused(error: &ApiError) -> &'static str {
     match error {
         ApiError::Conflict { .. } => "conflict",
+        ApiError::Outdated { .. } => "outdated",
         ApiError::Refused(_) => "refused",
         ApiError::Invalid(_) => "invalid",
         ApiError::NotFound(_) => "not-found",

@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 
 use js_sys::{Date, Math};
 use sakuban_core::{ApiResult, Request};
-use sakuban_ui::{HostReply, Inbound, Inbox, Ticket};
+use sakuban_ui::{HostReply, Inbound, Inbox, Opening, Ticket};
 use wasm_bindgen::prelude::*;
 use web_sys::BroadcastChannel;
 
@@ -18,10 +18,10 @@ const UNFINISHED_KEY: &str = "sakuban_unfinished:";
 const CHANNEL: &str = "sakuban";
 
 pub enum Job {
-    Answer(Ticket, Request),
+    Answer(Opening, Ticket, Request),
     Look,
     Open(Option<Folder>),
-    Import(Read),
+    Import(Opening, Read),
     Export,
 }
 
@@ -30,6 +30,7 @@ pub struct Page {
     pub jobs: Queue<Job>,
     pub unsaved: Cell<bool>,
     pub folders: RefCell<Vec<Folder>>,
+    pub opening: Cell<Opening>,
     standing: RefCell<HostReply>,
     document: RefCell<Option<String>>,
     unfinished: RefCell<Unfinished>,
@@ -45,6 +46,7 @@ impl Page {
             jobs: Queue::default(),
             unsaved: Cell::new(false),
             folders: RefCell::default(),
+            opening: Cell::default(),
             standing: RefCell::default(),
             document: RefCell::default(),
             unfinished: RefCell::default(),
@@ -78,6 +80,9 @@ impl Page {
     }
 
     pub fn opened(&self, document: &str) {
+        if !self.is_open(document) {
+            self.opening.set(Opening(self.opening.get().0 + 1));
+        }
         *self.document.borrow_mut() = Some(document.to_owned());
         store(OPEN_KEY, document);
     }

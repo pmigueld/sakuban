@@ -55,7 +55,28 @@ impl Browser {
     }
 }
 
+#[wasm_bindgen(module = "/src/browser/pictures.js")]
+extern "C" {
+    #[wasm_bindgen(catch)]
+    fn picture(url: &str, limit: usize) -> Result<Promise, JsValue>;
+}
+
 impl Backend for Browser {
+    fn fetch_picture(&self, url: &str) -> bool {
+        let inbox = self.page.inbox.clone();
+        let url = url.to_owned();
+        spawn_local(async move {
+            let result = match picture(&url, sakuban_ui::PICTURE_BYTES) {
+                Ok(request) => JsFuture::from(request).await,
+                Err(error) => Err(error),
+            }
+            .map(|bytes| bytes.unchecked_into::<js_sys::Uint8Array>().to_vec())
+            .map_err(|error| js::message(&error));
+            inbox.push(Inbound::Picture { url, result });
+        });
+        true
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities { open_folder: opens_folders(), ..Capabilities::BROWSER }
     }

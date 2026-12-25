@@ -171,6 +171,29 @@ async function keepsADocument(context, prepare, where) {
 }
 
 const checks = {
+  async 'pictures respect the protocol, privacy, timeout and byte limit'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    await tab.page.evaluate(() => {
+      const original = window.fetch;
+      const schedule = window.setTimeout;
+      window.setTimeout = (fn, ms, ...args) => schedule(fn, ms === 60000 ? 100 : ms, ...args);
+      window.fetch = (url, options) => {
+        if (!String(url).includes('fixture.invalid')) return original(url, options);
+        if (options.credentials !== 'omit' || options.referrerPolicy !== 'no-referrer' || options.redirect !== 'error') throw Error('Unsafe request');
+        if (url.endsWith('slow')) return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(Error('Aborted'))));
+        if (url.endsWith('lost')) return Promise.resolve(new Response(null, { status: 404 }));
+        return Promise.resolve(new Response(new Uint8Array(url.endsWith('large') ? 16777217 : 3)));
+      };
+    });
+    for (const [url, ok] of [['http://fixture.invalid/x', false], ['https://fixture.invalid/x', true], ['https://fixture.invalid/lost', false], ['https://fixture.invalid/large', false], ['https://fixture.invalid/slow', false]]) {
+      assert.equal(await tab.probe('picture', { url }), true);
+      const reply = await tab.until((entry) => entry.picture === url, 'picture reply');
+      assert.equal(reply.ok, ok, url);
+    }
+    return tab;
+  },
+
   async 'draft remains during recovery until the write lands'({ context }) {
     const tab = await Tab.open(context, () => {
       localStorage.setItem('sakuban_unfinished:old', JSON.stringify([{ document: 'browser', path: 'a.md', content: 'saved', baseHash: null }]));

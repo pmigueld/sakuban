@@ -35,6 +35,7 @@ fn run(browser: &Browser, inbox: &Inbox, tickets: &Cell<u64>, asked: &Value) -> 
     };
     match asked["op"].as_str().unwrap_or_default() {
         "messages" => inbox.drain().into_iter().map(message).collect(),
+        "picture" => json!(browser.fetch_picture(&text("url"))),
         "address" => json!(browser.address()),
         "showAddress" => {
             browser.show_address(asked["section"].as_str());

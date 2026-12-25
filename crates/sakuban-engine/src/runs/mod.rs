@@ -1,7 +1,12 @@
+pub mod branches;
 pub mod clock;
 pub mod continuation;
+pub mod diffs;
+pub mod ending;
 pub mod engine;
 pub mod lifecycle;
+pub mod lock;
+pub mod output;
 pub mod processes;
 pub mod scripts;
 pub mod store;

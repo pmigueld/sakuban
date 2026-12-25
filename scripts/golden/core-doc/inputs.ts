@@ -107,6 +107,16 @@ export const DOCUMENT_LINES = [
   'key: a: b',
 ];
 
+export const EDIT_TITLES = ['New section', 'New section', 'Alpha', 'Café', 'Saving a link', 'alpha!', '', '策盤', '## odd', 'Trailing  ', '`code` <!-- section:id="typed" -->', 'Hash #'];
+
+export const EDIT_PIECES = [
+  ...EDIT_TITLES.map((title, index) => `${'#'.repeat(1 + (index % 4))} ${title}`),
+  ...EDIT_LINES,
+  '',
+  '',
+  ...DOCUMENT_LINES.filter((line) => !/^# (null|undefined)$/.test(line)),
+];
+
 export const DOCUMENT_OPENERS = [
   '',
   '',

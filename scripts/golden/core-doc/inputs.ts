@@ -137,6 +137,65 @@ export const FRAGMENT_SETS: FragmentSet[] = [
   { name: 'paths', openers: ['', '01-', 'part/02_', '\u00e9', '\u{10428}'], pieces: ['0', '12', '-', '_', '.', ' ', '/', '.md', '.MD', '.Md', 'a', 'Name', '\u00e9', '\u00df', '\u01c6', '\u7b56', '\u00a0', '\u{1f642}'] },
 ];
 
+export const PATHS = [
+  '01-intro.md',
+  '03-intro.md',
+  'intro.md',
+  'guide/intro.md',
+  'b/intro.md',
+  'Guide.md',
+  '02-guide.md',
+  'a/b/Notes.md',
+  'notes.md',
+  '07.md',
+  '7.md',
+  'Größe.md',
+  '10 - \u7b56\u76e4.md',
+  '\u{1f642}.md',
+  '\uff21.md',
+];
+
+export const CHAPTER_NAMES = ['intro', 'Intro', '01-intro', 'guide', 'guide/intro', 'Guide.md', 'notes', 'a/b/notes', '07', '7', 'missing', '', ' intro.MD ', 'GRÖSSE', 'größe', '\u7b56\u76e4', '\u{1f642}', '\uff41', '.md', 'intro .md'];
+
+const SECTION_TITLES = ['Overview', 'Details', 'overview', 'Open questions', 'Run', 'A & B', 'A B', 'A_B', '', '!!!', 'Café', 'CAFE\u0301'];
+const SECTION_IDS = ['overview', 'details', 'details-2', 'run', 'pinned', 'a-b', 'Overview', 'nothing', 'section', 'cafe'];
+
+const LINKS = [
+  ...CHAPTER_NAMES.map((name) => `[[${name}]]`),
+  ...CHAPTER_NAMES.flatMap((name, index) => [`[[${name}#${SECTION_IDS[index % SECTION_IDS.length]}]]`, `[[${name}#${SECTION_TITLES[index % SECTION_TITLES.length]}]]`]),
+  ...SECTION_IDS.map((id) => `[[#${id}]]`),
+  ...SECTION_TITLES.map((title) => `[[#${title}]]`),
+];
+
+export const WORKSPACE_LINES = [
+  ...SECTION_TITLES.flatMap((title, index) => [`# ${title}`, `## ${title}`, `${'#'.repeat(3 + (index % 4))} ${title}`]),
+  ...SECTION_IDS.map((id, index) => `${'#'.repeat(1 + (index % 4))} Marked <!-- section:id="${id}" -->`),
+  ...LINKS,
+  '',
+  'text',
+  '```\n# fenced\n```',
+];
+
+export const WORKSPACE_OPENERS = [
+  '',
+  '',
+  'Opening text.\n\n',
+  ...CHAPTER_NAMES.slice(0, 10).map((name, index) => `---\nparent: "[[${name}#${SECTION_IDS[index]}]]"\n---\n${index % 2 === 0 ? `See ${LINKS[index * 3]}.\n\n` : ''}`),
+  '---\nparent: "[[#run]]"\n---\n',
+  '---\nparent: "[[guide]]"\n---\n',
+];
+
+export const TEST_FILES: NamedText[] = [
+  { name: 'server', path: '10-server.md', content: '# Server\n\nSee [[execution#runs]].\n\n## API\n\nRoutes.' },
+  { name: 'execution', path: '02-execution.md', content: '# Execution\n\n## Runs\n\nUses [[#usage]] and [[10-server#api|the API]].\n\n### Detail\n\n## Usage\n\nTokens.' },
+  { name: 'notes', path: 'backend/01-notes.md', content: '# Notes\n\n## API\n\nAmbiguous id. Broken: [[#nowhere]] [[missing#x]].' },
+  { name: 'child', path: 'backend/02-child.md', content: '---\nparent: "[[execution#detail]]"\n---\nLead.\n\n# Child\n\n## Grandchild\n\n[[#api]] [[#Child]] [[#child]]' },
+  { name: 'loop', path: 'loop/1.md', content: '---\nparent: "[[loop/2#b]]"\n---\nOne.\n\n# A' },
+  { name: 'loop back', path: 'loop/2.md', content: '---\nparent: "[[loop/1#a]]"\n---\nTwo.\n\n# B' },
+  { name: 'twice', path: 'loop/2.md', content: '# B\n\n[[#b]] [[#c]]\n\n# C\n\n[[#b]]' },
+  { name: 'other case', path: 'loop/1.MD', content: '# A\n\n# D <!-- section:id="d" -->\n\n[[1#a]]' },
+];
+
 const AWKWARD: NamedText[] = [
   { name: 'empty', path: 'empty.md', content: '' },
   { name: 'only a byte-order mark', path: 'bom.md', content: '\uFEFF' },
@@ -176,6 +235,22 @@ function specChapters(): NamedText[] {
 
 export function namedTexts(): NamedText[] {
   return [...specChapters(), ...AWKWARD];
+}
+
+export function namedSpecs(): Array<{ name: string; files: NamedText[] }> {
+  return [
+    { name: 'spec', files: specChapters() },
+    { name: 'awkward chapters', files: AWKWARD },
+    { name: 'chapters of the old tests', files: TEST_FILES },
+    {
+      name: 'two chapters with one key',
+      files: [
+        { name: 'first', path: 'intro.MD', content: '# Top\n\n## Only here\n\n### Deep\n\n## Shared' },
+        { name: 'second', path: 'intro.md', content: 'Lead.\n\n# Shared\n\n## Deep\n\n[[#only-here]] [[intro#shared]]' },
+      ],
+    },
+    { name: 'nothing', files: [] },
+  ];
 }
 
 interface Node {
@@ -218,5 +293,5 @@ export function testTexts(): string[] {
       collect(parseSync(name, source).program, found);
     }
   }
-  return [...found].filter((text) => text.isWellFormed() && !text.startsWith('../'));
+  return [...found].filter((text) => !/\p{Surrogate}/u.test(text) && !text.startsWith('../'));
 }

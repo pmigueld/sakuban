@@ -91,7 +91,7 @@ fn a_derived_id_never_takes_an_explicit_one_that_comes_later() {
 }
 
 #[test]
-fn numbering_two_thousand_equal_titles_takes_no_quadratic_scan() {
+fn numbers_two_thousand_equal_titles_in_order() {
     let content = "## New section\n".repeat(2000);
     let c = parse(&content);
     assert_eq!(c.sections[0].id, "new-section");

@@ -336,3 +336,9 @@ fn a_plan_says_the_level_and_the_parent_or_why_not() {
     assert_eq!(plan(deep, "f", "e", Placement::Child), Err(Refusal::TooDeep));
     assert_eq!(plan(deep, "f", "d", Placement::Child), planned(5, 4, Some("d")));
 }
+
+#[test]
+fn a_move_that_hides_one_heading_and_shows_another_is_refused() {
+    let content = "# P\n\n# A\n\n```\n# X\n```\n\n# S\n\n```\n";
+    assert_eq!(relocate(content, "s", "a", Placement::Before), Err(Refusal::Unsafe));
+}

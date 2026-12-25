@@ -423,7 +423,7 @@ function editGolden() {
     windowsRelocations: batched(windows.map((chapter) => digest(everyRelocation(chapter)))),
     named: namedTexts().map(({ path, content }) => {
       const chapter = parseChapter({ path, content });
-      return [chapter.sections.map((section) => digest(everyEdit(chapter, section))), digest(someRelocations(chapter))];
+      return [chapter.sections.map((section) => digest(everyEdit(chapter, section))), digest(chapter.sections.length <= 8 ? everyRelocation(chapter) : someRelocations(chapter))];
     }),
     newChapters: ['', '  ', 'A', ' \ufeffPadded\u3000', '策盤'].map((title) => [title, newChapterContent(title)]),
     titles: EDIT_TITLES,

@@ -1,4 +1,4 @@
-use sakuban_core::{ApiError, DiffScope, Reply, Request, RunScope, SpecWorkspace, ResolvedLink, hash_text};
+use sakuban_core::{ApiError, DiffScope, Reply, Request, ResolvedLink, RunScope, SpecWorkspace, hash_text};
 use sakuban_web::storage::StorageError;
 
 use super::{Bench, INTRO, OTHER, write};

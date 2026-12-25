@@ -1,3 +1,28 @@
+use sakuban_core::SpecFile;
+
+use crate::names::split_folder;
+use crate::place::DEFAULT_SPEC_DIR;
+
+pub struct Bundle {
+    pub name: String,
+    pub kind: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+pub fn bundle(document: &str, files: &[SpecFile]) -> Option<Bundle> {
+    match files {
+        [] => None,
+        [file] => Some(Bundle { name: split_folder(&file.path).1.to_owned(), kind: "text/markdown", bytes: file.content.as_bytes().to_vec() }),
+        files => {
+            let entries: Vec<Entry<'_>> = files
+                .iter()
+                .map(|file| Entry { path: format!("{DEFAULT_SPEC_DIR}/{}", file.path), bytes: file.content.as_bytes(), mtime_ms: file.mtime_ms })
+                .collect();
+            Some(Bundle { name: format!("{document}.zip"), kind: "application/zip", bytes: stored(&entries) })
+        }
+    }
+}
+
 pub struct Entry<'a> {
     pub path: String,
     pub bytes: &'a [u8],

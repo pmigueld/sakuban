@@ -38,8 +38,7 @@ fn project(name: &str, spec_dir: String) -> Place {
 }
 
 pub fn spec_dir_of(config: &str) -> Result<String, String> {
-    let value: Value =
-        serde_json::from_str(config.trim_start_matches('\u{feff}')).map_err(|error| format!("{CONFIG_FILE} is not valid JSON: {error}"))?;
+    let value: Value = serde_json::from_str(config.trim_start_matches('\u{feff}')).map_err(|error| format!("{CONFIG_FILE} is not valid JSON: {error}"))?;
     let named = value.get("specDir").and_then(Value::as_str).map(str::trim).filter(|dir| !dir.is_empty());
     let Some(named) = named else { return Ok(DEFAULT_SPEC_DIR.to_owned()) };
     let slashed = named.replace('\\', "/");

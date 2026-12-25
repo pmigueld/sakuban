@@ -6,6 +6,7 @@ pub mod links;
 pub mod names;
 pub mod place;
 pub mod queue;
+pub mod recent;
 pub mod storage;
 pub mod texts;
 pub mod zip;

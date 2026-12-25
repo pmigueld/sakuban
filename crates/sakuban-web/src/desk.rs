@@ -85,6 +85,10 @@ impl<S: Storage> Desk<S> {
         &self.place
     }
 
+    pub fn storage(&self) -> &S {
+        &self.storage
+    }
+
     pub async fn answer(&mut self, request: Request) -> Answer {
         let result = match request {
             Request::Workspace => return self.open().await,

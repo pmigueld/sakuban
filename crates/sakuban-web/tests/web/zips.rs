@@ -1,6 +1,8 @@
 use std::process::Command;
 
-use sakuban_web::zip::{Entry, crc32, stored};
+use sakuban_web::zip::{Entry, bundle, crc32, stored};
+
+use super::Bench;
 
 #[test]
 fn the_checksum_is_the_usual_one() {
@@ -30,4 +32,19 @@ fn another_program_reads_the_archive() {
     assert_eq!(read.iter().map(|(path, bytes, _)| (path.clone(), bytes.clone())).collect::<Vec<_>>(), expected);
     assert_eq!(read[0].2, [2026, 12, 25, 1, 25, 6]);
     assert_eq!(read[2].2, [1980, 1, 1, 0, 0, 0]);
+}
+
+#[test]
+fn one_chapter_goes_out_as_itself_and_several_as_a_specification_folder() {
+    let mut bench = Bench::new(&[("part/01-a.md", "# A\n")]);
+    let one = bundle("project", &bench.open().files).unwrap();
+    assert_eq!((one.name.as_str(), one.kind, one.bytes.as_slice()), ("01-a.md", "text/markdown", b"# A\n".as_slice()));
+
+    bench.storage.put("02-b.md", "# B\n");
+    let both = bundle("project", &bench.open().files).unwrap();
+    assert_eq!((both.name.as_str(), both.kind), ("project.zip", "application/zip"));
+    let text = String::from_utf8_lossy(&both.bytes).into_owned();
+    assert!(text.contains("spec/part/01-a.md") && text.contains("spec/02-b.md"));
+
+    assert!(bundle("project", &[]).is_none());
 }

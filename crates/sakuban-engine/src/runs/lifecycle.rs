@@ -32,6 +32,10 @@ impl Unstarted {
         Self::Failed { cause: Cause::Interrupted, error: Some(error.into()) }
     }
 
+    pub const fn unexplained() -> Self {
+        Self::Failed { cause: Cause::Interrupted, error: None }
+    }
+
     pub const fn status(&self) -> RunStatus {
         match self {
             Self::Cancelled => RunStatus::Cancelled,

@@ -1,11 +1,8 @@
 mod context;
 mod git;
 mod golden;
-<<<<<<< HEAD
 mod history;
 mod incoming;
+pub mod support;
 mod watch;
 mod workspace;
-=======
-pub mod support;
->>>>>>> rune/engine-agents

@@ -1,8 +1,8 @@
 use super::event::first_line;
 use super::{FailureKind, ParsedFailure, js};
+use crate::runs::clock;
 
 const MAX_TIME_MS: f64 = 8.64e15;
-const DAY_MS: i64 = 86_400_000;
 
 impl ParsedFailure {
     pub(super) fn new(kind: FailureKind, lead: &str, text: Option<&str>, resets_at: Option<i64>) -> Self {
@@ -48,28 +48,26 @@ fn reset_named(text: &str) -> Option<i64> {
 }
 
 fn parse_time(text: &str) -> Option<i64> {
-    let bytes = text.strip_suffix('Z')?.as_bytes();
-    let number = |from: usize, length: usize| -> Option<i64> {
-        let digits = bytes.get(from..from + length)?;
-        digits.iter().try_fold(0, |value, byte| byte.is_ascii_digit().then(|| value * 10 + i64::from(byte - b'0')))
+    let (day, time) = text.strip_suffix('Z')?.split_once('T')?;
+    let midnight = clock::parse(&format!("{day}T00:00:00Z"))?;
+    let (clock_time, fraction) = time.split_once('.').map_or((time, None), |(clock_time, fraction)| (clock_time, Some(fraction)));
+    let parts: Vec<i64> = clock_time.split(':').map(|part| digits(part).filter(|_| part.len() == 2)).collect::<Option<_>>()?;
+    let (hour, minute, second) = match (parts.as_slice(), fraction) {
+        (&[hour, minute, second], _) => (hour, minute, second),
+        (&[hour, minute], None) => (hour, minute, 0),
+        _ => return None,
     };
-    let mark = |at: usize, byte: u8| bytes.get(at) == Some(&byte);
-    if !(mark(4, b'-') && mark(7, b'-') && mark(10, b'T') && mark(13, b':')) {
-        return None;
-    }
-    let (year, month, day, hour, minute) = (number(0, 4)?, number(5, 2)?, number(8, 2)?, number(11, 2)?, number(14, 2)?);
-    let mut second = 0;
-    let mut fraction: &[u8] = &[];
-    if bytes.len() > 16 {
-        second = number(17, 2).filter(|_| mark(16, b':'))?;
-        if bytes.len() > 19 {
-            fraction = bytes.get(20..).filter(|digits| mark(19, b'.') && !digits.is_empty() && digits.iter().all(u8::is_ascii_digit))?;
-        }
-    }
-    let millis = fraction.iter().chain(b"000").take(3).fold(0, |value, digit| value * 10 + i64::from(digit - b'0'));
-    let midnight = hour == 24 && minute == 0 && second == 0 && fraction.iter().all(|&digit| digit == b'0');
-    let valid = (1..=12).contains(&month) && (1..=31).contains(&day) && minute < 60 && second < 60 && (hour < 24 || midnight);
-    valid.then(|| days_from_civil(year, month, day) * DAY_MS + ((hour * 60 + minute) * 60 + second) * 1000 + millis)
+    let nothing_after = fraction.is_none_or(|fraction| fraction.bytes().all(|digit| digit == b'0'));
+    let valid = minute < 60 && second < 60 && (hour < 24 || (hour, minute, second, nothing_after) == (24, 0, 0, true));
+    let millis = fraction.map_or(Some(0), |fraction| {
+        digits(fraction).map(|_| fraction.bytes().chain(*b"000").take(3).fold(0, |all, digit| all * 10 + i64::from(digit - b'0')))
+    })?;
+    valid.then(|| midnight + ((hour * 60 + minute) * 60 + second) * 1000 + millis)
+}
+
+fn digits(text: &str) -> Option<i64> {
+    let plain = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    plain.then(|| text.parse().unwrap_or(i64::MAX))
 }
 
 pub(super) fn time_of_seconds(seconds: Option<f64>) -> Option<i64> {
@@ -78,30 +76,11 @@ pub(super) fn time_of_seconds(seconds: Option<f64>) -> Option<i64> {
 }
 
 pub(super) fn iso_time(ms: i64) -> String {
-    let (year, month, day) = civil_from_days(ms.div_euclid(DAY_MS));
-    let rest = ms.rem_euclid(DAY_MS);
-    let (hour, minute, second, milli) = (rest / 3_600_000, rest / 60_000 % 60, rest / 1000 % 60, rest % 1000);
-    let year = if year > 9999 { format!("+{year:06}") } else { format!("{year:04}") };
-    format!("{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{milli:03}Z")
-}
-
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let of_era = year.rem_euclid(400);
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
-}
-
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let of_era = shifted.rem_euclid(146_097);
-    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year + year / 4 - year / 100);
-    let shifted_month = (5 * of_year + 2) / 153;
-    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
-    (year + era * 400 + i64::from(month <= 2), month, of_year - (153 * shifted_month + 2) / 5 + 1)
+    let text = clock::iso(ms);
+    match text.split_once('-') {
+        Some((year, rest)) if year.len() > 4 => format!("+{year:0>6}-{rest}"),
+        _ => text,
+    }
 }
 
 #[cfg(test)]

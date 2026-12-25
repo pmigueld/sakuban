@@ -107,7 +107,7 @@ impl Engine {
                 let (commit, state) = history::checkpoint(ctx, &message, || Ok(self.watcher()?.flush()?.state))?;
                 Reply::Checkpointed { commit, state }
             }
-            Request::Agents => Reply::Agents(agents::list_agents(ctx)),
+            Request::Agents => Reply::Agents(agents::list_agents(ctx)?),
             Request::Runs => Reply::Runs(runs.list()?),
             Request::StartRuns { section_ref, scope, targets, expected_revision } => {
                 Reply::Runs(runs.start(&section_ref, scope, &targets, expected_revision.as_deref())?)

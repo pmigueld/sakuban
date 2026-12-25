@@ -3,5 +3,5 @@ mod git;
 mod golden;
 mod history;
 mod incoming;
-mod support;
+pub mod support;
 mod workspace;

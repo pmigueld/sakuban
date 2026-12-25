@@ -250,7 +250,14 @@ pub(super) fn set(palette: Palette, dark: bool) -> &'static Set {
 }
 
 pub fn share(color: Color, percent: f32, with: Color) -> Color {
-    with.mix_premul(color, percent / 100.0)
+    let part = percent / 100.0;
+    let (a, b) = (color.to_oklab(), with.to_oklab());
+    let alpha = a[3] * part + b[3] * (1.0 - part);
+    if alpha <= f32::EPSILON {
+        return Color::TRANSPARENT;
+    }
+    let lane = |at: usize| (a[at] * a[3] * part + b[at] * b[3] * (1.0 - part)) / alpha;
+    Color::from_oklab([lane(0), lane(1), lane(2), alpha])
 }
 
 impl Colors {

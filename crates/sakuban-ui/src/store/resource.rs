@@ -63,29 +63,88 @@ impl<T> Resource<T> {
         }
     }
 
-    pub fn on(&mut self, _event: ResourceEvent<T>) -> Effects<Read> {
-        todo!()
+    pub fn on(&mut self, event: ResourceEvent<T>) -> Effects<Read> {
+        match event {
+            ResourceEvent::Follow { key, revision } => {
+                if self.phase == Phase::Unasked || self.key != key {
+                    *self = Self { key, revision, data: None, phase: Phase::Unasked, seq: self.seq };
+                    self.read()
+                } else if self.revision != revision {
+                    self.revision = revision;
+                    self.read()
+                } else {
+                    Effects::none()
+                }
+            }
+            ResourceEvent::Refresh if self.phase == Phase::Unasked => Effects::none(),
+            ResourceEvent::Refresh => self.read(),
+            ResourceEvent::Answered { attempt, result } => {
+                if matches!(self.phase, Phase::Loading(asked) | Phase::Refreshing(asked) if asked == attempt) {
+                    self.phase = match result {
+                        Ok(data) => {
+                            self.data = Some(data);
+                            Phase::Ready
+                        }
+                        Err(reason) if reason.is_empty() => Phase::Failed(FAILED.into()),
+                        Err(reason) => Phase::Failed(reason),
+                    };
+                }
+                Effects::none()
+            }
+        }
+    }
+
+    fn read(&mut self) -> Effects<Read> {
+        let attempt = self.seq.next();
+        self.phase = if self.data.is_some() { Phase::Refreshing(attempt) } else { Phase::Loading(attempt) };
+        Effects::one(Read(attempt))
     }
 }
 
+const FAILED: &str = "The request failed";
+
 pub fn follow_resource<T: 'static>(
-    _state: &mut AppState,
+    state: &mut AppState,
     _tx: &mut Tx,
-    _slot: fn(&mut AppState) -> &mut Resource<T>,
-    _key: &str,
-    _revision: &str,
-    _request: impl FnOnce() -> Request,
-    _read: fn(Reply) -> Option<T>,
+    slot: fn(&mut AppState) -> &mut Resource<T>,
+    key: &str,
+    revision: &str,
+    request: impl FnOnce() -> Request,
+    read: fn(Reply) -> Option<T>,
 ) -> bool {
-    todo!()
+    let resource = slot(state);
+    if resource.phase != Phase::Unasked && resource.key == key && resource.revision == revision {
+        return false;
+    }
+    let effects = resource.on(ResourceEvent::Follow { key: key.into(), revision: revision.into() });
+    ask(state, slot, effects, request, read)
 }
 
 pub fn refresh_resource<T: 'static>(
-    _state: &mut AppState,
+    state: &mut AppState,
     _tx: &mut Tx,
-    _slot: fn(&mut AppState) -> &mut Resource<T>,
-    _request: Request,
-    _read: fn(Reply) -> Option<T>,
+    slot: fn(&mut AppState) -> &mut Resource<T>,
+    request: Request,
+    read: fn(Reply) -> Option<T>,
 ) {
-    todo!()
+    let effects = slot(state).on(ResourceEvent::Refresh);
+    ask(state, slot, effects, || request, read);
+}
+
+fn ask<T: 'static>(
+    state: &mut AppState,
+    slot: fn(&mut AppState) -> &mut Resource<T>,
+    effects: Effects<Read>,
+    request: impl FnOnce() -> Request,
+    read: fn(Reply) -> Option<T>,
+) -> bool {
+    let Some(Read(attempt)) = effects.into_iter().next() else { return false };
+    state.call(request(), move |state, _, result| {
+        let result = match result {
+            Ok(reply) => read(reply).ok_or_else(|| FAILED.into()),
+            Err(error) => Err(error.to_string()),
+        };
+        slot(state).on(ResourceEvent::Answered { attempt, result });
+    });
+    true
 }

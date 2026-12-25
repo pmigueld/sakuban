@@ -1,4 +1,4 @@
-use rune::{El, ScrollSpec, Tx, col, el, icon, row};
+use rune::{Curve, El, ScrollSpec, Tx, col, el, icon, row};
 use rune_kit::{ScrollBarStyle, SplitPane};
 
 use super::{icons, label};
@@ -25,12 +25,20 @@ pub fn collapsible(look: &'static Look, state: &AppState, key: &str, title: &str
         .expanded(open)
         .focusable(true)
         .center_y()
-        .gap(4.8)
+        .gap(5.6)
         .min_h(26.0)
         .grow(1.0)
+        .hover_group()
         .on_press(move |state: &mut AppState, _: &mut Tx| state.set_unfolded(&owned, !open))
-        .child(icon(&icons::CHEVRON_RIGHT, 13.0).color(c.ink_3).rotate(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 }).a11y_hidden())
-        .child(label(look, title).a11y_hidden());
+        .child(
+            icon(&icons::CHEVRON_RIGHT, 13.0)
+                .color(c.ink_3)
+                .group_color(c.ink_2)
+                .rotate(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                .rotate_motion(Curve::ease_in_out(0.15))
+                .a11y_hidden(),
+        )
+        .child(label(look, title).group_color(c.ink_2).a11y_hidden());
     col()
         .key(key)
         .w_full()

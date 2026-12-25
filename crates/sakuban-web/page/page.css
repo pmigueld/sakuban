@@ -1,0 +1,57 @@
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: pinch-zoom;
+  background: light-dark(#fbfbfc, #17171a);
+  color: light-dark(#242329, #ececef);
+}
+
+:focus-visible {
+  outline: 2px solid var(--rune-focus, Highlight);
+  outline-offset: 2px;
+}
+
+#status {
+  box-sizing: border-box;
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: 24vh 24px 24px;
+  font: 16px/1.5 system-ui, sans-serif;
+  text-align: center;
+}
+
+#status h1 {
+  margin: 12px 0 4px;
+  font-size: 20px;
+}
+
+#status p {
+  margin: 0 0 12px;
+}
+
+#status pre {
+  white-space: pre-wrap;
+  font-size: 12px;
+  text-align: left;
+  opacity: 0.75;
+}
+
+#status .slow {
+  visibility: hidden;
+  animation: show 0s 12s forwards;
+}
+
+#status[data-failed] .slow,
+[data-drawn] #status {
+  display: none;
+}
+
+@keyframes show {
+  to {
+    visibility: visible;
+  }
+}

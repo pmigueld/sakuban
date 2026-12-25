@@ -1,6 +1,7 @@
 use rune::machine::{Attempt, Effects, Seq};
 
-use super::section_draft::SectionDraft;
+use super::files::Renames;
+use super::section_draft::{SectionDraft, title_text};
 use crate::state::{Layout, View};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,11 +70,20 @@ pub struct EditSession {
     draft: SectionDraft,
     phase: EditPhase,
     seq: Seq,
+    source: String,
 }
 
 impl EditSession {
     pub fn new(what: Editing, opened: SectionDraft, seq: Seq) -> Self {
-        Self { what, draft: opened.clone(), opened, phase: EditPhase::Writing(Writing::Open), seq }
+        Self { what, draft: opened.clone(), opened, phase: EditPhase::Writing(Writing::Open), seq, source: String::new() }
+    }
+
+    pub(crate) fn written_from(self, source: String) -> Self {
+        Self { source, ..self }
+    }
+
+    pub(crate) fn source(&self) -> &str {
+        &self.source
     }
 
     pub fn what(&self) -> &Editing {
@@ -111,8 +121,79 @@ impl EditSession {
         self.phase != EditPhase::Closed && self.draft != self.opened
     }
 
-    pub fn on(&mut self, _event: EditEvent) -> Effects<EditEffect> {
-        todo!()
+    pub fn seq(&self) -> Seq {
+        self.seq
+    }
+
+    pub(crate) fn follow(&mut self, renames: &Renames) {
+        if let Editing::Section { reference } = &mut self.what
+            && let Some(now) = renames.get(reference)
+        {
+            reference.clone_from(now);
+        }
+    }
+
+    pub fn on(&mut self, event: EditEvent) -> Effects<EditEffect> {
+        let (changed, untitled) = (self.has_unsaved_text(), self.is_untitled());
+        match (&mut self.phase, event) {
+            (EditPhase::Closed, _) => Effects::none(),
+            (_, EditEvent::Close) => self.close(None),
+            (EditPhase::Saving { destination, .. }, EditEvent::Leave(elsewhere)) => {
+                *destination = Some(elsewhere);
+                Effects::none()
+            }
+            (EditPhase::Saving { attempt, destination }, EditEvent::Answered { attempt: answered, outcome }) if *attempt == answered => match outcome {
+                SaveOutcome::Saved => {
+                    let destination = destination.take();
+                    self.close(destination)
+                }
+                SaveOutcome::Refused(reason) => self.write(Writing::Refused(reason)),
+            },
+            (EditPhase::Saving { .. }, _) | (_, EditEvent::Answered { .. }) => Effects::none(),
+            (EditPhase::Writing(_), EditEvent::Title(title)) => {
+                self.draft.title = title;
+                self.write(Writing::Open)
+            }
+            (EditPhase::Writing(_), EditEvent::Body(body)) => {
+                self.draft.body = body;
+                self.write(Writing::Open)
+            }
+            (EditPhase::Writing(Writing::ConfirmingDiscard), EditEvent::Escape | EditEvent::Discard) => self.close(None),
+            (EditPhase::Writing(Writing::ConfirmingDiscard), EditEvent::Keep) => self.write(Writing::Open),
+            (EditPhase::Writing(_), EditEvent::Keep) => Effects::none(),
+            (EditPhase::Writing(_), EditEvent::Escape | EditEvent::Discard) if changed => self.write(Writing::ConfirmingDiscard),
+            (EditPhase::Writing(_), EditEvent::Escape | EditEvent::Discard) => self.close(None),
+            (EditPhase::Writing(_), EditEvent::Save) if untitled => self.write(Writing::Untitled),
+            (EditPhase::Writing(_), EditEvent::Save) if changed => self.save(None),
+            (EditPhase::Writing(_), EditEvent::Save) => self.close(None),
+            (EditPhase::Writing(_), EditEvent::Leave(destination)) if !changed => self.close(Some(destination)),
+            (EditPhase::Writing(_), EditEvent::Leave(_)) if untitled => self.write(Writing::Untitled),
+            (EditPhase::Writing(_), EditEvent::Leave(destination)) => self.save(Some(destination)),
+        }
+    }
+
+    fn is_untitled(&self) -> bool {
+        !matches!(self.what, Editing::Chapter { .. }) && title_text(&self.draft.title).is_empty()
+    }
+
+    fn write(&mut self, writing: Writing) -> Effects<EditEffect> {
+        self.phase = EditPhase::Writing(writing);
+        Effects::none()
+    }
+
+    fn save(&mut self, destination: Option<Destination>) -> Effects<EditEffect> {
+        let attempt = self.seq.next();
+        self.phase = EditPhase::Saving { attempt, destination };
+        Effects::one(EditEffect::Save { attempt, draft: self.draft.clone() })
+    }
+
+    fn close(&mut self, destination: Option<Destination>) -> Effects<EditEffect> {
+        self.phase = EditPhase::Closed;
+        let mut effects = Effects::one(EditEffect::Ended);
+        if let Some(destination) = destination {
+            effects.push(EditEffect::Depart(destination));
+        }
+        effects
     }
 }
 

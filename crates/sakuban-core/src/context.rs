@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::hash::hash_text;
 use crate::parse::format_heading_line;
+use crate::text::{trim_end, utf16_len};
 use crate::types::*;
 use crate::workspace::{LineageStep, SpecWorkspace};
 
@@ -17,14 +18,6 @@ pub struct ContextDrift {
 }
 
 const BLOCK_TAGS: [&str; 10] = ["sakuban_run", "brief", "pinned", "lineage", "references", "outline", "target", "section", "chapter", "preamble"];
-
-const fn is_js_space(letter: char) -> bool {
-    letter == '\u{feff}' || (letter.is_whitespace() && letter != '\u{85}')
-}
-
-pub(crate) fn trim(text: &str) -> &str {
-    text.trim_matches(is_js_space)
-}
 
 fn attr(value: &str) -> String {
     value.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
@@ -65,7 +58,7 @@ impl<'a> Block<'a> {
             role: self.role,
             reference: self.reference.to_owned(),
             title: self.title.to_owned(),
-            chars: self.text.encode_utf16().count(),
+            chars: utf16_len(&self.text),
             hash: hash_text(&self.text),
         }
     }
@@ -156,7 +149,7 @@ fn subtree_markdown<'a>(sections: impl IntoIterator<Item = &'a Section>) -> Stri
         }
         out.push('\n');
     }
-    out.truncate(out.trim_end_matches(is_js_space).len());
+    out.truncate(trim_end(&out).len());
     out
 }
 
@@ -330,7 +323,7 @@ pub fn compile_context(ws: &SpecWorkspace, target_ref: &str, scope: RunScope, op
     text.pop();
     tags.close(&mut text, "sakuban_run");
 
-    let chars = text.encode_utf16().count();
+    let chars = utf16_len(&text);
     let refs = |sections: &[&Section]| -> Vec<String> { sections.iter().map(|section| section.reference.clone()).collect() };
     let covered_refs = refs(&targets);
     let referenced: Vec<&Section> = references.sections.into_values().collect();

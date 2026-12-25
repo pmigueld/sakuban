@@ -75,7 +75,12 @@ fn show(state: &mut AppState, page: Page, mode: Mode) {
 }
 
 fn asked(state: &mut AppState) {
-    state.ask(Question::new("Delete this section?", "Its 3 subsections go with it. History keeps a copy.", "Delete", |state, _| state.kit_ui.gallery().answer = "Deleted").danger());
+    state.ask(
+        Question::new("Delete this section?", "Its 3 subsections go with it. History keeps a copy.", "Delete", |state, _| {
+            state.kit_ui.gallery().answer = "Deleted"
+        })
+        .danger(),
+    );
 }
 
 macro_rules! scenes {
@@ -237,10 +242,20 @@ fn forms(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
             "Multi-line field that grows",
             vec![
                 col().w(320.0).child(text_area(look, "note", "Note", &gallery.note, |state| &mut state.kit_ui.gallery().note).rows(2.0, 5.0).el()),
-                col().w(320.0).child(text_area(look, "empty-note", "Empty note", &gallery.empty, |state| &mut state.kit_ui.gallery().empty).placeholder("Write a note").el()),
+                col().w(320.0).child(
+                    text_area(look, "empty-note", "Empty note", &gallery.empty, |state| &mut state.kit_ui.gallery().empty).placeholder("Write a note").el(),
+                ),
             ],
         ),
-        specimen(look, "Select", vec![role("role", "Role", Size::Medium, false), role("small-role", "Small role", Size::Small, false), role("locked-role", "Locked role", Size::Medium, true)]),
+        specimen(
+            look,
+            "Select",
+            vec![
+                role("role", "Role", Size::Medium, false),
+                role("small-role", "Small role", Size::Small, false),
+                role("locked-role", "Locked role", Size::Medium, true),
+            ],
+        ),
         specimen(
             look,
             "Checkbox",
@@ -270,7 +285,9 @@ fn section_menu() -> Vec<Entry> {
         item("rename", "Rename", said("Renamed")).icon(&icons::PENCIL).shortcut("F2").into(),
         item("copy", "Duplicate", said("Duplicated")).icon(&icons::COPY).into(),
         item("share", "Share", said("Shared")).icon(&icons::SHARE_2).disabled(true).into(),
-        submenu("move", "Move", vec![item("up", "Up", said("Moved up")).into(), item("down", "Down", said("Moved down")).into()]).icon(&icons::CORNER_DOWN_RIGHT).into(),
+        submenu("move", "Move", vec![item("up", "Up", said("Moved up")).into(), item("down", "Down", said("Moved down")).into()])
+            .icon(&icons::CORNER_DOWN_RIGHT)
+            .into(),
         Entry::Rule,
         section("Status"),
         item("ready", "Ready", said("Ready")).radio(true).into(),
@@ -292,7 +309,12 @@ fn overlays(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
             vec![
                 menu(look, state, "section-menu", more, Align::Start, section_menu()),
                 popover(look, state, "details", "Details", details, Align::Start, |look| {
-                    col().w(240.0).gap(6.0).child(text("Working copy").font(look.text.ui_strong)).child(value(look, "main, 3 files changed")).child(button(look, "details-refresh", "Refresh").small().on_press(said("Refreshed")).el())
+                    col()
+                        .w(240.0)
+                        .gap(6.0)
+                        .child(text("Working copy").font(look.text.ui_strong))
+                        .child(value(look, "main, 3 files changed"))
+                        .child(button(look, "details-refresh", "Refresh").small().on_press(said("Refreshed")).el())
                 }),
             ],
         ),
@@ -340,7 +362,14 @@ fn overlays(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
         parts.push(palette(
             look,
             state,
-            Palette { key: "finder", label: "Go to a section", placeholder: "Find a section or a command", empty: "Nothing matches.", query: &gallery.query, results },
+            Palette {
+                key: "finder",
+                label: "Go to a section",
+                placeholder: "Find a section or a command",
+                empty: "Nothing matches.",
+                query: &gallery.query,
+                results,
+            },
             |state| &mut state.kit_ui.gallery().query,
             |state, _| state.kit_ui.gallery().searching = false,
         ));
@@ -355,18 +384,33 @@ fn facts(state: &AppState, look: &'static Look) -> El {
     page(vec![
         specimen(look, "Status of a section", states.map(dot).to_vec()),
         specimen(look, "Status of a run", runs.map(dot).to_vec()),
-        specimen(look, "Badge, count and keys", vec![badge(look, "Draft", None), badge(look, "main", Some(&icons::GIT_BRANCH)), count(look, 12), key_hint(look, &["⌘", "K"]), key_hint(look, &["Esc"])]),
+        specimen(
+            look,
+            "Badge, count and keys",
+            vec![
+                badge(look, "Draft", None),
+                badge(look, "main", Some(&icons::GIT_BRANCH)),
+                count(look, 12),
+                key_hint(look, &["⌘", "K"]),
+                key_hint(look, &["Esc"]),
+            ],
+        ),
         specimen(
             look,
             "Meter",
-            [("meter-none", 0.0), ("meter-little", 1.0), ("meter-half", 50.0), ("meter-over", 140.0)].map(|(key, used)| col().w(160.0).child(meter(look, key, "Context used", used, 100.0))).to_vec(),
+            [("meter-none", 0.0), ("meter-little", 1.0), ("meter-half", 50.0), ("meter-over", 140.0)]
+                .map(|(key, used)| col().w(160.0).child(meter(look, key, "Context used", used, 100.0)))
+                .to_vec(),
         ),
         col()
             .w(360.0)
             .child(labelled_row(look, "Agent", value(look, "Claude Code")))
             .child(labelled_row(look, "Folder", value(look, "A long value that needs a second line because it does not fit beside its name")))
             .child(labelled_row(look, "Command", copy_line(state, look))),
-        col().w(480.0).child(mono_block(look, "error: could not compile `sakuban`\n  --> src/main.rs:12:4 a_very_long_name_that_has_no_place_to_break_and_has_to_break_anywhere")),
+        col().w(480.0).child(mono_block(
+            look,
+            "error: could not compile `sakuban`\n  --> src/main.rs:12:4 a_very_long_name_that_has_no_place_to_break_and_has_to_break_anywhere",
+        )),
         col().w(480.0).child(empty_state(
             look,
             "No runs yet",
@@ -378,13 +422,22 @@ fn facts(state: &AppState, look: &'static Look) -> El {
 }
 
 fn copy_line(state: &AppState, look: &'static Look) -> El {
-    row().gap(6.0).center_y().child(text("sakuban open .").font(look.text.code)).child(copy_button(look, state, "copy-command", "Copy command", "sakuban open .", Size::Small))
+    row().gap(6.0).center_y().child(text("sakuban open .").font(look.text.code)).child(copy_button(
+        look,
+        state,
+        "copy-command",
+        "Copy command",
+        "sakuban open .",
+        Size::Small,
+    ))
 }
 
 fn structure(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
     let line = |at: usize| text(format!("Line {at}")).font(look.text.ui).py(4.0).key(format!("line-{at}"));
     let side = col().w_full().h_full().padding(12.0).gap(8.0).children([
-        collapsible(look, state, "outline", "Outline", true, vec![icon_button(look, "outline-add", &icons::PLUS, "Add a chapter").small().el()], || value(look, "Chapters and their sections")),
+        collapsible(look, state, "outline", "Outline", true, vec![icon_button(look, "outline-add", &icons::PLUS, "Add a chapter").small().el()], || {
+            value(look, "Chapters and their sections")
+        }),
         separator(look),
         collapsible(look, state, "archive", "Archive", false, Vec::new(), || value(look, "Nothing is archived")),
     ]);

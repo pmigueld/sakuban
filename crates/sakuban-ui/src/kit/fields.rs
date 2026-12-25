@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use rune::{El, KeyEvent, TextEdit, TextStyle, Tx, col, text, text_input};
-use rune_kit::{ControlSize, Select, SelectAppearance, SelectOption};
+use rune_kit::{ControlSize, Placement, Select, SelectAppearance, SelectOption};
 
 use super::{Act, POPUPS, Size};
 use crate::state::AppState;
@@ -231,6 +231,9 @@ pub fn select(look: &'static Look, state: &AppState, choice: Options, on_change:
         .appearance(SelectAppearance::Field)
         .control_size(if size == Size::Small { ControlSize::Small } else { ControlSize::Regular })
         .fill()
+        .placement(Placement::BottomStart)
+        .match_trigger_width()
+        .surface_fill(look.color.pop)
         .current(Some(value))
         .open(state.popup_open(key))
         .on_toggle(move |state: &mut AppState| state.toggle_popup(&toggled))

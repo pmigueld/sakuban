@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use rune::{El, Icon, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Dialog, Menu, MenuEntry, MenuItem, Placement, Popover};
+use rune_kit::{Dialog, Menu, MenuCheckPlacement, MenuEntry, MenuItem, Placement, Popover};
 
 use super::{Act, DIALOGS, POPUPS, Variant, button, icon_button, icons, text_field};
 use crate::state::{AppState, Notice, NoticeKind};
@@ -94,7 +94,7 @@ pub fn section(label: impl Into<String>) -> Entry {
 fn entry(state: &AppState, menu: &str, entry: Entry) -> MenuEntry {
     match entry {
         Entry::Rule => MenuEntry::Separator,
-        Entry::Section(label) => MenuEntry::Label(label),
+        Entry::Section(label) => MenuEntry::Label(label.to_uppercase()),
         Entry::Item(item) => {
             let key = format!("{menu}/{}", item.key);
             let mut built = MenuItem::new(item.label).key(key.clone()).danger(item.danger).aria_disabled(item.disabled);
@@ -139,7 +139,7 @@ pub fn menu(look: &'static Look, state: &AppState, key: &str, trigger: El, align
         .placement(align.placement())
         .gutter(4.0)
         .min_width(208.0)
-        .check_color(look.color.accent_ink)
+        .check_placement(MenuCheckPlacement::Leading)
         .on_toggle_tx(move |state: &mut AppState, _: &mut Tx| state.toggle_popup(&toggled))
         .on_close_tx(move |state: &mut AppState, _: &mut Tx| state.close_popup(&closed));
     for item in entries {
@@ -150,7 +150,9 @@ pub fn menu(look: &'static Look, state: &AppState, key: &str, trigger: El, align
             MenuEntry::Custom(row) => menu.custom(row),
         };
     }
-    let trigger = menu.build(&look.kit, &mut layer);
+    let mut kit = look.kit.clone();
+    kit.ty.small_medium = look.text.label;
+    let trigger = menu.build(&kit, &mut layer);
     layer.into_iter().fold(trigger, |trigger, overlay| trigger.portal(POPUPS, overlay))
 }
 
@@ -180,6 +182,8 @@ pub fn popover(look: &'static Look, state: &AppState, key: &str, label: &str, tr
         .trigger(trigger.on_press(move |state: &mut AppState, _: &mut Tx| state.toggle_popup(&toggled)))
         .open(open)
         .placement(align.placement())
+        .surface_fill(look.color.pop)
+        .shadows(look.shadow.pop.to_vec())
         .on_close(move |state: &mut AppState| state.close_popup(&closed));
     if open {
         popover = popover.child(content(look));
@@ -301,7 +305,7 @@ pub(super) fn toasts(look: &'static Look, notices: &[Notice]) -> El {
             icon_button(look, format!("toast-{id}-dismiss"), &icons::X, "Dismiss").small().on_press(move |state, tx| store::dismiss_notice(state, tx, id)).el(),
         ));
     }
-    col().key("toast-layer").pin(None, Some(0.0), Some(20.0), Some(0.0)).items_center().px(16.0).child(stack)
+    col().key("toast-layer").pin(Some(0.0), None, Some(0.0), Some(20.0)).items_center().px(16.0).child(stack)
 }
 
 #[derive(Clone)]

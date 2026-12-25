@@ -201,13 +201,17 @@ fn with_steps(said: &Value, steps: &[Value]) -> Value {
     said
 }
 
+fn link_tools(golden: &Value, here: &Path) {
+    for name in list(&golden["linked"]).iter().map(|name| name.as_str().unwrap()) {
+        let real = ["/usr/bin", "/bin"].map(|folder| Path::new(folder).join(name)).into_iter().find(|file| file.exists()).unwrap();
+        place(here, &json!({ format!("path/{name}"): format!("#!/bin/sh\nexec {} \"$@\"\n", real.display()) }));
+    }
+}
+
 fn play(golden: &Value, scenario: &Value) -> Vec<String> {
     let folder = Folder::new();
     let here = folder.path().to_string_lossy().into_owned();
-    for name in list(&golden["linked"]).iter().map(|name| name.as_str().unwrap()) {
-        let real = ["/usr/bin", "/bin"].map(|folder| Path::new(folder).join(name)).into_iter().find(|file| file.exists()).unwrap();
-        place(folder.path(), &json!({ format!("path/{name}"): format!("#!/bin/sh\nexec {} \"$@\"\n", real.display()) }));
-    }
+    link_tools(golden, folder.path());
     let mut given = replaced(scenario, "<here>", &here);
     for part in ["setup", "end", "docker", "sbx"] {
         given[part] = golden[part].clone();
@@ -246,6 +250,45 @@ fn places_make_the_same_calls_in_the_same_order_and_give_the_same_answers() {
         }
     });
     none_wrong(&wrong.into_inner().unwrap(), scenarios.len());
+}
+
+fn most_memory() -> i64 {
+    let mut used = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    let used = unsafe {
+        assert_eq!(libc::getrusage(libc::RUSAGE_SELF, used.as_mut_ptr()), 0);
+        used.assume_init()
+    };
+    if cfg!(target_os = "macos") { used.ru_maxrss } else { used.ru_maxrss * 1024 }
+}
+
+#[test]
+#[ignore = "runs in the process another test starts"]
+fn a_large_branch() {
+    as_the_child(|here, scenario| {
+        shell(here, scenario["setup"].as_str().unwrap());
+        place(here, &json!({ "tools/docker": scenario["docker"], "home/config.json": scenario["config"] }));
+        shell(here, "/bin/dd if=/dev/urandom of=tree/payload bs=1048576 count=64 2>/dev/null; git -C tree add -A; git -C tree commit -q -m payload");
+        let ctx = Context::open(&here.join("workspace"), Some(&here.join("home")), Arc::new(|_| {})).unwrap();
+        let repo = repository_paths(&ctx.root).unwrap().unwrap();
+        let run: Run = serde_json::from_value(scenario["run"].clone()).unwrap();
+        let made = RealPlaces.make(&ctx, &repo, &run, IsolationMode::Container, "pi", &|_| {}).unwrap();
+        let head = shell(here, "git -C tree rev-parse HEAD; git -C tree reset -q --hard HEAD~1");
+        let collected = RealPlaces.collect(&ctx, &repo, &run, &made).unwrap();
+        json!({ "same": head.trim() == collected.head, "memory": most_memory() })
+    });
+}
+
+#[test]
+fn a_large_branch_goes_in_and_out_without_passing_through_memory() {
+    let (golden, folder) = (read("agents-places.json"), Folder::new());
+    let mut given = replaced(&golden["scenarios"][0], "<here>", &folder.path().to_string_lossy());
+    for part in ["setup", "docker"] {
+        given[part] = golden[part].clone();
+    }
+    link_tools(&golden, folder.path());
+    let done = in_a_process_of_its_own("places::a_large_branch", folder.path(), &given, &environment(folder.path()));
+    assert_eq!(done["same"], true);
+    assert!(done["memory"].as_i64().unwrap() < 48 * 1024 * 1024, "{done}");
 }
 
 fn host(url: &str, windows: bool) -> Value {

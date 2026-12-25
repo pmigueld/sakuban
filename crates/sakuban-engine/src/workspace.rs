@@ -16,6 +16,10 @@ pub struct RenameResult {
     pub skipped: Vec<String>,
 }
 
+pub(crate) fn is_markdown(path: &str) -> bool {
+    path.len() >= 3 && path.as_bytes()[path.len() - 3..].eq_ignore_ascii_case(b".md")
+}
+
 pub fn safe_spec_path(_input: &str) -> Fallible<String> {
     todo!()
 }

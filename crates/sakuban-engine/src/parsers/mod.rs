@@ -1,4 +1,17 @@
+mod claude;
+mod codex;
+mod counts;
+mod event;
+pub(crate) mod js;
+pub(crate) mod json;
+mod limits;
+mod opencode;
+mod pi;
+mod text;
+
 use sakuban_core::{RunEventKind, RunUsage, TokenCounts};
+
+pub use event::first_line;
 
 use crate::context::ParserKind;
 
@@ -59,6 +72,12 @@ pub trait AgentParser: Send {
     fn forget_usage(&mut self) {}
 }
 
-pub fn create_parser(_kind: ParserKind) -> Box<dyn AgentParser> {
-    todo!()
+pub fn create_parser(kind: ParserKind) -> Box<dyn AgentParser> {
+    match kind {
+        ParserKind::Claude => Box::<claude::ClaudeParser>::default(),
+        ParserKind::Opencode => Box::<opencode::OpencodeParser>::default(),
+        ParserKind::Codex => Box::<codex::CodexParser>::default(),
+        ParserKind::Pi => Box::<pi::PiParser>::default(),
+        ParserKind::Text => Box::<text::TextParser>::default(),
+    }
 }

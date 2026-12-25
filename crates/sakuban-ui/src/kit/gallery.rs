@@ -129,7 +129,7 @@ pub(super) fn view(state: &AppState, look: &'static Look, gallery: &Gallery) -> 
 }
 
 fn specimen(look: &Look, name: &str, parts: Vec<El>) -> El {
-    col().w_full().gap(8.0).child(label(look, name)).child(row().w_full().gap(10.0).center_y().children(parts))
+    col().w_full().gap(8.0).child(label(look, name)).child(row().w_full().flex_wrap().gap(10.0).center_y().children(parts))
 }
 
 fn page(parts: Vec<El>) -> El {
@@ -210,7 +210,7 @@ fn actions(look: &'static Look, gallery: &Gallery) -> El {
 }
 
 fn forms(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
-    let wide = |field: El| col().w(224.0).child(field);
+    let wide = |field: El| col().w(196.0).child(field);
     let name = |key: &str, label: &str| text_field(look, key, label, &gallery.name, |state| &mut state.kit_ui.gallery().name);
     let roles: Vec<(String, String)> = [("viewer", "Viewer"), ("editor", "Editor"), ("owner", "Owner")].map(|(id, name)| (id.into(), name.into())).to_vec();
     let role = |key, label, size, disabled| {

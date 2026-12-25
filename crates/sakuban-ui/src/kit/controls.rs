@@ -38,6 +38,7 @@ pub struct Button {
     trailing: Option<El>,
     icon_only: bool,
     variant: Variant,
+    ink: Option<Color>,
     size: Size,
     pressed: Option<bool>,
     disabled: bool,
@@ -57,6 +58,7 @@ pub fn button(look: &'static Look, key: impl Into<String>, label: impl Into<Stri
         trailing: None,
         icon_only: false,
         variant: Variant::Plain,
+        ink: None,
         size: Size::Medium,
         pressed: None,
         disabled: false,
@@ -101,6 +103,10 @@ impl Button {
         Self { size: Size::Small, ..self }
     }
 
+    pub fn ink(self, ink: Color) -> Self {
+        Self { ink: Some(ink), ..self }
+    }
+
     pub fn icon(self, icon: &'static Icon) -> Self {
         Self { icon: Some(icon), ..self }
     }
@@ -143,6 +149,7 @@ impl Button {
         let on = self.pressed == Some(true);
         let small = self.size == Size::Small;
         let Skin { fill, hover, press, ink, ink_hover, border } = skin(look, self.variant, on);
+        let [ink, ink_hover] = [ink, ink_hover].map(|ink| self.ink.unwrap_or(ink));
         let chip = matches!(self.variant, Variant::Chip | Variant::ToggleChip);
         let (height, padding, font) = match (self.variant, self.size) {
             (Variant::Chip, _) => (26.0, 8.0, look.text.control_small),

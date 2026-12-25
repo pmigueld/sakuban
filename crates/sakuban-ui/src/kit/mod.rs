@@ -7,7 +7,7 @@ mod layout;
 mod markdown;
 mod overlays;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use rune::{Cursor, Cx, El, HelpLook, OverlayTarget, Tx, col, el};
@@ -31,7 +31,7 @@ pub struct State {
     open: Vec<String>,
     folded: BTreeMap<String, bool>,
     question: Option<Question>,
-    copied: BTreeSet<String>,
+    copied: Option<Copied>,
     highlighted: usize,
     gallery: Option<gallery::Gallery>,
 }

@@ -8,6 +8,8 @@ pub mod hash;
 pub mod merge;
 pub mod parse;
 pub mod proposals;
+mod slug_letters;
+pub mod text;
 pub mod types;
 pub mod workspace;
 

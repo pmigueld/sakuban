@@ -114,9 +114,10 @@ fn a_slow_request_holds_up_no_other_and_closing_leaves_the_agent_running() {
     bench.wait_told(&run.id, "ready");
     thread::scope(|scope| {
         let cancelling = scope.spawn(|| engine.handle(Request::CancelRun { id: run.id.clone() }));
-        wait_until("the cancel to be under way", || {
-            matches!(engine.handle(Request::RunEvents { id: run.id.clone() }), Ok(Reply::Events(events)) if events.iter().any(|event| event.text == "Cancelling"))
-        });
+        wait_until(
+            "the cancel to be under way",
+            || matches!(engine.handle(Request::RunEvents { id: run.id.clone() }), Ok(Reply::Events(events)) if events.iter().any(|event| event.text == "Cancelling")),
+        );
         for _ in 0..20 {
             engine.handle(Request::Runs).unwrap();
             engine.handle(Request::Workspace).unwrap();

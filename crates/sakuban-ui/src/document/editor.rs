@@ -189,7 +189,7 @@ fn leave(state: &mut AppState, tx: &mut Tx, event: EditEvent) {
 }
 
 fn hint(look: &'static Look, keys: &[&str], what: &str) -> El {
-    row().gap(3.6).center_y().child(kit::key_hint(look, keys)).child(text(what.to_owned()))
+    row().gap(3.6).center_y().child(kit::key_hint(look, keys)).child(text(what.to_owned()).color(look.color.ink_3))
 }
 
 pub(super) struct Bar<'a> {
@@ -219,10 +219,9 @@ impl Bar<'_> {
                 .flex_wrap()
                 .center_y()
                 .gaps(2.0, 4.0)
-                .color(c.ink_2)
                 .child(text("Discard what you wrote?").font(TextStyle { weight: 600.0, ..small }).color(c.ink))
                 .child(kit::key_hint(look, &["Esc"]))
-                .child(text("again discards it."));
+                .child(text("again discards it.").color(c.ink_2));
             return bar
                 .role("alert")
                 .label("Discard what you wrote? Esc again discards it.")

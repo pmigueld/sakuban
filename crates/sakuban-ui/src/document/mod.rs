@@ -73,21 +73,18 @@ pub fn follow(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let menu = state.popup_open(SECTION_ACTIONS);
     let menu_opened = menu && !std::mem::replace(&mut state.document_ui.menu, menu);
     let scrolled = state.document_ui.shown.replace(state.scroll_nonce) != Some(state.scroll_nonce) && state.scroll_nonce != 0;
-    let selected = state.selected.as_deref().map(section_key);
-    let wanted = if scrolled {
-        selected.map(|key| (key, Need::AtReadingLine))
-    } else if opened {
-        match &state.document_ui.edited {
-            Some(Editing::Section { reference }) => Some((section_key(reference), Need::InSight)),
-            Some(Editing::Chapter { key, .. }) => Some((rule_key(key), Need::InSight)),
-            _ => None,
-        }
-    } else if menu_opened {
-        selected.map(|key| (key, Need::InSight))
-    } else {
-        None
+    let selected = || state.selected.as_deref().map(section_key);
+    let edited = match &state.document_ui.edited {
+        Some(Editing::Section { reference }) => Some(section_key(reference)),
+        Some(Editing::Chapter { key, .. }) => Some(rule_key(key)),
+        _ => None,
     };
-    let Some((key, need)) = wanted.filter(|(key, _)| state.document_ui.rows.of(state).index(key).is_some()) else { return false };
+    let rows = state.document_ui.rows.of(state);
+    let is_drawn = |key: &String| rows.index(key).is_some();
+    let wanted = (scrolled.then(selected).flatten().filter(is_drawn).map(|key| (key, Need::AtReadingLine)))
+        .or_else(|| edited.filter(|_| opened).filter(is_drawn).map(|key| (key, Need::InSight)))
+        .or_else(|| menu_opened.then(selected).flatten().filter(is_drawn).map(|key| (key, Need::InSight)));
+    let Some((key, need)) = wanted else { return false };
     tell(state, tx, RevealEvent::Ask { key, need });
     tx.wake_at(now);
     true

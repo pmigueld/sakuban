@@ -4,8 +4,9 @@ use sakuban_core::{RunStatus, Section};
 use super::actions::{SECTION_ACTIONS, section_menu};
 use super::editor::{EditorPlace, Ground, editor};
 use super::rows::section_key;
-use super::stand_in::{section_badge, shortcut_key};
+use super::stand_in::section_badge;
 use crate::kit::{self, Linked, Prose, Status, icons};
+use crate::shell::shortcut_key;
 use crate::state::{AppState, MarginTab};
 use crate::store::{self, plural};
 use crate::theme::Look;
@@ -131,7 +132,7 @@ fn runs_button(look: &'static Look, reference: &str, count: usize, status: RunSt
         .help(format!("{runs}, {status_word}. Show this section's runs."))
         .on_press(move |state: &mut AppState, tx: &mut Tx| show_runs(state, tx, &shown))
         .child(kit::status_dot(look, status.into()))
-        .child(text(format!("{runs} · {status_word}")).group_color(c.ink).a11y_hidden())
+        .child(text(format!("{runs} · {status_word}")).color(c.ink_3).group_color(c.ink).a11y_hidden())
 }
 
 fn meta(state: &AppState, look: &'static Look, section: &Section, selected: bool) -> El {
@@ -143,7 +144,7 @@ fn meta(state: &AppState, look: &'static Look, section: &Section, selected: bool
             .center_y()
             .help(format!("Status: {}", status.as_str()))
             .child(kit::status_dot(look, Status::from(status)))
-            .child(text(status.as_str()).font(TextStyle { weight: 600.0, ..look.text.tiny }.tracking(0.5)).text_case(TextCase::Uppercase))
+            .child(text(status.as_str()).font(TextStyle { weight: 600.0, ..look.text.tiny }.tracking(0.5)).text_case(TextCase::Uppercase).color(c.ink_3))
     });
     let runs = state.run_dots().get(&section.reference).and_then(|dots| Some(runs_button(look, &section.reference, dots.count, dots.status?)));
     let meta = row()
@@ -161,7 +162,7 @@ fn key_strip(look: &'static Look) -> El {
     let named = |id: &str, name: &str| {
         let key = shortcut_key(id);
         let key = if key.len() == 1 { key.to_uppercase() } else { key };
-        row().gap(4.0).center_y().child(kit::key_hint(look, &[&key])).child(text(name.to_owned()).font(look.text.tiny))
+        row().gap(4.0).center_y().child(kit::key_hint(look, &[&key])).child(text(name.to_owned()).font(look.text.tiny).color(look.color.ink_3))
     };
     row().key("keys").gap(10.4).center_y().a11y_hidden().child(named("edit", "Edit")).child(named("run", "Run")).child(named("more", "More"))
 }

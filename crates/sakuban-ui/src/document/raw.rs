@@ -33,7 +33,7 @@ pub(super) fn raw_editor(state: &AppState, look: &'static Look) -> El {
         .on_edit(|state: &mut AppState| &mut state.draft.body)
         .on_input_change(store::draft_changed)
         .on_input_key(leave_or_save);
-    let mut notes = vec![text("The whole file, exactly as it is on disk.").key("draft-aside")];
+    let mut notes = vec![text("The whole file, exactly as it is on disk.").key("draft-aside").color(c.ink_3)];
     notes.extend((changed && quiet).then(|| note(look, CHANGED).role("status").key("draft-changed")));
     let bar = Bar { look, session, ground: Ground::Raw, save: "Save chapter", closable: true, hints: None, notes };
     col()

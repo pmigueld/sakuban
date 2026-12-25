@@ -1,8 +1,8 @@
 use rune::Tx;
 use sakuban_core::{MoveDirection, Section, SectionStatus};
 
-use super::stand_in::shortcut_keys;
 use crate::kit::{Entry, Question, icons, item};
+use crate::shell::shortcut_keys;
 use crate::state::AppState;
 use crate::store::{self, plural};
 

@@ -1,7 +1,7 @@
 use super::*;
 use crate::state::RunRecord;
 use sakuban_core::{Run, RunMode, TokenCounts};
-fn tokens(l: L, u: &TokenCounts) -> El {
+pub(super) fn tokens(l: L, u: &TokenCounts) -> El {
     let f = store::format_tokens;
     code(l, format!("{} in   {} out   {} read   {} write", f(u.input_tokens), f(u.output_tokens), f(u.cache_read_tokens), f(u.cache_write_tokens)))
 }

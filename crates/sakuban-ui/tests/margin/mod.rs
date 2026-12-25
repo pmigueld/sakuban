@@ -60,6 +60,22 @@ fn runs() -> Window {
             .map(|id| {
                 let mut r = crate::support::finished_run(id);
                 r.section_ref = "01-shelf#shelf".into();
+                r.outcome = Some(sakuban_core::RunOutcome {
+                    summary: Some("Finished".into()),
+                    commits: vec![],
+                    files: vec![],
+                    spec_files: vec![sakuban_core::FileChange {
+                        path: "01-shelf.md".into(),
+                        old_path: None,
+                        status: sakuban_core::FileChangeStatus::Modified,
+                        added: 1,
+                        removed: 1,
+                        binary: false,
+                    }],
+                    added: 0,
+                    removed: 0,
+                    head_commit: None,
+                });
                 r.into()
             })
             .collect();
@@ -73,4 +89,18 @@ fn compare_two() {
     w.click("margin-check-1");
     w.click("margin-compare");
     assert_eq!(w.app.state.view, sakuban_ui::state::View::Compare);
+}
+#[test]
+fn inspect_archived_run() {
+    let mut w = runs();
+    w.click("margin-run-0");
+    assert!(w.app.state.open_run.is_some());
+    w.click("detail-tabs-3");
+    assert_eq!(w.fake.count(|r| matches!(r, Request::RunEvents { .. })), 1);
+    w.click("detail-tabs-4");
+    assert_eq!(w.fake.count(|r| matches!(r, Request::RunContext { .. })), 1);
+    w.click("detail-tabs-2");
+    assert_eq!(w.fake.count(|r| matches!(r, Request::RunProposals { .. })), 1);
+    w.click("detail-back");
+    assert!(w.app.state.open_run.is_none());
 }

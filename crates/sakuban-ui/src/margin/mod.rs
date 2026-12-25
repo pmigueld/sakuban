@@ -1,3 +1,4 @@
+mod detail;
 mod history;
 mod launch;
 mod list;
@@ -15,6 +16,7 @@ type L = &'static Look;
 pub struct State {
     history: history::History,
     launcher: launch::Launcher,
+    detail: detail::Detail,
     now: i64,
 }
 
@@ -33,7 +35,7 @@ pub fn follow(s: &mut AppState, _now: f64, t: &mut Tx) -> bool {
             s.margin_tab = Context;
             true
         }
-        Runs => launch::follow(s),
+        Runs => launch::follow(s) | detail::follow(s, t),
         History => history::follow(s, t),
         _ => false,
     }
@@ -84,6 +86,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         (Context, Some(x)) => context(l, s, x),
         (Links, Some(x)) => links(l, s, x),
         (History, Some(x)) => history::body(l, s, x),
+        (Runs, _) if run.is_some() => detail::body(l, s, run.unwrap()),
         (Runs, Some(x)) => list::body(l, s, x),
         _ => stack().child(note(
             l,

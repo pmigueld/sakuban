@@ -22,8 +22,10 @@ struct Cached {
 }
 
 impl Cached {
-    fn still_stands(&self, stamp: Stamp) -> bool {
-        self.stamp == stamp && (stamp.mtime_ms / SAFE_TICK_MS).floor() < (self.observed_at / SAFE_TICK_MS).floor()
+    fn still_stands(&self, stamp: Stamp, now: f64) -> bool {
+        (0.0..30000.0).contains(&(now - self.observed_at))
+            && self.stamp == stamp
+            && (stamp.mtime_ms / SAFE_TICK_MS).floor() < (self.observed_at / SAFE_TICK_MS).floor()
     }
 }
 
@@ -106,11 +108,16 @@ impl<S: Storage> Desk<S> {
     }
 
     pub async fn look(&mut self) -> Result<Option<ServerEvent>, StorageError> {
-        let files = self.files().await?;
+        let files = self.scan().await?;
         Ok(self.compare(&files))
     }
 
     pub async fn files(&mut self) -> Result<Vec<SpecFile>, StorageError> {
+        self.cache.clear();
+        self.scan().await
+    }
+
+    async fn scan(&mut self) -> Result<Vec<SpecFile>, StorageError> {
         let mut found = self.storage.list().await?;
         found.retain(|entry| safe_spec_path(&entry.path).is_ok_and(|path| path == entry.path));
         found.sort_by(|a, b| a.path.cmp(&b.path));
@@ -260,7 +267,7 @@ impl<S: Storage> Desk<S> {
     }
 
     fn remembered(&self, path: &str, stamp: Stamp) -> Option<SpecFile> {
-        self.cache.get(path).filter(|cached| cached.still_stands(stamp)).map(|cached| cached.file.clone())
+        self.cache.get(path).filter(|cached| cached.still_stands(stamp, self.storage.now_ms())).map(|cached| cached.file.clone())
     }
 
     fn compare(&mut self, files: &[SpecFile]) -> Option<ServerEvent> {

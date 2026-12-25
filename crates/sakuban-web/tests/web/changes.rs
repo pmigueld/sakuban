@@ -103,3 +103,24 @@ fn delete_checks_again_at_removal() {
     assert!(bench.ask(Request::DeleteFile { path: "a.md".into(), base_hash: hash_text("old") }).result.is_err());
     assert_eq!(bench.storage.get("a.md").as_deref(), Some("new"));
 }
+#[test]
+fn an_old_stamp_cannot_hide_replacement_forever() {
+    let mut bench = Bench::new(&[("a.md", "old")]);
+    bench.storage.wait_ms(5000.0);
+    bench.open();
+    bench.storage.wait_ms(-5000.0);
+    bench.storage.put("a.md", "new");
+    bench.storage.wait_ms(65000.0);
+    assert_eq!(changed(&wait(bench.desk.look()).unwrap()).0, ["a.md"]);
+}
+
+#[test]
+fn explicit_file_listing_reads_through_old_stamps() {
+    let mut bench = Bench::new(&[("a.md", "old")]);
+    bench.storage.wait_ms(5000.0);
+    bench.open();
+    bench.storage.wait_ms(-5000.0);
+    bench.storage.put("a.md", "new");
+    bench.storage.wait_ms(5000.0);
+    assert_eq!(&*wait(bench.desk.files()).unwrap()[0].content, "new");
+}

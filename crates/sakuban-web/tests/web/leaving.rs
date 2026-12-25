@@ -1,0 +1,48 @@
+use sakuban_core::hash_text;
+use sakuban_web::desk::PutBack;
+use sakuban_web::leaving::{Leftover, from_store, to_store};
+use sakuban_web::storage::StorageError;
+use sakuban_web::texts;
+
+use super::{Bench, INTRO, wait};
+
+fn typed(content: &str) -> Leftover {
+    Leftover { document: "browser".into(), path: "01-intro.md".into(), content: content.into(), base_hash: Some(hash_text(INTRO)) }
+}
+
+#[test]
+fn what_was_typed_when_the_page_closed_is_saved_on_return() {
+    let mut bench = Bench::usual();
+    let kept = to_store(&[typed("Typed.\n")]);
+    let (done, _) = wait(bench.desk.put_back(from_store(&kept)));
+    assert_eq!(done.outcomes, [PutBack::Saved("01-intro.md".into())]);
+    assert_eq!(bench.storage.get("01-intro.md").as_deref(), Some("Typed.\n"));
+
+    let (again, event) = wait(bench.desk.put_back(from_store(&kept)));
+    assert_eq!((again.outcomes, event.is_none()), (Vec::new(), true));
+}
+
+#[test]
+fn typed_text_never_replaces_a_chapter_that_changed_since() {
+    let mut bench = Bench::usual();
+    bench.storage.put("01-intro.md", "Newer.\n");
+    let (done, _) = wait(bench.desk.put_back(vec![typed("Typed.\n")]));
+    assert_eq!(done.outcomes, [PutBack::KeptAs { path: "01-intro.md".into(), copy: "01-intro-unsaved.md".into() }]);
+    assert_eq!(bench.storage.get("01-intro.md").as_deref(), Some("Newer.\n"));
+    assert_eq!(bench.storage.get("01-intro-unsaved.md").as_deref(), Some("Typed.\n"));
+    assert!(texts::put_back(&done).0.unwrap().contains("01-intro-unsaved.md"));
+}
+
+#[test]
+fn typed_text_waits_while_the_folder_cannot_be_written() {
+    let mut bench = Bench::usual();
+    bench.storage.fail_with(Some(StorageError::Denied));
+    let (done, _) = wait(bench.desk.put_back(vec![typed("Typed.\n")]));
+    assert_eq!(done.waiting, [typed("Typed.\n")]);
+    assert!(texts::put_back(&done).1.unwrap().contains("could not be saved yet"));
+}
+
+#[test]
+fn a_damaged_note_is_ignored() {
+    assert_eq!(from_store("{ not json"), Vec::new());
+}

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use rune::{El, KeyEvent, TextEdit, TextStyle, Tx, col, text, text_input};
-use rune_kit::{ControlSize, Select, SelectAppearance, SelectOption};
+use rune_kit::{ControlSize, Placement, Select, SelectAppearance, SelectOption};
 
 use super::{Act, POPUPS, Size};
 use crate::state::AppState;
@@ -193,15 +193,22 @@ impl TextField<'_> {
 
 pub fn field(look: &'static Look, label: impl Into<String>, control: El, description: Option<&str>, error: Option<&str>) -> El {
     let c = &look.color;
-    let note = |body: &str, color| text(body).font(look.text.small).color(color).wrap();
+    let label = label.into();
+    let [described, wrong] = ["note", "error"].map(|part| format!("{label}-{part}"));
+    let note = |key: &str, body: &str, color| text(body).key(key.to_owned()).font(look.text.small).color(color).wrap();
+    let control = match (error, description) {
+        (Some(_), _) => control.described_by(wrong.clone()),
+        (None, Some(_)) => control.described_by(described.clone()),
+        (None, None) => control,
+    };
     col()
         .w_full()
         .min_w(0.0)
         .gap(4.0)
-        .child(text(label.into()).font(TextStyle { size: 12.0, weight: 600.0, ..look.text.control }).color(c.ink_2))
+        .child(text(label).font(TextStyle { size: 12.0, weight: 600.0, ..look.text.control }).color(c.ink_2).a11y_hidden())
         .child(control)
-        .children(description.map(|body| note(body, c.ink_3)))
-        .children(error.map(|body| note(body, c.bad).role("alert")))
+        .children(description.map(|body| note(&described, body, c.ink_3)))
+        .children(error.map(|body| note(&wrong, body, c.bad).role("alert")))
 }
 
 pub struct Options<'a> {
@@ -224,6 +231,9 @@ pub fn select(look: &'static Look, state: &AppState, choice: Options, on_change:
         .appearance(SelectAppearance::Field)
         .control_size(if size == Size::Small { ControlSize::Small } else { ControlSize::Regular })
         .fill()
+        .placement(Placement::BottomStart)
+        .match_trigger_width()
+        .surface_fill(look.color.pop)
         .current(Some(value))
         .open(state.popup_open(key))
         .on_toggle(move |state: &mut AppState| state.toggle_popup(&toggled))

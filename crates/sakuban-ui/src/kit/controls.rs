@@ -1,11 +1,13 @@
 use std::rc::Rc;
 
-use rune::{Color, El, Icon, Side, TextStyle, Tx, el, icon, row, text};
-use rune_kit::{Checkbox, SegmentedControl, SegmentedLook, SegmentedMetrics, Switch, SwitchLook, SwitchMetrics};
+use rune::{Color, Curve, El, Icon, Side, TextStyle, Tx, el, icon, row, text};
+use rune_kit::{SegmentedControl, SegmentedLook, SegmentedMetrics};
 
 use super::{Act, icons};
 use crate::state::AppState;
 use crate::theme::Look;
+
+const SLIDE: Curve = Curve::ease_in_out(0.15);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Variant {
@@ -36,6 +38,7 @@ pub struct Button {
     trailing: Option<El>,
     icon_only: bool,
     variant: Variant,
+    ink: Option<Color>,
     size: Size,
     pressed: Option<bool>,
     disabled: bool,
@@ -55,6 +58,7 @@ pub fn button(look: &'static Look, key: impl Into<String>, label: impl Into<Stri
         trailing: None,
         icon_only: false,
         variant: Variant::Plain,
+        ink: None,
         size: Size::Medium,
         pressed: None,
         disabled: false,
@@ -99,6 +103,10 @@ impl Button {
         Self { size: Size::Small, ..self }
     }
 
+    pub fn ink(self, ink: Color) -> Self {
+        Self { ink: Some(ink), ..self }
+    }
+
     pub fn icon(self, icon: &'static Icon) -> Self {
         Self { icon: Some(icon), ..self }
     }
@@ -141,6 +149,7 @@ impl Button {
         let on = self.pressed == Some(true);
         let small = self.size == Size::Small;
         let Skin { fill, hover, press, ink, ink_hover, border } = skin(look, self.variant, on);
+        let [ink, ink_hover] = [ink, ink_hover].map(|ink| self.ink.unwrap_or(ink));
         let chip = matches!(self.variant, Variant::Chip | Variant::ToggleChip);
         let (height, padding, font) = match (self.variant, self.size) {
             (Variant::Chip, _) => (26.0, 8.0, look.text.control_small),
@@ -378,6 +387,30 @@ pub fn tabs<T: Clone + PartialEq + 'static>(
     strip
 }
 
+fn toggle(
+    look: &Look,
+    key: String,
+    role: &'static str,
+    label: String,
+    on: bool,
+    disabled: bool,
+    part: El,
+    act: impl Fn(&mut AppState, &mut Tx) + 'static,
+) -> El {
+    let row = row()
+        .key(key)
+        .role(role)
+        .label(label.clone())
+        .checked(on)
+        .focusable(true)
+        .center_y()
+        .gap(7.2)
+        .radius(look.radius.sm)
+        .child(part.a11y_hidden())
+        .child(text(label).font(TextStyle { weight: 400.0, ..look.text.control }).color(look.color.ink).a11y_hidden());
+    if disabled { row.aria_disabled(true).layer_opacity(0.5) } else { row.on_press(act) }
+}
+
 pub fn switch(
     look: &'static Look,
     key: impl Into<String>,
@@ -387,19 +420,16 @@ pub fn switch(
     on_change: impl Fn(&mut AppState, bool, &mut Tx) + 'static,
 ) -> El {
     let c = &look.color;
-    let mut kit = look.kit.clone();
-    kit.c.knob = c.thumb;
-    kit.c.knob_on = c.thumb;
-    let size = SwitchMetrics { track_width: 30.0, track_height: 18.0, knob_width: 14.0, knob_height: 14.0, inset: 2.0 };
-    kit.metrics.switch = Some(rune_kit::BySize { mini: size, small: size, regular: size, large: size, extra_large: size });
-    kit.metrics.switch_look =
-        Some(SwitchLook { track_border: 1.0, track_border_off: c.well_border, track_border_on: Color::TRANSPARENT, ..SwitchLook::flat(&kit) });
-    kit.c.layer_03 = c.track;
-    let mut switch = Switch::new(on).key(key).label(label).track_on_color(c.primary);
-    if disabled {
-        switch = switch.state(rune_kit::State::Disabled);
-    }
-    switch.on_toggle_tx(move |state: &mut AppState, tx: &mut Tx| on_change(state, !on, tx)).build(&kit)
+    let thumb = el().size(14.0, 14.0).radius(look.radius.pill).fill(c.thumb).box_shadow(look.shadow.thumb[0]);
+    let track = row()
+        .size(30.0, 18.0)
+        .center_y()
+        .pl(2.0)
+        .radius(look.radius.pill)
+        .fill(if on { c.primary } else { c.track })
+        .border(1.0, if on { c.primary } else { c.well_border })
+        .child(thumb.offset(if on { 12.0 } else { 0.0 }, 0.0).offset_motion(SLIDE));
+    toggle(look, key.into(), "switch", label.into(), on, disabled, track, move |state, tx| on_change(state, !on, tx))
 }
 
 pub fn checkbox(
@@ -410,14 +440,13 @@ pub fn checkbox(
     disabled: bool,
     on_change: impl Fn(&mut AppState, bool, &mut Tx) + 'static,
 ) -> El {
-    let mut kit = look.kit.clone();
-    kit.ty.text_small = TextStyle { weight: 400.0, ..look.text.control };
-    Checkbox::new(checked)
-        .label(label)
-        .icon(&icons::CHECK)
-        .gap(7.2)
-        .aria_disabled(disabled)
-        .on_toggle_tx(move |state: &mut AppState, tx: &mut Tx| on_change(state, !checked, tx))
-        .build(&kit)
-        .key(key.into())
+    let c = &look.color;
+    let square = el()
+        .size(16.0, 16.0)
+        .center()
+        .radius(look.radius.sm)
+        .fill(if checked { c.primary } else { c.well })
+        .border(1.0, if checked { c.primary } else { c.well_border })
+        .children(checked.then(|| icon(&icons::CHECK, 12.0).color(c.on_accent)));
+    toggle(look, key.into(), "checkbox", label.into(), checked, disabled, square, move |state, tx| on_change(state, !checked, tx))
 }

@@ -3,7 +3,9 @@ pub mod derived;
 pub mod edit_queue;
 pub mod edit_session;
 mod editing;
+mod files;
 pub mod format;
+pub(crate) mod glance;
 pub mod history;
 pub mod isolation;
 pub mod legacy;
@@ -18,6 +20,7 @@ mod sections;
 mod selection;
 pub mod session;
 mod sync;
+mod writing;
 
 pub use chapters::*;
 pub use edit_session::{Destination, EditEvent, EditSession, Editing, SaveOutcome, has_unsaved_text};

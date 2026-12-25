@@ -1,7 +1,7 @@
 use std::path::PathBuf;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
-use sakuban_core::hash_text;
+use sakuban_core::{SpecFile, SpecWorkspace, hash_text};
 use serde_json::Value;
 
 pub fn read(name: &str) -> Value {
@@ -45,4 +45,25 @@ pub fn assert_text(actual: &str, expected: &Value, what: &dyn std::fmt::Display)
             assert_eq!(hash_text(actual), text(&expected["hash"]), "hash of {what}\n{actual}");
         }
     }
+}
+
+pub fn workspace(files: &[(&str, &str)]) -> SpecWorkspace {
+    let files: Vec<SpecFile> = files
+        .iter()
+        .map(|(path, content)| SpecFile { path: (*path).to_owned(), content: Arc::from(*content), hash: hash_text(content), mtime_ms: 0.0 })
+        .collect();
+    SpecWorkspace::build(&files, None)
+}
+
+pub fn spec_workspace() -> SpecWorkspace {
+    let files: Vec<(&str, &str)> = SPEC.iter().map(|(path, content)| (path.as_str(), content.as_str())).collect();
+    workspace(&files)
+}
+
+pub fn files_of(value: &Value) -> Vec<(&str, &str)> {
+    rows(value, "files").iter().map(|row| (text(&row[0]), text(&row[1]))).collect()
+}
+
+pub fn reference(value: Option<&str>) -> Value {
+    value.map_or(Value::Null, Value::from)
 }

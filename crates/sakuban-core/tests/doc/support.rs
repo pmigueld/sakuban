@@ -24,6 +24,10 @@ pub fn parse_at(path: &str, content: &str) -> Chapter {
     parse_chapter(path, Arc::from(content), None)
 }
 
+pub fn spec_file(path: &str, content: &str) -> SpecFile {
+    SpecFile { path: path.to_owned(), content: Arc::from(content), hash: hash_text(content), mtime_ms: 0.0 }
+}
+
 pub fn differences(at: &str, actual: &Value, expected: &Value, found: &mut Vec<String>) {
     match (actual, expected) {
         (Value::Object(a), Value::Object(b)) if a.keys().eq(b.keys()) => {

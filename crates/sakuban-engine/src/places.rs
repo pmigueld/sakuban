@@ -1,12 +1,30 @@
+mod container;
+mod hosts;
+mod landing;
+mod sandbox;
+mod tools;
+
 use std::collections::BTreeMap;
+use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use sakuban_core::{IsolationMode, Run, RunIsolation};
 
 use crate::agents::LaunchIsolation;
-use crate::context::Context;
+use crate::context::{Context, at};
 use crate::git::RepoPaths;
+use crate::isolation::forget_isolation_readiness;
 use crate::{Fallible, failed};
+
+pub use hosts::{deny_rules, host_of, remote_hosts};
+pub use landing::{Landing, checkout_guards, land_result};
+
+const COMMIT_INSIDE: &str = r#"set -e
+G="git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false"
+rm -f "$($G rev-parse --git-path index.lock)"
+$G add -A
+if ! $G diff --cached --quiet; then $G commit --no-verify -q -F - && echo committed; fi"#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlaceWrap {
@@ -50,6 +68,69 @@ pub trait Places: Send + Sync {
 
 pub struct RealPlaces;
 
+impl Places for RealPlaces {
+    fn make(&self, ctx: &Context, repo: &RepoPaths, run: &Run, mode: IsolationMode, agent_program: &str, say: &dyn Fn(&str)) -> Fallible<RunIsolation> {
+        forget_isolation_readiness();
+        match mode {
+            IsolationMode::Off => Err(failed("A run on the machine itself has no place of its own")),
+            IsolationMode::Container => container::make(ctx, repo, run, say),
+            IsolationMode::Sandbox => sandbox::make(ctx, repo, run, agent_program, say),
+        }
+    }
+
+    fn prepare(&self, ctx: &Context, repo: &RepoPaths, run: &Run, isolation: &RunIsolation, executable: &Path, prefix: &str) -> Fallible<PlaceLaunch> {
+        let below = prefix.trim_end_matches('/');
+        match Stored::checked(isolation)? {
+            Stored::Container { name, image } => container::prepare(ctx, repo, run, [name, image], executable, below),
+            Stored::Sandbox { name } => sandbox::prepare(ctx, name, below),
+        }
+    }
+
+    fn collect(&self, ctx: &Context, repo: &RepoPaths, run: &Run, isolation: &RunIsolation) -> Fallible<PlaceCollected> {
+        match Stored::checked(isolation)? {
+            Stored::Container { name, image } => container::collect(ctx, repo, run, name, image),
+            Stored::Sandbox { name } => sandbox::collect(ctx, repo, run, name),
+        }
+    }
+
+    fn exists(&self, ctx: &Context, isolation: &RunIsolation) -> bool {
+        match Stored::checked(isolation) {
+            Ok(Stored::Container { name, .. }) => container::exists(ctx, name),
+            Ok(Stored::Sandbox { name }) => sandbox::exists(ctx, name),
+            Err(_) => false,
+        }
+    }
+
+    fn remove(&self, ctx: &Context, isolation: &RunIsolation) -> Fallible<()> {
+        match Stored::checked(isolation)? {
+            Stored::Container { name, .. } => container::remove(ctx, name),
+            Stored::Sandbox { name } => sandbox::remove(ctx, name),
+        }
+    }
+
+    fn stop(&self, ctx: &Context, isolation: &RunIsolation) -> Fallible<()> {
+        match Stored::checked(isolation)? {
+            Stored::Container { name, .. } => container::stop(ctx, name),
+            Stored::Sandbox { name } => sandbox::stop(ctx, name),
+        }
+    }
+}
+
+enum Stored<'a> {
+    Container { name: &'a str, image: &'a str },
+    Sandbox { name: &'a str },
+}
+
+impl<'a> Stored<'a> {
+    fn checked(isolation: &'a RunIsolation) -> Fallible<Self> {
+        let (mode, name, stored) = match isolation {
+            RunIsolation::Container { volume, image } => ("container", volume, Self::Container { name: volume, image }),
+            RunIsolation::Sandbox { sandbox } => ("sandbox", sandbox, Self::Sandbox { name: sandbox }),
+        };
+        if is_place_name(name) { Ok(stored) } else { Err(failed(format!("The run record names an unexpected {mode}: {name}"))) }
+    }
+}
+
 pub fn place_name(run_id: &str) -> Fallible<String> {
     let name = format!("sakuban-{run_id}");
     if is_place_name(&name) { Ok(name) } else { Err(failed(format!("Not a run id: {run_id}"))) }
@@ -62,6 +143,25 @@ fn is_place_name(name: &str) -> bool {
     digits(day, 8) && digits(time, 9) && tail.len() == 6 && tail.bytes().all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase())
 }
 
-pub fn leftovers_message(_run: &Run) -> String {
-    todo!()
+pub fn leftovers_message(run: &Run) -> String {
+    let model = run.resolved_model.as_deref().or(run.model.as_deref()).unwrap_or("default");
+    format!(
+        "Sakuban: work {} left uncommitted\n\nSakuban-Run: {}\nSakuban-Section: {}\nSakuban-Revision: {}\nSakuban-Model: {model}\n",
+        run.agent_label, run.id, run.section_ref, run.revision
+    )
+}
+
+fn branch_of(run: &Run) -> Fallible<&str> {
+    run.branch.as_deref().ok_or_else(|| failed("The run has no branch to work on"))
+}
+
+fn committed(said: &str) -> bool {
+    said.contains("committed")
+}
+
+fn remove_folder(folder: &Path) -> Fallible<()> {
+    match fs::remove_dir_all(folder) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(at(folder)(error)),
+        _ => Ok(()),
+    }
 }

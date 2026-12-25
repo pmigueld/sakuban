@@ -69,6 +69,13 @@ struct Pulse {
     closed: bool,
 }
 
+impl Pulse {
+    fn stir(&mut self, now: Instant) -> bool {
+        let latest = *self.latest.get_or_insert(now + LONGEST_WAIT);
+        self.due.replace(latest.min(now + QUIET)).is_none()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Place {
     deep: bool,
@@ -300,10 +307,9 @@ impl Shared {
     }
 
     fn wake(&self, broken: bool) {
-        let (now, mut pulse) = (Instant::now(), held(&self.pulse));
-        let latest = *pulse.latest.get_or_insert(now + LONGEST_WAIT);
+        let mut pulse = held(&self.pulse);
         pulse.broken |= broken;
-        if pulse.due.replace(latest.min(now + QUIET)).is_none() {
+        if pulse.stir(Instant::now()) {
             self.beat.notify_all();
         }
     }
@@ -454,5 +460,23 @@ impl SpecWatcher {
 impl Drop for SpecWatcher {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scan_waits_for_quiet_but_not_for_ever() {
+        let start = Instant::now();
+        let mut pulse = Pulse::default();
+        assert!(pulse.stir(start));
+        assert_eq!(pulse.due, Some(start + QUIET));
+        for step in 1..200 {
+            let now = start + Duration::from_millis(20 * step);
+            assert!(!pulse.stir(now));
+            assert_eq!(pulse.due, Some((now + QUIET).min(start + LONGEST_WAIT)));
+        }
     }
 }

@@ -33,8 +33,21 @@ const LOOK_EVERY_MS: i32 = 4000;
 const TURN: &str = "sakuban";
 const RECENT_FOLDERS: usize = 8;
 
-struct Browser {
+pub(crate) struct Browser {
     page: Rc<Page>,
+}
+
+impl Browser {
+    pub fn open(inbox: Inbox) -> Self {
+        let page = Rc::new(Page::new(inbox));
+        watch_the_page(&page);
+        spawn_local(work(Rc::clone(&page)));
+        Self { page }
+    }
+
+    pub fn hold_unsaved_text(&self, unsaved: bool) {
+        self.page.unsaved.set(unsaved);
+    }
 }
 
 impl Backend for Browser {
@@ -72,14 +85,12 @@ impl Backend for Browser {
 
 pub fn start() {
     let inbox = Inbox::default();
-    let page = Rc::new(Page::new(inbox.clone()));
-    watch_the_page(&page);
-    spawn_local(work(Rc::clone(&page)));
-    let drawn = Rc::clone(&page);
-    sakuban_ui::app(Rc::new(Browser { page }), inbox)
+    let browser = Rc::new(Browser::open(inbox.clone()));
+    let backend = Rc::clone(&browser);
+    sakuban_ui::app(backend, inbox)
         .on_quit(save_before_leaving)
         .on_frame_drawn(move |runtime| {
-            drawn.unsaved.set(has_unsaved_text(&runtime.state));
+            browser.hold_unsaved_text(has_unsaved_text(&runtime.state));
             show_as_drawn();
         })
         .run();
@@ -91,7 +102,7 @@ fn save_before_leaving(state: &mut AppState, tx: &mut Tx) {
     }
 }
 
-fn show_as_drawn() {
+pub(crate) fn show_as_drawn() {
     if let Some(root) = window().document().and_then(|document| document.document_element())
         && !root.has_attribute("data-drawn")
     {
@@ -320,7 +331,7 @@ impl Worker {
             }
             None => (Err(ApiError::Failed(texts::NOTHING_IS_OPEN.into())), None),
         };
-        self.page.finish(ticket);
+        self.page.finish(ticket, &result);
         self.publish(event);
         self.page.inbox.push(Inbound::Reply { ticket, result });
     }

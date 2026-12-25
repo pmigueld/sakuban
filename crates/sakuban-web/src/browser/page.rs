@@ -1,8 +1,7 @@
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 
 use js_sys::{Date, Math};
-use sakuban_core::Request;
+use sakuban_core::{ApiResult, Request};
 use sakuban_ui::{HostReply, Inbound, Inbox, Ticket};
 use wasm_bindgen::prelude::*;
 use web_sys::BroadcastChannel;
@@ -10,7 +9,7 @@ use web_sys::BroadcastChannel;
 use super::database::Folder;
 use super::files::Read;
 use super::js::window;
-use crate::leaving::{Leftover, from_store, to_store};
+use crate::leaving::{Leftover, Unfinished, from_store, to_store};
 use crate::queue::Queue;
 
 pub const THIS_BROWSER: &str = "browser";
@@ -33,7 +32,7 @@ pub struct Page {
     pub folders: RefCell<Vec<Folder>>,
     standing: RefCell<HostReply>,
     document: RefCell<Option<String>>,
-    unfinished: RefCell<BTreeMap<Ticket, Leftover>>,
+    unfinished: RefCell<Unfinished>,
     leaving: Cell<bool>,
     channel: Option<BroadcastChannel>,
     note_key: String,
@@ -108,15 +107,14 @@ impl Page {
     pub fn begin(&self, ticket: Ticket, request: &Request) {
         if let (Request::WriteFile { path, content, base_hash }, Some(document)) = (request, self.document()) {
             let leftover = Leftover { document, path: path.clone(), content: content.clone(), base_hash: base_hash.clone() };
-            self.unfinished.borrow_mut().insert(ticket, leftover);
+            self.unfinished.borrow_mut().begin(ticket.0, leftover);
             self.note();
         }
     }
 
-    pub fn finish(&self, ticket: Ticket) {
-        if self.unfinished.borrow_mut().remove(&ticket).is_some() {
-            self.note();
-        }
+    pub fn finish(&self, ticket: Ticket, result: &ApiResult) {
+        self.unfinished.borrow_mut().answered(ticket.0, result, self.leaving.get(), Date::now());
+        self.note();
     }
 
     pub fn leave(&self) {
@@ -133,7 +131,7 @@ impl Page {
         if !self.leaving.get() {
             return;
         }
-        let leftovers: Vec<Leftover> = self.unfinished.borrow().values().cloned().collect();
+        let leftovers = self.unfinished.borrow().at(Date::now());
         if leftovers.is_empty() {
             forget(&self.note_key);
         } else {

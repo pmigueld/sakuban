@@ -9,6 +9,9 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+probe = []
+
 [dependencies]
 sakuban-core.workspace = true
 sakuban-ui.workspace = true

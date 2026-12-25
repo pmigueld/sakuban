@@ -55,3 +55,39 @@ body {
     visibility: visible;
   }
 }
+
+#stopped {
+  position: fixed;
+  z-index: 2147483647;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  box-sizing: border-box;
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 16px;
+  border: 1px solid light-dark(#d8d8dd, #3a3a40);
+  border-radius: 12px;
+  background: light-dark(#ffffff, #232327);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 25%);
+  font: 14px/1.5 system-ui, sans-serif;
+}
+
+#stopped[hidden] {
+  display: none;
+}
+
+#stopped p {
+  margin: 0 0 12px;
+}
+
+#stopped button {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: #c93325;
+  color: #ffffff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

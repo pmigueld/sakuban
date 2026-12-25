@@ -41,6 +41,7 @@ pub struct Button {
     ink: Option<Color>,
     size: Size,
     pressed: Option<bool>,
+    lit: bool,
     disabled: bool,
     tip: Option<String>,
     shortcut: Option<String>,
@@ -61,6 +62,7 @@ pub fn button(look: &'static Look, key: impl Into<String>, label: impl Into<Stri
         ink: None,
         size: Size::Medium,
         pressed: None,
+        lit: false,
         disabled: false,
         tip: None,
         shortcut: None,
@@ -123,6 +125,10 @@ impl Button {
         Self { pressed: Some(pressed), ..self }
     }
 
+    pub fn lit(self, lit: bool) -> Self {
+        Self { lit, ..self }
+    }
+
     pub fn disabled(self, disabled: bool) -> Self {
         Self { disabled, ..self }
     }
@@ -146,7 +152,7 @@ impl Button {
     pub fn el(self) -> El {
         let look = self.look;
         let c = &look.color;
-        let on = self.pressed == Some(true);
+        let on = self.lit || self.pressed == Some(true);
         let small = self.size == Size::Small;
         let Skin { fill, hover, press, ink, ink_hover, border } = skin(look, self.variant, on);
         let [ink, ink_hover] = [ink, ink_hover].map(|ink| self.ink.unwrap_or(ink));

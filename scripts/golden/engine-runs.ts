@@ -106,6 +106,11 @@ const recordChanges: Array<Record<string, unknown>> = [
   { worktreePath: `/elsewhere/${RUN}` },
   { worktreePath: RUN },
   { worktreePath: 5 },
+  { parentRunId: undefined },
+  { startCommit: undefined },
+  { baseCommit: undefined },
+  { branch: undefined },
+  { worktreePath: undefined },
 ];
 const records = recordChanges.map((change) => ({ change: JSON.parse(JSON.stringify(change)), dropped: Object.keys(change).filter((key) => change[key] === undefined), problem: recordProblem({ ...good, ...change } as unknown as Run, HOME) }));
 
@@ -293,7 +298,16 @@ const stored = seen
   : kept;
 if (!stored) throw new Error('Name a file with records the old program wrote');
 
-const value = { home: HOME, good, branchNames, records, unfinished, blocks, notes, resumes, bundles, stored };
+const cutText = (length: number) => `${'a'.repeat(length - 1)}😀`.slice(0, length);
+const whole = stored.at(-1) as Run;
+const cut = [
+  { ...whole, error: null, outcome: { ...(whole.outcome ?? { commits: [], files: [], specFiles: [], added: 0, removed: 0, headCommit: null }), summary: cutText(4000) } },
+  { ...whole, error: `${cutText(300)} and \\ud83d stays, 😀 too, \udc00` },
+  { ...whole, branch: `sakuban/goals\ud83d-${whole.id}` },
+].map((run) => ({ text: JSON.stringify(run), problem: recordProblem(run as Run, HOME) }));
+const cutEvents = [cutText(40), '\\ud83d', '😀'].map((said, at) => JSON.stringify({ seq: at + 1, at: '2026-12-25T15:17:17.471Z', kind: 'text', text: said }));
+
+const value = { home: HOME, good, branchNames, records, unfinished, blocks, notes, resumes, bundles, cut, cutEvents, stored };
 mkdirSync(dirname(out), { recursive: true });
 const fields = Object.entries(value).map(([key, rows]) =>
   Array.isArray(rows) ? `${JSON.stringify(key)}: [\n${rows.map((row) => JSON.stringify(row)).join(',\n')}\n]` : `${JSON.stringify(key)}: ${JSON.stringify(rows)}`

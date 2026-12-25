@@ -2,9 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::api::ProposalFile;
-use crate::context::trim;
 use crate::edit::section_source;
 use crate::parse::parse_chapter;
+use crate::text::{is_blank, trim};
 use crate::types::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -59,7 +59,7 @@ fn one_section(kind: ProposalKind, path: &str, section: &Section) -> Proposal {
 
 fn own_text(chapter: &Chapter, section: &Section) -> String {
     let own = &chapter.lines[section.heading_line..section.own_end_line];
-    let written = own.iter().rposition(|line| !trim(line).is_empty()).unwrap_or(0);
+    let written = own.iter().rposition(|line| !is_blank(line)).unwrap_or(0);
     own[..=written].join("\n")
 }
 

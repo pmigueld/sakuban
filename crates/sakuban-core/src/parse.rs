@@ -75,11 +75,10 @@ pub fn slugify(text: &str) -> String {
     if writer.slug.is_empty() { "section".to_owned() } else { writer.slug }
 }
 
-pub fn unique_id(base: &str, taken: &HashSet<String>) -> String {
-    if !taken.contains(base) {
-        return base.to_owned();
-    }
-    first_free(base, 2, taken).0
+pub fn unique_id(base: &str, taken: &mut HashSet<String>) -> String {
+    let id = if taken.contains(base) { first_free(base, 2, taken).0 } else { base.to_owned() };
+    taken.insert(id.clone());
+    id
 }
 
 fn first_free(base: &str, from: usize, taken: &HashSet<String>) -> (String, usize) {

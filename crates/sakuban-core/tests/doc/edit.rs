@@ -342,3 +342,11 @@ fn a_move_that_hides_one_heading_and_shows_another_is_refused() {
     let content = "# P\n\n# A\n\n```\n# X\n```\n\n# S\n\n```\n";
     assert_eq!(relocate(content, "s", "a", Placement::Before), Err(Refusal::Unsafe));
 }
+
+#[test]
+fn text_after_a_bare_carriage_return_gets_the_one_line_break_it_lacks() {
+    let chapter = parse("# A\n\r");
+    assert_eq!(insert_source(&chapter, None, "text"), "# A\n\r\ntext\n");
+    let inserted = insert_section(&chapter, InsertAt::End, "B", 1).unwrap();
+    assert_eq!((inserted.content.as_str(), inserted.heading_line), ("# A\n\r\n# B\n", 2));
+}

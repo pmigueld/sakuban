@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use sakuban_core::MoveDirection::{Down, Up};
 use sakuban_core::{
     CardLight, Column, DropPreview, MoveDirection, Placement, Refusal, SpecWorkspace, alignment_targets, build_columns, card_lights, column_neighbor,
-    preview_drop, with_child_slot,
+    placement_at, preview_drop, with_child_slot,
 };
 use serde_json::Value;
 
@@ -222,4 +222,30 @@ fn a_refused_drop_says_why() {
     let gone = (DropPreview::Gone, "That section is no longer in the specification.".to_owned());
     assert_eq!(drop_text("gone#gone", "01-one#one", Placement::After), gone);
     assert_eq!(drop_text("01-one#one", "gone#gone", Placement::After), gone);
+}
+
+#[test]
+fn the_pointer_places_a_drop_where_the_old_program_did() {
+    let golden = golden::read("context-columns.json");
+    let rows = golden::rows(&golden, "placements");
+    assert_eq!(rows.len(), 40);
+    for row in rows {
+        let [width, height] = [0, 1].map(|at| row[at].as_f64().unwrap() as f32);
+        let letter = |x: f32, y: f32| match placement_at(x, y, width, height) {
+            Placement::Before => 'B',
+            Placement::After => 'A',
+            Placement::Child => 'C',
+        };
+        let down = [-1.0, 0.0, height / 2.0 - 0.125, height / 2.0, height / 2.0 + 0.125, height, height + 1.0];
+        let across = |y: f32| (0..360_u16).map(|step| letter(width + 2.0 - f32::from(step) / 4.0, y)).collect::<String>();
+        assert_eq!(down.map(across).join(" "), golden::text(&row[2]), "{width} by {height}");
+    }
+}
+
+#[test]
+fn the_right_edge_of_a_card_takes_a_child_and_its_halves_take_a_neighbour() {
+    let wide = |x: f32, y: f32| placement_at(x, y, 400.0, 80.0);
+    assert_eq!([wide(328.0, 0.0), wide(400.0, 79.0)], [Placement::Child; 2]);
+    assert_eq!([wide(327.5, 39.5), wide(327.5, 40.0)], [Placement::Before, Placement::After]);
+    assert_eq!([placement_at(71.5, 0.0, 100.0, 80.0), placement_at(72.0, 0.0, 100.0, 80.0)], [Placement::Before, Placement::Child]);
 }

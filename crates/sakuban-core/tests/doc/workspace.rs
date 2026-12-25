@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use sakuban_core::*;
 
@@ -206,4 +207,25 @@ fn a_path_named_twice_gives_two_chapters() {
     for direction in [NavDirection::Prev, NavDirection::Next, NavDirection::Parent, NavDirection::Child] {
         assert_eq!(reused.navigate(Some("a#a"), direction), fresh.navigate(Some("a#a"), direction));
     }
+}
+
+#[test]
+fn sections_that_link_to_one_place_are_listed_once_and_in_order_even_when_refs_repeat() {
+    let count = 12_000;
+    let linking = |section: usize| format!("# L{section}\n\n[[#t]] and [[#t]]\n");
+    let linkers: String = (0..count).map(linking).collect();
+    let files = [spec_file("a.MD", "# T\n"), spec_file("a.md", &format!("# T\n\n{linkers}")), spec_file("b.md", "# B\n\n[[a#t]] and [[a#l0]] and [[a#t]]\n")];
+    let ws = SpecWorkspace::build(&files, None);
+    let backlinks = ws.backlinks();
+    let expected: Vec<String> = (0..count).map(|section| format!("a#l{section}")).chain(["b#b".to_owned()]).collect();
+    assert_eq!(backlinks["a#t"], expected);
+    assert_eq!(backlinks["a#l0"], ["b#b"]);
+    let timed = |_| {
+        let started = Instant::now();
+        assert_eq!(ws.backlinks().len(), 2);
+        started.elapsed()
+    };
+    let quickest = (0..5).map(timed).min().unwrap();
+    println!("backlinks: {quickest:?}");
+    assert!(quickest < Duration::from_millis(100), "{quickest:?}");
 }

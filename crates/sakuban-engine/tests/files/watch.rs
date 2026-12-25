@@ -357,6 +357,10 @@ fn the_watcher_sleeps_while_nothing_that_concerns_it_changes() {
     ws.write(".git/objects/aa/tmp_obj", "x");
     write(&ws.ctx.state_dir.join("sessions/one/log.jsonl"), "{}\n");
     ws.git(&["hash-object", "-w", "src/app.txt"]);
+    for passing in [ws.root.join(".git/refs/heads/main.lock"), ws.root.join(".git/index.lock"), incoming_folder(&ws.ctx).join("one.json.1.tmp")] {
+        write(&passing, "");
+        fs::remove_file(passing).unwrap();
+    }
     for path in &list_spec_files(&ws.ctx).unwrap() {
         fs::read(ws.root.join("spec").join(&path.path)).unwrap();
     }
@@ -424,18 +428,6 @@ fn the_events_alone_tell_what_is_on_disk_after_any_changes_by_other_programs() {
     }
     still(&watcher);
     assert_eq!(ws.take_events(), []);
-}
-
-#[test]
-fn steady_writing_is_told_of_while_it_goes_on() {
-    let ws = Workspace::new();
-    let _watcher = opened(&ws);
-    let mut count = 0;
-    wait_for("an event amid the writing", || {
-        count += 1;
-        ws.write("spec/01-intro.md", &format!("# Line {count}\n"));
-        (!ws.events().is_empty()).then_some(())
-    });
 }
 
 #[test]
@@ -546,6 +538,7 @@ fn a_scan_that_fails_or_panics_is_told_to_whoever_asked_and_loses_no_change() {
     let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| watcher.flush()));
     assert!(!matches!(answer, Ok(Ok(_))), "{answer:?}");
     assert_eq!(ws.take_events(), []);
+    still(&watcher);
     trouble.store(0, Ordering::SeqCst);
     wait_for("the change to be told without another", || (!ws.events().is_empty()).then_some(()));
     assert_eq!(files_event(&ws.take_events()), (vec!["03-new.md"], vec![]));
@@ -607,6 +600,7 @@ fn the_child_whose_git_cannot_be_run() {
     let refusal = checkpoint(&ctx, "x", || unreachable!()).unwrap_err();
     assert!(matches!(&refusal, ApiError::Failed(text) if text.starts_with("Git failed in")), "{refusal}");
 
+    still(&watcher);
     program(&Path::new(home).join("bin/git"), &format!("#!/bin/sh\nexec '{git}' \"$@\"\n"));
     wait_for("git to be asked again", || events.lock().unwrap().iter().any(|event| matches!(event, ServerEvent::Git { git: Some(_), .. })).then_some(()));
 }

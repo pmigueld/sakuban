@@ -1,3 +1,4 @@
+mod cli;
 mod context;
 mod git;
 mod golden;

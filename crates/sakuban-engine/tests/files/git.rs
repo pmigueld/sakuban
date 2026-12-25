@@ -1,7 +1,6 @@
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use sakuban_core::ApiError;
@@ -11,7 +10,7 @@ use sakuban_engine::git::{
     worktree_status,
 };
 
-use super::support::{Dice, Folder, Workspace, attempt_git, commit_all, git as run, start_repository, write};
+use super::support::{Dice, Folder, Workspace, attempt_git, commit_all, found_git, git as run, program, rerun, start_repository, write};
 
 fn plain(cwd: &Path, args: &[&str]) -> sakuban_engine::git::GitOutput {
     git(cwd, args, &GitOptions::default()).unwrap()
@@ -458,18 +457,11 @@ const COUNTING: &str = "SAKUBAN_COUNTING_IN";
 
 fn counted(what: &str) -> Vec<String> {
     let ws = Workspace::new();
-    let real = String::from_utf8(Command::new("sh").args(["-c", "command -v git"]).output().unwrap().stdout).unwrap();
     let (shim, log) = (ws.home.join("bin/git"), ws.home.join("calls"));
-    write(&shim, &format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n", log.display(), real.trim()));
-    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
+    program(&shim, &format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n", log.display(), found_git()));
     let path = format!("{}:{}", shim.parent().unwrap().display(), std::env::var("PATH").unwrap());
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "files::git::the_counted_child", "--nocapture"])
-        .env("PATH", path)
-        .env(COUNTING, format!("{what}\n{}\n{}", ws.root.display(), ws.home.display()))
-        .output()
-        .unwrap();
-    assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stdout));
+    let counting = format!("{what}\n{}\n{}", ws.root.display(), ws.home.display());
+    rerun("files::git::the_counted_child", &[("PATH", &path), (COUNTING, &counting)]);
     fs::read_to_string(&log).unwrap().lines().map(String::from).collect()
 }
 

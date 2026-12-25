@@ -169,6 +169,7 @@ fn runs_are_asked_about_actively_only_when_the_workspace_is_opened() {
     let watcher = watch_spec(&ws.ctx, check).unwrap();
     let asked = || std::mem::take(&mut *asked.lock().unwrap());
     watcher.tick().unwrap();
+    still(&watcher);
     assert_eq!(asked(), []);
     ws.write("spec/03-new.md", "# Before the page opened\n");
     let early = noticed(&ws, &watcher);

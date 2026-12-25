@@ -24,6 +24,7 @@ use runs::engine::{Applied, RunEngine, RunOptions};
 use watch::{RunsCheck, SpecWatcher};
 
 pub use context::Context;
+pub use runs::wrapper::main as run_wrapper;
 
 pub type Fallible<T> = Result<T, ApiError>;
 
@@ -39,7 +40,7 @@ pub struct EngineOptions {
 pub struct Engine {
     ctx: Context,
     runs: Arc<RunEngine>,
-    watcher: Option<SpecWatcher>,
+    watcher: SpecWatcher,
 }
 
 const MISTAKE: &str = "Sakuban made a mistake and could not answer.";
@@ -56,7 +57,7 @@ impl Engine {
             let runs = Arc::clone(&runs);
             Arc::new(move |repo, asking| runs.availability(repo, asking))
         };
-        let watcher = guarded(|| watch::watch_spec(&ctx, check)).inspect_err(|error| eprintln!("[sakuban] the specification is not watched: {error}")).ok();
+        let watcher = watch::watch_spec(&ctx, check)?;
         Ok(Self { ctx, runs, watcher })
     }
 
@@ -65,17 +66,8 @@ impl Engine {
     }
 
     pub fn close(&self) {
-        if let Some(watcher) = &self.watcher {
-            let _ = guarded(|| {
-                watcher.close();
-                Ok(())
-            });
-        }
+        self.watcher.close();
         self.runs.close();
-    }
-
-    fn watcher(&self) -> Fallible<&SpecWatcher> {
-        self.watcher.as_ref().ok_or_else(|| failed("The specification is not being watched."))
     }
 
     fn answer(&self, request: Request) -> ApiResult {
@@ -104,7 +96,7 @@ impl Engine {
             Request::History { path } => Reply::Commits(history::chapter_history(ctx, path.as_deref())?),
             Request::SectionHistory { reference } => Reply::Versions(history::section_history(ctx, &reference)?),
             Request::Checkpoint { message } => {
-                let (commit, state) = history::checkpoint(ctx, &message, || Ok(self.watcher()?.flush()?.state))?;
+                let (commit, state) = history::checkpoint(ctx, &message, || Ok(self.watcher.flush()?.state))?;
                 Reply::Checkpointed { commit, state }
             }
             Request::Agents => Reply::Agents(agents::list_agents(ctx)?),
@@ -138,7 +130,7 @@ impl Engine {
     }
 
     fn workspace(&self) -> Fallible<WorkspaceSnapshot> {
-        let watch::WorkspaceContents { files, state } = self.watcher()?.open()?;
+        let watch::WorkspaceContents { files, state } = self.watcher.open()?;
         Ok(WorkspaceSnapshot {
             name: self.ctx.name.clone(),
             root: self.ctx.root.to_string_lossy().into_owned(),
@@ -153,7 +145,7 @@ impl Engine {
     fn changing<T>(&self, change: impl FnOnce() -> Fallible<T>) -> Fallible<T> {
         workspace::spec_change(&self.ctx, || {
             let changed = change()?;
-            self.watcher()?.flush()?;
+            self.watcher.flush()?;
             Ok(changed)
         })
     }

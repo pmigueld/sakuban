@@ -27,7 +27,7 @@ use crate::git::{
     GitOptions, RepoInfo, RepoPaths, git, git_is_missing, git_ok, git_retry, read_blobs, repo_info, repository_paths, spec_repo_path, with_repo_lock,
 };
 use crate::parsers::create_parser;
-use crate::places::{Places, place_name};
+use crate::places::{Places, RealPlaces, place_name};
 use crate::watch::Asking;
 use crate::workspace::workspace_of;
 use crate::{Fallible, failed};
@@ -48,7 +48,7 @@ pub struct RunOptions {
 
 impl RunOptions {
     pub fn new(wrapper: Vec<String>) -> Self {
-        Self { wrapper, grace: Duration::from_secs(5), places: Arc::new(unbuilt::NoPlaces) }
+        Self { wrapper, grace: Duration::from_secs(5), places: Arc::new(RealPlaces) }
     }
 }
 
@@ -299,9 +299,7 @@ impl RunEngine {
             return Err(ApiError::NotFound(format!("There is no section {section_ref} in the specification")));
         };
         if expected_revision.is_some_and(|expected| !expected.is_empty() && expected != compiled.context.revision) {
-            return refused(
-                "The specification changed after the context was shown, so the runs were not started. Review the context again and start them once more.",
-            );
+            return Err(ApiError::Outdated { revision: compiled.context.revision });
         }
         let namespace = branch_namespace(&repo.paths.toplevel)?;
         let runs = targets.iter().map(|target| self.create_run(&repo, &snapshot, &compiled, scope, target, namespace)).collect();
@@ -1139,42 +1137,4 @@ fn make_isolated(link: &Link, repo: &RepoPaths, id: &str, planned: RunIsolation,
         }
     }
     Err(failed(format!("The run’s {} could not be made: {error}", mode_of(&planned))))
-}
-
-mod unbuilt {
-    use std::path::Path;
-
-    use sakuban_core::{ApiError, IsolationMode, Run, RunIsolation};
-
-    use crate::Fallible;
-    use crate::context::Context;
-    use crate::git::RepoPaths;
-    use crate::places::{PlaceCollected, PlaceLaunch, Places};
-
-    pub struct NoPlaces;
-
-    fn not_yet<T>() -> Fallible<T> {
-        Err(ApiError::Unsupported("Isolated runs are not built yet.".into()))
-    }
-
-    impl Places for NoPlaces {
-        fn make(&self, _: &Context, _: &RepoPaths, _: &Run, _: IsolationMode, _: &str, _: &dyn Fn(&str)) -> Fallible<RunIsolation> {
-            not_yet()
-        }
-        fn prepare(&self, _: &Context, _: &RepoPaths, _: &Run, _: &RunIsolation, _: &Path, _: &str) -> Fallible<PlaceLaunch> {
-            not_yet()
-        }
-        fn collect(&self, _: &Context, _: &RepoPaths, _: &Run, _: &RunIsolation) -> Fallible<PlaceCollected> {
-            not_yet()
-        }
-        fn exists(&self, _: &Context, _: &RunIsolation) -> bool {
-            false
-        }
-        fn remove(&self, _: &Context, _: &RunIsolation) -> Fallible<()> {
-            not_yet()
-        }
-        fn stop(&self, _: &Context, _: &RunIsolation) -> Fallible<()> {
-            not_yet()
-        }
-    }
 }

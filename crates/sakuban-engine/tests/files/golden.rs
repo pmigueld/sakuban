@@ -26,7 +26,7 @@ pub fn status(error: &ApiError) -> Value {
     match error {
         ApiError::Invalid(_) => json!(400),
         ApiError::NotFound(_) => json!(404),
-        ApiError::Refused(_) | ApiError::Conflict { .. } => json!(409),
+        ApiError::Refused(_) | ApiError::Conflict { .. } | ApiError::Outdated { .. } => json!(409),
         ApiError::Unsupported(_) | ApiError::Failed(_) => Value::Null,
     }
 }

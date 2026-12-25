@@ -12,6 +12,7 @@ use crate::git::{
     GitOptions, RepoInfo, RepoPaths, SAKUBAN_COMMIT_CONFIG, commit_identity_env, git, git_ok, git_ok_with, git_retry, head_tree_and_branch, read_blobs,
     repository_paths, spec_repo_path, with_repo_lock,
 };
+use crate::places::leftovers_message;
 use crate::{Fallible, failed};
 
 const NOTHING: GitOptions<'static> = GitOptions { input: None, env: &[] };
@@ -137,14 +138,6 @@ pub(crate) fn worktree_at(run: &Run) -> Option<&Path> {
 pub(crate) fn is_clean(worktree: &Path) -> Fallible<bool> {
     let status = git(worktree, &STATUS, &NOTHING)?;
     Ok(status.success() && status.stdout.is_empty())
-}
-
-fn leftovers_message(run: &Run) -> String {
-    let model = run.resolved_model.as_deref().or(run.model.as_deref()).unwrap_or("default");
-    format!(
-        "Sakuban: work {} left uncommitted\n\nSakuban-Run: {}\nSakuban-Section: {}\nSakuban-Revision: {}\nSakuban-Model: {model}\n",
-        run.agent_label, run.id, run.section_ref, run.revision
-    )
 }
 
 pub(crate) fn commit_leftovers(run: &Run, worktree: &Path) -> Fallible<bool> {

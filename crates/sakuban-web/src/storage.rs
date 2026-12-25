@@ -62,6 +62,9 @@ pub(crate) async fn copy_then_remove<S: Storage + ?Sized>(storage: &S, from: &st
         Err(StorageError::Changed) => return Err(StorageError::Taken),
         result => result?,
     }
+    if storage.read(to).await?.is_none_or(|copy| copy.content != content) {
+        return Err(StorageError::Taken);
+    }
     storage.remove(from, expected).await
 }
 

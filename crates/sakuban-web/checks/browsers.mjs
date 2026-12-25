@@ -260,6 +260,33 @@ const checks = {
     }
   },
 
+  async 'rename preserves a replacement at the destination'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    await tab.write('a.md', 'chapter');
+    await tab.page.evaluate(() => {
+      const create = FileSystemFileHandle.prototype.createWritable;
+      FileSystemFileHandle.prototype.createWritable = async function (...args) {
+        const stream = await create.apply(this, args);
+        if (this.name === 'b.md') {
+          const close = stream.close.bind(stream);
+          stream.close = async () => {
+            await close();
+            const other = await create.call(this);
+            await other.write('other');
+            await other.close();
+          };
+        }
+        return stream;
+      };
+    });
+    assert.ok((await tab.ask('rename', { from: 'a.md', to: 'b.md' })).error);
+    const files = await tab.files();
+    assert.equal(files['a.md'].content, 'chapter');
+    assert.equal(files['b.md'].content, 'other');
+    return tab;
+  },
+
   async 'database rename commits both changes in one transaction'({ context }) {
     const tab = await Tab.open(context, withoutWriting);
     await tab.opened();

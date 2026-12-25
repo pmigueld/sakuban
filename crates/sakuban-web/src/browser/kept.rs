@@ -63,6 +63,13 @@ impl Storage for Kept {
         }
     }
 
+    async fn rename(&self, from: &str, to: &str, content: &str, expected: &str) -> Result<(), StorageError> {
+        match self {
+            Self::Database(database) => database.rename(from, to, expected).await,
+            _ => crate::storage::copy_then_remove(self, from, to, content, expected).await,
+        }
+    }
+
     async fn remove(&self, path: &str, expected: &str) -> Result<(), StorageError> {
         match self {
             Self::Directory(directory) => directory.remove(path, expected).await,

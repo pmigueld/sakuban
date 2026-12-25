@@ -87,6 +87,23 @@ impl Database {
         put(&store, path, &object(&[("content", content.into()), ("mtimeMs", Date::now().into())])).await
     }
 
+    pub async fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), StorageError> {
+        let store = self.store(CHAPTERS, IdbTransactionMode::Readwrite)?;
+        let current = get(&store, from).await?;
+        if text(&current).is_none_or(|text| hash_text(&text.content) != expected) {
+            return Err(StorageError::Changed);
+        }
+        if !get(&store, to).await?.is_undefined() {
+            return Err(StorageError::Taken);
+        }
+        store.add_with_key(&current, &to.into()).map_err(|error| storage_error(&error))?;
+        if let Err(error) = store.delete(&from.into()) {
+            store.transaction().abort().ok();
+            return Err(storage_error(&error));
+        }
+        settle(finished(&store)).await.map(|_| ())
+    }
+
     pub async fn remove(&self, path: &str, expected: &str) -> Result<(), StorageError> {
         let store = self.store(CHAPTERS, IdbTransactionMode::Readwrite)?;
         if text(&get(&store, path).await?).is_none_or(|text| hash_text(&text.content) != expected) {

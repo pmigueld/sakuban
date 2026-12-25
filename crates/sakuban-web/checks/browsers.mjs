@@ -260,6 +260,26 @@ const checks = {
     }
   },
 
+  async 'database rename commits both changes in one transaction'({ context }) {
+    const tab = await Tab.open(context, withoutWriting);
+    await tab.opened();
+    await tab.write('a.md', 'chapter');
+    await tab.page.evaluate(() => {
+      const transactions = new Set();
+      for (const method of ['add', 'put', 'delete']) {
+        const original = IDBObjectStore.prototype[method];
+        IDBObjectStore.prototype[method] = function (...args) {
+          if (this.name === 'chapters') transactions.add(this.transaction);
+          return original.apply(this, args);
+        };
+      }
+      window.transactions = transactions;
+    });
+    assert.ok((await tab.ask('rename', { from: 'a.md', to: 'b.md' })).ok);
+    assert.equal(await tab.page.evaluate(() => window.transactions.size), 1);
+    return tab;
+  },
+
   async 'the database keeps it where files cannot be written, and goes on keeping it'({ context }) {
     const tab = await keepsADocument(context, withoutWriting, databaseFiles);
     const later = await Tab.open(context);

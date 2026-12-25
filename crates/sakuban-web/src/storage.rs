@@ -26,6 +26,7 @@ pub struct Text {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StorageError {
     Changed,
+    Taken,
     Denied,
     Gone,
     Full,
@@ -35,6 +36,7 @@ pub enum StorageError {
 impl StorageError {
     pub fn text(&self) -> String {
         match self {
+            Self::Taken => "Another chapter already has that name.".into(),
             Self::Changed => "The chapter changed while it was being saved.".into(),
             Self::Denied => "The browser no longer lets Sakuban use this folder. Open it again to give permission.".into(),
             Self::Gone => "The folder is no longer where it was. Open it again.".into(),
@@ -50,6 +52,17 @@ pub trait Storage {
     fn read(&self, path: &str) -> impl Future<Output = Result<Option<Text>, StorageError>>;
     fn write(&self, path: &str, content: &str, base_hash: Option<&str>) -> impl Future<Output = Result<(), StorageError>>;
     fn remove(&self, path: &str, expected: &str) -> impl Future<Output = Result<(), StorageError>>;
+    fn rename(&self, from: &str, to: &str, content: &str, expected: &str) -> impl Future<Output = Result<(), StorageError>> {
+        copy_then_remove(self, from, to, content, expected)
+    }
+}
+
+pub(crate) async fn copy_then_remove<S: Storage + ?Sized>(storage: &S, from: &str, to: &str, content: &str, expected: &str) -> Result<(), StorageError> {
+    match storage.write(to, content, None).await {
+        Err(StorageError::Changed) => return Err(StorageError::Taken),
+        result => result?,
+    }
+    storage.remove(from, expected).await
 }
 
 #[derive(Default)]

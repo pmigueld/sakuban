@@ -230,12 +230,12 @@ impl<S: Storage> Desk<S> {
         if self.read(&to).await?.is_some() {
             return Err(taken());
         }
-        match self.storage.write(&to, &source.content, None).await {
+        match self.storage.rename(&from, &to, &source.content, &source.hash).await {
             Ok(()) => {}
-            Err(StorageError::Changed) => return Err(taken()),
+            Err(StorageError::Taken) => return Err(taken()),
+            Err(StorageError::Changed) => return Err(ApiError::Conflict { file: self.read(&from).await? }),
             Err(error) => return Err(error.into()),
         }
-        self.remove(&from, &source.hash).await?;
         self.read(&to).await?.ok_or_else(|| ApiError::Failed("The chapter could not be read back after renaming".into()))
     }
 

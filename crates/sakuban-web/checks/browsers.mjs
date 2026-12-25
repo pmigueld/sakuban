@@ -451,8 +451,10 @@ const checks = {
     assert.equal((await tab.opened()).open, 'project');
     assert.deepEqual(Object.keys(await tab.files()), ['01-a.md', 'new/03-c.md', 'part/02-b.md']);
 
+    await fill(tab.page, 'project', { 'docs/spec/04-d.md': '# D\n' });
     await tab.click('chooseFolder');
     assert.equal((await tab.opened()).recent.length, 2);
+    assert.deepEqual((await tab.until((message) => message.event === 'files', 'what changed in between')).changed.map((file) => file.path), ['04-d.md']);
     await tab.click('openRecent', { at: 1 });
     assert.equal((await tab.opened()).open, 'In this browser');
     assert.deepEqual(await tab.files(), {});

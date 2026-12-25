@@ -381,12 +381,12 @@ impl Worker {
             return self.refuse(error.text());
         }
         let document = folder.as_ref().map_or(THIS_BROWSER, |folder| &folder.id);
+        if let Some(before) = self.desk.take().filter(|_| self.page.is_open(document)) {
+            desk.carry_on(before);
+        }
         let (done, event) = desk.put_back(self.page.take_leftovers(document)).await;
         self.page.keep_waiting(&done.waiting);
         self.page.opened(document);
-        if event.is_some() && !done.outcomes.is_empty() {
-            self.page.tell_other_tabs();
-        }
         let warning = match (&folder, desk.storage().lasts()) {
             (Some(_), _) => None,
             (None, true) => Some(texts::ONLY_HERE),
@@ -405,9 +405,12 @@ impl Worker {
             reply.open = Some(open);
             reply.recent = recent;
             reply.notice = texts::together(notice, warning.map(str::to_owned));
-            reply.problem = problem;
         });
         self.page.inbox.push(Inbound::Connected(true));
+        self.publish(event);
+        if let Some(problem) = problem {
+            self.page.trouble(problem);
+        }
     }
 
     fn refuse(&self, problem: String) {

@@ -13,6 +13,7 @@ test = false
 doc = false
 
 [dependencies]
+rune-fs-watch.workspace = true
 sakuban-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

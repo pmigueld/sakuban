@@ -66,6 +66,7 @@ pub struct MarkdownView<'a> {
     shape: Shape,
     ink: Color,
     first_heading: u8,
+    italic: bool,
     resolve: Option<Resolve<'a>>,
     follow: Option<Follow>,
     pictures: Option<Pictures>,
@@ -79,6 +80,7 @@ pub fn markdown<'a>(look: &'static Look, key: impl Into<String>, source: impl In
         shape: Shape::Blocks(size),
         ink: look.color.ink,
         first_heading: 1,
+        italic: false,
         resolve: None,
         follow: None,
         pictures: None,
@@ -203,6 +205,10 @@ impl<'a> MarkdownView<'a> {
         Self { ink, ..self }
     }
 
+    pub fn italic(self) -> Self {
+        Self { italic: true, ..self }
+    }
+
     pub fn links(self, resolve: impl Fn(&LinkTarget) -> Linked + 'a) -> Self {
         Self { resolve: Some(Box::new(resolve)), ..self }
     }
@@ -265,6 +271,7 @@ impl<'a> MarkdownView<'a> {
                 None => {}
             })
             .render(&match self.shape {
+                Shape::Blocks(size) if self.italic => style(look, size, self.ink).body_font(body_font(look, size).italic()),
                 Shape::Blocks(size) => style(look, size, self.ink),
                 Shape::Line(font) => line_style(look, font, self.ink),
             })
@@ -275,14 +282,18 @@ fn line_style(look: &Look, font: TextStyle, ink: Color) -> MarkdownStyle {
     style(look, Prose::Card, ink).body_font(font).paragraph_margin(0.0, 0.0)
 }
 
-fn style(look: &Look, size: Prose, ink: Color) -> MarkdownStyle {
-    let c = &look.color;
-    let body = match size {
+fn body_font(look: &Look, size: Prose) -> TextStyle {
+    match size {
         Prose::Card => look.text.card,
         Prose::Note => TextStyle { line_height: 21.0, ..look.text.card },
         Prose::Compact => TextStyle { size: 14.4, line_height: 23.04, ..look.text.document },
         Prose::Document => look.text.document,
-    };
+    }
+}
+
+fn style(look: &Look, size: Prose, ink: Color) -> MarkdownStyle {
+    let c = &look.color;
+    let body = body_font(look, size);
     let em = body.size;
     let (code, block, edge) = if size == Prose::Card { (ink.alpha(0.09), ink.alpha(0.06), ink.alpha(0.14)) } else { (c.code_bg, c.code_bg, c.rule) };
     let base = MarkdownStyle::from_kit(&look.kit)

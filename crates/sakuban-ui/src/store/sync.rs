@@ -5,7 +5,7 @@ use rune::Tx;
 use rune::machine::Effects;
 use sakuban_core::{ApiError, ApiResult, IncomingListing, Reply, Request, Run, ServerEvent, SpecFile, WorkspaceSnapshot};
 
-use super::files::{apply_files, close_orphaned_editing};
+use super::files::apply_files;
 use super::notices::notify;
 use super::opening::say_what_is_lost;
 use super::selection::select;
@@ -224,7 +224,6 @@ fn apply_snapshot(state: &mut AppState, tx: &mut Tx, snapshot: WorkspaceSnapshot
     if first && let Some(reference) = state.backend.address().filter(|reference| state.spec.section(reference).is_some()) {
         select(state, tx, Some(&reference), true);
     }
-    close_orphaned_editing(state, tx);
     load_incoming(state, tx);
 }
 

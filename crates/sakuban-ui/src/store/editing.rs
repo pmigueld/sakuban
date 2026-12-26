@@ -1,10 +1,10 @@
 use rune::{TextEdit, Tx};
 use sakuban_core::{Eol, NEW_SECTION_TITLE, parse_heading_line, section_source, text::is_blank};
 
-use super::chapters::write_chapter;
+use super::chapters::{write_chapter, write_new_file};
 use super::edit_queue::{Change, Outcome};
-use super::edit_session::{Destination, EditEffect, EditEvent, EditPhase, EditSession, Editing, SaveOutcome, Writing};
-use super::files::close_orphaned_editing;
+use super::edit_session::{Destination, EditEffect, EditEvent, EditPhase, EditSession, Editing, SaveOutcome, SavePlace, Writing};
+use super::files::tell_of_orphan;
 use super::preferences::{READ_ONLY, keep};
 use super::run_actions::show_run;
 use super::section_draft::{SectionDraft, draft_source, first_chapter_source, open_section};
@@ -89,10 +89,15 @@ pub fn edit(state: &mut AppState, tx: &mut Tx, event: EditEvent) {
     }
     for effect in effects {
         match effect {
-            EditEffect::Save { attempt, draft } => save(state, tx, draft, move |state, tx, outcome| {
-                edit(state, tx, EditEvent::Answered { attempt, outcome });
-                close_orphaned_editing(state, tx);
-            }),
+            EditEffect::Save { attempt, draft, place } => {
+                let known = state.orphaned_draft().is_some();
+                save(state, tx, draft, place, move |state, tx, outcome| {
+                    edit(state, tx, EditEvent::Answered { attempt, outcome });
+                    if !known {
+                        tell_of_orphan(state, tx);
+                    }
+                });
+            }
             EditEffect::Ended => {
                 state.editing = None;
                 state.draft = DraftFields::default();
@@ -188,19 +193,36 @@ fn keep_read_only(state: &mut AppState, tx: &mut Tx, read_only: bool) {
     keep(state, tx, READ_ONLY, read_only.to_string());
 }
 
-fn save(state: &mut AppState, tx: &mut Tx, draft: SectionDraft, then: impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static) {
+pub fn save_as_chapter(state: &mut AppState, tx: &mut Tx) {
+    if state.orphaned_draft().is_some() {
+        edit(state, tx, EditEvent::SaveAsChapter);
+    }
+}
+
+fn save(state: &mut AppState, tx: &mut Tx, draft: SectionDraft, place: SavePlace, then: impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static) {
     let Some(session) = &state.editing else { return };
-    match session.what().clone() {
-        Editing::Section { reference } => {
-            let base = session.source().to_owned();
-            let source = draft_source(&open_section(&base), &draft);
-            save_section_source(state, tx, &reference, &base, &source, then);
-        }
-        Editing::FirstCard => {
+    match (session.what().clone(), place) {
+        (Editing::FirstCard, _) | (Editing::Section { .. }, SavePlace::NewChapter) => {
             let source = first_chapter_source(&draft);
             write_chapter(state, tx, &draft.title, Some(source), then);
         }
-        Editing::Chapter { key, base_hash } => save_raw_chapter(state, tx, key, base_hash, draft.body, then),
+        (Editing::Chapter { key, .. }, SavePlace::NewChapter) => write_new_file(state, format!("{key}.md"), draft.body, then),
+        (Editing::Section { reference }, SavePlace::Own) => {
+            let base = session.source().to_owned();
+            let source = draft_source(&open_section(&base), &draft);
+            save_section_source(state, tx, &reference, &base, &source, unless_orphaned(then));
+        }
+        (Editing::Chapter { key, base_hash }, SavePlace::Own) => save_raw_chapter(state, tx, key, base_hash, draft.body, unless_orphaned(then)),
+    }
+}
+
+fn unless_orphaned(then: impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static) -> impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static {
+    |state, tx, outcome| {
+        let outcome = match (outcome, state.orphaned_draft()) {
+            (SaveOutcome::Refused(_), Some(explanation)) => SaveOutcome::Refused(Some(explanation.into())),
+            (outcome, _) => outcome,
+        };
+        then(state, tx, outcome);
     }
 }
 

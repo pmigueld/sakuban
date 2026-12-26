@@ -194,6 +194,7 @@ fn no_way_through_an_edit_loses_text_or_gets_stuck() {
             EditEvent::Discard,
             EditEvent::Keep,
             EditEvent::Close,
+            EditEvent::SaveAsChapter,
         ];
         if let EditPhase::Saving { attempt, .. } = *session.phase() {
             events.extend(
@@ -223,8 +224,8 @@ fn no_way_through_an_edit_loses_text_or_gets_stuck() {
             assert!(*event == EditEvent::Close || from.is_saving() || from.asks_to_discard(), "{event:?} lost the text");
         }
         assert_eq!(!saves(effects).is_empty(), to.is_saving() && !from.is_saving());
-        if to.is_saving() {
-            assert!(changed(to));
+        if to.is_saving() && !from.is_saving() {
+            assert!(changed(to) || *event == EditEvent::SaveAsChapter);
         }
         if !matches!(event, EditEvent::Title(_) | EditEvent::Body(_)) || from.is_saving() {
             assert_eq!(from.draft(), to.draft());

@@ -66,7 +66,7 @@ fn workspace(state: &AppState, cx: &mut Cx<AppState>, look: &'static Look) -> El
         .grow(1.0)
         .min_h(0.0)
         .children(left)
-        .child(col().key("middle").role("main").h_full().grow(1.0).min_w(0.0).child(middle))
+        .child(col().key("middle").role("main").h_full().grow(1.0).min_w(0.0).children(document::orphan(state, cx)).child(middle))
         .children(right)
 }
 

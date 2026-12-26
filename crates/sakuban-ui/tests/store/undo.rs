@@ -1,4 +1,4 @@
-use sakuban_core::{MoveDirection, Placement, SectionStatus};
+use sakuban_core::{MoveDirection, Placement, Reply, SectionStatus};
 use sakuban_ui::store;
 
 use crate::support::*;
@@ -173,4 +173,26 @@ fn undo_goes_through_every_chapter_in_the_order_they_were_edited() {
         assert_eq!(ready.copied().collect::<Vec<_>>(), names[..left]);
     }
     assert_eq!(desk.history(), (0, 4));
+}
+
+#[test]
+fn undo_never_writes_over_what_another_program_wrote_right_after_the_save() {
+    let theirs = "# Engine\n\nWritten by another program.";
+    for told_first in [false, true] {
+        let mut desk = Desk::with(&[("01-engine.md", "# Engine\n\nIntro.")]);
+        desk.fake.hold_writes();
+        desk.act(|state, tx| store::set_status(state, tx, "01-engine#engine", Some(SectionStatus::Ready)));
+        desk.fake.change_unseen("01-engine.md", theirs);
+        if told_first {
+            desk.fake.change("01-engine.md", theirs);
+            desk.settle();
+        }
+        desk.fake.release_with(0, Ok(Reply::File(file("01-engine.md", theirs))));
+        desk.fake.stop_holding();
+        desk.settle();
+        assert_eq!(desk.content("01-engine"), theirs);
+        assert!(!undo(&mut desk));
+        assert_eq!(desk.fake.on_disk("01-engine.md").as_deref(), Some(theirs));
+        assert_eq!(desk.said(), ["That chapter has changed since, so the edit was not undone. Nothing was overwritten."]);
+    }
 }

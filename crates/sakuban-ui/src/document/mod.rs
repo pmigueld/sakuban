@@ -1,6 +1,7 @@
 mod actions;
 mod editor;
 mod links;
+mod orphan;
 mod raw;
 mod reveal;
 mod rows;
@@ -17,6 +18,7 @@ use sakuban_core::{Chapter, LineageStep};
 pub use actions::{SECTION_ACTIONS, section_menu};
 pub use editor::{EditorPlace, draft_editor};
 pub use links::{LinkQuery, link_query_at, match_sections};
+pub use orphan::orphan;
 pub use reveal::{Need, Place, READING_LINE, Reveal, RevealEffect, RevealEvent};
 pub use rows::{DocumentRow, document_rows, section_key};
 
@@ -43,6 +45,7 @@ pub struct State {
     reveal: Reveal,
     shown: Option<u64>,
     menu: bool,
+    home: orphan::Home,
 }
 
 pub fn focus_selected(state: &AppState, tx: &mut Tx) {
@@ -62,10 +65,11 @@ pub fn follow(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         state.document_ui.edited = edited.cloned();
         state.document_ui.links = Links::default();
     }
+    let moved = orphan::follow(state, now, tx);
     if !is_shown(state) {
         state.document_ui.shown = None;
         state.document_ui.reveal = Reveal::Resting;
-        return false;
+        return moved;
     }
     if matches!(state.document_ui.reveal, Reveal::Asked { .. }) {
         tell(state, tx, RevealEvent::Drawn);
@@ -86,9 +90,9 @@ pub fn follow(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     let rows = state.document_ui.rows.of(state);
     let is_drawn = |key: &String| rows.index(key).is_some();
     let wanted = (scrolled.then(selected).flatten().filter(is_drawn).map(|key| (key, Need::AtReadingLine)))
-        .or_else(|| edited.filter(|_| opened).filter(is_drawn).map(|key| (key, Need::InSight)))
+        .or_else(|| edited.filter(|_| opened || moved).filter(is_drawn).map(|key| (key, Need::InSight)))
         .or_else(|| menu_opened.then(selected).flatten().filter(is_drawn).map(|key| (key, Need::InSight)));
-    let Some((key, need)) = wanted else { return false };
+    let Some((key, need)) = wanted else { return moved };
     tell(state, tx, RevealEvent::Ask { key, need });
     tx.wake_at(now);
     true
@@ -185,7 +189,7 @@ fn draw(state: &AppState, draw: &Draw, row: &DocumentRow) -> El {
             let add = kit::button(look, "add-section", "Add a section").small().icon(&icons::PLUS);
             col().w_full().items_start().px(SIDE).py(8.0).child(add.on_press(move |state, tx| store::add_first_section(state, tx, &added)).el())
         }
-        DocumentRow::Raw { .. } => raw::raw_editor(state, look),
+        DocumentRow::Raw { .. } => col().w_full().child(raw::raw_editor(state, look)),
     }
 }
 

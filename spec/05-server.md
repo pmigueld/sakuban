@@ -130,7 +130,7 @@ Configuration is split by whether it can run a command.
 | `~/.sakuban/pi/container-tools-<hash>.ts` | The extension that sends Pi's tools into a run's container | No |
 | Docker volume and container `sakuban-<id>`; sandbox `sakuban-<id>` | An isolated run's copy of its work | No |
 
-`.sakuban/` contains its own ignore file so nothing in it is ever staged. Chapters are written through a temporary file, so a reader never sees half a chapter. Changes to the specification folder made by the engine take turns: a write is accepted only if the chapter is still what the author saw. A program outside Sakuban can still write between that check and the rename; what it wrote is queued for the author rather than lost, and Sakuban's text still wins on disk, see [[03-execution#incoming|Changes queued from outside]].
+`.sakuban/` contains its own ignore file so nothing in it is ever staged. A chapter's new text is written to a hidden file beside it, which then takes its place in one step, so a reader never sees half a chapter. Changes to the specification folder made by the engine take turns: a write is accepted only if the chapter is still what the author saw. A program outside Sakuban can still write between that check and that step; what it wrote is queued for the author rather than lost, and Sakuban's text still wins on disk, see [[03-execution#incoming|Changes queued from outside]].
 
 The queue of changes from programs is kept in the author's folder, never inside the workspace: one file per entry, written under a temporary name and renamed into place, so a program queues whether or not the app is running and a reader never sees half an entry. It holds at most 200 entries and 2 MiB per text, and an unreadable or malformed entry is ignored rather than breaking the queue. The decisions on those entries live beside them and are written atomically.
 
@@ -181,7 +181,7 @@ The engine watches the specification folder, the queue and the state of the repo
 | Event | When |
 | --- | --- |
 | `Files` | Chapters changed or were removed on disk, by anyone. Carries the changed files, the git state and whether runs can start. |
-| `Git` | The branch, head or set of uncommitted chapters changed, or whether runs can start did: a repository was made, a first commit was made, a merge or rebase began or ended. Carries the git state and whether runs can start, with the reason when they cannot. |
+| `Git` | The branch, head or set of uncommitted chapters changed, or whether runs can start did: a repository was made, a first commit was made, a merge, rebase, cherry-pick or revert began or ended. Carries the git state and whether runs can start, with the reason when they cannot. |
 | `Run` | A run was created or changed. Carries the run. |
 | `RunRemoved` | A run was deleted. |
 | `RunEvent` | A line was appended to a run's log. |
@@ -209,7 +209,7 @@ It is told of changes by the file system and looks again 80 milliseconds after t
 | `RunProposals` | Each specification file the run changed, as it was where the run started and as the run left it. |
 | `DecideProposal` | Record that a proposal was accepted or declined, or forget the decision. |
 | `RemoveWorktree` | Remove the worktree, and an isolated run's container volume or sandbox; keep the branch. |
-| `DeleteRun` | Remove the worktree, the isolated copy, the branch and the record. |
+| `DeleteRun` | Remove the worktree, the isolated copy, the branch and the record, or only the record while another run shares the rest. |
 
 While another program manages the workspace's runs, every request here that starts or changes a run is refused with the reason.
 

@@ -43,7 +43,7 @@ cargo run -- /path/to/project    # the app in a window, on that project
 cargo run -- .                   # on this repository's own spec/
 ```
 
-The project needs a `spec/` folder of markdown files; Sakuban offers to create the first chapter if there is none. Started without a folder, the app opens the project that was open last. Another project is opened with File → Open Folder, by dropping its folder on the window, or by naming it in a second start. On Linux there is a File menu only where the desktop shows a global menu, as KDE Plasma can.
+The project needs a `spec/` folder of markdown files; Sakuban offers to create the first chapter if there is none. Started without a folder, the app opens the project that was open last. Another project is opened with File → Open Folder, by dropping its folder on the window, or by naming it in a second start. On Linux there is a File menu only where the desktop shows a global menu, as KDE Plasma can; elsewhere the Files button in the header opens a folder.
 
 It has been run on macOS on Apple silicon and on Ubuntu 22.04 on arm64. No x86_64 build has been run, and the package names for Fedora and Arch have not been tried.
 
@@ -61,7 +61,7 @@ docker build -t sakuban-linux:22.04 packaging/linux
 docker run --rm -v "$PWD":/work sakuban-linux:22.04 cargo xtask bundle
 ```
 
-An app built this way is not signed for distribution: on macOS it is signed ad hoc, which is enough for the machine it was built on, and the names of the `.zip` and the `.dmg` end in `-unsigned`. How the app is put together, and how a release is made, is in [`spec/06-desktop.md`](spec/06-desktop.md).
+An app built this way is not signed for distribution: on macOS it is signed ad hoc, which is enough for the machine it was built on, and the names of the `.zip` and the `.dmg` end in `-unsigned`. Every package carries the licences of the libraries, typefaces and icons in it. How the app is put together, and how a release is made, is in [`spec/06-desktop.md`](spec/06-desktop.md).
 
 ### In a browser
 
@@ -121,7 +121,7 @@ sakuban context 03-execution#runs --chain     # a section and everything beneath
 sakuban propose 03-execution.md draft.md      # queue a changed chapter for your review; never writes it
 ```
 
-Both commands work on the project in the current folder, or on the one named with `--root <folder>`. The Linux packages install `sakuban` on the `PATH`. On macOS it is inside the app: `Sakuban.app/Contents/MacOS/sakuban context <ref>`. From this repository it is `cargo run -q -- context <ref>`.
+Both commands work on the project in the current folder, or on the one named with `--root <folder>`. The `.deb` and the `.rpm` install `sakuban` on the `PATH`. On macOS it is inside the app: `Sakuban.app/Contents/MacOS/sakuban context <ref>`. From this repository it is `cargo run -q -- context <ref>`.
 
 ## Develop
 

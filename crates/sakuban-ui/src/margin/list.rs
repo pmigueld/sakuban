@@ -31,7 +31,7 @@ fn item(l: L, s: &AppState, r: &Run, i: usize, cover: bool) -> El {
         more.push(
             row()
                 .gap(5.)
-                .child(crate::runs::lines_changed(l, l.text.code_small, o.added, o.removed))
+                .child(crate::runs::lines_changed(l, l.text.code_small, l.color.ink_3, o.added, o.removed))
                 .child(note(l, format!("in {}", store::plural(o.files.len(), "file")))),
         );
         if !o.spec_files.is_empty() {

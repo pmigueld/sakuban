@@ -275,7 +275,7 @@ fn run_card(state: &AppState, look: &'static Look, run: &Run, most: &TokenCounts
         .on_press(move |state: &mut AppState, tx: &mut Tx| store::open_run(state, tx, Some(&id)));
     let measured = match &run.outcome {
         Some(outcome) => row()
-            .child(lines_changed(look, look.text.code, outcome.added, outcome.removed))
+            .child(lines_changed(look, look.text.code, c.ink_3, outcome.added, outcome.removed))
             .child(text(format!(" in {}", store::plural(outcome.files.len(), "file"))).font(look.text.code).color(c.ink_3)),
         None => text("Changes not measured yet").font(look.text.small).color(c.ink_3),
     };

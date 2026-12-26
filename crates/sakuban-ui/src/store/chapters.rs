@@ -61,10 +61,14 @@ pub(crate) fn write_chapter(
 
 pub(crate) fn write_new_file(state: &mut AppState, path: String, content: String, then: impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static) {
     let request = Request::WriteFile { path: path.clone(), content, base_hash: None };
+    state.moving.push(ChapterMove::new_file(&path));
     state.call(request, move |state, tx, result| {
+        let told = ChapterMove::answered(state, "", &path).is_some_and(|moving| moving.seen.contains(&path));
         let outcome = match result {
             Ok(Reply::File(file)) => {
-                apply_files(state, tx, vec![file], &[]);
+                if !told {
+                    apply_files(state, tx, vec![file], &[]);
+                }
                 show_first_section(state, tx, &chapter_key_of(&path));
                 SaveOutcome::Saved
             }
@@ -131,7 +135,7 @@ fn rename_settled(state: &mut AppState, key: &str, mut target: String) {
     }
     state.moving.push(ChapterMove::of(&chapter, &target));
     state.call(Request::RenameFile { from: chapter.path.clone(), to: target.clone() }, move |state, tx, result| {
-        let moved = state.moving.iter().position(|moving| moving.from == chapter.path && moving.to == target).map(|at| state.moving.remove(at));
+        let moved = ChapterMove::answered(state, &chapter.path, &target);
         renamed(state, tx, &chapter.path, moved, result);
     });
 }
@@ -180,8 +184,7 @@ pub fn delete_chapter(state: &mut AppState, tx: &mut Tx, key: &str) {
     let Some(chapter) = state.spec.chapter(key).cloned() else { return };
     state.moving.push(ChapterMove::of(&chapter, ""));
     state.call(Request::DeleteFile { path: chapter.path.clone(), base_hash: chapter.hash.clone() }, move |state, tx, result| {
-        let seen =
-            state.moving.iter().position(|m| m.from == chapter.path && m.to.is_empty()).is_some_and(|i| state.moving.remove(i).seen.contains(&chapter.path));
+        let seen = ChapterMove::answered(state, &chapter.path, "").is_some_and(|moving| moving.seen.contains(&chapter.path));
         match result {
             Ok(_) if seen => {}
             Ok(_) => apply_files(state, tx, Vec::new(), std::slice::from_ref(&chapter.path)),

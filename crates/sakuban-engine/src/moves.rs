@@ -1,4 +1,4 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::path::Path;
@@ -119,9 +119,7 @@ mod at {
             Ok(unsafe { File::from_raw_fd(fd) })
         }
         pub(crate) fn kind(&self, of: &OsStr) -> io::Result<Kind> {
-            let mut info = std::mem::MaybeUninit::<libc::stat>::uninit();
-            done(unsafe { libc::fstatat(self.handle.as_raw_fd(), name(of)?.as_ptr(), info.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) })?;
-            Ok(match unsafe { info.assume_init() }.st_mode & libc::S_IFMT {
+            Ok(match self.look(of)?.st_mode & libc::S_IFMT {
                 libc::S_IFREG => Kind::File,
                 libc::S_IFLNK => Kind::Link,
                 _ => Kind::Other,
@@ -152,9 +150,19 @@ mod at {
             done(unsafe { libc::renameat(self.handle.as_raw_fd(), name(from)?.as_ptr(), other.handle.as_raw_fd(), name(to)?.as_ptr()) }).map(drop)
         }
 
-        pub(crate) fn link(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
-            let folder = self.handle.as_raw_fd();
-            done(unsafe { libc::linkat(folder, name(from)?.as_ptr(), folder, name(to)?.as_ptr(), 0) }).map(drop)
+        pub(crate) fn link(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
+            done(unsafe { libc::linkat(self.handle.as_raw_fd(), name(from)?.as_ptr(), other.handle.as_raw_fd(), name(to)?.as_ptr(), 0) }).map(drop)
+        }
+
+        pub(super) fn are_one(&self, a: &OsStr, other: &Self, b: &OsStr) -> io::Result<bool> {
+            let (a, b) = (self.look(a)?, other.look(b)?);
+            Ok((a.st_dev, a.st_ino) == (b.st_dev, b.st_ino))
+        }
+
+        fn look(&self, of: &OsStr) -> io::Result<libc::stat> {
+            let mut info = std::mem::MaybeUninit::<libc::stat>::uninit();
+            done(unsafe { libc::fstatat(self.handle.as_raw_fd(), name(of)?.as_ptr(), info.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) })?;
+            Ok(unsafe { info.assume_init() })
         }
 
         pub(crate) fn exchange(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
@@ -226,8 +234,12 @@ impl Folder {
         fs::rename(self.join(from), other.join(to))
     }
 
-    pub(crate) fn link(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
-        fs::hard_link(self.join(from), self.join(to))
+    pub(crate) fn link(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
+        fs::hard_link(self.join(from), other.join(to))
+    }
+
+    fn are_one(&self, _: &OsStr, _: &Self, _: &OsStr) -> io::Result<bool> {
+        Ok(true)
     }
 
     pub(crate) fn exchange(&self, _: &OsStr, _: &OsStr) -> io::Result<()> {
@@ -253,20 +265,41 @@ impl Folder {
     }
 
     pub(crate) fn move_to(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
-        match self.move_exclusively(from, other, to) {
-            Err(error) if is_unsupported(&error) => self.move_to_claimed(from, other, to),
-            done => done,
+        let ways = [Self::move_exclusively, Self::move_by_link, Self::move_to_claimed];
+        let mut done = Err(ErrorKind::Unsupported.into());
+        for way in ways {
+            done = way(self, from, other, to);
+            if !matches!(&done, Err(error) if is_unsupported(error)) {
+                break;
+            }
         }
+        done
+    }
+
+    fn move_by_link(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
+        self.link(from, other, to)?;
+        self.leave(from, other, to)
+    }
+
+    fn leave(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
+        let aside = OsString::from(passing_name("", "sakuban-moved"));
+        match self.rename(from, &aside) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            moved => moved?,
+        }
+        if self.are_one(&aside, other, to).unwrap_or(false) || self.link(&aside, self, from).is_ok() {
+            return self.remove(&aside);
+        }
+        Ok(())
     }
 
     fn move_to_claimed(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
         self.kind(from)?;
         drop(other.create(to)?);
-        self.move_over(from, other, to).inspect_err(|_| {
-            if other.reader(to).and_then(|file| file.metadata()).is_ok_and(|info| info.len() == 0) {
-                let _ = other.remove(to);
-            }
-        })
+        if other.reader(to)?.metadata()?.len() > 0 {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        self.move_over(from, other, to)
     }
 }
 
@@ -283,7 +316,7 @@ mod tests {
     use super::*;
 
     type Way = fn(&Folder, &OsStr, &Folder, &OsStr) -> io::Result<()>;
-    const WAYS: [Way; 2] = [Folder::move_to, Folder::move_to_claimed];
+    const WAYS: [Way; 3] = [Folder::move_to, Folder::move_by_link, Folder::move_to_claimed];
 
     fn in_a_folder(test: impl Fn(Way, &Folder)) {
         for way in WAYS {
@@ -295,7 +328,8 @@ mod tests {
     }
 
     fn names(folder: &Folder) -> Vec<String> {
-        let mut names: Vec<_> = fs::read_dir(&folder.path).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        let names = fs::read_dir(&folder.path).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<_> = names.filter(|name| !name.starts_with("._")).collect();
         names.sort();
         names
     }
@@ -344,6 +378,21 @@ mod tests {
             write(&there, "to", "");
             assert_eq!(go(folder, "from".as_ref(), &there, "to".as_ref()).unwrap_err().kind(), ErrorKind::AlreadyExists);
             assert_eq!((folder.read("from".as_ref()).unwrap().as_str(), names(&there)), ("mine", vec!["to".to_owned()]));
+        });
+    }
+
+    #[test]
+    fn a_text_that_took_the_name_of_a_moved_one_stays_there() {
+        in_a_folder(|_, folder| {
+            let [from, to] = ["from", "to"].map(OsStr::new);
+            write(folder, "from", "mine");
+            folder.move_by_link(from, folder, to).unwrap();
+            assert_eq!((names(folder), folder.read(to).unwrap().as_str()), (vec!["to".to_owned()], "mine"));
+            write(folder, "new", "theirs");
+            folder.rename(OsStr::new("new"), from).unwrap();
+            folder.leave(from, folder, to).unwrap();
+            assert_eq!([from, to].map(|name| folder.read(name).unwrap()), ["theirs", "mine"]);
+            assert_eq!(names(folder), ["from", "to"]);
         });
     }
 

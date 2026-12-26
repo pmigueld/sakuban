@@ -6,7 +6,7 @@ Each agent has one isolation mode, set only in the author's settings (ADR 0003):
 
 **No program of the author's runs on the agent's content.** When git on the machine checks out an isolated run's commits without the author asking (landing them in the worktree, making the sandbox's staging copy), every filter driver git can find is emptied and marked optional, submodule recursion is off, and the file-system monitor is off (`checkout_guards`). A commit can select any configured filter driver by name in a `.gitattributes`, and a submodule's address comes from the commit too. The drivers are listed in the folder the command runs in, so the list is the one that command would read. A driver whose name cannot be written as a `-c` option stops the checkout. Applying a run's work to the author's own checkout is different: the author asks for it, so their filters stay, and a Git LFS repository needs them.
 
-**Places are named from the run's id and nothing else**, named before they are made, and kept on the record. A program that stops half-way, or another one that finds the run queued, can then remove whatever was made. A stored name is checked before any command uses it. The docker and sbx programs get only the environment they need to find their own settings and daemon.
+**Places are named from the run's id and nothing else**, named before they are made, and kept on the record and in the run's private marker, which is the one believed (ADR 0031). A program that stops half-way, or another one that finds the run queued, can then remove whatever was made. A stored name is checked before any command uses it. The docker and sbx commands Sakuban runs itself get only the environment they need to find their own settings and daemon. The command that carries an agent is started with the author's environment, like every agent.
 
 **Containers.**
 
@@ -15,7 +15,7 @@ Each agent has one isolation mode, set only in the author's settings (ADR 0003):
 - A volume is used only if its clone's HEAD contains the run's base commit. HEAD, not the branch, because the agent may have switched branches and HEAD is what comes out. A missing volume is refused before anything starts, because Docker would make it, empty, and an agent resuming its conversation would find none of the run's work.
 - Only Docker's own "no such" counts as gone. A timeout, a refused socket or any other failure is unanswered, not absent.
 - Collecting removes the container first, which stops whatever the agent left running. Then what the agent left uncommitted is committed in a fresh container on the same volume, and the head comes out as a bundle. Whether the volume exists is asked only once nothing of the run is running, because Docker makes a volume named on a container's command line if it is gone.
-- The agent itself starts on the machine in an empty folder of its own, with the extension and the container named on its command line.
+- The agent itself starts on the machine in an empty folder of its own, with the extension named on its command line and the container in its environment (`SAKUBAN_TOOLS_CONTAINER`).
 
 **Sandboxes.**
 
@@ -28,7 +28,7 @@ Each agent has one isolation mode, set only in the author's settings (ADR 0003):
 
 - Making a place can take a while (pulling an image, making a sandbox). The run waits in `Preparing` (ADR 0006), where a cancel is held until making settles, and the request that started it is answered meanwhile. A failed make removes whatever was made; if that fails too, the record keeps the place so removing the run tries again.
 - A program that was closed, or lost the workspace to another, while a place was being readied never starts the agent: nothing would follow it. What was started of the place is stopped.
-- Closing waits for places being made, launches being readied and runs being collected or removed (ADR 0005).
+- Closing waits for places being made, launches being readied and runs being collected, removed or deleted (ADR 0029).
 - A continuation shares its parent's place. It waits for a bring-out of its parent to finish, and collecting at its end brings the parent's work out too. A run is never continued where its work is not, nor where its agent is now set to run with a different boundary.
 - When the work cannot be brought out, the run never shows as succeeded and the branch's old head is not its outcome. The agent's own ending is kept, and a later bring-out that works restores it. "Bring the work out again" exists for a run nothing else can collect: no saved session, no agent to resume, and no started continuation holding the place.
 - A place is removed before anything else of the run. Removal throws unless the place is confirmed gone, and the record keeps naming it until then: without the docker program, or with a check that fails, a dropped record would be the last pointer to a volume or sandbox that may still be there. A sandbox's staging copy goes only once the sandbox is confirmed gone, never while the sandbox is the only place holding the work. An isolated run that never started has nothing in its place, so the place goes; a continuation's place is its parent's and stays.

@@ -414,6 +414,7 @@ fn changes(l: L, s: &AppState, r: &Arc<Run>, may_apply: bool) -> El {
         row().center_y().gap(5.).child(note(l, format!("{} since", store::plural(o.commits.len(), "commit")))).child(code(l, base)).child(runs::lines_changed(
             l,
             l.text.code_small,
+            l.color.ink_3,
             o.added,
             o.removed,
         )),
@@ -455,6 +456,7 @@ fn file(l: L, s: &AppState, r: &Run, scope: DiffScope, f: &FileChange) -> El {
     };
     let help = f.old_path.as_ref().map_or_else(|| f.path.clone(), |old| format!("{old} → {}", f.path));
     let small = TextStyle { size: 11., line_height: 17., ..l.text.code };
+    let faint = if open { c.ink_2 } else { c.ink_3 };
     let head = pair()
         .key(&key)
         .role("button")
@@ -466,8 +468,8 @@ fn file(l: L, s: &AppState, r: &Run, scope: DiffScope, f: &FileChange) -> El {
         .radius(l.radius.control)
         .on_press(move |s: &mut AppState, _: &mut Tx| s.margin_ui.detail.open_file = next.clone())
         .child(text(&f.path).font(TextStyle { size: 11.5, ..small }).color(c.ink).truncate_middle().help(help).grow(1.).shrink().min_w(0.))
-        .child(if f.binary { note(l, "binary") } else { runs::lines_changed(l, small, f.added, f.removed) })
-        .child(note(l, word).w(56.).align(rune::Align::End));
+        .child(if f.binary { note(l, "binary").color(faint) } else { runs::lines_changed(l, small, faint, f.added, f.removed) })
+        .child(note(l, word).color(faint).w(56.).align(rune::Align::End));
     let head = if open { head.fill(c.quiet_active) } else { head.hover_fill(c.quiet_hover) };
     col().w_full().pb(4.).child(head).children(open.then(|| runs::run_file_diff(l, &format!("{key}-diff"), &s.margin_ui.detail.diffs, &of)))
 }

@@ -10,7 +10,7 @@ The interface was a React page in a web view, with a server behind it. It is now
 
 - Nothing is given by a browser any more. Menus, scroll bars, popovers, tooltips, the caret in a text field and the typefaces are Rune's or ours, and their faults are ours to find.
 - The browser's own search does not find text in the web editor, because the page is a drawing. The interface has a search of its own.
-- On Linux the menu is offered to the desktop's global menu. Where the desktop has none, the app has no menu.
+- On Linux the menu is offered to the desktop's global menu. Where the desktop has none, the app has no menu bar, and the header has a Files button to open another folder with (`shell/top_bar.rs`).
 - Rune is young and has no release (ADR 0035). A fault in it has to be worked around here until a commit without it is taken, as in ADR 0030.
 - Rust takes longer to build than a page takes to reload.
 

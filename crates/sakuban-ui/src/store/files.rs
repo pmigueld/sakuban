@@ -33,6 +33,15 @@ impl ChapterMove {
         Self { seen: HashSet::new(), from: chapter.path.clone(), to: to.into(), sections }
     }
 
+    pub fn new_file(path: &str) -> Self {
+        Self { seen: HashSet::new(), from: String::new(), to: path.into(), sections: Vec::new() }
+    }
+
+    pub fn answered(state: &mut AppState, from: &str, to: &str) -> Option<Self> {
+        let at = state.moving.iter().position(|moving| moving.from == from && moving.to == to)?;
+        Some(state.moving.remove(at))
+    }
+
     fn renames(&self, files: &[SpecFile]) -> Renames {
         let there = |path: &String| files.iter().any(|file| file.path == *path);
         if there(&self.from) || !there(&self.to) {

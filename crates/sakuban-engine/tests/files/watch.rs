@@ -685,10 +685,12 @@ fn the_child_whose_git_cannot_be_run() {
 }
 
 #[test]
-fn review_even_identical_recreation_supersedes_delete() {
+fn what_another_program_does_right_after_a_change_of_the_author_is_told() {
     let ws = Workspace::new();
     let watcher = opened(&ws);
-    watcher.after_removal("01-intro.md");
+    watcher.expect_news_of(["01-intro.md", "03-made.md"]);
     watcher.flush().unwrap();
-    assert_eq!(files_event(&ws.take_events()), (vec!["01-intro.md"], vec![]));
+    assert_eq!(files_event(&ws.take_events()), (vec!["01-intro.md"], vec!["03-made.md"]));
+    watcher.flush().unwrap();
+    assert_eq!(ws.take_events(), []);
 }

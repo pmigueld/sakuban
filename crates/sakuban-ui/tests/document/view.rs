@@ -147,6 +147,21 @@ fn the_selection_marks_what_stands_above_it_and_what_lies_beneath() {
 }
 
 #[test]
+fn the_line_beside_a_section_is_thicker_while_the_section_is_edited() {
+    let mut page = engine();
+    let wide = |page: &Page, rail: &str| {
+        let ends = format!("/{rail}");
+        page.app.elements().into_iter().find(|element| element.path.ends_with(&ends)).map(|element| element.rect[2])
+    };
+    select(&mut page, "01-engine#runs");
+    assert_eq!((wide(&page, "rail-selected"), wide(&page, "rail-editing")), (Some(2.0), None));
+    page.act(|state, tx| store::start_editing(state, tx, "01-engine#runs"));
+    assert_eq!((wide(&page, "rail-selected"), wide(&page, "rail-editing")), (None, Some(3.0)));
+    select(&mut page, "01-engine#limits");
+    assert_eq!((wide(&page, "rail-selected"), wide(&page, "rail-editing")), (Some(2.0), None));
+}
+
+#[test]
 fn highlighting_dims_every_section_outside_the_context() {
     let mut page = engine();
     select(&mut page, "01-engine#usage");

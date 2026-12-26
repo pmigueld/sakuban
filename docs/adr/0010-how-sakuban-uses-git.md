@@ -22,6 +22,7 @@ The specification's history is its git history: commits touching a chapter, the 
 - A worktree's `index.lock` is the index lock in the git directory that `repo_info` already reported, so counting leftovers no longer asks `rev-parse --git-path index.lock`. `GIT_INDEX_FILE` is only set for the snapshot's own temporary index, never for the worktree.
 - A diff's files and their line counts come from `git diff --raw -z --numstat -z`. The raw records carry the same status letters `--name-status` prints, renames and type changes included, and the numstat records follow in the same run. The numstat line is split at its first two tabs only, so a path holding a tab keeps its name and counts.
 - The watcher's own question, which branch, which commit and which chapters are uncommitted, is one `status --porcelain=v2 -z --branch`.
+- Where a worktree is, which repository it belongs to, its commit and its branch come from one `rev-parse --show-toplevel --git-common-dir --absolute-git-dir HEAD^{commit} --symbolic-full-name HEAD` (`runs/checkout.rs`). With a ref named `HEAD` it prints no name, and `symbolic-ref --quiet HEAD` is asked.
 
 What one call cannot collapse stays one process per real question: `status`, `diff`, `log`, `merge-base`, `ls-tree`, `cat-file --batch` (already batched), and the writes. Reading a repository from a cached path now costs one process (two on an unborn branch, where the fallback asks again), down from two or three.
 

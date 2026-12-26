@@ -505,6 +505,30 @@ fn a_run_is_not_continued_on_a_branch_that_is_not_its_own() {
 }
 
 #[test]
+fn runs_work_in_a_repository_with_a_ref_named_head() {
+    for name in ["refs/tags/HEAD", "refs/heads/HEAD"] {
+        let bench = Bench::scripts(json!({ "check": shell("echo x > junk.txt; git checkout -q --detach") }));
+        let runs = bench.engine();
+        let before = runs.settled(&runs.one("ok").id);
+        bench.git(&["update-ref", name, "HEAD"]);
+        let run = runs.settled(&runs.one("ok").id);
+        assert_eq!((run.status, run.error.as_deref()), (RunStatus::Succeeded, None));
+        assert_eq!(run.check.as_ref().unwrap().error, None);
+        assert_eq!(git(tree(&run), &["symbolic-ref", "HEAD"]), format!("refs/heads/{}", branch(&run)));
+        git(tree(&run), &["checkout", "-q", "--detach"]);
+        write(&tree(&run).join("note.txt"), "never committed\n");
+        let told = wait("the run to be let go", || runs.remove_worktree(&run.id).err().filter(|error| !error.to_string().contains("check")));
+        assert!(told.to_string().contains("no branch"), "{told}");
+        git(tree(&run), &["symbolic-ref", "HEAD", &format!("refs/heads/{}", branch(&run))]);
+        for run in [&before, &run] {
+            assert!(runs.remove_worktree(&run.id).unwrap().worktree_removed);
+            runs.delete_run(&run.id).unwrap();
+        }
+        assert_eq!(bench.git(&["branch", "--list", "sakuban/*"]), "");
+    }
+}
+
+#[test]
 fn a_run_of_an_earlier_version_is_shown_continued_and_removed() {
     let (bench, places, runs) = places::plain();
     let run = runs.done(&places::start(&runs).id);

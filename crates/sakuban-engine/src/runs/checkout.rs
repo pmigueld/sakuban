@@ -65,8 +65,12 @@ fn seen_by_git(worktree: &Path) -> Fallible<Option<Seen>> {
         return Ok(None);
     }
     let text = said.text();
-    let [top, common, registered, commit, name] = text.lines().collect::<Vec<_>>()[..] else { return Ok(None) };
-    let head = Head { branch: local(name), commit: Some(commit.to_owned()) };
+    let (top, common, registered, commit, name) = match text.lines().collect::<Vec<_>>()[..] {
+        [top, common, registered, commit, name] => (top, common, registered, commit, name.to_owned()),
+        [top, common, registered, commit] => (top, common, registered, commit, git(worktree, &["symbolic-ref", "--quiet", "HEAD"], &NOTHING)?.text()),
+        _ => return Ok(None),
+    };
+    let head = Head { branch: local(name.trim_end()), commit: Some(commit.to_owned()) };
     Ok(Some(Seen { top: top.into(), common: worktree.join(common), registered: registered.into(), head }))
 }
 

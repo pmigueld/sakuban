@@ -2,7 +2,7 @@ use rune::Tx;
 use sakuban_core::{section_source, split_ref};
 
 use super::edit_session::{EditSession, Editing, Kept};
-use super::editing::show_editor;
+use super::editing::{show_editor, source_of};
 use super::notices::notify;
 use super::section_draft::{SectionDraft, draft_source, first_chapter_source, open_section};
 use super::selection::{select_now, show_layout};
@@ -96,6 +96,9 @@ fn same_text(one: &str, other: &str) -> bool {
 
 fn place_of(state: &AppState, unsaved: &UnsavedDraft) -> Place {
     let UnsavedDraft { what, source, draft } = unsaved;
+    if what.chapter_key().is_some_and(|key| state.two_files_of(&key).is_some()) {
+        return Place::Changed;
+    }
     match what {
         Editing::FirstCard => {
             let written = first_chapter_source(draft);
@@ -111,11 +114,11 @@ fn place_of(state: &AppState, unsaved: &UnsavedDraft) -> Place {
             let key = split_ref(reference).0;
             let opened = open_section(source);
             let written = draft_source(&opened, draft);
-            let now = state.spec.section(reference).zip(state.spec.chapter(&key)).map(|(section, chapter)| section_source(chapter, section));
+            let now = source_of(state, reference);
             let is_written = |chapter: &sakuban_core::Chapter| chapter.sections.iter().any(|section| same_text(&section_source(chapter, section), &written));
             if state.spec.chapter(&key).is_some_and(|chapter| is_written(chapter)) {
                 Place::Saved
-            } else if now.as_deref() == Some(source) && state.two_files_of(&key).is_none() {
+            } else if now.as_deref() == Some(source) {
                 Place::AsItWas { opened: opened.draft }
             } else {
                 Place::Changed
@@ -123,9 +126,7 @@ fn place_of(state: &AppState, unsaved: &UnsavedDraft) -> Place {
         }
         Editing::Chapter { key, base_hash } => match state.spec.chapter(key) {
             Some(chapter) if same_text(&chapter.content, &draft.body) => Place::Saved,
-            Some(chapter) if chapter.hash == *base_hash && state.two_files_of(key).is_none() => {
-                Place::AsItWas { opened: SectionDraft { title: String::new(), body: chapter.content.to_string() } }
-            }
+            Some(chapter) if chapter.hash == *base_hash => Place::AsItWas { opened: SectionDraft { title: String::new(), body: chapter.content.to_string() } },
             _ => Place::Changed,
         },
     }

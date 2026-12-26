@@ -137,7 +137,7 @@ pub fn reorder_section(state: &mut AppState, tx: &mut Tx, reference: &str, direc
 
 fn here<'a>(state: &'a AppState, reference: &str) -> Option<(&'a Chapter, &'a Section)> {
     let section = state.spec.section(reference)?;
-    Some((state.spec.chapter(&section.chapter_key)?, section))
+    Some((state.spec.chapter_of(section)?, section))
 }
 
 pub fn shift_level(state: &mut AppState, tx: &mut Tx, reference: &str, delta: i8) {

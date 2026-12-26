@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::edit::{MoveDirection, Placement, Refusal, relocation_plan};
 use crate::types::*;
@@ -180,12 +181,12 @@ pub fn preview_drop(spec: &SpecWorkspace, reference: &str, target_ref: &str, pla
     let (Some(section), Some(target)) = (spec.section(reference), spec.section(target_ref)) else {
         return DropPreview::Gone;
     };
-    if section.chapter_key != target.chapter_key {
-        return DropPreview::OtherChapter;
-    }
-    let Some(chapter) = spec.chapter(&section.chapter_key) else {
+    let (Some(chapter), Some(other)) = (spec.chapter_of(section), spec.chapter_of(target)) else {
         return DropPreview::Gone;
     };
+    if !Arc::ptr_eq(chapter, other) {
+        return DropPreview::OtherChapter;
+    }
     match relocation_plan(chapter, section, target, placement) {
         Err(refusal) => DropPreview::Refused(refusal),
         Ok(plan) => DropPreview::Allowed {

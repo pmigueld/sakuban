@@ -35,10 +35,9 @@ pub fn start_editing(state: &mut AppState, tx: &mut Tx, reference: &str) {
     open(state, tx, Editing::Section { reference: reference.into() }, open_section(&source).draft, source);
 }
 
-fn source_of(state: &AppState, reference: &str) -> Option<String> {
+pub(crate) fn source_of(state: &AppState, reference: &str) -> Option<String> {
     let section = state.spec.section(reference)?;
-    let chapter = state.spec.chapter(&section.chapter_key)?;
-    Some(section_source(chapter, section))
+    Some(section_source(state.spec.chapter_of(section)?, section))
 }
 
 pub fn open_first_card(state: &mut AppState, tx: &mut Tx) {

@@ -91,6 +91,49 @@ fn text_whose_section_changed_or_went_is_saved_as_a_new_chapter() {
     }
 }
 
+fn of_section(reference: &str, source: &str, body: &str) -> KeptDraft {
+    let what = Editing::Section { reference: reference.into() };
+    KeptDraft { id: "a".into(), unsaved: UnsavedDraft { what, source: source.into(), draft: draft("X", body) } }
+}
+
+#[test]
+fn text_for_a_chapter_that_two_files_could_be_is_offered_on_its_own() {
+    let both = [("a.MD", "\n\n# X\n\nOne."), ("a.md", "# Y")];
+    let apart = |files: &[(&str, &str)], kept: KeptDraft| {
+        let typed = kept.unsaved.draft.body.clone();
+        let mut desk = opened(files, vec![kept]);
+        assert_eq!((body(&desk), desk.state.orphaned_draft(), desk.fake.forgotten().len()), (Some(typed.as_str()), Some(PLACE_CHANGED), 0));
+        desk.act(store::save_as_chapter);
+        assert_eq!((desk.state.editing.is_none(), desk.fake.forgotten().len()), (true, 1));
+        for (path, text) in files {
+            assert_eq!(desk.fake.on_disk(path).as_deref(), Some(*text));
+        }
+    };
+    for files in [both, [both[1], both[0]], [("a.MD", "\n\n# X\n\nOne."), ("a.md", "# X")], [("a.MD", "# X\n\nTyped."), ("a.md", "# X\n\nTyped.")]] {
+        apart(&files, of_section("a#x", "# X\n\nOne.", "Typed."));
+        apart(&files, of_section("a#gone", "# X\n\nOne.", "Typed."));
+        let what = Editing::Chapter { key: "a".into(), base_hash: hash_text(files[1].1) };
+        for text in ["# X\n\nTyped.", files[0].1, files[1].1] {
+            apart(&files, KeptDraft { id: "a".into(), unsaved: UnsavedDraft { what: what.clone(), source: String::new(), draft: draft("", text) } });
+        }
+    }
+}
+
+#[test]
+fn a_copy_that_makes_no_sense_never_keeps_the_folder_from_opening() {
+    for files in [&[][..], &[("01-doc.md", DOC)], &[("a.MD", "\n\n# X"), ("a.md", "# Y")], &[("a.md", "")]] {
+        for (reference, source) in [("", ""), ("#", "\n\n"), ("a", "text"), ("a#", "\r\n\r\n"), ("a#x", "######"), ("01-doc#runs#runs", "## Runs")] {
+            let desk = opened(files, vec![of_section(reference, source, "Typed.\n\n")]);
+            assert_eq!((body(&desk), desk.state.orphaned_draft()), (Some("Typed.\n\n"), Some(PLACE_CHANGED)), "{reference:?}");
+        }
+        for key in ["", "#", "a", "01-doc"] {
+            let what = Editing::Chapter { key: key.into(), base_hash: String::new() };
+            let desk = opened(files, vec![KeptDraft { id: "a".into(), unsaved: UnsavedDraft { what, source: String::new(), draft: draft("", "Typed.") } }]);
+            assert_eq!((body(&desk), desk.state.orphaned_draft()), (Some("Typed."), Some(PLACE_CHANGED)), "{key:?}");
+        }
+    }
+}
+
 #[test]
 fn a_whole_chapter_goes_back_to_its_place_only_while_the_file_is_as_it_was() {
     let mut desk = opened(&[("01-doc.md", DOC)], vec![raw("a", DOC, "# One\n\nAll new.\n")]);

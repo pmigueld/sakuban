@@ -171,6 +171,29 @@ fn history_with_colliding_keys() {
     assert!(says(&w, "Show every commit to a.MD"));
 }
 #[test]
+fn every_view_shows_a_folder_in_which_two_files_are_one_chapter() {
+    let texts = ["\n\n# X\n\n## In\n\nOne. [[#y]]", "# Y", "# X\n\nTwo.\n\n### In\n\n# In"];
+    for (first, second) in [(0, 1), (1, 0), (0, 2), (2, 0), (2, 2)].map(|(first, second)| (texts[first], texts[second])) {
+        for reference in ["a#x", "a#in"] {
+            let mut w = Window::with(&[("a.MD", first), ("a.md", second)]);
+            w.act(|s, t| {
+                s.git = Some(Default::default());
+                store::select(s, t, Some(reference).filter(|reference| s.spec.section(reference).is_some()), true);
+                store::open_margin(s, t, None);
+            });
+            for layout in [sakuban_ui::state::Layout::Columns, sakuban_ui::state::Layout::Page] {
+                w.act(|s, t| store::set_layout(s, t, layout));
+                for tab in [MarginTab::Runs, MarginTab::Context, MarginTab::History, MarginTab::Links] {
+                    w.act(|s, t| store::set_margin_tab(s, t, tab));
+                }
+                w.act(|s, t| store::start_editing(s, t, reference));
+                w.act(|s, t| store::open_raw_chapter(s, t, Some("a")));
+                assert!(w.app.state.editing.is_none());
+            }
+        }
+    }
+}
+#[test]
 fn browser_has_no_run_button() {
     let mut w = opened(Fake::browser(FILES));
     for layout in [sakuban_ui::state::Layout::Columns, sakuban_ui::state::Layout::Page] {

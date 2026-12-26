@@ -8,7 +8,7 @@ use rune::{
 };
 use sakuban_core::{DropPreview, Section};
 
-use super::align::{AlignEffect, AlignEvent, Goal, Motion, Sight, Span};
+use super::align::{AlignEffect, AlignEvent, Motion, Sight, Span};
 use super::card::{self, Shown};
 use super::gesture::{Aim, Gesture, Grip};
 use super::moves;
@@ -37,7 +37,7 @@ pub fn column_width(canvas: f32) -> f32 {
 
 struct Plan {
     version: u64,
-    goals: Vec<Option<(Goal, f32)>>,
+    goals: super::scene::Goals,
     left: Option<f32>,
 }
 
@@ -273,7 +273,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>, look: &'static Look) -> El 
     let columns: Vec<El> = columns.collect();
     let plan = Plan {
         version: version(state, &scene, [canvas_width, canvas_height]),
-        goals: scene.lanes.iter().map(|lane| scene.goal(lane)).collect(),
+        goals: scene.goals.clone(),
         left: scene.selected_depth().map(|depth| depth as f32 * width),
     };
     let marker = el()

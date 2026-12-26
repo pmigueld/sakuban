@@ -109,10 +109,6 @@ fn reconnecting(look: &'static Look) -> El {
 }
 
 fn open_active_run(state: &mut AppState, tx: &mut Tx, run: &ActiveRun) {
-    if state.spec.section(&run.section_ref).is_some() {
-        store::select(state, tx, Some(&run.section_ref), true);
-    }
-    store::open_margin(state, tx, Some(MarginTab::Runs));
     store::open_run(state, tx, Some(&run.id));
 }
 

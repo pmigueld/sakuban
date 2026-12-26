@@ -160,3 +160,21 @@ fn a_folder_without_git_says_how_to_start_a_history() {
     w.click("margin-tabs-2");
     assert!(says(&w, "This workspace is not a git repository"));
 }
+#[test]
+fn history_with_colliding_keys() {
+    let mut w = Window::with(&[("a.MD", "\n\n# X"), ("a.md", "# Y")]);
+    w.act(|s, t| {
+        s.git = Some(Default::default());
+        store::select(s, t, Some("a#x"), true);
+        store::open_margin(s, t, Some(MarginTab::History))
+    });
+    assert!(says(&w, "Show every commit to a.MD"));
+}
+#[test]
+fn browser_has_no_run_button() {
+    let mut w = opened(Fake::browser(FILES));
+    for layout in [sakuban_ui::state::Layout::Columns, sakuban_ui::state::Layout::Page] {
+        w.act(|s, t| store::set_layout(s, t, layout));
+        assert!(!says(&w, "Run this section"));
+    }
+}

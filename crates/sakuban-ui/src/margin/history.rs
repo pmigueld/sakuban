@@ -96,6 +96,7 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
         let more = if dirty.len() > 4 { format!(" and {} more", dirty.len() - 4) } else { String::new() };
         out = out.child(
             kit::card(l)
+                .key("margin-dirty")
                 .padding(12.)
                 .gap(8.)
                 .child(note(
@@ -131,11 +132,11 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
     let age = |a: &Commit| store::format_ago(Some(&a.date), s.margin_ui.now);
     let data = match h.versions.shown(&x.reference) {
         Shown::Loading => {
-            out = out.child(note(l, "Reading history…"));
+            out = out.child(note(l, "Reading history…").key("margin-reading"));
             None
         }
         Shown::Failed { error, data } => {
-            out = out.child(note(l, error).color(l.color.bad));
+            out = out.child(note(l, error).color(l.color.bad).key("margin-unread"));
             data
         }
         Shown::Ready(v) | Shown::Refreshing(v) => Some(v),
@@ -191,7 +192,7 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
     if open {
         match h.commits.shown(&c.path) {
             Shown::Loading => out = out.child(note(l, "Reading commits…")),
-            Shown::Failed { data: None, error } => out = out.child(note(l, error).color(l.color.bad)),
+            Shown::Failed { data: None, error } => out = out.child(note(l, error).color(l.color.bad).key("margin-unread")),
             Shown::Ready(v) | Shown::Refreshing(v) | Shown::Failed { data: Some(v), .. } => {
                 if v.is_empty() {
                     out = out.child(note(l, "This chapter has not been committed yet."))

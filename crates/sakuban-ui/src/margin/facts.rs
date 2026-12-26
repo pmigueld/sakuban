@@ -47,29 +47,33 @@ fn script(l: L, s: &AppState, id: &str, label: &str, a: &ScriptResult) -> El {
             ),
         )
         .children(open.then(|| long::mono(l, &format!("detail-output-{label}-text"), output)));
-    kit::labelled_row(l, label, body)
+    fact(l, label, body)
+}
+
+fn fact(l: L, label: &str, body: El) -> El {
+    kit::labelled_row(l, label, body).key(format!("fact-{label}"))
 }
 
 pub(super) fn body(l: L, s: &AppState, r: &Run) -> El {
     let c = &l.color;
     let mut out = col().w_full();
     let title = s.spec.section(&r.section_ref).map_or(&r.section_title, |x| &x.title);
-    out = out.child(kit::labelled_row(l, "Section", kit::value(l, title)));
+    out = out.child(fact(l, "Section", kit::value(l, title)));
     let drift = crate::runs::run_drift(&s.spec, r);
     let fresh = drift.kind == store::Staleness::Current;
-    out = out.child(kit::labelled_row(
+    out = out.child(fact(
         l,
         "Revision",
         col().w_full().child(mono(l, sakuban_core::short_revision(&r.revision))).child(note(l, drift.text).color(if fresh { c.ink_3 } else { c.warn })),
     ));
     let commit = r.start_commit.as_deref().map_or("—", |v| &v[..v.floor_char_boundary(7)]);
-    out = out.child(kit::labelled_row(l, "Started from", mono(l, format!("{} @ {commit}", r.start_branch.as_deref().unwrap_or("detached"))).truncate()));
+    out = out.child(fact(l, "Started from", mono(l, format!("{} @ {commit}", r.start_branch.as_deref().unwrap_or("detached"))).truncate()));
     if let Some(v) = &r.branch {
-        out = out.child(kit::labelled_row(l, "Branch", copied(l, s, "branch", "Copy the branch name", mono(l, v).truncate().help(v.clone()), v)));
+        out = out.child(fact(l, "Branch", copied(l, s, "branch", "Copy the branch name", mono(l, v).truncate().help(v.clone()), v)));
     }
     if let Some(v) = &r.worktree_path {
         let shown = mono(l, v).truncate_head().help(v.clone());
-        out = out.child(kit::labelled_row(
+        out = out.child(fact(
             l,
             "Worktree",
             if r.worktree_removed {
@@ -81,7 +85,7 @@ pub(super) fn body(l: L, s: &AppState, r: &Run) -> El {
     }
     let mode = store::run_isolation_mode(r.isolation.as_ref());
     let word = kit::value(l, store::isolation_word(mode)).help(store::isolation_explained(mode));
-    out = out.child(kit::labelled_row(
+    out = out.child(fact(
         l,
         "Isolation",
         match (&r.isolation, store::run_isolation_name(r.isolation.as_ref())) {
@@ -99,11 +103,7 @@ pub(super) fn body(l: L, s: &AppState, r: &Run) -> El {
         let id = parent.id.clone();
         let label = if r.continuation == Some(Continuation::Resume) { "Resumes" } else { "Continues" };
         let name = format!("{}, {}", store::run_label(parent), store::format_date_time(Some(&parent.created_at)));
-        out = out.child(kit::labelled_row(
-            l,
-            label,
-            wikilink(l, "detail-parent", &name).on_press(move |s: &mut AppState, t: &mut Tx| store::open_run(s, t, Some(&id))),
-        ));
+        out = out.child(fact(l, label, wikilink(l, "detail-parent", &name).on_press(move |s: &mut AppState, t: &mut Tx| store::open_run(s, t, Some(&id)))));
     }
     if !r.command.is_empty() {
         let command = r.command.join(" ");
@@ -118,7 +118,7 @@ pub(super) fn body(l: L, s: &AppState, r: &Run) -> El {
             .focusable(true)
             .help(if whole { "Show one line" } else { "Show the whole command" })
             .on_press(move |s: &mut AppState, _: &mut Tx| s.set_unfolded(&fold, !whole));
-        out = out.child(kit::labelled_row(l, "Command", copied(l, s, "command", "Copy the command", shown, &command)));
+        out = out.child(fact(l, "Command", copied(l, s, "command", "Copy the command", shown, &command)));
     }
     for (label, a) in [("Setup", &r.setup), ("Check", &r.check)] {
         out = out.children(a.as_ref().map(|a| script(l, s, &r.id, label, a)));

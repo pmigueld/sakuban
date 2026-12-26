@@ -151,11 +151,28 @@ impl Context {
         (self.events)(event);
     }
 
+    fn why_no_data_dir(&self, error: io::Error) -> ApiError {
+        let shown = self.data_dir.display();
+        match fs::symlink_metadata(&self.data_dir) {
+            Ok(info) if info.is_symlink() => {
+                let to = fs::read_link(&self.data_dir).unwrap_or_default();
+                ApiError::Refused(format!(
+                    "{shown} is a link to {}. Sakuban keeps its runs there and has to have a real folder: remove the link, move the folder here if you want to keep what is in it, and open the workspace again.",
+                    to.display()
+                ))
+            }
+            Ok(info) if !info.is_dir() => {
+                ApiError::Refused(format!("{shown} is not a folder, and Sakuban keeps its runs there. Move it away and open the workspace again."))
+            }
+            _ => at(&self.data_dir)(error),
+        }
+    }
+
     pub fn ensure_data_dir(&self) -> Fallible<()> {
         use crate::moves::{Folder, Kind};
         use std::io::Write;
         let root = Folder::open(fs::canonicalize(&self.root).map_err(at(&self.root))?).map_err(at(&self.root))?;
-        let data = root.child(".sakuban".as_ref(), 0o700).map_err(at(&self.data_dir))?;
+        let data = root.child(".sakuban".as_ref(), 0o700).map_err(|error| self.why_no_data_dir(error))?;
         let name = ".gitignore".as_ref();
         let ignore = data.join(name);
         match data.create(name) {

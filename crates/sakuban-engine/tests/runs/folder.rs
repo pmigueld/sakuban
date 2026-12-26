@@ -137,3 +137,27 @@ fn how_an_agent_of_an_earlier_version_ended_is_read_where_that_version_left_it()
         assert_eq!(paths_of(&end.outcome.unwrap().files), ["notes.txt", "src/feature.txt"]);
     }
 }
+
+#[test]
+fn a_linked_data_folder_is_refused_in_words_that_say_what_to_do() {
+    let bench = Bench::new();
+    let elsewhere = bench.home.join("data");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let data = bench.root.join(".sakuban");
+    symlink(&elsewhere, &data).unwrap();
+    let open = || sakuban_engine::runs::engine::RunEngine::open(bench.context().0, Bench::options()).map(drop).map_err(|error| error.to_string());
+    let why = open().unwrap_err();
+    for said in [data.to_str().unwrap(), "is a link to", elsewhere.to_str().unwrap(), "real folder"] {
+        assert!(why.contains(said), "{why}");
+    }
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+    fs::remove_file(&data).unwrap();
+    fs::write(&data, "a file").unwrap();
+    assert!(open().unwrap_err().contains("is not a folder"));
+    fs::remove_file(&data).unwrap();
+    assert_eq!(open(), Ok(()));
+    fs::remove_dir_all(data.join("runs")).unwrap();
+    symlink(&elsewhere, data.join("runs")).unwrap();
+    let why = open().unwrap_err();
+    assert!(why.contains("runs") && why.contains("link"), "{why}");
+}

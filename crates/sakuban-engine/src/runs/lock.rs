@@ -1,12 +1,13 @@
-use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::ffi::{OsStr, OsString};
+use std::io::{self, ErrorKind, Write};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
 use super::store::plain;
-use super::{clock, files, processes};
+use super::{clock, processes};
+use crate::moves::Folder;
 use crate::{Fallible, failed};
 
 const ATTEMPTS: usize = 2;
@@ -33,75 +34,78 @@ pub fn claim(file: &Path, instance: &str) -> Fallible<Claim> {
     let pid = std::process::id();
     let own = LockFile { pid, start_time: OWN_START.clone(), instance: instance.to_owned(), started_at: clock::now() };
     let text = serde_json::to_vec(&own).map_err(failed)?;
-    let _turn = one_at_a_time(file);
+    let told = |error: io::Error| failed(format!("{}: {}", file.display(), plain(&error)));
+    let (folder, name) = folder_of(file).map_err(told)?;
+    let _ = folder.lock();
     for _ in 0..ATTEMPTS {
-        if create_whole(file, instance, &text)? {
+        if create_whole(&folder, name, instance, &text).map_err(told)? {
             return Ok(Claim::Taken);
         }
-        let held = read(file);
+        let held = read(&folder, name);
         if let Some(holder) = held.clone().filter(|held| processes::alive(held.pid, held.start_time.as_deref())) {
             return Ok(Claim::HeldBy(holder));
         }
-        if let Some(holder) = set_aside(file, instance, held.as_ref()) {
+        if let Some(holder) = set_aside(&folder, name, instance, held.as_ref()) {
             return Ok(Claim::HeldBy(holder));
         }
     }
     Ok(Claim::Contended)
 }
 
-fn one_at_a_time(file: &Path) -> Option<File> {
-    let folder = File::open(file.parent()?).ok()?;
-    folder.lock().ok()?;
-    Some(folder)
+fn folder_of(file: &Path) -> io::Result<(Folder, &OsStr)> {
+    let (folder, name) = file.parent().zip(file.file_name()).ok_or(ErrorKind::InvalidInput)?;
+    Ok((Folder::open(folder.to_path_buf())?, name))
+}
+
+fn read(folder: &Folder, name: &OsStr) -> Option<LockFile> {
+    serde_json::from_str(&folder.read(name).ok()?).ok()
 }
 
 pub fn release(file: &Path, instance: &str) {
-    if read(file).is_some_and(|held| held.instance == instance) {
-        let _ = fs::remove_file(file);
+    let Ok((folder, name)) = folder_of(file) else { return };
+    if read(&folder, name).is_some_and(|held| held.instance == instance) {
+        let _ = folder.remove(name);
     }
 }
 
-fn read(file: &Path) -> Option<LockFile> {
-    serde_json::from_slice(&files::read_from(file.parent()?, file.file_name()?).ok()?).ok()
-}
-
-fn beside(file: &Path, instance: &str, end: &str) -> PathBuf {
-    let mut name = file.as_os_str().to_owned();
+fn beside(name: &OsStr, instance: &str, end: &str) -> OsString {
+    let mut name = name.to_owned();
     name.push(format!(".{instance}.{end}"));
-    PathBuf::from(name)
+    name
 }
 
-fn create_whole(file: &Path, instance: &str, text: &[u8]) -> Fallible<bool> {
-    let told = |error: std::io::Error| failed(format!("{}: {}", file.display(), plain(&error)));
-    let whole = beside(file, instance, "tmp");
-    fs::write(&whole, text).map_err(told)?;
-    let linked = fs::hard_link(&whole, file);
-    let _ = fs::remove_file(&whole);
-    match linked {
-        Ok(()) => Ok(true),
+fn create_whole(folder: &Folder, name: &OsStr, instance: &str, text: &[u8]) -> io::Result<bool> {
+    let whole = beside(name, instance, "tmp");
+    let written = folder.create(&whole)?.write_all(text);
+    let linked = written.map(|()| folder.link(&whole, name));
+    let _ = folder.remove(&whole);
+    let created = match linked? {
+        Ok(()) => return Ok(true),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(false),
+        Err(_) => folder.create(name),
+    };
+    match created {
         Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
-        Err(_) => match OpenOptions::new().write(true).create_new(true).open(file) {
-            Ok(mut created) => created.write_all(text).map(|()| true).map_err(told),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(false),
-            Err(error) => Err(told(error)),
-        },
+        created => created?.write_all(text).map(|()| true),
     }
 }
 
-fn set_aside(file: &Path, instance: &str, stale: Option<&LockFile>) -> Option<LockFile> {
-    let aside = beside(file, instance, "stale");
-    fs::rename(file, &aside).ok()?;
-    let taken = read(&aside);
-    let fresh = taken.filter(|taken| Some(taken) != stale);
+fn set_aside(folder: &Folder, name: &OsStr, instance: &str, stale: Option<&LockFile>) -> Option<LockFile> {
+    let aside = beside(name, instance, "stale");
+    folder.rename(name, &aside).ok()?;
+    let fresh = read(folder, &aside).filter(|taken| Some(taken) != stale);
     if fresh.is_some() {
-        let _ = fs::hard_link(&aside, file);
+        let _ = folder.link(&aside, name);
     }
-    let _ = fs::remove_file(&aside);
+    let _ = folder.remove(&aside);
     fresh
 }
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
     use super::*;
 
     fn lock_file() -> PathBuf {
@@ -139,6 +143,22 @@ mod tests {
         }
         assert!(names_beside(&file).is_empty());
         fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_lock_of_another_folder_is_neither_taken_nor_removed_through_a_link() {
+        let file = lock_file();
+        let folder = file.parent().unwrap();
+        let linked = folder.with_extension("linked");
+        std::os::unix::fs::symlink(folder, &linked).unwrap();
+        fs::write(&file, "of another program").unwrap();
+        assert!(claim(&linked.join("server.lock"), "one").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "of another program");
+        assert_eq!(claim(&file, "one").unwrap(), Claim::Taken);
+        release(&linked.join("server.lock"), "one");
+        assert_eq!(names_beside(&file), ["server.lock"]);
+        fs::remove_file(linked).unwrap();
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

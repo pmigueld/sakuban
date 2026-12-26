@@ -11,9 +11,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::clock;
-use super::files::{self, beside};
+use super::files;
 use super::origin::{Marked, Origin, made_for};
 use crate::agents::without_credentials;
+use crate::moves::passing_name;
 use crate::places::place_name;
 use crate::{Fallible, failed};
 
@@ -244,7 +245,7 @@ pub enum RunText {
 }
 
 pub(crate) fn write_atomic(file: &Path, content: &[u8]) -> Fallible<()> {
-    let temp = file.with_file_name(beside(file.file_name().unwrap_or_default()));
+    let temp = file.with_file_name(passing_name(&file.file_name().unwrap_or_default().to_string_lossy(), "tmp"));
     let written = fs::write(&temp, content).and_then(|()| fs::rename(&temp, file));
     written.inspect_err(|_| drop(fs::remove_file(&temp))).map_err(|error| about(file, &error))
 }
@@ -356,10 +357,8 @@ impl RunStore {
     }
 
     pub fn ensure_dir(&self) -> Fallible<()> {
-        for dir in [&self.dir, &self.state_dir] {
-            fs::create_dir_all(dir).map_err(|error| about(dir, &error))?;
-        }
-        Ok(())
+        files::make_folder(&self.dir).map_err(|error| about(&self.dir, &error))?;
+        fs::create_dir_all(&self.state_dir).map_err(|error| about(&self.state_dir, &error))
     }
 
     fn marker(&self, id: &str) -> PathBuf {

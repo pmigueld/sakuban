@@ -134,6 +134,16 @@ mod at {
             Ok(unsafe { File::from_raw_fd(opened) })
         }
 
+        pub(crate) fn appender(&self, to: &OsStr) -> io::Result<File> {
+            let flags = libc::O_WRONLY | libc::O_APPEND | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+            let opened = done(unsafe { libc::openat(self.handle.as_raw_fd(), name(to)?.as_ptr(), flags, 0o666 as libc::c_int) })?;
+            Ok(unsafe { File::from_raw_fd(opened) })
+        }
+
+        pub(crate) fn lock(&self) -> io::Result<()> {
+            self.handle.lock()
+        }
+
         pub(super) fn move_exclusively(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
             rename_exclusively((self.handle.as_raw_fd(), &name(from)?), (other.handle.as_raw_fd(), &name(to)?))
         }
@@ -198,6 +208,14 @@ impl Folder {
 
     pub(crate) fn reader(&self, from: &OsStr) -> io::Result<File> {
         File::open(self.join(from))
+    }
+
+    pub(crate) fn appender(&self, to: &OsStr) -> io::Result<File> {
+        File::options().append(true).create(true).open(self.join(to))
+    }
+
+    pub(crate) fn lock(&self) -> io::Result<()> {
+        Ok(())
     }
 
     fn move_exclusively(&self, _: &OsStr, _: &Self, _: &OsStr) -> io::Result<()> {

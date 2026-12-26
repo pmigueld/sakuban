@@ -6,7 +6,7 @@ use sakuban_core::{AgentInfo, AgentModel, ApiError, IsolationMode};
 
 use super::Remembered;
 use super::{AgentSpec, Detected, agent_specs};
-use crate::context::{Context, normal};
+use crate::context::{Context, absolute};
 use crate::isolation::isolation_problem;
 use crate::parsers::js::cut;
 use crate::process::{Finished, Run};
@@ -34,7 +34,7 @@ pub fn find_executable(program: &str, path: Option<&str>) -> Option<PathBuf> {
     }
     let inherited = search_path();
     let folders = std::env::split_paths(path.unwrap_or(&inherited)).filter(|folder| !folder.as_os_str().is_empty());
-    folders.map(|folder| folder.join(program)).find(|file| is_executable(file)).map(|file| if file.is_absolute() { normal(&file) } else { file })
+    folders.map(|folder| absolute(&folder.join(program))).find(|file| is_executable(file))
 }
 
 fn search_path() -> String {

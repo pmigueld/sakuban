@@ -286,3 +286,26 @@ fn a_repository_without_commits_and_one_in_the_middle_of_a_merge_say_why_runs_ca
     let run = wait("the merge to be forgotten", || runs.start(GOALS, RunScope::Slice, &fakes(&["ok"]), None).ok()).remove(0);
     assert_eq!(runs.done(&run.id).status, RunStatus::Succeeded);
 }
+
+#[test]
+fn a_credential_on_the_command_line_reaches_the_agent_and_not_the_record() {
+    let script = "echo \"$@\" > ../given; exec \"$0\" agent ok";
+    let extra = ["--api-key", "SECRET-ONE", "--token=SECRET-TWO", "--quiet"];
+    let mine = json!({ "command": ["/bin/sh", "-c", script, STAND_IN], "parser": "claude-stream-json", "extraArgs": extra });
+    let bench = Bench::with(json!({ "agents": { "mine": mine } }), json!({}));
+    let runs = bench.engine();
+    let end = runs.done(&runs.many(&[target("mine", None)]).remove(0).id);
+    assert_eq!(end.status, RunStatus::Succeeded);
+    assert_eq!(end.command, ["/bin/sh", "-c", script, STAND_IN, "--api-key", "<hidden>", "--token=<hidden>", "--quiet"]);
+    assert_eq!(fs::read_to_string(runs.ctx.worktree_dir.join("given")).unwrap().trim(), extra.join(" "));
+    runs.close();
+    for entry in fs::read_dir(bench.root.join(".sakuban/runs")).unwrap() {
+        let file = entry.unwrap().path();
+        assert!(!fs::read_to_string(&file).unwrap_or_default().contains("SECRET"), "{}", file.display());
+    }
+
+    let mut record = read_json(&bench.record(&end.id)).unwrap();
+    record["command"] = json!(["mine", "--api-key", "SECRET-OLD"]);
+    fs::write(bench.record(&end.id), record.to_string()).unwrap();
+    assert_eq!(bench.engine().now(&end.id).command, ["mine", "--api-key", "<hidden>"]);
+}

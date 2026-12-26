@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, PipeWriter, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -16,7 +17,7 @@ use super::output::{LineReader, last_lines};
 use super::processes::{self, Ask, Process};
 use super::store::{ExitInfo, ProcInfo, RunPaths, RunText, plain, read_json, remove_quietly};
 use super::{clock, scripts, work, wrapper};
-use crate::agents::{Detected, LaunchInput, LaunchIsolation, ReadBackInput, ReadBackOutcome, agent_env, agent_specs, get_agent};
+use crate::agents::{Detected, LaunchInput, LaunchIsolation, ReadBackInput, ReadBackOutcome, agent_env, agent_specs, get_agent, without_credentials};
 use crate::context::{Context, ParserKind};
 use crate::git::{RepoPaths, repository_paths};
 use crate::parsers::{AgentParser, ParsedEvent, create_parser};
@@ -218,7 +219,7 @@ fn launch(link: &Link, id: &str) -> Fallible<Follow> {
         if let Some(run) = desk.store.get_mut(&run_id) {
             run.status = RunStatus::Running;
             run.started_at = Some(clock::now());
-            run.command = display;
+            run.command = without_credentials(&display);
         }
         if let Err(error) = desk.store.save(&run_id) {
             complain(&run_id, "its record could not be saved", &error);
@@ -587,11 +588,23 @@ pub(crate) enum Try {
     Again,
 }
 
+fn brought_out_before(link: &Link, run: &Run) -> Option<String> {
+    let (mut seen, mut next) = (HashSet::new(), run.parent_run_id.clone());
+    while let Some(id) = next.filter(|id| seen.insert(id.clone())) {
+        let parent = link.run(&id).ok().flatten()?;
+        if let Some(head) = parent.outcome.and_then(|outcome| outcome.head_commit) {
+            return Some(head);
+        }
+        next = parent.parent_run_id;
+    }
+    None
+}
+
 pub(crate) fn bring_out_work(link: &Link, run: &Run, isolation: &RunIsolation, which: Try) -> Option<String> {
     let place = format!("its {}", mode_of(isolation));
     let collect = || {
         let repo = repository_paths(&link.ctx().root)?.ok_or_else(|| failed("the repository is missing"))?;
-        link.shared.places.collect(link.ctx(), &repo, run, isolation)
+        link.shared.places.collect(link.ctx(), &repo, run, isolation, brought_out_before(link, run).as_deref())
     };
     match collect() {
         Ok(collected) => {

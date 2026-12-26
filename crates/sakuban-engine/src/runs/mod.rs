@@ -15,3 +15,5 @@ pub mod scripts;
 pub mod store;
 mod work;
 pub mod wrapper;
+
+pub(crate) use work::checked_out_at;

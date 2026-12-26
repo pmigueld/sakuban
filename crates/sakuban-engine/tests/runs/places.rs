@@ -102,8 +102,9 @@ impl Places for StandIn {
         })
     }
 
-    fn collect(&self, _: &Context, _: &RepoPaths, run: &Run, _: &RunIsolation) -> Fallible<PlaceCollected> {
+    fn collect(&self, _: &Context, _: &RepoPaths, run: &Run, _: &RunIsolation, landed: Option<&str>) -> Fallible<PlaceCollected> {
         self.pass("collect", &run.id)?;
+        self.pass("landed", landed.unwrap_or_default())?;
         let worktree = Path::new(run.worktree_path.as_ref().unwrap());
         git(worktree, &["add", "-A"]);
         let committed = attempt_git(worktree, &["diff", "--cached", "--quiet"]).is_none();
@@ -378,4 +379,31 @@ fn a_place_is_followed_again_and_kept_when_its_agent_outlived_the_program() {
     assert_eq!(fresh.done(&run.id).status, RunStatus::Succeeded);
     assert_eq!((places.calls("collect"), places.calls("remove")), (vec![run.id.clone()], vec![]));
     wait("its process to be forgotten", || fresh.proc(&run.id).is_none().then_some(()));
+}
+
+#[test]
+fn the_work_of_a_continuation_goes_on_from_what_its_parent_brought_out() {
+    let (bench, places, runs) = plain();
+    let parent = runs.done(&start(&runs).id);
+    bench.edit("spec/01-intro.md", "Goals", "Goals, changed");
+    let child = runs.done(&runs.continue_run(&parent.id).unwrap().id);
+    assert_eq!((child.status, child.error.as_deref()), (RunStatus::Succeeded, None));
+    assert_eq!(places.calls("landed"), [String::new(), parent.outcome.unwrap().head_commit.unwrap()]);
+}
+
+#[test]
+fn a_record_that_names_the_place_of_another_run_is_not_acted_on() {
+    let (bench, places, runs) = plain();
+    let (one, two) = (runs.done(&start(&runs).id), runs.done(&start(&runs).id));
+    bench.edit("spec/01-intro.md", "Goals", "Goals, changed");
+    let child = runs.done(&runs.continue_run(&two.id).unwrap().id);
+    runs.close();
+    let mut record = read_json(&bench.record(&one.id)).unwrap();
+    record["isolation"]["sandbox"] = json!(place_of(&two));
+    fs::write(bench.record(&one.id), record.to_string()).unwrap();
+    let fresh = bench.engine_in(places.clone());
+    assert!(fresh.get(&one.id).is_err() && fresh.remove_worktree(&one.id).is_err() && fresh.delete_run(&one.id).is_err());
+    assert_eq!(places.calls("remove"), Vec::<String>::new());
+    assert_eq!(fresh.now(&child.id).isolation.as_ref().map(name_of), Some(place_of(&two).as_str()));
+    assert_eq!(fresh.now(&two.id).isolation.as_ref().map(name_of), Some(place_of(&two).as_str()));
 }

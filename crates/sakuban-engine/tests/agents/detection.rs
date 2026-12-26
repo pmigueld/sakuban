@@ -146,3 +146,14 @@ fn an_agent_inherits_everything_but_the_marks_of_a_parent_agent() {
     env.retain(|key, _| inherited["given"].get(key).is_some());
     assert_eq!(json!(env), inherited["env"]);
 }
+
+#[test]
+fn a_program_found_through_a_relative_folder_is_named_by_its_whole_path() {
+    let folder = Folder::new();
+    let here = std::fs::canonicalize(folder.path()).unwrap();
+    place(&here, &json!({ "bin/tool": "#!/bin/sh\n" }));
+    let up = "../".repeat(std::env::current_dir().unwrap().components().count());
+    let relative = format!("{up}{}/none/../bin", here.to_string_lossy().trim_start_matches('/'));
+    assert_eq!(find_executable("tool", Some(&relative)), Some(here.join("bin/tool")));
+    assert_eq!(find_executable("Cargo.toml", Some(".")), None);
+}

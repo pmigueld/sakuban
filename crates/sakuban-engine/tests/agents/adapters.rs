@@ -9,9 +9,9 @@ use std::time::Duration;
 use sakuban_core::ApiError;
 use sakuban_engine::Fallible;
 use sakuban_engine::agents::{
-    AgentSpec, LaunchInput, LaunchIsolation, LaunchPlan, ReadBackInput, ReadBackOutcome, agent_specs, validate_effort, validate_model,
+    AgentSpec, LaunchInput, LaunchIsolation, LaunchPlan, ReadBackInput, ReadBackOutcome, agent_specs, validate_effort, validate_model, without_credentials,
 };
-use sakuban_engine::context::{Context, ParserKind};
+use sakuban_engine::context::{Context, ParserKind, PromptMode};
 use sakuban_engine::parsers::create_parser;
 use serde_json::{Value, json};
 
@@ -109,6 +109,19 @@ pub fn none_wrong(wrong: &[String], count: usize) {
     assert!(wrong.is_empty(), "{} of {count} differ:\n{}", wrong.len(), wrong.iter().take(6).cloned().collect::<Vec<_>>().join("\n"));
 }
 
+fn prompt_last(spec: &AgentSpec, mut plan: Value) -> Value {
+    if spec.prompt == PromptMode::Arg && !["claude", "pi", "opencode", "codex"].contains(&spec.id.as_str()) {
+        let at = spec.config.command.as_ref().map_or(1, Vec::len);
+        for line in ["argv", "display"] {
+            if let Some(line) = plan.get_mut("value").and_then(|value| value[line].as_array_mut()) {
+                let prompt = line.remove(at);
+                line.push(prompt);
+            }
+        }
+    }
+    plan
+}
+
 fn golden() -> Value {
     read("agents-adapters.json")
 }
@@ -125,7 +138,10 @@ fn settings_name_the_same_agents_and_every_launch_has_the_same_command_line() {
             count += 1;
             let spec = specs.iter().find(|spec| spec.id == launch["agent"]).unwrap();
             let new = answer(spec.adapter.build_launch(spec, &launch_input(&launch["input"])), plan);
-            compare(&format!("{config}\n  {} {}", spec.id, launch["input"]), &mut wrong, &new, &launch["plan"]);
+            if let Ok(plan) = spec.adapter.build_launch(spec, &launch_input(&launch["input"])) {
+                assert_eq!(without_credentials(&plan.display), plan.display);
+            }
+            compare(&format!("{config}\n  {} {}", spec.id, launch["input"]), &mut wrong, &new, &prompt_last(spec, launch["plan"].clone()));
         }
     }
     none_wrong(&wrong, count);
@@ -237,4 +253,24 @@ fn an_opencode_session_is_exported_with_the_same_command_and_read_as_before() {
         compare(&format!("asked in {case}"), &mut wrong, &json!(asked), &case["asked"]);
     }
     none_wrong(&wrong, list(&golden["opencodeExports"]).len());
+}
+
+#[test]
+fn the_prompt_is_the_last_argument_of_an_agent_that_takes_it_there() {
+    let folder = Folder::new();
+    let config = json!({ "agents": { "mine": { "command": ["mine", "ask"], "prompt": "arg", "extraArgs": ["--quiet"] } } });
+    let specs = agent_specs(&context_for(folder.path(), &config.to_string()));
+    let spec = specs.iter().find(|spec| spec.id == "mine").unwrap();
+    let input = LaunchInput {
+        model: None,
+        effort: None,
+        session_id: None,
+        resume: false,
+        prompt_file: "/tmp/prompt".into(),
+        prompt: "Build it.".into(),
+        isolation: LaunchIsolation::Off { session_dir: None },
+    };
+    let plan = spec.adapter.build_launch(spec, &input).unwrap();
+    assert_eq!(plan.argv, ["mine", "ask", "--quiet", "Build it."]);
+    assert_eq!(plan.display, ["mine", "ask", "--quiet", "<context>"]);
 }

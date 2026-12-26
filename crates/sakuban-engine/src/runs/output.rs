@@ -31,16 +31,20 @@ impl LineReader {
         self.offset + self.rest.len() as u64
     }
 
+    pub fn unread(&self) -> usize {
+        let grown = fs::symlink_metadata(&self.file).map_or(0, |info| info.len().saturating_sub(self.reached()));
+        usize::try_from(grown).unwrap_or(usize::MAX)
+    }
+
     pub fn read(&mut self, limit: usize, lines: &mut Vec<String>) -> usize {
-        let from = self.reached();
-        let grown = fs::symlink_metadata(&self.file).map_or(0, |info| info.len().saturating_sub(from));
+        let (from, grown) = (self.reached(), self.unread());
         if grown == 0 || limit == 0 {
             return 0;
         }
         let mut chunk = Vec::new();
         let read = files::open(&self.file).and_then(|mut file| {
             file.seek(SeekFrom::Start(from))?;
-            file.take(grown.min(limit as u64)).read_to_end(&mut chunk)
+            file.take(grown.min(limit) as u64).read_to_end(&mut chunk)
         });
         if read.is_ok() {
             self.push(&chunk, lines);
@@ -78,12 +82,12 @@ impl LineReader {
 
 pub fn replay_lines(file: &Path, end: Option<u64>, mut on_line: impl FnMut(&str)) -> u64 {
     let mut reader = LineReader::new(file.to_path_buf(), 0);
-    let mut left = end.unwrap_or(u64::MAX);
+    let mut left = end.map_or_else(|| reader.unread(), |end| usize::try_from(end).unwrap_or(usize::MAX));
     let mut lines = Vec::new();
     loop {
-        let read = reader.read(usize::try_from(left).unwrap_or(usize::MAX).min(REPLAY_CHUNK), &mut lines);
+        let read = reader.read(left.min(REPLAY_CHUNK), &mut lines);
         lines.drain(..).for_each(|line| on_line(&line));
-        left -= read as u64;
+        left -= read;
         if read == 0 {
             break;
         }
@@ -144,6 +148,21 @@ mod tests {
         assert_eq!(replay_lines(&file, Some(4), |line| seen.push(line.to_owned())), 4);
         assert_eq!(seen, ["a", "b"]);
         assert_eq!((last_lines(&file, 2), last_lines(Path::new("/no/such/file"), 2)), ("b\nhalf done".into(), String::new()));
+        fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn a_replay_of_a_file_that_goes_on_growing_ends_where_the_file_ended_at_first() {
+        let file = std::env::temp_dir().join(format!("sakuban-lines-{}", super::super::clock::uuid()));
+        fs::write(&file, "a\nb\n").unwrap();
+        let mut seen = 0;
+        let end = replay_lines(&file, None, |line| {
+            seen += 1;
+            if seen < 100 {
+                fs::write(&file, format!("{}{line}\n", fs::read_to_string(&file).unwrap())).unwrap();
+            }
+        });
+        assert_eq!((seen, end), (2, 4));
         fs::remove_file(&file).unwrap();
     }
 }

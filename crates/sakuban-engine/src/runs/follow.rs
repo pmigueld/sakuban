@@ -354,15 +354,14 @@ impl Follow {
         let mut pause = QUICK;
         loop {
             if !matches!(watching, Watching::Ended) {
-                let read = self.read(false);
-                if read >= READ_LIMIT {
-                    pause = Duration::ZERO;
-                } else {
-                    pause = if read > 0 { QUICK } else { pause.max(QUICK).mul_f32(1.5).min(QUIET) };
-                    if self.has_ended() {
-                        self.link.tell(&self.id, Event::Exited);
-                        watching = Watching::Ended;
-                    }
+                pause = match self.read_some() {
+                    0 => pause.max(QUICK).mul_f32(1.5).min(QUIET),
+                    read if read < READ_LIMIT => QUICK,
+                    _ => Duration::ZERO,
+                };
+                if self.has_ended() {
+                    self.link.tell(&self.id, Event::Exited);
+                    watching = Watching::Ended;
                 }
             }
             let left = match watching {
@@ -416,28 +415,39 @@ impl Follow {
         read_json(&self.paths.exit).or_else(|| serde_json::from_slice(&earlier()?).ok())
     }
 
-    fn read(&mut self, last: bool) -> usize {
-        let mut read = 0;
+    fn read_some(&mut self) -> usize {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let read = self.out.read(READ_LIMIT, &mut out);
+        let read = read + self.err.read(READ_LIMIT - read.min(READ_LIMIT), &mut err);
+        self.hand_over(&out, &err, false);
+        read
+    }
+
+    fn read_the_rest(&mut self) {
+        let (mut out_left, mut err_left) = (self.out.unread(), self.err.unread());
         loop {
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            let taken = self.out.read(READ_LIMIT, &mut out);
-            let taken = taken + self.err.read(READ_LIMIT - taken.min(READ_LIMIT), &mut err);
-            read += taken;
-            let done = !last || taken == 0;
-            if last && done {
+            let read = [self.out.read(out_left.min(READ_LIMIT), &mut out), self.err.read(err_left.min(READ_LIMIT), &mut err)];
+            (out_left, err_left) = (out_left - read[0], err_left - read[1]);
+            let is_all = read == [0, 0];
+            if is_all {
                 out.extend(self.out.finish());
                 err.extend(self.err.finish());
             }
-            let mut events = out.iter().flat_map(|line| self.parser.feed(line)).collect::<Vec<_>>();
-            events.extend(err.iter().filter_map(|line| self.stderr_event(line)));
-            if !events.is_empty() || !out.is_empty() {
-                let output = Output { events, offsets: (self.out.offset(), self.err.offset()), report: self.report(), last };
-                let id = self.id.clone();
-                let _ = self.link.look(move |desk| desk.take_output(&id, output));
+            self.hand_over(&out, &err, true);
+            if is_all {
+                return;
             }
-            if done {
-                return read;
-            }
+        }
+    }
+
+    fn hand_over(&mut self, out: &[String], err: &[String], last: bool) {
+        let mut events = out.iter().flat_map(|line| self.parser.feed(line)).collect::<Vec<_>>();
+        events.extend(err.iter().filter_map(|line| self.stderr_event(line)));
+        if !events.is_empty() || !out.is_empty() {
+            let output = Output { events, offsets: (self.out.offset(), self.err.offset()), report: self.report(), last };
+            let id = self.id.clone();
+            let _ = self.link.look(move |desk| desk.take_output(&id, output));
         }
     }
 
@@ -483,7 +493,7 @@ impl Follow {
 
     fn finalize(&mut self, stop: Option<StopReason>) -> Fallible<Option<Found>> {
         let link = self.link.clone();
-        self.read(true);
+        self.read_the_rest();
         let Some(mut run) = link.run(&self.id)? else { return Ok(None) };
         let exit = self.recorded_exit().or_else(|| self.exited.clone());
 

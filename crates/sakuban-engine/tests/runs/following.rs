@@ -1,8 +1,15 @@
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use sakuban_core::{RunStatus, ServerEvent};
+use sakuban_engine::runs::processes::exists;
+use serde_json::json;
 
-use super::bench::{Bench, Host, wait_until};
+use super::bench::{Bench, Host, shell, target, wait_until};
 
 const PROMPT: Duration = Duration::from_millis(700);
 
@@ -56,4 +63,54 @@ fn a_flood_of_output_arrives_whole_and_in_order() {
     let said = runs.log(&end.id).into_iter().filter(|event| event.text.starts_with("line ")).map(|event| event.text).collect::<Vec<_>>();
     assert_eq!(said.len(), 20_000);
     assert!(said.iter().enumerate().all(|(at, line)| *line == format!("line {at}")));
+}
+
+fn append(file: &Path, text: &str) {
+    OpenOptions::new().append(true).open(file).unwrap().write_all(text.as_bytes()).unwrap();
+}
+
+fn saying(script: &str) -> Bench {
+    let agent = json!({ "label": "Mine", "command": shell(script), "prompt": "stdin", "parser": "text" });
+    Bench::with(json!({ "agents": { "mine": agent } }), json!({}))
+}
+
+#[test]
+fn an_output_that_goes_on_growing_is_read_to_where_it_was_when_its_agent_was_found_gone() {
+    let bench = saying("while [ ! -e ../../../log/go ]; do sleep 0.01; done; echo said");
+    let first = bench.engine();
+    let run = first.many(&[target("mine", None)]).remove(0);
+    let (pid, file) = (first.pid(&run.id), first.run_file(&run.id, "stdout.jsonl"));
+    first.close();
+    bench.allow("go");
+    wait_until("the agent to end", || !exists(pid));
+    let more = AtomicUsize::new(0);
+    let second = bench.engine_telling(move |event| {
+        if matches!(event, ServerEvent::RunEvent { event, .. } if event.text == "said") && more.fetch_add(1, Ordering::SeqCst) < 200 {
+            append(&file, "said\n");
+        }
+    });
+    assert_eq!(second.done(&run.id).status, RunStatus::Succeeded);
+    assert_eq!(second.log(&run.id).iter().filter(|event| event.text == "said").count(), 1);
+}
+
+#[test]
+fn an_agent_is_found_gone_however_much_is_still_being_written_to_its_output() {
+    const MOST: usize = 16;
+    const LINES: usize = 75;
+    let bench = saying(&format!("for i in $(seq {LINES}); do head -c 60000 /dev/zero | tr '\\0' x; echo; done"));
+    let (seen, block) = (Arc::new(AtomicUsize::new(0)), format!("{}\n", "x".repeat(60_000)).repeat(LINES));
+    let (counted, folder) = (seen.clone(), bench.root.join(".sakuban/runs"));
+    let runs = bench.engine_telling(move |event| {
+        if let ServerEvent::RunEvent { run_id, event } = event
+            && event.text.starts_with("xxx")
+            && counted.fetch_add(1, Ordering::SeqCst) % 60 == 0
+            && counted.load(Ordering::SeqCst) < MOST * 60
+        {
+            append(&folder.join(format!("{run_id}.stdout.jsonl")), &block);
+        }
+    });
+    let run = runs.many(&[target("mine", None)]).remove(0);
+    assert_eq!(runs.done(&run.id).status, RunStatus::Succeeded);
+    let blocks = seen.load(Ordering::SeqCst) / 60;
+    assert!(blocks < MOST / 2, "{blocks}");
 }

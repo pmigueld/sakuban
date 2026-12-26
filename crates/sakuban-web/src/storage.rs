@@ -26,6 +26,7 @@ pub struct Text {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StorageError {
     Changed,
+    Taken,
     Denied,
     Gone,
     Full,
@@ -35,6 +36,7 @@ pub enum StorageError {
 impl StorageError {
     pub fn text(&self) -> String {
         match self {
+            Self::Taken => "Another chapter already has that name.".into(),
             Self::Changed => "The chapter changed while it was being saved.".into(),
             Self::Denied => "The browser no longer lets Sakuban use this folder. Open it again to give permission.".into(),
             Self::Gone => "The folder is no longer where it was. Open it again.".into(),
@@ -49,7 +51,21 @@ pub trait Storage {
     fn list(&self) -> impl Future<Output = Result<Vec<Found>, StorageError>>;
     fn read(&self, path: &str) -> impl Future<Output = Result<Option<Text>, StorageError>>;
     fn write(&self, path: &str, content: &str, base_hash: Option<&str>) -> impl Future<Output = Result<(), StorageError>>;
-    fn remove(&self, path: &str) -> impl Future<Output = Result<(), StorageError>>;
+    fn remove(&self, path: &str, expected: &str) -> impl Future<Output = Result<(), StorageError>>;
+    fn rename(&self, from: &str, to: &str, content: &str, expected: &str) -> impl Future<Output = Result<(), StorageError>> {
+        copy_then_remove(self, from, to, content, expected)
+    }
+}
+
+pub(crate) async fn copy_then_remove<S: Storage + ?Sized>(storage: &S, from: &str, to: &str, content: &str, expected: &str) -> Result<(), StorageError> {
+    match storage.write(to, content, None).await {
+        Err(StorageError::Changed) => return Err(StorageError::Taken),
+        result => result?,
+    }
+    if storage.read(to).await?.is_none_or(|copy| copy.content != content) {
+        return Err(StorageError::Taken);
+    }
+    storage.remove(from, expected).await
 }
 
 #[derive(Default)]
@@ -142,8 +158,14 @@ impl Storage for MemoryStorage {
         Ok(())
     }
 
-    async fn remove(&self, path: &str) -> Result<(), StorageError> {
+    async fn remove(&self, path: &str, expected: &str) -> Result<(), StorageError> {
         self.working()?;
+        if let Some((path, content)) = self.shelf.between.borrow_mut().take() {
+            self.put(&path, &content);
+        }
+        if self.get(path).is_none_or(|text| hash_text(&text) != expected) {
+            return Err(StorageError::Changed);
+        }
         self.take(path);
         Ok(())
     }

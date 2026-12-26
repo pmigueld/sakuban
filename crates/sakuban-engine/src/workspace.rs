@@ -364,6 +364,11 @@ pub struct RenameResult {
 }
 
 pub fn rename_chapter(ctx: &Context, from: &str, to: &str) -> Fallible<RenameResult> {
+    rename_chapter_observed(ctx, from, to, &|_| {})
+}
+
+#[doc(hidden)]
+pub fn rename_chapter_observed(ctx: &Context, from: &str, to: &str, step: StepObserver<'_>) -> Fallible<RenameResult> {
     let before = list_spec_files(ctx)?;
     let (from, to) = (safe_spec_path(from)?, safe_spec_path(to)?);
     let mut result = RenameResult { file: rename_spec_file(ctx, &from, &to)?, rewritten: Vec::new(), skipped: Vec::new() };
@@ -379,7 +384,7 @@ pub fn rename_chapter(ctx: &Context, from: &str, to: &str) -> Fallible<RenameRes
         if *content == *chapter.content {
             continue;
         }
-        match write_spec_file(ctx, path, &content, Some(&chapter.hash)) {
+        match write_spec_file_observed(ctx, path, &content, Some(&chapter.hash), step) {
             Ok(written) if *path == to => result.file = written,
             Ok(written) => result.rewritten.push(written),
             Err(ApiError::Conflict { .. }) => result.skipped.push(path.clone()),

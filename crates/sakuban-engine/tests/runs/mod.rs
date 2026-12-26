@@ -1,6 +1,12 @@
 mod bench;
+mod commands;
+mod continuing;
 mod facade;
+mod following;
 mod golden;
+mod places;
 mod restarts;
 mod starting;
 mod stopping;
+mod takeover;
+mod wrapping;

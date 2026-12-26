@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 
 use sakuban_core::RunScope::{Chain, Slice};
 use sakuban_core::{
-    CompileOptions, CompiledContext, ContextDrift, ContextRole, RunScope, SpecWorkspace, card_lights, compile_context, context_drift, hash_text, short_revision,
+    CompileOptions, CompiledContext, ContextDrift, ContextRole, LineageStep, RunScope, SpecWorkspace, card_lights, compile_context, context_drift, hash_text,
+    short_revision,
 };
 use serde_json::Value;
 
@@ -47,6 +48,17 @@ fn every_section_of_the_specification_compiles_to_the_context_and_revision_of_th
     assert_eq!(rows.len(), 2 * ws.sections().count());
     for row in rows {
         assert_context(&ws, row, None, "spec");
+    }
+}
+
+#[test]
+fn of_two_chapters_with_one_key_the_context_takes_the_one_that_links_take() {
+    let golden = golden::read("context-compile.json");
+    for row in golden::rows(&golden, "twins") {
+        let ws = workspace(&golden::files_of(row));
+        for row in golden::rows(row, "rows") {
+            assert_context(&ws, row, None, "twins");
+        }
     }
 }
 
@@ -446,4 +458,27 @@ fn a_selection_is_compiled_and_lit_within_a_frame_on_two_thousand_sections() {
         println!("{chapters} chapters, lights: {lit:?}");
         assert!(lit < glance, "{lit:?}");
     }
+}
+
+fn chapters_in_a_chain(count: usize) -> SpecWorkspace {
+    let parent = |chapter: usize| if chapter == 0 { String::new() } else { format!("---\nparent: \"[[c{}#s]]\"\n---\n", chapter - 1) };
+    let files: Vec<(String, String)> = (0..count).map(|chapter| (format!("c{chapter}.md"), format!("{}# S", parent(chapter)))).collect();
+    build(&files)
+}
+
+#[test]
+fn a_target_under_ten_thousand_chapters_is_compiled_without_looking_through_them_again_for_each() {
+    let ws = chapters_in_a_chain(10_000);
+    let target = "c9999#s";
+    let expected: Vec<String> = (0..9_999).map(|chapter| format!("c{chapter}#s")).collect();
+    let lineage = |target: &str| -> Vec<String> {
+        let steps = ws.lineage(ws.section(target).unwrap());
+        steps.into_iter().map(|step| if let LineageStep::Section(section) = step { section.reference.clone() } else { panic!("a preamble") }).collect()
+    };
+    assert_eq!(lineage(target), expected);
+    let limit = Duration::from_millis(120);
+    let walked = slowest(&[target], limit, |target| assert_eq!(lineage(target).len(), 9_999));
+    let compiled = slowest(&[target], limit * 2, |target| assert_eq!(compile(&ws, target, Slice).included_refs.len(), 10_000));
+    println!("lineage: {walked:?}, context: {compiled:?}");
+    assert!(walked < limit && compiled < limit * 2, "{walked:?}, {compiled:?}");
 }

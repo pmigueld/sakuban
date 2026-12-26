@@ -129,11 +129,10 @@ impl Page {
 
     pub fn stay(&self) {
         self.leaving.set(false);
-        forget(&self.note_key);
     }
 
     fn note(&self) {
-        if !self.leaving.get() {
+        if !self.leaving.get() && stored(&self.note_key).is_none() {
             return;
         }
         let leftovers = self.unfinished.borrow().at(Date::now());
@@ -144,24 +143,23 @@ impl Page {
         }
     }
 
-    pub fn take_leftovers(&self, document: &str) -> Vec<Leftover> {
-        let mut taken = Vec::new();
-        for key in keys().into_iter().filter(|key| key.starts_with(UNFINISHED_KEY) && *key != self.note_key) {
-            let (here, elsewhere): (Vec<_>, Vec<_>) =
-                from_store(&stored(&key).unwrap_or_default()).into_iter().partition(|leftover| leftover.document == document);
-            taken.extend(here);
-            if elsewhere.is_empty() {
-                forget(&key);
-            } else {
-                store(&key, &to_store(&elsewhere));
-            }
-        }
-        taken
+    pub fn notes(&self) -> Vec<(String, String)> {
+        keys().into_iter().filter(|key| key.starts_with(UNFINISHED_KEY) && *key != self.note_key).filter_map(|key| Some((key.clone(), stored(&key)?))).collect()
     }
 
-    pub fn keep_waiting(&self, leftovers: &[Leftover]) {
-        if !leftovers.is_empty() {
-            store(&format!("{UNFINISHED_KEY}waiting-{:x}", Date::now() as u64), &to_store(leftovers));
+    pub fn acknowledge(&self, notes: Vec<(String, String)>, document: &str, waiting: &[Leftover]) {
+        for (key, original) in notes {
+            let mut notes = from_store(&original);
+            let count = notes.len();
+            notes.retain(|note| note.document != document || waiting.contains(note));
+            if notes.len() == count || stored(&key).as_deref() != Some(original.as_str()) {
+                continue;
+            }
+            if notes.is_empty() {
+                forget(&key);
+            } else {
+                store(&key, &to_store(&notes));
+            }
         }
     }
 }

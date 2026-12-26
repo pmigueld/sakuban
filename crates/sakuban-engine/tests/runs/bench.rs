@@ -6,12 +6,13 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
-use sakuban_core::{ApiError, Run, RunEvent, RunScope, RunStatus, RunTarget, ServerEvent};
+use sakuban_core::{ApiError, Run, RunEvent, RunScope, RunTarget, ServerEvent};
 use sakuban_engine::Fallible;
 use sakuban_engine::context::Context;
 use sakuban_engine::places::Places;
 use sakuban_engine::runs::engine::{RunEngine, RunOptions};
 use sakuban_engine::runs::processes::{Ask, alive, ask_group, exists, group_alive};
+use sakuban_engine::watch::Asking;
 use serde_json::{Value, json};
 
 use crate::files::support::{Folder, INTRO, OTHER, commit_all, git, start_repository, write};
@@ -68,7 +69,7 @@ pub struct Bench {
     pub root: PathBuf,
     pub home: PathBuf,
     pub log: PathBuf,
-    pub base: Folder,
+    _base: Folder,
 }
 
 impl Bench {
@@ -113,7 +114,7 @@ impl Bench {
             agents["fake"] = json!({ "label": "Fake agent", "command": [STAND_IN, "agent", "{model}"], "prompt": "stdin", "parser": "claude-stream-json", "models": ["ok"] });
         }
         write(&home.join("config.json"), &user.to_string());
-        Self { root, home, log, base }
+        Self { root, home, log, _base: base }
     }
 
     pub fn context(&self) -> (Context, Arc<Mutex<Vec<ServerEvent>>>) {
@@ -254,8 +255,13 @@ impl Runs {
         self.done(&self.one(scenario).id)
     }
 
-    pub fn wait_running(&self, id: &str) {
-        wait_until("the run to start", || self.now(id).status == RunStatus::Running);
+    pub fn settled(&self, id: &str) -> Run {
+        wait(&format!("run {id} to be checked"), || Some(self.now(id)).filter(|run| run.check.as_ref().is_some_and(|check| check.finished_at.is_some())))
+    }
+
+    pub fn available(&self, asking: Asking) -> bool {
+        let repo = sakuban_engine::git::repo_info(&self.ctx.root).unwrap();
+        self.engine.availability(repo.as_ref(), asking).unwrap().available
     }
 
     pub fn log(&self, id: &str) -> Vec<RunEvent> {
@@ -313,7 +319,16 @@ pub struct Host {
 
 impl Host {
     pub fn start(bench: &Bench, count: usize, scenario: &str) -> Self {
+        Self::start_in(Command::new(STAND_IN), bench, count, scenario)
+    }
+
+    pub fn finding_programs_in(folder: &Path, bench: &Bench) -> Self {
         let mut command = Command::new(STAND_IN);
+        command.env("PATH", folder);
+        Self::start_in(command, bench, 0, "ok")
+    }
+
+    fn start_in(mut command: Command, bench: &Bench, count: usize, scenario: &str) -> Self {
         command.arg("host").args([&bench.root, &bench.home]).arg(count.to_string()).arg(scenario);
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let lines = BufReader::new(child.stdout.take().unwrap());
@@ -340,10 +355,6 @@ impl Host {
     pub fn ask(&mut self, what: &str) -> String {
         writeln!(self.child.stdin.as_mut().unwrap(), "{what}").unwrap();
         self.line()
-    }
-
-    pub fn pid(&self) -> u32 {
-        self.child.id()
     }
 
     pub fn kill(&mut self) {

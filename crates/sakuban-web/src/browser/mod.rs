@@ -55,7 +55,28 @@ impl Browser {
     }
 }
 
+#[wasm_bindgen(module = "/src/browser/pictures.js")]
+extern "C" {
+    #[wasm_bindgen(catch)]
+    fn picture(url: &str, limit: usize) -> Result<Promise, JsValue>;
+}
+
 impl Backend for Browser {
+    fn fetch_picture(&self, url: &str) -> bool {
+        let inbox = self.page.inbox.clone();
+        let url = url.to_owned();
+        spawn_local(async move {
+            let result = match picture(&url, sakuban_ui::PICTURE_BYTES) {
+                Ok(request) => JsFuture::from(request).await,
+                Err(error) => Err(error),
+            }
+            .map(|bytes| bytes.unchecked_into::<js_sys::Uint8Array>().to_vec())
+            .map_err(|error| js::message(&error));
+            inbox.push(Inbound::Picture { url, result });
+        });
+        true
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities { open_folder: opens_folders(), ..Capabilities::BROWSER }
     }
@@ -81,6 +102,19 @@ impl Backend for Browser {
             }
             HostRequest::ExportFiles => self.page.jobs.push(Job::Export),
             HostRequest::StorePreference { key, value } => store(&key, &value),
+        }
+    }
+
+    fn address(&self) -> Option<String> {
+        let hash = window().location().hash().ok()?;
+        let hash = js_sys::decode_uri_component(&hash).map(String::from).unwrap_or(hash);
+        hash.strip_prefix("#/s/").map(str::to_owned)
+    }
+
+    fn show_address(&self, section: Option<&str>) {
+        let hash = section.map_or_else(|| "#/".to_owned(), |reference| format!("#/s/{}", reference.replace('%', "%25")));
+        if let Ok(history) = window().history() {
+            history.replace_state_with_url(&JsValue::NULL, "", Some(&hash)).ok();
         }
     }
 
@@ -388,15 +422,19 @@ impl Worker {
             Ok(desk) => desk,
             Err(problem) => return self.refuse(problem),
         };
-        if let Err(error) = desk.files().await {
+        if let Err(error) = desk.look().await {
             return self.refuse(error.text());
         }
         let document = folder.as_ref().map_or(THIS_BROWSER, |folder| &folder.id);
         if let Some(before) = self.desk.take().filter(|_| self.page.is_open(document)) {
             desk.carry_on(before);
         }
-        let (done, event) = desk.put_back(self.page.take_leftovers(document)).await;
-        self.page.keep_waiting(&done.waiting);
+        let notes = self.page.notes();
+        let leftovers = notes.iter().flat_map(|(_, value)| crate::leaving::from_store(value)).filter(|note| note.document == document).collect();
+        let (done, event) = desk.put_back(leftovers).await;
+        if desk.storage().lasts() {
+            self.page.acknowledge(notes, document, &done.waiting);
+        }
         self.page.opened(document);
         let warning = match (&folder, desk.storage().lasts()) {
             (Some(_), _) => None,
@@ -460,6 +498,9 @@ impl Worker {
     async fn import(&mut self, opening: Opening, read: Read) {
         if opening != self.page.opening.get() {
             return self.page.trouble(texts::ANOTHER_IS_OPEN);
+        }
+        if self.desk.is_none() && !read.imports.is_empty() {
+            self.open(None).await;
         }
         let Some(desk) = &mut self.desk else { return self.page.trouble(texts::NOTHING_IS_OPEN) };
         let (mut outcome, event) = desk.take_in(read.imports).await;

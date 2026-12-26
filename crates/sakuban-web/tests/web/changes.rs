@@ -86,3 +86,65 @@ fn opening_the_same_document_again_tells_what_changed_in_between() {
     let event = wait(again.desk.look()).unwrap();
     assert_eq!(changed(&event), (vec!["01-intro.md".into(), "03-new.md".into()], vec!["02-other.md".into()]));
 }
+
+#[test]
+fn rename_keeps_both_versions_when_the_source_changes_during_copy() {
+    let mut bench = Bench::new(&[("a.md", "old")]);
+    bench.storage.write_in_between("a.md", "new");
+    assert!(bench.ask(Request::RenameFile { from: "a.md".into(), to: "b.md".into() }).result.is_err());
+    assert_eq!(bench.storage.get("a.md").as_deref(), Some("new"));
+    assert_eq!(bench.storage.get("b.md").as_deref(), Some("old"));
+}
+
+#[test]
+fn delete_checks_again_at_removal() {
+    let mut bench = Bench::new(&[("a.md", "old")]);
+    bench.storage.write_in_between("a.md", "new");
+    assert!(bench.ask(Request::DeleteFile { path: "a.md".into(), base_hash: hash_text("old") }).result.is_err());
+    assert_eq!(bench.storage.get("a.md").as_deref(), Some("new"));
+}
+#[test]
+fn an_old_stamp_cannot_hide_replacement_forever() {
+    let mut bench = Bench::new(&[("a.md", "old")]);
+    bench.storage.wait_ms(5000.0);
+    bench.open();
+    bench.storage.wait_ms(-5000.0);
+    bench.storage.put("a.md", "new");
+    bench.storage.wait_ms(65000.0);
+    assert_eq!(changed(&wait(bench.desk.look()).unwrap()).0, ["a.md"]);
+}
+
+#[test]
+fn explicit_file_listing_reads_through_old_stamps() {
+    let mut bench = Bench::new(&[("a.md", "old")]);
+    bench.storage.wait_ms(5000.0);
+    bench.open();
+    bench.storage.wait_ms(-5000.0);
+    bench.storage.put("a.md", "new");
+    bench.storage.wait_ms(5000.0);
+    assert_eq!(&*wait(bench.desk.files()).unwrap()[0].content, "new");
+}
+
+#[test]
+#[ignore = "timing check for large documents"]
+fn refresh_scales_better_than_quadratically() {
+    fn elapsed(n: usize) -> std::time::Duration {
+        let mut bench = Bench::new(&[]);
+        for index in 0..n {
+            bench.storage.put(&format!("chapter-{index:05}.md"), "text");
+        }
+        bench.storage.wait_ms(5000.0);
+        bench.open();
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                assert_eq!(wait(bench.desk.look()), Ok(None));
+                start.elapsed()
+            })
+            .min()
+            .unwrap()
+    }
+    let small = elapsed(1000);
+    let large = elapsed(4000);
+    assert!(large < small * 10, "{small:?} to {large:?}");
+}

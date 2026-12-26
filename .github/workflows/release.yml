@@ -1,0 +1,186 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish_web:
+        description: Publish the web editor to GitHub Pages
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CI: "true"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bundle:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: macos-15, target: x86_64-apple-darwin }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, appimagetool: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0, runtime: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, appimagetool: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158, runtime: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+          cache-bin: "false"
+
+      - name: Check that the tag names the version
+        if: github.ref_type == 'tag'
+        run: test "v$(cargo xtask version)" = "$GITHUB_REF_NAME"
+
+      - name: Install the packaging tools
+        if: runner.os == 'Linux'
+        env:
+          TOOL_SHA256: ${{ matrix.appimagetool }}
+          RUNTIME_SHA256: ${{ matrix.runtime }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm file
+          cd "$RUNNER_TEMP"
+          from=https://github.com/AppImage
+          curl --proto '=https' --tlsv1.2 -fsSLo appimagetool "$from/appimagetool/releases/download/1.9.1/appimagetool-$(uname -m).AppImage"
+          curl --proto '=https' --tlsv1.2 -fsSLo runtime "$from/type2-runtime/releases/download/20251108/runtime-$(uname -m)"
+          printf '%s  appimagetool\n%s  runtime\n' "$TOOL_SHA256" "$RUNTIME_SHA256" | sha256sum --check --strict
+          chmod +x appimagetool
+          {
+            echo "APPIMAGETOOL=$PWD/appimagetool"
+            echo "APPIMAGE_RUNTIME=$PWD/runtime"
+          } >> "$GITHUB_ENV"
+
+      - name: Take in the signing certificate
+        if: runner.os == 'macOS'
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: |
+          if [ -z "$CERTIFICATE" ] || [ -z "$IDENTITY" ]; then
+            echo "There is no certificate, so the app is signed ad hoc."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(uuidgen)
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/certificate.p12"
+          echo "APPLE_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          if [ -n "$NOTARY_KEY" ]; then
+            printf '%s' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+            {
+              echo "APPLE_NOTARY_KEY=$RUNNER_TEMP/notary.p8"
+              echo "APPLE_NOTARY_KEY_ID=$NOTARY_KEY_ID"
+              echo "APPLE_NOTARY_ISSUER=$NOTARY_ISSUER"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Build and package
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo xtask bundle --target "$TARGET"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/Sakuban-*
+          if-no-files-found: error
+          retention-days: 7
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web
+          cache-bin: "false"
+
+      - run: cargo install wasm-bindgen-cli --locked --version "$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)"
+      - run: cargo xtask web
+      - run: tar -czf "Sakuban-$(cargo xtask version)-web.tar.gz" -C dist/web .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-archive
+          path: Sakuban-*-web.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+      - if: github.event_name == 'workflow_dispatch' && inputs.publish_web
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/web
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [bundle, web]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+
+      - name: Attach everything to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd files
+          sha256sum Sakuban-* > SHA256SUMS
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Sakuban ${GITHUB_REF_NAME#v}" --generate-notes
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+          gh release upload "$GITHUB_REF_NAME" --clobber Sakuban-* SHA256SUMS
+
+  pages:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_web
+    needs: web
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

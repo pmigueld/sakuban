@@ -5,7 +5,9 @@ use sakuban_core::{Run, RunEndReason, RunStatus};
 use sakuban_engine::runs::branches::branch_name_for;
 use sakuban_engine::runs::continuation::{ContinuationInput, ResumeInput, build_continuation_note, build_resume_note, context_blocks, unfinished_reason};
 use sakuban_engine::runs::diffs::parse_diff_bundle;
-use sakuban_engine::runs::store::{Reading, read_record};
+use sakuban_engine::runs::store::{Reading, RunStore, RunText, read_record};
+
+use crate::files::support::{Folder, write};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -139,4 +141,64 @@ fn diffs_are_taken_apart_as_before() {
         let bundle = parse_diff_bundle(text(row, "output"));
         assert_eq!(json!({ "diff": bundle.diff, "files": bundle.files }), row["bundle"], "{}", row["output"]);
     }
+}
+
+#[test]
+fn text_cut_in_the_middle_of_a_letter_costs_neither_the_record_nor_the_line() {
+    for row in rows("cut") {
+        let id = text(&stored()[stored().len() - 1], "id");
+        match read_record(text(row, "text"), id, home()) {
+            Reading::Good(run) => {
+                assert!(row["problem"].is_null());
+                let summary = run.outcome.and_then(|outcome| outcome.summary);
+                let shown = run.error.or(summary).unwrap();
+                assert!(shown.contains('\u{fffd}') && !shown.contains("aaa\\ud83d"), "{shown}");
+                if shown.contains("stays") {
+                    assert!(shown.ends_with("\u{fffd} and \\ud83d stays, \u{1f600} too, \u{fffd}"), "{shown}");
+                }
+            }
+            Reading::Foreign(problem) => assert_eq!(problem, text(row, "problem")),
+            Reading::NotThisRecord => panic!("a record was lost"),
+        }
+    }
+    let folder = Folder::new();
+    let mut store = RunStore::new(folder.join("runs"), folder.join("state"), home().to_path_buf());
+    let id = text(&stored()[0], "id");
+    let lines = rows("cutEvents").iter().map(|line| format!("{}\n", line.as_str().unwrap()));
+    write(&store.paths(id).unwrap().events, &lines.clone().collect::<String>());
+    let read = store.read_events(id).into_iter().map(|event| event.text).collect::<Vec<_>>();
+    assert_eq!(read, [format!("{}\u{fffd}", "a".repeat(39)), "\\ud83d".into(), "\u{1f600}".into()]);
+    write(&store.paths(id).unwrap().events, &lines.take(1).collect::<String>());
+    assert_eq!(store.next_seq(id).unwrap(), 2);
+}
+
+#[test]
+fn a_configured_folder_for_worktrees_is_written_as_the_old_program_wrote_it() {
+    let folder = Folder::new();
+    let home = folder.join("home");
+    write(&home.join("config.json"), &json!({ "worktreeRoot": format!("{}/cache/../trees/", folder.path().display()) }).to_string());
+    std::fs::create_dir_all(folder.join("workspace")).unwrap();
+    let ctx = sakuban_engine::Context::open(&folder.join("workspace"), Some(&home), crate::files::support::quiet()).unwrap();
+    assert_eq!(ctx.worktree_dir.parent(), Some(folder.join("trees").as_path()));
+    assert!(!ctx.worktree_dir.to_string_lossy().contains(".."));
+}
+
+#[test]
+fn records_saved_at_once_are_never_seen_half_written() {
+    let folder = Folder::new();
+    let id = text(&stored()[0], "id");
+    let store = RunStore::new(folder.join("runs"), folder.join("state"), home().to_path_buf());
+    let texts = (0..6).map(|at| char::from(b'a' + at).to_string().repeat(200_000 + usize::from(at) * 40_000)).collect::<Vec<_>>();
+    std::thread::scope(|scope| {
+        let writers = texts.iter().map(|text| scope.spawn(|| (0..30).try_for_each(|_| store.write_text(id, RunText::Context, text)))).collect::<Vec<_>>();
+        while !writers.iter().all(|writer| writer.is_finished()) {
+            if let Some(read) = store.read_text(id, RunText::Context) {
+                assert!(texts.contains(&read), "{} letters", read.len());
+            }
+        }
+        for writer in writers {
+            writer.join().unwrap().unwrap();
+        }
+    });
+    assert_eq!(crate::files::support::names_in(&folder.join("runs")), [format!("{id}.context.txt")]);
 }

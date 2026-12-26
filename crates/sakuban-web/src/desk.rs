@@ -22,8 +22,10 @@ struct Cached {
 }
 
 impl Cached {
-    fn still_stands(&self, stamp: Stamp) -> bool {
-        self.stamp == stamp && (stamp.mtime_ms / SAFE_TICK_MS).floor() < (self.observed_at / SAFE_TICK_MS).floor()
+    fn still_stands(&self, stamp: Stamp, now: f64) -> bool {
+        (0.0..30000.0).contains(&(now - self.observed_at))
+            && self.stamp == stamp
+            && (stamp.mtime_ms / SAFE_TICK_MS).floor() < (self.observed_at / SAFE_TICK_MS).floor()
     }
 }
 
@@ -106,15 +108,20 @@ impl<S: Storage> Desk<S> {
     }
 
     pub async fn look(&mut self) -> Result<Option<ServerEvent>, StorageError> {
-        let files = self.files().await?;
+        let files = self.scan().await?;
         Ok(self.compare(&files))
     }
 
     pub async fn files(&mut self) -> Result<Vec<SpecFile>, StorageError> {
+        self.cache.clear();
+        self.scan().await
+    }
+
+    async fn scan(&mut self) -> Result<Vec<SpecFile>, StorageError> {
         let mut found = self.storage.list().await?;
         found.retain(|entry| safe_spec_path(&entry.path).is_ok_and(|path| path == entry.path));
         found.sort_by(|a, b| a.path.cmp(&b.path));
-        self.cache.retain(|path, _| found.iter().any(|entry| entry.path == *path));
+        self.cache.retain(|path, _| found.binary_search_by(|entry| entry.path.cmp(path)).is_ok());
         let mut files = Vec::with_capacity(found.len());
         for entry in found {
             if let Some(file) = self.remembered(&entry.path, entry.stamp) {
@@ -223,14 +230,11 @@ impl<S: Storage> Desk<S> {
         if self.read(&to).await?.is_some() {
             return Err(taken());
         }
-        match self.storage.write(&to, &source.content, None).await {
+        match self.storage.rename(&from, &to, &source.content, &source.hash).await {
             Ok(()) => {}
-            Err(StorageError::Changed) => return Err(taken()),
+            Err(StorageError::Taken) => return Err(taken()),
+            Err(StorageError::Changed) => return Err(ApiError::Conflict { file: self.read(&from).await? }),
             Err(error) => return Err(error.into()),
-        }
-        if let Err(error) = self.storage.remove(&from).await {
-            self.storage.remove(&to).await.ok();
-            return Err(error.into());
         }
         self.read(&to).await?.ok_or_else(|| ApiError::Failed("The chapter could not be read back after renaming".into()))
     }
@@ -241,7 +245,14 @@ impl<S: Storage> Desk<S> {
         if current.hash != base_hash {
             return Err(ApiError::Conflict { file: Some(current) });
         }
-        Ok(self.storage.remove(&path).await?)
+        self.remove(&path, base_hash).await
+    }
+
+    async fn remove(&mut self, path: &str, expected: &str) -> Result<(), ApiError> {
+        match self.storage.remove(path, expected).await {
+            Err(StorageError::Changed) => Err(ApiError::Conflict { file: self.read(path).await? }),
+            result => result.map_err(Into::into),
+        }
     }
 
     async fn read(&mut self, path: &str) -> Result<Option<SpecFile>, StorageError> {
@@ -256,7 +267,7 @@ impl<S: Storage> Desk<S> {
     }
 
     fn remembered(&self, path: &str, stamp: Stamp) -> Option<SpecFile> {
-        self.cache.get(path).filter(|cached| cached.still_stands(stamp)).map(|cached| cached.file.clone())
+        self.cache.get(path).filter(|cached| cached.still_stands(stamp, self.storage.now_ms())).map(|cached| cached.file.clone())
     }
 
     fn compare(&mut self, files: &[SpecFile]) -> Option<ServerEvent> {
@@ -295,8 +306,7 @@ impl<S: Storage> Desk<S> {
                     Arrival::AlreadyHere => None,
                 })
             }
-            Err(error @ ApiError::Failed(_)) => Err(error),
-            Err(_) => Ok(None),
+            Err(error) => Err(error),
         }
     }
 }

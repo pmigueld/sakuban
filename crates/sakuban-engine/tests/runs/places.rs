@@ -1,0 +1,381 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+
+use sakuban_core::{ApiError, IsolationMode, Run, RunEndReason, RunIsolation, RunStatus};
+use sakuban_engine::Fallible;
+use sakuban_engine::agents::LaunchIsolation;
+use sakuban_engine::context::Context;
+use sakuban_engine::git::RepoPaths;
+use sakuban_engine::places::{PlaceCollected, PlaceLaunch, PlaceWrap, Places, place_name};
+use sakuban_engine::watch::Asking;
+use serde_json::{Value, json};
+
+use super::bench::{Bench, Runs, paths_of, read_json, refusal, shell, target, wait, wait_until};
+use crate::files::support::{attempt_git, commit_all, git, write};
+
+#[derive(Default)]
+struct Inside {
+    calls: Vec<(&'static str, String)>,
+    held: BTreeSet<&'static str>,
+    failing: BTreeMap<&'static str, &'static str>,
+    gone: bool,
+}
+
+#[derive(Default)]
+pub struct StandIn {
+    inside: Mutex<Inside>,
+    changed: Condvar,
+}
+
+impl StandIn {
+    fn set(&self, change: impl FnOnce(&mut Inside)) {
+        change(&mut self.inside.lock().unwrap());
+        self.changed.notify_all();
+    }
+
+    fn hold(&self, what: &'static str) {
+        self.set(|inside| {
+            inside.held.insert(what);
+        });
+    }
+
+    fn release(&self, what: &'static str) {
+        self.set(|inside| {
+            inside.held.remove(what);
+        });
+    }
+
+    fn fail(&self, what: &'static str, why: &'static str) {
+        self.set(|inside| {
+            inside.failing.insert(what, why);
+        });
+    }
+
+    fn mend(&self, what: &'static str) {
+        self.set(|inside| {
+            inside.failing.remove(what);
+        });
+    }
+
+    fn calls(&self, what: &str) -> Vec<String> {
+        self.inside.lock().unwrap().calls.iter().filter(|(call, _)| *call == what).map(|(_, of)| of.clone()).collect()
+    }
+
+    fn wait_called(&self, what: &str, times: usize) {
+        wait_until(what, || self.calls(what).len() >= times);
+    }
+
+    fn pass(&self, what: &'static str, of: &str) -> Fallible<()> {
+        let mut inside = self.inside.lock().unwrap();
+        inside.calls.push((what, of.to_owned()));
+        while inside.held.contains(what) {
+            inside = self.changed.wait(inside).unwrap();
+        }
+        inside.failing.get(what).map_or(Ok(()), |why| Err(ApiError::Failed((*why).to_owned())))
+    }
+}
+
+fn name_of(isolation: &RunIsolation) -> &str {
+    match isolation {
+        RunIsolation::Container { volume, .. } => volume,
+        RunIsolation::Sandbox { sandbox } => sandbox,
+    }
+}
+
+impl Places for StandIn {
+    fn make(&self, _: &Context, _: &RepoPaths, run: &Run, _: IsolationMode, _: &str, _: &dyn Fn(&str)) -> Fallible<RunIsolation> {
+        self.pass("make", &run.id)?;
+        Ok(RunIsolation::Sandbox { sandbox: place_name(&run.id)? })
+    }
+
+    fn prepare(&self, _: &Context, _: &RepoPaths, run: &Run, _: &RunIsolation, _: &Path, _: &str) -> Fallible<PlaceLaunch> {
+        self.pass("prepare", &run.id)?;
+        Ok(PlaceLaunch {
+            isolation: LaunchIsolation::Sandbox,
+            cwd: run.worktree_path.as_ref().unwrap().into(),
+            env: BTreeMap::new(),
+            wrap: PlaceWrap::Sandbox { before: Vec::new() },
+            place: "in a stand-in sandbox".into(),
+        })
+    }
+
+    fn collect(&self, _: &Context, _: &RepoPaths, run: &Run, _: &RunIsolation) -> Fallible<PlaceCollected> {
+        self.pass("collect", &run.id)?;
+        let worktree = Path::new(run.worktree_path.as_ref().unwrap());
+        git(worktree, &["add", "-A"]);
+        let committed = attempt_git(worktree, &["diff", "--cached", "--quiet"]).is_none();
+        if committed {
+            commit_all(worktree, "Sakuban: work left uncommitted, in the sandbox");
+        }
+        Ok(PlaceCollected { head: git(worktree, &["rev-parse", "HEAD"]), committed, warning: None })
+    }
+
+    fn exists(&self, _: &Context, _: &RunIsolation) -> bool {
+        !self.inside.lock().unwrap().gone
+    }
+
+    fn remove(&self, _: &Context, isolation: &RunIsolation) -> Fallible<()> {
+        self.pass("remove", name_of(isolation))
+    }
+
+    fn stop(&self, _: &Context, isolation: &RunIsolation) -> Fallible<()> {
+        self.pass("stop", name_of(isolation))
+    }
+}
+
+fn bench(scripts: Value) -> (Bench, Arc<StandIn>) {
+    let bench =
+        Bench::with(json!({ "agents": { "claude": { "isolation": "sandbox" } }, "scripts": scripts, "sandbox": { "sbx": "/usr/bin/true" } }), json!({}));
+    let sbx = bench.home.join("sbx");
+    write(&sbx, "#!/bin/sh\nif [ \"$1\" = ls ]; then echo '[]'; fi\nexit 0\n");
+    fs::set_permissions(&sbx, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    configure(&bench, |config| config["sandbox"]["sbx"] = json!(sbx));
+    (bench, Arc::default())
+}
+
+fn configure(bench: &Bench, change: impl FnOnce(&mut Value)) {
+    let file = bench.home.join("config.json");
+    let mut config = read_json(&file).unwrap();
+    change(&mut config);
+    fs::write(file, config.to_string()).unwrap();
+}
+
+fn plain() -> (Bench, Arc<StandIn>, Runs) {
+    let (bench, places) = bench(json!({}));
+    let runs = bench.engine_in(places.clone());
+    (bench, places, runs)
+}
+
+fn start(runs: &Runs) -> Run {
+    runs.many(&[target("claude", Some("ok"))]).remove(0)
+}
+
+fn place_of(run: &Run) -> String {
+    place_name(&run.id).unwrap()
+}
+
+#[test]
+fn an_isolated_run_is_answered_at_once_and_starts_in_its_place_once_that_is_ready() {
+    let (bench, places, runs) = plain();
+    places.hold("make");
+    let run = start(&runs);
+    assert_eq!((run.status, run.isolation.as_ref().map(name_of)), (RunStatus::Queued, Some(place_of(&run).as_str())));
+    places.wait_called("make", 1);
+    assert_eq!(bench.told(&run.id, "args"), None);
+    places.release("make");
+    let end = runs.done(&run.id);
+    assert_eq!((end.status, end.error.as_deref()), (RunStatus::Succeeded, None));
+    assert_eq!(paths_of(&end.outcome.as_ref().unwrap().files), ["work.txt"]);
+    assert_eq!((places.calls("prepare"), places.calls("collect")), (vec![run.id.clone()], vec![run.id.clone()]));
+    for text in
+        ["in a stand-in sandbox", "Brought the work out of its sandbox: sakuban/goals-", "Committed the changes the agent left uncommitted, in its sandbox"]
+    {
+        assert!(runs.says(&run.id, text), "{text}");
+    }
+}
+
+#[test]
+fn the_commands_of_the_workspace_are_not_run_for_an_isolated_run() {
+    let (bench, places) = bench(json!({ "setup": shell("exit 1"), "check": shell("exit 1") }));
+    let runs = bench.engine_in(places);
+    let end = runs.done(&start(&runs).id);
+    assert_eq!((end.status, end.setup, end.check), (RunStatus::Succeeded, None, None));
+    assert!(runs.says(&end.id, "setup and check commands are not run for an isolated run"));
+}
+
+#[test]
+fn a_run_is_not_continued_once_its_place_is_gone_or_its_agent_runs_elsewhere() {
+    let (bench, places, runs) = plain();
+    let run = runs.done(&start(&runs).id);
+    bench.edit("spec/01-intro.md", "Goals", "Goals, changed");
+    places.set(|inside| inside.gone = true);
+    assert!(refusal(runs.continue_run(&run.id)).contains("sandbox has been removed"));
+    places.set(|inside| inside.gone = false);
+    runs.close();
+    configure(&bench, |config| config["agents"]["claude"] = json!({ "isolation": "off" }));
+    let fresh = bench.engine_in(places);
+    let why = refusal(fresh.continue_run(&run.id));
+    assert!(why.contains("ran in a sandbox, and Claude Code is now set to run on your machine"), "{why}");
+}
+
+#[test]
+fn a_place_goes_with_its_worktree_or_its_run() {
+    let (_bench, places, runs) = plain();
+    let (one, two) = (runs.done(&start(&runs).id), runs.done(&start(&runs).id));
+    assert_eq!(runs.remove_worktree(&one.id).unwrap().isolation, None);
+    assert_eq!(places.calls("remove"), [place_of(&one)]);
+    runs.delete_run(&two.id).unwrap();
+    assert_eq!(places.calls("remove"), [place_of(&one), place_of(&two)]);
+}
+
+#[test]
+fn a_place_that_could_not_be_made_is_removed_and_nothing_starts() {
+    let (bench, places, runs) = plain();
+    places.fail("make", "the sandbox tool said no");
+    let end = runs.done(&start(&runs).id);
+    assert_eq!((end.status, end.isolation.as_ref()), (RunStatus::Failed, None));
+    assert_eq!(end.error.as_deref(), Some("The run’s sandbox could not be made: the sandbox tool said no"));
+    assert_eq!(places.calls("remove"), [place_of(&end)]);
+    assert_eq!(bench.told(&end.id, "args"), None);
+    places.fail("remove", "it is stuck");
+    let stuck = runs.done(&start(&runs).id);
+    assert_eq!(stuck.isolation.as_ref().map(name_of), Some(place_of(&stuck).as_str()));
+}
+
+#[test]
+fn closing_waits_for_a_place_still_being_made_and_the_next_program_removes_it() {
+    let (bench, places, runs) = plain();
+    places.hold("make");
+    let run = start(&runs);
+    places.wait_called("make", 1);
+    let standby = bench.engine_in(places.clone());
+    thread::scope(|scope| {
+        let closing = scope.spawn(|| runs.close());
+        for _ in 0..10 {
+            assert!(!standby.available(Asking::Actively));
+        }
+        assert!(!closing.is_finished());
+        places.release("make");
+    });
+    assert_eq!(places.calls("prepare"), Vec::<String>::new());
+    assert_eq!(standby.now(&run.id).status, RunStatus::Queued);
+    assert!(standby.available(Asking::Actively));
+    let end = standby.done(&run.id);
+    assert_eq!((end.status, end.end_reason), (RunStatus::Failed, Some(RunEndReason::Interrupted)));
+    assert!(end.error.unwrap().contains("Sakuban stopped before this run started"));
+    assert_eq!(places.calls("remove"), [place_of(&run)]);
+}
+
+#[test]
+fn the_place_of_a_continuation_that_never_started_is_left_to_its_parent() {
+    let (bench, places, runs) = plain();
+    let parent = runs.done(&start(&runs).id);
+    bench.edit("spec/01-intro.md", "Goals", "Goals, changed");
+    places.hold("prepare");
+    let child = runs.continue_run(&parent.id).unwrap();
+    places.wait_called("prepare", 2);
+    thread::scope(|scope| {
+        let closing = scope.spawn(|| runs.close());
+        wait_until("the close to begin", || !runs.log(&child.id).is_empty() || closing.is_finished());
+        places.release("prepare");
+    });
+    let fresh = bench.engine_in(places.clone());
+    assert_eq!(fresh.done(&child.id).end_reason, Some(RunEndReason::Interrupted));
+    assert!(places.calls("remove").is_empty());
+}
+
+#[test]
+fn an_agent_is_not_started_in_a_place_that_was_ready_only_after_closing_began() {
+    let (bench, places, runs) = plain();
+    places.hold("prepare");
+    let run = start(&runs);
+    places.wait_called("prepare", 1);
+    thread::scope(|scope| {
+        let closing = scope.spawn(|| runs.close());
+        wait_until("the program to stop answering for its runs", || refusal_or_error(&runs, &run.id));
+        assert!(!closing.is_finished());
+        places.release("prepare");
+    });
+    assert_eq!(bench.told(&run.id, "args"), None);
+    assert_eq!(places.calls("stop"), [place_of(&run)]);
+    assert_eq!(read_json(&bench.record(&run.id)).unwrap()["status"], "queued");
+}
+
+fn refusal_or_error(runs: &Runs, id: &str) -> bool {
+    runs.cancel(id).is_err()
+}
+
+#[test]
+fn closing_waits_for_work_being_brought_out() {
+    let (bench, places, runs) = plain();
+    places.hold("collect");
+    let run = start(&runs);
+    places.wait_called("collect", 1);
+    thread::scope(|scope| {
+        let closing = scope.spawn(|| runs.close());
+        wait_until("the program to stop answering for its runs", || refusal_or_error(&runs, &run.id));
+        assert!(!closing.is_finished() && runs.ctx.data_dir.join("server.lock").exists());
+        places.release("collect");
+    });
+    assert!(!runs.ctx.data_dir.join("server.lock").exists());
+    assert_eq!(read_json(&bench.record(&run.id)).unwrap()["status"], "succeeded");
+}
+
+#[test]
+fn work_that_cannot_come_out_fails_the_run_and_comes_out_when_asked_again() {
+    let (_bench, places, runs) = plain();
+    places.fail("collect", "the daemon said no");
+    let failed = runs.done(&start(&runs).id);
+    assert_eq!((failed.status, failed.end_reason, failed.outcome.as_ref()), (RunStatus::Failed, Some(RunEndReason::BringOutFailed), None));
+    let why =
+        "The work could not be brought out of its sandbox: the daemon said no. It is kept there; continuing the run, or bringing it out again, tries again.";
+    assert_eq!(failed.error.as_deref(), Some(why));
+    let own = failed.agent_ending.clone().unwrap();
+    assert_eq!((own.status, own.end_reason, own.error), (RunStatus::Succeeded, Some(RunEndReason::Completed), None));
+    assert!(places.calls("remove").is_empty());
+
+    assert_eq!(runs.bring_out_again(&failed.id).unwrap().end_reason, Some(RunEndReason::BringOutFailed));
+    places.mend("collect");
+    places.hold("collect");
+    let restored = thread::scope(|scope| {
+        let bringing = scope.spawn(|| runs.bring_out_again(&failed.id).unwrap());
+        places.wait_called("collect", 3);
+        for answer in [runs.delete_run(&failed.id).err(), runs.remove_worktree(&failed.id).err(), runs.bring_out_again(&failed.id).err()] {
+            assert!(answer.unwrap().to_string().contains("being brought out"));
+        }
+        places.release("collect");
+        bringing.join().unwrap()
+    });
+    assert_eq!((restored.status, restored.end_reason, restored.error), (RunStatus::Succeeded, Some(RunEndReason::Completed), None));
+    assert_eq!(restored.agent_ending, None);
+    assert_eq!(paths_of(&restored.outcome.unwrap().files), ["work.txt"]);
+    assert!(runs.says(&failed.id, "Brought the work out of its sandbox again") && runs.says(&failed.id, "The run’s own ending is back"));
+    assert!(refusal(runs.bring_out_again(&failed.id)).contains("not waiting to be brought out"));
+}
+
+#[test]
+fn a_stranded_run_gets_its_ending_back_when_its_continuation_brings_the_work_out() {
+    let (bench, places, runs) = plain();
+    places.fail("collect", "the daemon said no");
+    let parent = runs.done(&start(&runs).id);
+    places.mend("collect");
+    bench.edit("spec/01-intro.md", "Goals", "Goals, changed");
+    let child = runs.continue_run(&parent.id).unwrap();
+    assert_eq!(runs.done(&child.id).status, RunStatus::Succeeded);
+    let settled = runs.now(&parent.id);
+    assert_eq!((settled.status, settled.end_reason, settled.agent_ending), (RunStatus::Succeeded, Some(RunEndReason::Completed), None));
+    assert_eq!(paths_of(&settled.outcome.unwrap().files), ["work.txt"]);
+    assert!(runs.says(&parent.id, &format!("Run {} brought out", child.id)));
+    assert!(bench.told(&child.id, "stdin").unwrap().contains("Sakuban could not bring your work out"));
+}
+
+#[test]
+fn a_run_and_its_worktree_stay_when_the_place_cannot_be_removed() {
+    let (_bench, places, runs) = plain();
+    let run = runs.done(&start(&runs).id);
+    places.fail("remove", "the sandbox is still there");
+    for error in [runs.delete_run(&run.id).unwrap_err(), runs.remove_worktree(&run.id).unwrap_err()] {
+        assert!(error.to_string().contains("the sandbox is still there"));
+    }
+    let kept = runs.now(&run.id);
+    assert!(!kept.worktree_removed && Path::new(kept.worktree_path.as_ref().unwrap()).exists());
+    assert!(kept.isolation.is_some());
+}
+
+#[test]
+fn a_place_is_followed_again_and_kept_when_its_agent_outlived_the_program() {
+    let (bench, places, runs) = plain();
+    let run = runs.many(&[target("claude", Some("wait"))]).remove(0);
+    bench.wait_told(&run.id, "ready");
+    runs.close();
+    assert!(places.calls("collect").is_empty());
+    let fresh = bench.engine_in(places.clone());
+    assert_eq!(fresh.now(&run.id).status, RunStatus::Running);
+    bench.allow("go");
+    assert_eq!(fresh.done(&run.id).status, RunStatus::Succeeded);
+    assert_eq!((places.calls("collect"), places.calls("remove")), (vec![run.id.clone()], vec![]));
+    wait("its process to be forgotten", || fresh.proc(&run.id).is_none().then_some(()));
+}

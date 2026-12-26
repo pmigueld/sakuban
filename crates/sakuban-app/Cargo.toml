@@ -5,16 +5,30 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
+
+[lib]
+name = "sakuban_app"
+path = "src/lib.rs"
+doctest = false
 
 [[bin]]
 name = "sakuban"
 path = "src/main.rs"
+test = false
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
 
 [dependencies]
 sakuban-core.workspace = true
 sakuban-engine.workspace = true
 sakuban-ui.workspace = true
 rune = { workspace = true, features = ["default", "native-file-dialog"] }
+rune-update.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

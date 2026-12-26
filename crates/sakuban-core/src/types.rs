@@ -461,6 +461,7 @@ pub struct Run {
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_saved: Option<bool>,
+    #[serde(deserialize_with = "present")]
     pub parent_run_id: Option<String>,
     #[serde(default)]
     pub continuation: Option<Continuation>,
@@ -483,10 +484,14 @@ pub struct Run {
     pub setup: Option<ScriptResult>,
     #[serde(default)]
     pub check: Option<ScriptResult>,
+    #[serde(deserialize_with = "present")]
     pub start_commit: Option<String>,
     pub start_branch: Option<String>,
+    #[serde(deserialize_with = "present")]
     pub base_commit: Option<String>,
+    #[serde(deserialize_with = "present")]
     pub branch: Option<String>,
+    #[serde(deserialize_with = "present")]
     pub worktree_path: Option<String>,
     pub worktree_removed: bool,
     pub usage: RunUsage,
@@ -500,6 +505,10 @@ pub struct Run {
     pub isolation: Option<RunIsolation>,
     pub error: Option<String>,
     pub exit_code: Option<i32>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<String>, D::Error> {
+    Option::deserialize(value)
 }
 
 impl Run {

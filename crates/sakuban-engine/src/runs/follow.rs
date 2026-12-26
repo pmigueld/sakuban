@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, PipeWriter, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -15,7 +15,7 @@ use super::lifecycle::{Event, StopReason, Unstarted};
 use super::output::{LineReader, last_lines};
 use super::processes::{self, Ask, Process};
 use super::store::{ExitInfo, ProcInfo, RunPaths, RunText, plain, read_json, remove_quietly};
-use super::{clock, scripts, work};
+use super::{clock, scripts, work, wrapper};
 use crate::agents::{Detected, LaunchInput, LaunchIsolation, ReadBackInput, ReadBackOutcome, agent_env, agent_specs, get_agent};
 use crate::context::{Context, ParserKind};
 use crate::git::{RepoPaths, repository_paths};
@@ -183,7 +183,7 @@ fn launch(link: &Link, id: &str) -> Fallible<Follow> {
     env.extend(place.iter().flat_map(|place| place.env.clone()));
     let offsets = (size_of(&paths.stdout), size_of(&paths.stderr));
     let child = spawn(link, &paths, &argv, plan.stdin, agent_cwd, &env);
-    let child = child.map_err(|error| refused(format!("The agent could not be started: {error}")))?;
+    let (child, mut go) = child.map_err(|error| refused(format!("The agent could not be started: {error}")))?;
 
     let pid = child.id();
     let start_time = processes::start_time(pid, true);
@@ -226,6 +226,7 @@ fn launch(link: &Link, id: &str) -> Fallible<Follow> {
         desk.status(&run_id, told, false);
         desk.publish(&run_id);
     })?;
+    let _ = go.write_all(b"g");
     Ok(follow)
 }
 
@@ -244,17 +245,20 @@ fn spawn(
     takes_input: bool,
     cwd: &Path,
     env: &std::collections::BTreeMap<String, String>,
-) -> Result<Child, String> {
+) -> Result<(Child, PipeWriter), String> {
     remove_quietly(&paths.exit).map_err(|error| error.to_string())?;
     let append = |file: &PathBuf| OpenOptions::new().append(true).create(true).open(file);
-    let start = || -> io::Result<Child> {
+    let start = || -> io::Result<(Child, PipeWriter)> {
         let (program, before) = link.shared.wrapper.split_first().ok_or_else(|| io::Error::other("there is no wrapper"))?;
         let mut command = Command::new(program);
         command.args(before).arg(&paths.exit).args(argv).current_dir(cwd).env_clear().envs(env);
         command.stdin(if takes_input { Stdio::from(File::open(&paths.context)?) } else { Stdio::null() });
         command.stdout(append(&paths.stdout)?).stderr(append(&paths.stderr)?);
         processes::detach(&mut command);
-        command.spawn()
+        let (waits, go) = io::pipe()?;
+        let handed = processes::hand_down(&mut command, &waits);
+        command.env(wrapper::GO, handed.to_string());
+        Ok((command.spawn()?, go))
     };
     start().map_err(|error| plain(&error))
 }
@@ -264,7 +268,7 @@ fn reap(mut child: Child, orders: Sender<Order>) {
         let ended = child.wait().map_or_else(
             |error| ExitInfo { error: Some(plain(&error)), ..ExitInfo::default() },
             |status| {
-                let (code, signal) = super::wrapper::outcome(&status);
+                let (code, signal) = wrapper::outcome(&status);
                 ExitInfo { code, signal, ..ExitInfo::default() }
             },
         );

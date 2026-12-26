@@ -171,6 +171,80 @@ async function keepsADocument(context, prepare, where) {
 }
 
 const checks = {
+  async 'import on the welcome page uses the browser document'({ context, engine }) {
+    if (engine !== 'chromium') return 'only Chromium has a folder chooser';
+    const tab = await Tab.open(context, withAPickedFolder);
+    await tab.opened();
+    await tab.click('chooseFolder');
+    await tab.opened();
+    await tab.page.addInitScript(() => { FileSystemHandle.prototype.queryPermission = async () => 'prompt'; });
+    await tab.load(() => tab.page.reload());
+    const waiting = await tab.until((message) => message.host, 'the list of folders');
+    assert.equal(waiting.host.open, null);
+    const chooser = tab.page.waitForEvent('filechooser');
+    await tab.click('import');
+    await (await chooser).setFiles({ name: 'a.md', mimeType: 'text/markdown', buffer: Buffer.from(ODD) });
+    const first = await tab.until((message) => message.host, 'the newly opened document');
+    assert.equal(first.host.open, 'In this browser');
+    assert.equal((await tab.files())['a.md'].content, ODD);
+    return tab;
+  },
+
+  async 'pictures respect the protocol, privacy, timeout and byte limit'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    await tab.page.evaluate(() => {
+      const original = window.fetch;
+      const schedule = window.setTimeout;
+      window.setTimeout = (fn, ms, ...args) => schedule(fn, ms === 60000 ? 100 : ms, ...args);
+      window.fetch = (url, options) => {
+        if (!String(url).includes('fixture.invalid')) return original(url, options);
+        if (options.credentials !== 'omit' || options.referrerPolicy !== 'no-referrer' || options.redirect !== 'error') throw Error('Unsafe request');
+        if (url.endsWith('slow')) return new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(Error('Aborted'))));
+        if (url.endsWith('lost')) return Promise.resolve(new Response(null, { status: 404 }));
+        return Promise.resolve(new Response(new Uint8Array(url.endsWith('large') ? 16777217 : 3)));
+      };
+    });
+    for (const [url, ok] of [['http://fixture.invalid/x', false], ['https://fixture.invalid/x', true], ['https://fixture.invalid/lost', false], ['https://fixture.invalid/large', false], ['https://fixture.invalid/slow', false]]) {
+      assert.equal(await tab.probe('picture', { url }), true);
+      const reply = await tab.until((entry) => entry.picture === url, 'picture reply');
+      assert.equal(reply.ok, ok, url);
+    }
+    return tab;
+  },
+
+  async 'draft remains during recovery until the write lands'({ context }) {
+    const tab = await Tab.open(context, () => {
+      localStorage.setItem('sakuban_unfinished:old', JSON.stringify([{ document: 'browser', path: 'a.md', content: 'saved', baseHash: null }]));
+      const write = FileSystemFileHandle.prototype.createWritable;
+      FileSystemFileHandle.prototype.createWritable = async function (...args) {
+        await new Promise((resolve) => { window.resumeWrite = resolve; });
+        return write.apply(this, args);
+      };
+    });
+    await tab.page.waitForFunction(() => window.resumeWrite !== undefined);
+    assert.ok(await tab.page.evaluate(() => localStorage.getItem('sakuban_unfinished:old')));
+    await tab.page.evaluate(() => window.resumeWrite());
+    await tab.opened();
+    assert.equal((await tab.files())['a.md'].content, 'saved');
+    assert.equal(await tab.page.evaluate(() => localStorage.getItem('sakuban_unfinished:old')), null);
+    return tab;
+  },
+
+  async 'section addresses round trip without adding history'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    await tab.page.evaluate(() => history.replaceState(null, '', '#/s/intro%23caf%C3%A9'));
+    const length = await tab.page.evaluate(() => history.length);
+    assert.equal(await tab.probe('address'), 'intro#café');
+    await tab.probe('showAddress', { section: 'other#two' });
+    assert.equal(await tab.page.evaluate(() => location.hash), '#/s/other#two');
+    await tab.probe('showAddress');
+    assert.equal(await tab.page.evaluate(() => location.hash), '#/');
+    assert.equal(await tab.page.evaluate(() => history.length), length);
+    return tab;
+  },
+
   async 'private files keep a document'({ context }) {
     return keepsADocument(context, null, privateFiles);
   },
@@ -184,6 +258,53 @@ const checks = {
     } finally {
       await browser.close();
     }
+  },
+
+  async 'rename preserves a replacement at the destination'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    await tab.write('a.md', 'chapter');
+    await tab.page.evaluate(() => {
+      const create = FileSystemFileHandle.prototype.createWritable;
+      FileSystemFileHandle.prototype.createWritable = async function (...args) {
+        const stream = await create.apply(this, args);
+        if (this.name === 'b.md') {
+          const close = stream.close.bind(stream);
+          stream.close = async () => {
+            await close();
+            const other = await create.call(this);
+            await other.write('other');
+            await other.close();
+          };
+        }
+        return stream;
+      };
+    });
+    assert.ok((await tab.ask('rename', { from: 'a.md', to: 'b.md' })).error);
+    const files = await tab.files();
+    assert.equal(files['a.md'].content, 'chapter');
+    assert.equal(files['b.md'].content, 'other');
+    return tab;
+  },
+
+  async 'database rename commits both changes in one transaction'({ context }) {
+    const tab = await Tab.open(context, withoutWriting);
+    await tab.opened();
+    await tab.write('a.md', 'chapter');
+    await tab.page.evaluate(() => {
+      const transactions = new Set();
+      for (const method of ['add', 'put', 'delete']) {
+        const original = IDBObjectStore.prototype[method];
+        IDBObjectStore.prototype[method] = function (...args) {
+          if (this.name === 'chapters') transactions.add(this.transaction);
+          return original.apply(this, args);
+        };
+      }
+      window.transactions = transactions;
+    });
+    assert.ok((await tab.ask('rename', { from: 'a.md', to: 'b.md' })).ok);
+    assert.equal(await tab.page.evaluate(() => window.transactions.size), 1);
+    return tab;
   },
 
   async 'the database keeps it where files cannot be written, and goes on keeping it'({ context }) {

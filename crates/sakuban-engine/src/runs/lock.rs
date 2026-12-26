@@ -77,7 +77,7 @@ fn beside(name: &OsStr, instance: &str, end: &str) -> OsString {
 fn create_whole(folder: &Folder, name: &OsStr, instance: &str, text: &[u8]) -> io::Result<bool> {
     let whole = beside(name, instance, "tmp");
     let written = folder.create(&whole)?.write_all(text);
-    let linked = written.map(|()| folder.link(&whole, &folder, name));
+    let linked = written.map(|()| folder.link(&whole, folder, name));
     let _ = folder.remove(&whole);
     let created = match linked? {
         Ok(()) => return Ok(true),
@@ -95,7 +95,7 @@ fn set_aside(folder: &Folder, name: &OsStr, instance: &str, stale: Option<&LockF
     folder.rename(name, &aside).ok()?;
     let fresh = read(folder, &aside).filter(|taken| Some(taken) != stale);
     if fresh.is_some() {
-        let _ = folder.link(&aside, &folder, name);
+        let _ = folder.link(&aside, folder, name);
     }
     let _ = folder.remove(&aside);
     fresh

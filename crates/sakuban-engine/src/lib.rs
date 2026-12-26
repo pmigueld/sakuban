@@ -76,13 +76,11 @@ impl Engine {
         let runs = &self.runs;
         Ok(match request {
             Request::Workspace => Reply::Workspace(Box::new(self.workspace()?)),
-            Request::WriteFile { path, content, base_hash } => {
-                Reply::File(self.changing(|| {
-                    let file = workspace::write_spec_file(ctx, &path, &content, base_hash.as_deref())?;
-                    self.watcher.expect_news_of([file.path.as_str()]);
-                    Ok(file)
-                })?)
-            }
+            Request::WriteFile { path, content, base_hash } => Reply::File(self.changing(|| {
+                let file = workspace::write_spec_file(ctx, &path, &content, base_hash.as_deref())?;
+                self.watcher.expect_news_of([file.path.as_str()]);
+                Ok(file)
+            })?),
             Request::RenameFile { from, to } => {
                 let workspace::RenameResult { file, rewritten, skipped } = self.changing(|| {
                     let renamed = workspace::rename_chapter(ctx, &from, &to)?;

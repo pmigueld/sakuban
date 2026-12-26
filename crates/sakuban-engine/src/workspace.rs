@@ -28,6 +28,8 @@ struct Remembered {
     settled: bool,
 }
 
+const COARSEST_CLOCK: i64 = 2;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FileMark {
     inode: u64,
@@ -56,7 +58,7 @@ impl FileMark {
 
     fn settled_before(self, now: SystemTime) -> bool {
         let now = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        i64::try_from(now).is_ok_and(|now| self.modified.0.max(self.changed.0) < now)
+        i64::try_from(now).is_ok_and(|now| self.modified.0.max(self.changed.0) + COARSEST_CLOCK < now)
     }
 }
 
@@ -591,4 +593,18 @@ pub(crate) fn on_disk(ctx: &Context, path: &str) -> OnDisk {
 
 pub fn spec_change<T>(ctx: &Context, task: impl FnOnce() -> T) -> T {
     serial(&format!("spec:{}", ctx.spec_path.display()), task)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn a_text_is_read_again_until_even_a_clock_of_two_seconds_must_have_moved_on() {
+        let mark = FileMark { inode: 1, size: 1, modified: (100, 0), changed: (100, 0) };
+        let settled = |second| mark.settled_before(UNIX_EPOCH + Duration::from_secs(second));
+        assert_eq!([99, 100, 101, 102, 103].map(settled), [false, false, false, false, true]);
+    }
 }

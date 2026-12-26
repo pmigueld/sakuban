@@ -148,3 +148,17 @@ fn refresh_scales_better_than_quadratically() {
     let large = elapsed(4000);
     assert!(large < small * 10, "{small:?} to {large:?}");
 }
+
+#[test]
+fn committed_rename_survives_readback_failure_and_still_updates_links() {
+    let mut bench = Bench::new(&[("a.md", "chapter"), ("c.md", "[[a]]")]);
+    bench.storage.deny_readback_after_removal();
+    let result = bench.ask(Request::RenameFile { from: "a.md".into(), to: "b.md".into() }).result.unwrap();
+    let sakuban_core::Reply::Renamed { file, rewritten, skipped } = result else { panic!("expected rename") };
+    assert_eq!(file.path, "b.md");
+    assert_eq!(&*file.content, "chapter");
+    assert_eq!(file.hash, hash_text("chapter"));
+    assert_eq!(bench.desk.refresh_error, Some(StorageError::Denied));
+    assert_eq!(&*rewritten[0].content, "[[b]]");
+    assert!(skipped.is_empty());
+}

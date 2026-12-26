@@ -104,4 +104,4 @@ Changes made outside Sakuban appear in the document as they happen.
 
 ### Carrying over the card document <!-- section:id="legacy-import" status="done" -->
 
-The first version of Sakuban kept one document of cards in the browser. When that document is still present and is not the untouched sample, the contents column offers to import it as a chapter, keeping each card's id, status and links.
+The first version of Sakuban kept one document of cards in the browser. When the [[05-server#run-mode|web editor]] is opened at the same address and that document is still present and is not the untouched sample, the contents column offers to import it as a chapter, keeping each card's id, status and links.

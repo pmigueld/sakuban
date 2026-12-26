@@ -42,7 +42,10 @@ fn fit_side_columns(state: &mut AppState, [_, _, width, _]: [f32; 4]) {
 
 pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let look = state.look(cx);
-    let frame = col().key("frame").w_full().h_full();
+    let mut frame = col().key("frame").w_full().h_full();
+    if !state.capabilities.browser_files && !cx.has_native_menubar() {
+        frame = frame.on_menu_shortcut(shortcuts::in_place_of_a_menu_bar);
+    }
     if state.phase == Phase::Welcome {
         return frame.child(welcome::view(state, look));
     }

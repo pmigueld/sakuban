@@ -19,7 +19,7 @@ Some disks cannot exchange two names: exFAT and FAT, and most network shares. Th
 
 Every step after the check works relative to folders that were opened first, part by part and without following links (`Folder` in `moves.rs`), so a folder that is replaced by a link meanwhile cannot send a save or a rename elsewhere.
 
-Deleting a chapter moves it to a name beside it (`.<pid>-<random>.sakuban-removed`), read there, and removed only then, so a program's write that lands between the check and the move is queued instead of disappearing. A chapter that cannot be read there is put back.
+Deleting a chapter moves it to a name beside it (`.<pid>-<random>.sakuban-removed`), where it is read and only then removed, so a program's write that lands between the check and the move is queued instead of disappearing. A chapter that cannot be read there is put back.
 
 If the queue itself cannot be written — its folder is a file, the disk is full — the save still stands: when the outside change has text it is written to `state/<workspace>/incoming-lost-<random>.md` beside the queue folder, the app's error output says why, and an `IncomingLost` event tells the interface, which shows a notice naming the path and where its text went. A change with no text (a removal) is reported without a file. The queue is where outside changes wait for review; it is not a reason to fail the author's save, and a change Sakuban cannot queue is never silently dropped.
 

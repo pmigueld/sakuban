@@ -1,0 +1,171 @@
+use std::cell::RefCell;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rune::{Env, QuitReason, QuitResponse, Runtime};
+use sakuban_app::desk::Desk;
+use sakuban_app::leaving::{save_at_once, saves_before_quitting};
+use sakuban_app::project::Engines;
+use sakuban_core::Request;
+use sakuban_ui::state::Phase;
+use sakuban_ui::store::{EditEvent, edit, has_unsaved_text, start_editing};
+use sakuban_ui::{AppState, Backend, Capabilities, HostRequest, Inbox, Opening, Ticket, WINDOW_SIZE};
+
+use super::support::{Folder, PATIENCE, Titles};
+
+const GOALS: &str = "01-intro#goals";
+
+type Late = Rc<RefCell<Vec<(Opening, Ticket, Request)>>>;
+
+struct Slow {
+    desk: Arc<Desk>,
+    holds: Arc<Mutex<bool>>,
+    late: Late,
+}
+
+impl Backend for Slow {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::DESKTOP
+    }
+
+    fn send(&self, opening: Opening, ticket: Ticket, request: Request) {
+        if *self.holds.lock().unwrap() && matches!(request, Request::WriteFile { .. }) {
+            self.late.borrow_mut().push((opening, ticket, request));
+        } else {
+            self.desk.send(opening, ticket, request);
+        }
+    }
+
+    fn host(&self, request: HostRequest) {
+        if let HostRequest::OpenFolder(folder) = request {
+            self.desk.open(folder);
+        }
+    }
+
+    fn preference(&self, _: &str) -> Option<String> {
+        None
+    }
+}
+
+struct Window {
+    rt: Runtime<AppState>,
+    desk: Arc<Desk>,
+    holds: Arc<Mutex<bool>>,
+    late: Late,
+    now: f64,
+    chapter: PathBuf,
+}
+
+impl Window {
+    fn over(temp: &Folder) -> Self {
+        let chapter = temp.write("project/spec/01-intro.md", "# Intro\n\n## Goals\n\nBe useful.\n");
+        let (inbox, home) = (Inbox::default(), temp.folder("home"));
+        let desk = Arc::new(Desk::new(Engines { home: home.clone() }, Arc::new(Titles::default()), inbox.clone(), &home, Duration::from_secs(5)));
+        let (holds, late) = (Arc::new(Mutex::new(false)), Late::default());
+        let backend = Slow { desk: desk.clone(), holds: holds.clone(), late: late.clone() };
+        let rt = saves_before_quitting(sakuban_ui::app(Rc::new(backend), inbox)).headless_runtime(WINDOW_SIZE, Env::default());
+        desk.open(temp.path.join("project"));
+        let mut window = Self { rt, desk, holds, late, now: 0.0, chapter };
+        window.until("the folder to open", |state| state.phase == Phase::Ready);
+        window
+    }
+
+    fn until(&mut self, what: &str, look: impl Fn(&AppState) -> bool) {
+        let until = std::time::Instant::now() + PATIENCE;
+        loop {
+            self.now += 0.016;
+            self.rt.frame(self.now);
+            if look(&self.rt.state) {
+                return;
+            }
+            assert!(std::time::Instant::now() < until, "waited too long for {what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn type_text(&mut self, text: &str) {
+        let mut tx = rune::Tx::default();
+        start_editing(&mut self.rt.state, &mut tx, GOALS);
+        self.until("the editor", |state| state.editing.is_some());
+        edit(&mut self.rt.state, &mut tx, EditEvent::Body(text.into()));
+        assert!(has_unsaved_text(&self.rt.state));
+    }
+
+    fn text(&self) -> String {
+        fs::read_to_string(&self.chapter).unwrap()
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        self.desk.close();
+    }
+}
+
+fn home_of(chapter: &Path) -> PathBuf {
+    chapter.parent().unwrap().to_owned()
+}
+
+#[test]
+fn quitting_with_nothing_unsaved_quits_at_once() {
+    let temp = Folder::new();
+    let mut window = Window::over(&temp);
+    assert_eq!(window.rt.request_quit(QuitReason::User), QuitResponse::Quit);
+}
+
+#[test]
+fn quitting_saves_the_text_being_written_first() {
+    let temp = Folder::new();
+    let mut window = Window::over(&temp);
+    window.type_text("Be kind.");
+    *window.holds.lock().unwrap() = true;
+    assert_eq!(window.rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    let late = window.late.clone();
+    window.until("the text to be sent", |_| !late.borrow().is_empty());
+    assert!(window.rt.state.is_writing());
+    assert!(window.text().contains("Be useful."));
+    *window.holds.lock().unwrap() = false;
+    let late = window.late.borrow_mut().drain(..).collect::<Vec<_>>();
+    assert_eq!(late.len(), 1);
+    late.into_iter().for_each(|(opening, ticket, request)| window.desk.send(opening, ticket, request));
+    window.until("the text to be saved", |state| !state.is_writing());
+    assert!(window.text().contains("Be kind."));
+    assert_eq!(window.rt.request_quit(QuitReason::User), QuitResponse::Quit);
+}
+
+#[test]
+fn text_that_cannot_be_saved_is_not_thrown_away() {
+    let temp = Folder::new();
+    let mut window = Window::over(&temp);
+    window.type_text("Be kind.");
+    fs::remove_dir_all(home_of(&window.chapter)).unwrap();
+    fs::write(home_of(&window.chapter), "in the way").unwrap();
+    assert_eq!(window.rt.request_quit(QuitReason::User), QuitResponse::Defer);
+    window.until("the reason", |state| state.notices.iter().any(|notice| notice.text.contains("could not be saved")));
+    assert!(has_unsaved_text(&window.rt.state));
+}
+
+#[test]
+fn a_folder_dropped_on_the_window_opens_after_the_text_is_saved() {
+    let temp = Folder::new();
+    let mut window = Window::over(&temp);
+    window.type_text("Be kind.");
+    let (file, other) = (temp.write("note.txt", ""), temp.folder("other"));
+    let at = Some((500.0, 300.0));
+    window.rt.drop_files(vec![file], at);
+    window.rt.drop_files(vec![other.clone()], at);
+    window.until("the other folder", |state| state.host.open.as_deref() == other.to_str());
+    assert!(window.text().contains("Be kind."));
+}
+
+#[test]
+fn everything_is_written_at_once_when_the_computer_shuts_down() {
+    let temp = Folder::new();
+    let mut window = Window::over(&temp);
+    window.type_text("Be kind.");
+    assert!(save_at_once(&mut window.rt.state, &mut rune::Tx::default(), PATIENCE));
+    assert!(window.text().contains("Be kind."));
+}

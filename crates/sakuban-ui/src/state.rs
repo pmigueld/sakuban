@@ -307,7 +307,7 @@ impl AppState {
         !self.waiting.is_empty()
     }
 
-    pub(crate) fn is_writing(&self) -> bool {
+    pub fn is_writing(&self) -> bool {
         !self.edits.is_idle() || self.waiting.values().any(|waiting| waiting.writes)
     }
 

@@ -168,8 +168,8 @@ pub(crate) fn measure(link: &Link, run: &Run, summary: Option<String>) -> Fallib
     let head = tip_of(&repo, run)?;
     let mut outcome = RunOutcome { summary, commits: Vec::new(), files: Vec::new(), spec_files: Vec::new(), added: 0, removed: 0, head_commit: head.clone() };
     let Some(head) = head else { return Ok(Some(outcome)) };
-    let (id, tip) = (run.id.clone(), head.clone());
-    link.look(move |desk| desk.saw_tip(&id, &tip))?;
+    let (id, tip) = (run.id.clone(), [head.clone()]);
+    link.look(move |desk| desk.saw(&id, &tip))?;
     if !git(&repo.toplevel, &["merge-base", "--is-ancestor", base, &head], &NOTHING)?.success() {
         link.say_error(&run.id, "The run’s branch no longer starts from its base commit; its diff may include unrelated changes");
     }

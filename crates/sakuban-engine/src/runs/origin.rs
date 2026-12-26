@@ -30,7 +30,7 @@ pub struct Origin {
     pub worktree: String,
     pub base: String,
     pub place: Option<RunIsolation>,
-    pub tip: Option<String>,
+    pub seen: Vec<String>,
     pub result: Option<String>,
     pub stage: Stage,
 }
@@ -52,18 +52,26 @@ impl Origin {
             worktree: run.worktree_path.clone()?,
             base: run.base_commit.clone()?,
             place: run.isolation.clone(),
-            tip: None,
+            seen: Vec::new(),
             result: None,
             stage: Stage::Waiting,
         })
     }
 
     pub fn continued_by(self, run: &Run) -> Self {
-        Self { parent: run.parent_run_id.clone(), result: None, stage: Stage::Waiting, ..self }
+        let mut next = Self { parent: run.parent_run_id.clone(), result: None, stage: Stage::Waiting, ..self.clone() };
+        self.known().for_each(|commit| next.see(commit));
+        next
+    }
+
+    pub fn see(&mut self, commit: &str) {
+        if !self.known().any(|known| known == commit) {
+            self.seen.push(commit.to_owned());
+        }
     }
 
     pub fn known(&self) -> impl Iterator<Item = &str> {
-        [Some(&self.base), self.tip.as_ref(), self.result.as_ref()].into_iter().flatten().map(String::as_str)
+        self.result.iter().chain(self.seen.iter().rev()).chain([&self.base]).map(String::as_str)
     }
 
     fn problem(&self, run: &Run) -> Option<&'static str> {
@@ -102,7 +110,7 @@ impl Marked {
         let proof = if names_only(run, &run.id) { Proof::Marker } else { Proof::RecordOnly };
         let origin = Origin::new(run, made_for(run), proof, repository?)?;
         let result = run.outcome.as_ref().and_then(|outcome| outcome.head_commit.clone());
-        Some(Origin { tip: result.clone(), result, stage: Stage::Begun, ..origin })
+        Some(Origin { result, stage: Stage::Begun, ..origin })
     }
 }
 

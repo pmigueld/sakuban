@@ -428,9 +428,9 @@ impl Desk {
         Ok(())
     }
 
-    pub fn saw_tip(&mut self, id: &str, tip: &str) {
+    pub fn saw(&mut self, id: &str, commits: &[String]) {
         for other in self.store.sharing(id) {
-            if let Err(error) = self.store.note(&other, |origin| origin.tip = Some(tip.to_owned())) {
+            if let Err(error) = self.store.note(&other, |origin| commits.iter().for_each(|commit| origin.see(commit))) {
                 complain(&other, "the last commit of its branch could not be noted", &error);
             }
         }

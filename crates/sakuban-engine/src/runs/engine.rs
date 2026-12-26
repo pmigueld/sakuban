@@ -446,11 +446,11 @@ impl RunEngine {
     pub fn bring_out_again(&self, id: &str) -> Fallible<Run> {
         self.require_owner()?;
         let run_id = id.to_owned();
-        let place = self.link.ask(move |desk| {
+        let (run, place, landing) = self.link.ask(move |desk| {
             if !desk.is_open() {
                 return refused("Sakuban is stopping, so the work cannot be brought out now.");
             }
-            let run = desk.store.require(&run_id)?;
+            let run = desk.store.require(&run_id)?.clone();
             if run.is_active() {
                 return refused("The run is still in progress.");
             }
@@ -462,16 +462,11 @@ impl RunEngine {
             if desk.store.all().any(holds) {
                 return refused("This run was continued, and the continuation holds its place; bring its work out instead.");
             }
-            Ok(isolation)
+            Ok((run, isolation, desk.reserve(Flight::Collecting, &run_id)?))
         })?;
         if !self.link.shared.places.exists(self.ctx(), &place) {
             return refused("This run’s place is not available now, so its work cannot be brought out.");
         }
-        let run_id = id.to_owned();
-        let (run, landing) = self.link.ask(move |desk| {
-            let run = desk.store.require(&run_id)?.clone();
-            Ok((run, desk.reserve(Flight::Collecting, &run_id)?))
-        })?;
         self.collect_again(&run, &place, landing)?;
         self.require(id)
     }
@@ -1008,8 +1003,12 @@ impl RunEngine {
         if held.sharing.len() < 2 {
             self.remove_what_a_run_made(&held)?;
         }
+        let known = held.origin.iter().filter(|_| held.sharing.len() > 1).flat_map(Origin::known).map(str::to_owned).collect::<Vec<_>>();
         let (id, landing) = (held.run.id, held.landing);
         self.link.ask(move |desk| {
+            if !known.is_empty() {
+                desk.saw(&id, &known);
+            }
             desk.store.remove(&id)?;
             desk.land(landing);
             desk.announce(ServerEvent::RunRemoved { id });

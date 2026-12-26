@@ -484,6 +484,31 @@ fn a_continuation_of_an_earlier_version_takes_nothing_with_it_that_it_cannot_sho
         assert!(told.contains(hand), "{told}");
     }
     assert!(tree(&run).exists() && places.calls("remove").is_empty());
+    bench.git(&["worktree", "remove", "--force", run.worktree_path.as_ref().unwrap()]);
+    bench.git(&["branch", "-D", branch(&run)]);
+    places.lose();
+    runs.delete_run(&last.id).unwrap();
+    assert!(runs.list().unwrap().is_empty());
+}
+
+#[test]
+fn runs_of_an_earlier_version_that_share_a_worktree_are_deleted_with_the_one_that_made_it_last() {
+    for order in [[2, 1, 0], [1, 2, 0]] {
+        let (bench, places, runs) = places::plain();
+        let mut started = vec![runs.done(&places::start(&runs).id)];
+        for word in ["one", "two"] {
+            git(tree(&started[0]), &["commit", "-q", "--allow-empty", "-m", word]);
+            bench.edit("spec/01-intro.md", "Goals", &format!("Goals, {word}"));
+            started.push(runs.done(&runs.continue_run(&started.last().unwrap().id).unwrap().id));
+        }
+        runs.close();
+        started.iter().for_each(|run| bench.as_an_earlier_version_left(&runs, &run.id));
+        let runs = bench.engine_in(places.clone());
+        for at in order {
+            runs.delete_run(&started[at].id).unwrap();
+        }
+        assert!(!tree(&started[0]).exists() && bench.git(&["branch", "--list", "sakuban/*"]).is_empty());
+    }
 }
 
 #[test]

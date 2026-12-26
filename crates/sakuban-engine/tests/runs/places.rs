@@ -60,6 +60,10 @@ impl StandIn {
         });
     }
 
+    pub fn lose(&self) {
+        self.set(|inside| inside.gone = true);
+    }
+
     pub fn calls(&self, what: &str) -> Vec<String> {
         self.inside.lock().unwrap().calls.iter().filter(|(call, _)| *call == what).map(|(_, of)| of.clone()).collect()
     }

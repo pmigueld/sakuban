@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use sakuban_core::{Run, RunEndReason, RunStatus, RunsBlocker};
 use sakuban_engine::runs::processes::{Ask, alive, ask_group, exists};
 use sakuban_engine::watch::Asking;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::bench::{Bench, Host, Runs, fakes, ms, paths_of, read_json, refusal, wait, wait_until};
 
@@ -105,10 +105,10 @@ fn a_second_program_leaves_the_runs_of_the_first_alone_and_takes_over_once_it_is
     let availability = second.availability(None, Asking::Actively).unwrap();
     assert_eq!((availability.available, availability.blocker), (false, Some(RunsBlocker::OtherServer)));
     let reason = availability.reason.unwrap();
-    assert!(reason.contains(&format!("Another Sakuban server (process {})", std::process::id())), "{reason}");
+    assert!(reason.contains(&format!("Another Sakuban (process {})", std::process::id())), "{reason}");
     assert_eq!(second.now(&run.id).status, RunStatus::Running);
-    assert!(refusal(second.cancel(&run.id)).contains("Another Sakuban server"));
-    assert!(refusal(second.set_verdict(&run.id, None)).contains("Another Sakuban server"));
+    assert!(refusal(second.cancel(&run.id)).contains("Another Sakuban"));
+    assert!(refusal(second.set_verdict(&run.id, None)).contains("Another Sakuban"));
 
     first.cancel(&run.id).unwrap();
     assert_eq!(second.now(&run.id).status, RunStatus::Cancelled);
@@ -162,22 +162,13 @@ fn a_run_that_was_still_waiting_is_not_started_by_the_next_program() {
     assert_eq!(bench.told(&started[1].id, "stdin"), None);
 }
 
-fn rewrite(bench: &Bench, id: &str, fields: Value) {
-    let file = bench.record(id);
-    let mut record = read_json(&file).unwrap();
-    for (key, value) in fields.as_object().unwrap() {
-        record[key] = value.clone();
-    }
-    fs::write(file, record.to_string()).unwrap();
-}
-
 #[test]
 fn a_queued_record_with_a_process_is_picked_up_as_running_since_that_process_started() {
     let bench = Bench::new();
     let first = bench.engine();
     let (run, _) = sleeping(&bench, &first);
     first.close();
-    rewrite(&bench, &run.id, json!({ "status": "queued", "startedAt": null }));
+    bench.rewrite(&run.id, json!({ "status": "queued", "startedAt": null }));
     let spawned = first.proc(&run.id).unwrap()["spawnedAt"].clone();
     let second = bench.engine();
     let followed = second.now(&run.id);
@@ -209,7 +200,7 @@ fn a_run_whose_time_ran_out_while_nobody_watched_is_stopped_at_once() {
     let first = bench.engine();
     let (run, pid) = sleeping(&bench, &first);
     first.close();
-    rewrite(&bench, &run.id, json!({ "startedAt": "2026-01-01T00:00:00.000Z" }));
+    bench.rewrite(&run.id, json!({ "startedAt": "2026-01-01T00:00:00.000Z" }));
     let end = bench.engine().done(&run.id);
     assert_eq!(end.end_reason, Some(RunEndReason::Timeout));
     assert!(!exists(pid));
@@ -229,7 +220,7 @@ fn records_made_elsewhere_are_ignored_and_what_they_point_at_is_not_touched() {
         let id = format!("20260101-00000000{at}-planted").replace("planted", "aaaaaa");
         let text = fs::read_to_string(bench.record(&run.id)).unwrap().replace(&run.id, &id);
         fs::write(bench.record(&id), text).unwrap();
-        rewrite(&bench, &id, fields.clone());
+        bench.rewrite(&id, fields.clone());
         planted.push(id);
     }
     let second = bench.engine();
@@ -242,7 +233,7 @@ fn records_made_elsewhere_are_ignored_and_what_they_point_at_is_not_touched() {
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 1);
     second.close();
 
-    rewrite(&bench, &run.id, json!({ "worktreePath": bench.root }));
+    bench.rewrite(&run.id, json!({ "worktreePath": bench.root }));
     assert!(bench.engine().list().unwrap().is_empty());
     assert!(bench.root.join("spec/01-intro.md").exists());
 }

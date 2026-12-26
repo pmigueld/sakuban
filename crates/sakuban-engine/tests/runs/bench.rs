@@ -166,6 +166,19 @@ impl Bench {
         self.root.join(".sakuban/runs").join(format!("{id}.json"))
     }
 
+    pub fn rewrite(&self, id: &str, fields: Value) {
+        let file = self.record(id);
+        let mut record = read_json(&file).unwrap();
+        for (key, value) in fields.as_object().unwrap() {
+            record[key] = value.clone();
+        }
+        fs::write(file, record.to_string()).unwrap();
+    }
+
+    pub fn as_an_earlier_version_left(&self, runs: &Runs, id: &str) {
+        fs::write(runs.marker_file(id), "").unwrap();
+    }
+
     pub fn told(&self, id: &str, what: &str) -> Option<String> {
         fs::read_to_string(self.log.join(format!("{id}.{what}"))).ok()
     }
@@ -276,6 +289,14 @@ impl Runs {
         self.ctx.state_dir.join(format!("{id}.proc.json"))
     }
 
+    pub fn marker_file(&self, id: &str) -> PathBuf {
+        self.ctx.state_dir.join(format!("{id}.run"))
+    }
+
+    pub fn script_file(&self, id: &str) -> PathBuf {
+        self.ctx.state_dir.join(format!("{id}.script.json"))
+    }
+
     pub fn proc(&self, id: &str) -> Option<Value> {
         read_json(&self.proc_file(id))
     }
@@ -285,7 +306,7 @@ impl Runs {
     }
 
     pub fn script(&self, id: &str) -> Option<Value> {
-        read_json(&self.ctx.state_dir.join(format!("{id}.script.json")))
+        read_json(&self.script_file(id))
     }
 
     pub fn run_file(&self, id: &str, end: &str) -> PathBuf {

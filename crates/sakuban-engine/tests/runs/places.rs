@@ -36,13 +36,13 @@ impl StandIn {
         self.changed.notify_all();
     }
 
-    fn hold(&self, what: &'static str) {
+    pub fn hold(&self, what: &'static str) {
         self.set(|inside| {
             inside.held.insert(what);
         });
     }
 
-    fn release(&self, what: &'static str) {
+    pub fn release(&self, what: &'static str) {
         self.set(|inside| {
             inside.held.remove(what);
         });
@@ -60,11 +60,11 @@ impl StandIn {
         });
     }
 
-    fn calls(&self, what: &str) -> Vec<String> {
+    pub fn calls(&self, what: &str) -> Vec<String> {
         self.inside.lock().unwrap().calls.iter().filter(|(call, _)| *call == what).map(|(_, of)| of.clone()).collect()
     }
 
-    fn wait_called(&self, what: &str, times: usize) {
+    pub fn wait_called(&self, what: &str, times: usize) {
         wait_until(what, || self.calls(what).len() >= times);
     }
 
@@ -144,17 +144,17 @@ fn configure(bench: &Bench, change: impl FnOnce(&mut Value)) {
     fs::write(file, config.to_string()).unwrap();
 }
 
-fn plain() -> (Bench, Arc<StandIn>, Runs) {
+pub fn plain() -> (Bench, Arc<StandIn>, Runs) {
     let (bench, places) = bench(json!({}));
     let runs = bench.engine_in(places.clone());
     (bench, places, runs)
 }
 
-fn start(runs: &Runs) -> Run {
+pub fn start(runs: &Runs) -> Run {
     runs.many(&[target("claude", Some("ok"))]).remove(0)
 }
 
-fn place_of(run: &Run) -> String {
+pub fn place_of(run: &Run) -> String {
     place_name(&run.id).unwrap()
 }
 

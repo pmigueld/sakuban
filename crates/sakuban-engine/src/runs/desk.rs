@@ -319,7 +319,7 @@ impl Desk {
             Ownership::Standing(Some(holder)) => format!(" (process {})", holder.pid),
             _ => String::new(),
         };
-        format!("Another Sakuban server{process} is managing runs for this workspace. Use that one, or stop it first.")
+        format!("Another Sakuban{process} has this workspace open and manages its runs. Use that one, or close it first.")
     }
 
     pub fn standing_by(&self) -> RunsAvailability {
@@ -455,7 +455,7 @@ impl Desk {
         let run = self.store.require(id)?;
         let Some(life) = self.lives.get_mut(id) else {
             if run.is_active() {
-                return Err(ApiError::Refused("This run is not being followed by this server".into()));
+                return Err(ApiError::Refused("This run is not being followed by this Sakuban".into()));
             }
             return Ok(Cancelling::Over(Box::new(run.clone())));
         };

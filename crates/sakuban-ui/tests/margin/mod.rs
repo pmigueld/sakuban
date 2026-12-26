@@ -123,3 +123,39 @@ fn review_section_change() {
     assert!(w.fake.on_disk(FILES[0].0).unwrap().contains("New books."));
     assert_eq!(w.fake.count(|r| matches!(r, Request::DecideProposal { .. })), 1);
 }
+#[test]
+fn file_diff_requests_keep_nested_paths_and_scope() {
+    let mut w = runs();
+    w.act(|s, _| {
+        for run in &mut s.runs {
+            let o = std::sync::Arc::make_mut(run).outcome.as_mut().unwrap();
+            let mut f = o.spec_files[0].clone();
+            f.path = "lib/main.rs".into();
+            o.files.push(f)
+        }
+    });
+    w.click("margin-run-0");
+    w.click("detail-tabs-1");
+    w.click("detail-file-lib%2Fmain.rs");
+    assert_eq!(w.fake.count(|r| matches!(r,Request::RunDiff{path:Some(p),scope:sakuban_core::DiffScope::Code,..} if p=="lib/main.rs")), 1);
+    w.click("detail-tabs-2");
+    w.click("detail-file-01-shelf.md");
+    assert_eq!(w.fake.count(|r| matches!(r, Request::RunDiff { scope: sakuban_core::DiffScope::Spec, .. })), 1);
+}
+#[test]
+fn long_output_is_paged() {
+    let mut w = runs();
+    w.act(|s, _| {
+        for run in &mut s.runs {
+            std::sync::Arc::make_mut(run).outcome.as_mut().unwrap().summary = Some("x".repeat(1 << 20))
+        }
+    });
+    let mut events: Vec<_> = (0..20000).map(|i| crate::support::run_event(i, "short")).collect();
+    events.last_mut().unwrap().text = "y".repeat(1 << 20);
+    w.fake.plan(|r| matches!(r, Request::RunEvents { .. }), Ok(sakuban_core::Reply::Events(events)));
+    w.click("margin-run-0");
+    w.click("summary-next");
+    w.click("detail-tabs-3");
+    w.click("log-older");
+    w.click("log-newer");
+}

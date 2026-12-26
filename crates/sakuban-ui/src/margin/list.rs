@@ -2,8 +2,7 @@ use super::*;
 use crate::state::RunRecord;
 use sakuban_core::{Run, RunMode, TokenCounts};
 pub(super) fn tokens(l: L, u: &TokenCounts) -> El {
-    let f = store::format_tokens;
-    code(l, format!("{} in   {} out   {} read   {} write", f(u.input_tokens), f(u.output_tokens), f(u.cache_read_tokens), f(u.cache_write_tokens)))
+    crate::runs::token_line(l, u)
 }
 fn item(l: L, s: &AppState, r: &Run, i: usize, cover: bool) -> El {
     let now = s.margin_ui.now;
@@ -23,8 +22,8 @@ fn item(l: L, s: &AppState, r: &Run, i: usize, cover: bool) -> El {
         .label(&name)
         .focusable(true)
         .on_press(move |s: &mut AppState, t: &mut Tx| store::open_run(s, t, Some(&open)))
-        .child(pair().child(line(&name).font(l.text.ui_strong)).child(note(l, store::ending_label(r).unwrap_or_else(|| store::run_status_label(r.status)))))
-        .child(note(l, meta))
+        .child(pair().child(line(&name).font(l.text.ui_strong)).child(crate::runs::run_status(l, r)))
+        .child(pair().child(note(l, meta).shrink()).children(crate::runs::check_word(l, r)))
         .child(tokens(l, &r.usage.counts));
     let mut details = vec![];
     if let Some(o) = &r.outcome {
@@ -34,7 +33,7 @@ fn item(l: L, s: &AppState, r: &Run, i: usize, cover: bool) -> El {
         }
     }
     if r.usage.counts.cost_usd.is_some() {
-        details.push(store::format_cost(r.usage.counts.cost_usd))
+        details.push(crate::runs::cost_label(r))
     }
     if !r.is_active() && s.staleness(r) == store::Staleness::Stale {
         details.push("spec changed since".into())

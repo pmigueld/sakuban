@@ -1,4 +1,6 @@
 use super::*;
+use crate::runs::{self, DiffOf, FileDiffs};
+use sakuban_core::DiffScope;
 use sakuban_core::{ProposalFile, Reply, Request, Run, RunEndReason as End, RunEvent, RunMode, RunVerdict};
 use store::{Resource, Shown};
 #[derive(Default, Copy, Clone, PartialEq)]
@@ -39,6 +41,10 @@ impl Operation {
 #[derive(Default)]
 pub(super) struct Detail {
     id: Option<String>,
+    selected_file: Option<DiffOf>,
+    diffs: FileDiffs,
+    summary: usize,
+    older: usize,
     tab: Tab,
     op: Operation,
     context: Resource<String>,
@@ -51,13 +57,19 @@ pub(super) fn follow(s: &mut AppState, t: &mut Tx) -> bool {
     if changed {
         d.id = s.open_run.clone();
         d.tab = Tab::Summary;
+        d.selected_file = None;
+        d.summary = 0;
+        d.older = 0;
         d.op = Operation::Idle
     }
     let Some(id) = d.id.clone() else { return changed };
     let Some(r) = s.runs.iter().find(|r| r.id == id) else { return changed };
     let rev = format!("{:?}:{}", r.status, s.runs_read);
     let head = r.outcome.as_ref().and_then(|o| o.head_commit.clone()).unwrap_or_default();
-    match d.tab {
+    let wanted = d.selected_file.clone().map(|of| (of, head.clone()));
+    let tab = d.tab;
+    let diff = runs::follow_file_diffs(s, t, |s| &mut s.margin_ui.detail.diffs, wanted);
+    diff | match tab {
         Tab::Context => store::follow_resource(
             s,
             t,
@@ -207,16 +219,33 @@ fn facts(l: L, s: &AppState, r: &Run) -> El {
     out
 }
 fn log(l: L, s: &AppState, r: &Run) -> El {
-    let mut lines = std::collections::BTreeMap::new();
     let shown = s.margin_ui.detail.events.shown(&r.id);
     let stored = match shown {
         Shown::Ready(v) | Shown::Refreshing(v) | Shown::Failed { data: Some(v), .. } => v.as_slice(),
         _ => &[],
     };
-    for e in stored.iter().chain(s.live_events.get(&r.id).into_iter().flatten()) {
-        lines.insert(e.seq, e);
+    let live = s.live_events.get(&r.id).map_or(&[][..], Vec::as_slice);
+    let skip = s.margin_ui.detail.older;
+    let mut a = stored.iter().rev().peekable();
+    let mut b = live.iter().rev().peekable();
+    let mut lines = Vec::new();
+    let mut previous = None;
+    let mut n = 0;
+    while a.peek().is_some() || b.peek().is_some() {
+        let e = if a.peek().map(|e| e.seq) > b.peek().map(|e| e.seq) { a.next() } else { b.next() }.unwrap();
+        if previous == Some(e.seq) {
+            continue;
+        }
+        previous = Some(e.seq);
+        if n >= skip {
+            lines.push(e)
+        }
+        n += 1;
+        if lines.len() > 64 {
+            break;
+        }
     }
-    if lines.is_empty() {
+    if lines.is_empty() && skip == 0 {
         return note(
             l,
             match shown {
@@ -228,7 +257,10 @@ fn log(l: L, s: &AppState, r: &Run) -> El {
         );
     }
     let mut out = col().key("detail-log").w_full().h(320.).scroll(rune::ScrollSpec { stick_bottom: r.is_active() });
-    for e in lines.values().rev().take(150).rev() {
+    let controls = pair()
+        .child(kit::button(l, "log-older", "Older").small().disabled(lines.len() <= 64).on_press(move |s, _| s.margin_ui.detail.older = skip + 64).el())
+        .child(kit::button(l, "log-newer", "Newer").small().disabled(skip == 0).on_press(move |s, _| s.margin_ui.detail.older = skip.saturating_sub(64)).el());
+    for e in lines.into_iter().take(64).rev() {
         let kind = e.tool.clone().unwrap_or_else(|| format!("{:?}", e.kind).to_lowercase());
         out = out.child(
             row().key(format!("event-{}", e.seq)).w_full().gap(4.).child(code(l, kind).w(68.)).child(
@@ -242,7 +274,7 @@ fn log(l: L, s: &AppState, r: &Run) -> El {
             ),
         )
     }
-    out
+    col().w_full().child(controls).child(out)
 }
 pub(super) fn body(l: L, s: &AppState, r: &Run) -> El {
     let d = &s.margin_ui.detail;
@@ -252,7 +284,7 @@ pub(super) fn body(l: L, s: &AppState, r: &Run) -> El {
         .key("detail")
         .gap(8.)
         .child(kit::button(l, "detail-back", "All runs").small().quiet().on_press(|s, t| store::open_run(s, t, None)).el())
-        .child(pair().child(line(store::run_label(r)).font(l.text.ui_strong)).child(note(l, store::run_status_label(r.status))))
+        .child(pair().child(line(store::run_label(r)).font(l.text.ui_strong)).child(runs::run_status(l, r)))
         .child(note(
             l,
             format!(
@@ -296,7 +328,7 @@ pub(super) fn body(l: L, s: &AppState, r: &Run) -> El {
         )
     }
     let u = &r.usage;
-    let mut usage = kit::card(l).padding(10.).gap(5.).child(list::tokens(l, &u.counts)).child(note(
+    let mut usage = kit::card(l).padding(10.).gap(5.).child(runs::token_figures(l, &u.counts)).child(note(
         l,
         format!("{}{} · {} turns", store::format_cost(u.counts.cost_usd), if u.cost_is_estimate { " at list price" } else { "" }, store::format_exact(u.turns)),
     ));
@@ -305,7 +337,7 @@ pub(super) fn body(l: L, s: &AppState, r: &Run) -> El {
             usage = usage.child(note(l, model)).child(list::tokens(l, c))
         }
     }
-    out = out.child(usage).child(facts(l, s, r));
+    out = out.child(usage).child(facts(l, s, r)).child(note(l, runs::run_drift(&s.spec, r).text));
     if may {
         out = out.child(actions(l, s, r, busy))
     }
@@ -316,10 +348,13 @@ pub(super) fn body(l: L, s: &AppState, r: &Run) -> El {
         tabs.push(choice(Tab::Proposals, "Proposals"))
     }
     tabs.extend([choice(Tab::Log, "Log"), choice(Tab::Context, "Context")]);
-    out = out.child(kit::tabs(l, "detail-tabs", "About this run", tabs, &d.tab, |s, v, _| s.margin_ui.detail.tab = v));
+    out = out.child(kit::tabs(l, "detail-tabs", "About this run", tabs, &d.tab, |s, v, _| {
+        s.margin_ui.detail.tab = v;
+        s.margin_ui.detail.selected_file = None
+    }));
     match d.tab {
         Tab::Summary => out.child(match o.and_then(|o| o.summary.as_deref()) {
-            Some(v) => kit::markdown(l, "detail-summary", v.chars().take(32768).collect::<String>(), kit::Prose::Compact).pictures(s.pictures()).el(),
+            Some(v) => summary(l, s, v),
             None => note(l, if r.is_active() { "The run is still working." } else { "The agent left no summary." }),
         }),
         Tab::Context => match d.context.shown(&r.id) {
@@ -330,7 +365,7 @@ pub(super) fn body(l: L, s: &AppState, r: &Run) -> El {
             _ => out.child(note(l, "Loading…")),
         },
         Tab::Log => out.child(log(l, s, r)),
-        Tab::Proposals => out.child(proposals::body(l, s, r, d.proposals.shown(&r.id), may)),
+        Tab::Proposals => out.child(proposals::body(l, s, r, d.proposals.shown(&r.id), may)).child(files(l, s, r, DiffScope::Spec)),
         Tab::Changes => {
             if count == 0 {
                 return out.child(note(l, "No files changed."));
@@ -345,10 +380,55 @@ pub(super) fn body(l: L, s: &AppState, r: &Run) -> El {
                     .child(action(l, r, "apply", &label, |s, t, id| perform(s, t, id, Event::Apply)).disabled(d.op == Operation::Applying).el())
                     .child(note(l, "Stages them in your checkout to review. Nothing is committed."))
             }
-            for f in &o.unwrap().files {
-                out = out.child(code(l, &f.path))
-            }
-            out
+            out.child(files(l, s, r, DiffScope::Code))
         }
     }
+}
+fn files(l: L, s: &AppState, r: &Run, scope: DiffScope) -> El {
+    let mut out = col().w_full().gap(6.);
+    let Some(o) = &r.outcome else { return out };
+    for f in if scope == DiffScope::Code { &o.files } else { &o.spec_files } {
+        let key = format!("detail-file-{}", f.path.replace('%', "%25").replace('/', "%2F"));
+        let of = DiffOf { id: r.id.clone(), path: f.path.clone(), scope, against: None };
+        let open = s.margin_ui.detail.selected_file.as_ref() == Some(&of);
+        let next = (!open).then(|| of.clone());
+        out = out.child(
+            pair()
+                .key(&key)
+                .py(6.)
+                .role("button")
+                .label(&f.path)
+                .focusable(true)
+                .expanded(open)
+                .on_press(move |s: &mut AppState, _: &mut Tx| s.margin_ui.detail.selected_file = next.clone())
+                .child(line(&f.path).help(&f.path))
+                .child(runs::lines_changed(l, l.text.small, f.added, f.removed)),
+        );
+        if open {
+            out = out.child(runs::run_file_diff(l, &format!("{key}-diff"), &s.margin_ui.detail.diffs, &of))
+        }
+    }
+    out
+}
+fn summary(l: L, s: &AppState, v: &str) -> El {
+    let at = s.margin_ui.detail.summary.min(v.len());
+    let from = v.floor_char_boundary(at);
+    let end = v.floor_char_boundary((at + 8192).min(v.len()));
+    let mut out = col().w_full().gap(6.);
+    if v.len() > 8192 {
+        out = out.child(
+            pair()
+                .child(
+                    kit::button(l, "summary-prev", "Previous")
+                        .small()
+                        .disabled(at == 0)
+                        .on_press(move |s, _| s.margin_ui.detail.summary = at.saturating_sub(8192))
+                        .el(),
+                )
+                .child(
+                    kit::button(l, "summary-next", "Next").small().disabled(end == v.len()).on_press(move |s, _| s.margin_ui.detail.summary = at + 8192).el(),
+                ),
+        )
+    }
+    out.child(kit::markdown(l, "detail-summary", &v[from..end], kit::Prose::Compact).pictures(s.pictures()).el())
 }

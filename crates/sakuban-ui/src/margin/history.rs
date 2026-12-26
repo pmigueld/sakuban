@@ -165,7 +165,11 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
                 if i + 1 == all.len() {
                     card = card.child(note(l, "The section as first written.").px(10.))
                 }
-                card = card.child(kit::mono_block(l, a.source.clone()))
+                card = card.child(if let Some(prev) = all.get(i + 1) {
+                    crate::runs::text_diff(l, &prev.source, &a.source)
+                } else {
+                    kit::mono_block(l, a.source.clone())
+                })
             }
             out = out.child(card)
         }

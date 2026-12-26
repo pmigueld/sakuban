@@ -152,7 +152,7 @@ impl Review {
                 .color(l.color.warn),
             )
         }
-        out = out.child(kit::mono_block(l, after));
+        out = out.child(crate::runs::text_diff(l, &p.current, after));
         for (j, c) in overlap.iter().enumerate() {
             out = out.child(kit::label(l, format!("Overlapping part {} of {}", j + 1, overlap.len())));
             for (label, value, deleted) in [("Yours", &c.mine, c.mine_deleted), ("The run’s", &c.theirs, c.theirs_deleted)] {

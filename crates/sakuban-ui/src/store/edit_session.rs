@@ -43,11 +43,18 @@ pub enum EditPhase {
     Closed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavePlace {
+    Own,
+    NewChapter,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditEvent {
     Title(String),
     Body(String),
     Save,
+    SaveAsChapter,
     Leave(Destination),
     Escape,
     Discard,
@@ -58,7 +65,7 @@ pub enum EditEvent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditEffect {
-    Save { attempt: Attempt, draft: SectionDraft },
+    Save { attempt: Attempt, draft: SectionDraft, place: SavePlace },
     Ended,
     Depart(Destination),
 }
@@ -163,12 +170,13 @@ impl EditSession {
             (EditPhase::Writing(_), EditEvent::Keep) => Effects::none(),
             (EditPhase::Writing(_), EditEvent::Escape | EditEvent::Discard) if changed => self.write(Writing::ConfirmingDiscard),
             (EditPhase::Writing(_), EditEvent::Escape | EditEvent::Discard) => self.close(None),
-            (EditPhase::Writing(_), EditEvent::Save) if untitled => self.write(Writing::Untitled),
-            (EditPhase::Writing(_), EditEvent::Save) if changed => self.save(None),
+            (EditPhase::Writing(_), EditEvent::Save | EditEvent::SaveAsChapter) if untitled => self.write(Writing::Untitled),
+            (EditPhase::Writing(_), EditEvent::Save) if changed => self.save(SavePlace::Own, None),
+            (EditPhase::Writing(_), EditEvent::SaveAsChapter) => self.save(SavePlace::NewChapter, None),
             (EditPhase::Writing(_), EditEvent::Save) => self.close(None),
             (EditPhase::Writing(_), EditEvent::Leave(destination)) if !changed => self.close(Some(destination)),
             (EditPhase::Writing(_), EditEvent::Leave(_)) if untitled => self.write(Writing::Untitled),
-            (EditPhase::Writing(_), EditEvent::Leave(destination)) => self.save(Some(destination)),
+            (EditPhase::Writing(_), EditEvent::Leave(destination)) => self.save(SavePlace::Own, Some(destination)),
         }
     }
 
@@ -181,10 +189,10 @@ impl EditSession {
         Effects::none()
     }
 
-    fn save(&mut self, destination: Option<Destination>) -> Effects<EditEffect> {
+    fn save(&mut self, place: SavePlace, destination: Option<Destination>) -> Effects<EditEffect> {
         let attempt = self.seq.next();
         self.phase = EditPhase::Saving { attempt, destination };
-        Effects::one(EditEffect::Save { attempt, draft: self.draft.clone() })
+        Effects::one(EditEffect::Save { attempt, draft: self.draft.clone(), place })
     }
 
     fn close(&mut self, destination: Option<Destination>) -> Effects<EditEffect> {

@@ -137,12 +137,12 @@ fn it_is_saved_before_reading_mode_which_never_draws_it() {
 }
 
 #[test]
-fn it_closes_with_a_notice_when_its_file_is_deleted() {
+fn what_was_typed_is_kept_when_its_file_is_deleted() {
     let mut page = typed();
     page.act(|state, tx| store::delete_chapter(state, tx, "01-engine"));
-    assert!(page.app.state.editing.is_none());
+    assert_eq!(page.app.state.editing.as_ref().map(|session| session.draft().body.as_str()), Some(TYPED));
     let said: Vec<&str> = page.app.state.notices.iter().map(|notice| notice.text.as_str()).collect();
-    assert!(said.contains(&"The chapter you were editing is no longer in the folder, so what you typed was not saved."), "{said:?}");
+    assert_eq!(said, [page.app.state.orphaned_draft().unwrap()]);
 }
 
 #[test]

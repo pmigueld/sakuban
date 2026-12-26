@@ -7,8 +7,7 @@ use sakuban_core::text::{compare_utf16, trim};
 
 use super::branch_of;
 use crate::git::{GitOptions, RepoPaths, git, git_ok, repo_info_uncached, with_repo_lock};
-use crate::runs::checked_out_at;
-use crate::runs::diffs::resolve_commit;
+use crate::runs::{Git, checked_out_at};
 use crate::{Fallible, failed};
 
 pub(super) const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
@@ -137,7 +136,7 @@ impl Moving<'_> {
             return Err(failed(format!("the branch {branch} is checked out at {}. Switch to another one there", at.display())));
         }
         let name = format!("refs/heads/{branch}");
-        let tip = resolve_commit(&repo.toplevel, &name)?;
+        let tip = Git::of_the_author(&repo.toplevel).commit(&name)?;
         if let Some(tip) = &tip {
             self.require_known(tip)?;
         }

@@ -7,18 +7,15 @@ use sakuban_core::{Run, RunCommit, RunOutcome, ScriptResult, SpecFile, hash_text
 use super::checkout::{Aside, Checkout};
 use super::clock;
 use super::desk::Link;
-use super::diffs::{diff_files, resolve_commit};
+use super::diffs::diff_files;
+use super::guarded::Git;
 use super::origin::{Origin, Stage};
 use super::store::plain;
-use super::unsaved::{Kept, Left, borrowed};
-use crate::git::{
-    GitOptions, RepoInfo, RepoPaths, answer, commit_identity_env, git, git_ok, git_ok_with, git_retry, head_tree_and_branch, read_blobs, repository_paths,
-    spec_repo_path, with_repo_lock,
-};
+use super::unsaved::{Kept, Left};
+use crate::git::{RepoInfo, RepoPaths, answer, commit_identity_env, head_tree_and_branch, read_blobs, repository_paths, spec_repo_path, with_repo_lock};
 use crate::places::leftovers_message;
 use crate::{Fallible, failed};
 
-const NOTHING: GitOptions<'static> = GitOptions { input: None, env: &[] };
 const NOT_AN_OPTION: i32 = 129;
 const STATUS: [&str; 4] = ["status", "--porcelain=v1", "-z", "--untracked-files=all"];
 
@@ -56,26 +53,24 @@ pub(crate) enum Uncommitted {
 }
 
 pub(crate) fn snapshot(link: &Link, repo: &RepoPaths, uncommitted: Uncommitted) -> Fallible<Snapshot> {
-    let top = &repo.toplevel;
+    let (top, git) = (&repo.toplevel, Git::of_the_author(&repo.toplevel));
     let spec = spec_repo_path(link.ctx(), repo);
     let in_spec = format!(":(top,literal){spec}");
     with_repo_lock(&repo.common_dir, || {
         let at = head_tree_and_branch(top)?;
-        let status = git_ok(top, &[STATUS.as_slice(), &["--", &in_spec]].concat())?;
+        let status = git.ok(&[STATUS.as_slice(), &["--", &in_spec]].concat())?;
         let (mut base, mut tree) = (at.head.clone(), at.tree.clone());
         if !status.is_empty() {
             let dir = TempDir::new("index")?;
-            let index = dir.file("index");
-            let env = [("GIT_INDEX_FILE", Some(index.as_str()))];
-            let options = GitOptions { input: None, env: &env };
-            git_ok_with(top, &["read-tree", &at.head], &options)?;
-            git_ok_with(top, &["add", "-A", "--", &in_spec], &options)?;
-            let written = git_ok_with(top, &["write-tree"], &options)?;
+            let aside = git.clone().with("GIT_INDEX_FILE", dir.file("index"));
+            aside.ok(&["read-tree", &at.head])?;
+            aside.ok(&["add", "-A", "--", &in_spec])?;
+            let written = aside.ok(&["write-tree"])?;
             if written != tree {
                 if uncommitted == Uncommitted::Commit {
                     let message = format!("Sakuban: snapshot of uncommitted changes in {spec}/");
                     let args = ["commit-tree", "--no-gpg-sign", "-p", &at.head, "-m", &message, &written];
-                    base = git_ok_with(top, &args, &GitOptions { input: None, env: &borrowed(&commit_identity_env(top)?) })?;
+                    base = git.clone().with_all(commit_identity_env(top)?).ok(&args)?;
                 }
                 tree = written;
             }
@@ -85,7 +80,7 @@ pub(crate) fn snapshot(link: &Link, repo: &RepoPaths, uncommitted: Uncommitted) 
 }
 
 fn read_spec_tree(top: &Path, tree: &str, spec: &str) -> Fallible<Vec<SpecFile>> {
-    let listing = git(top, &["ls-tree", "-r", "-z", &format!("{tree}:{spec}")], &NOTHING)?;
+    let listing = Git::of_the_author(top).run(&["ls-tree", "-r", "-z", &format!("{tree}:{spec}")])?;
     if !listing.success() {
         return Ok(Vec::new());
     }
@@ -118,8 +113,8 @@ pub(crate) fn create_worktree(link: &Link, repo: &RepoInfo, run: &Run) -> Fallib
     };
     let folder = &link.ctx().worktree_dir;
     fs::create_dir_all(folder).map_err(|error| failed(format!("{}: {}", folder.display(), plain(&error))))?;
-    let args = ["-c", "core.hooksPath=/dev/null", "worktree", "add", "-b", branch, "--", path, base];
-    with_repo_lock(&repo.paths.common_dir, || git_retry(&repo.paths.toplevel, &args, &NOTHING))?;
+    let git = Git::of_the_author(&repo.paths.toplevel);
+    with_repo_lock(&repo.paths.common_dir, || git.retry(&["worktree", "add", "-b", branch, "--", path, base]))?;
     let short = base.get(..8).unwrap_or(base);
     let from =
         if run.base_commit == run.start_commit { short.to_owned() } else { format!("{short} (your commit plus a snapshot of the uncommitted specification)") };
@@ -132,11 +127,6 @@ pub(crate) fn create_worktree(link: &Link, repo: &RepoInfo, run: &Run) -> Fallib
 
 pub(crate) fn worktree_at(run: &Run) -> Option<&Path> {
     run.worktree_path.as_deref().filter(|_| !run.worktree_removed).map(Path::new).filter(|path| path.exists())
-}
-
-pub(crate) fn is_clean(worktree: &Path) -> Fallible<bool> {
-    let status = git(worktree, &STATUS, &NOTHING)?;
-    Ok(status.success() && status.stdout.is_empty())
 }
 
 pub(crate) fn commit_leftovers(link: &Link, run: &Run) -> Fallible<Kept> {
@@ -158,18 +148,19 @@ pub(crate) fn measure(link: &Link, run: &Run, summary: Option<String>) -> Fallib
     let Some(repo) = repository_paths(&link.ctx().root)? else { return Ok(None) };
     let spec = spec_repo_path(link.ctx(), &repo);
     let head = tip_of(&repo, run)?;
+    let git = Git::of_the_author(&repo.toplevel);
     let mut outcome = RunOutcome { summary, commits: Vec::new(), files: Vec::new(), spec_files: Vec::new(), added: 0, removed: 0, head_commit: head.clone() };
     let Some(head) = head else { return Ok(Some(outcome)) };
     let (id, tip) = (run.id.clone(), [head.clone()]);
     link.look(move |desk| desk.saw(&id, &tip))?;
-    if !git(&repo.toplevel, &["merge-base", "--is-ancestor", base, &head], &NOTHING)?.success() {
+    if !git.holds(&["merge-base", "--is-ancestor", base, &head])? {
         link.say_error(&run.id, "The run’s branch no longer starts from its base commit; its diff may include unrelated changes");
     }
     let within = format!("{spec}/");
-    (outcome.spec_files, outcome.files) = diff_files(&repo.toplevel, base, Some(&head), &[])?.into_iter().partition(|file| file.path.starts_with(&within));
+    (outcome.spec_files, outcome.files) = diff_files(&git, base, Some(&head), &[])?.into_iter().partition(|file| file.path.starts_with(&within));
     outcome.added = outcome.files.iter().map(|file| file.added).sum();
     outcome.removed = outcome.files.iter().map(|file| file.removed).sum();
-    let log = git_ok(&repo.toplevel, &["log", "--format=%H%x1f%s%x1e", &format!("{base}..{head}")])?;
+    let log = git.ok(&["log", "--format=%H%x1f%s%x1e", &format!("{base}..{head}")])?;
     outcome.commits = log
         .split('\u{1e}')
         .map(str::trim)
@@ -238,15 +229,16 @@ pub(crate) fn with_what_is_left(result: ScriptResult, left: Option<String>) -> S
 
 pub(crate) fn tip_of(repo: &RepoPaths, run: &Run) -> Fallible<Option<String>> {
     match &run.branch {
-        Some(branch) => resolve_commit(&repo.toplevel, &format!("refs/heads/{branch}")),
+        Some(branch) => Git::of_the_author(&repo.toplevel).commit(&format!("refs/heads/{branch}")),
         None => Ok(None),
     }
 }
 
 pub(crate) fn checked_out_at(repo: &RepoPaths, branch: &str) -> Fallible<Vec<PathBuf>> {
-    let ended = git(&repo.toplevel, &["worktree", "list", "--porcelain", "-z"], &NOTHING)?;
+    let git = Git::of_the_author(&repo.toplevel);
+    let ended = git.run(&["worktree", "list", "--porcelain", "-z"])?;
     let (listing, end) = match ended.code {
-        NOT_AN_OPTION => (git_ok(&repo.toplevel, &["worktree", "list", "--porcelain"])?, '\n'),
+        NOT_AN_OPTION => (git.ok(&["worktree", "list", "--porcelain"])?, '\n'),
         _ => (answer(&["worktree"], &ended)?, '\0'),
     };
     let wanted = format!("branch refs/heads/{branch}");

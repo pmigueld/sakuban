@@ -7,6 +7,7 @@ mod facade;
 mod folder;
 mod following;
 mod golden;
+mod guards;
 mod keeping;
 mod places;
 mod restarts;

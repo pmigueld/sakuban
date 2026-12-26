@@ -4,15 +4,14 @@ use std::path::{Component, Path, PathBuf};
 
 use sakuban_core::ApiError;
 
-use super::diffs::resolve_commit;
+use super::guarded::Git;
 use super::origin::Origin;
 use super::store::plain;
 use super::unsaved::{Kept, Left, as_a_commit, named, repositories_in, save, unsaved_in};
 use super::work::{Checked, checked_out_at, real};
-use crate::git::{GitOptions, RepoPaths, answer, git, git_is_missing, git_ok, git_retry, with_repo_lock};
+use crate::git::{RepoPaths, answer, git_is_missing, with_repo_lock};
 use crate::{Fallible, failed};
 
-const NOTHING: GitOptions<'static> = GitOptions { input: None, env: &[] };
 const LOOK: [&str; 7] = ["rev-parse", "--show-toplevel", "--git-common-dir", "--absolute-git-dir", "HEAD^{commit}", "--symbolic-full-name", "HEAD"];
 const LOCAL: &str = "refs/heads/";
 const UNDONE_SHOWN: usize = 5;
@@ -55,19 +54,24 @@ fn mismatch(text: impl Into<String>) -> ApiError {
     ApiError::Refused(text.into())
 }
 
+fn author(repo: &RepoPaths) -> Git {
+    Git::of_the_author(&repo.toplevel)
+}
+
 fn local(name: &str) -> Option<String> {
     name.strip_prefix(LOCAL).map(str::to_owned)
 }
 
 fn seen_by_git(worktree: &Path) -> Fallible<Option<Seen>> {
-    let said = git(worktree, &LOOK, &NOTHING)?;
+    let git = Git::of_nobody_yet(worktree);
+    let said = git.run(&LOOK)?;
     if !said.success() {
         return Ok(None);
     }
     let text = said.text();
     let (top, common, registered, commit, name) = match text.lines().collect::<Vec<_>>()[..] {
         [top, common, registered, commit, name] => (top, common, registered, commit, name.to_owned()),
-        [top, common, registered, commit] => (top, common, registered, commit, git(worktree, &["symbolic-ref", "--quiet", "HEAD"], &NOTHING)?.text()),
+        [top, common, registered, commit] => (top, common, registered, commit, git.run(&["symbolic-ref", "--quiet", "HEAD"])?.text()),
         _ => return Ok(None),
     };
     let head = Head { branch: local(name.trim_end()), commit: Some(commit.to_owned()) };
@@ -131,7 +135,12 @@ impl<'a> Checkout<'a> {
             Err(error) if git_is_missing(&error) => seen_in_files(path),
             seen => seen?,
         };
-        let own = |seen: &Seen| real(&seen.top) == real(path) && real(&seen.common).to_string_lossy() == self.origin.repository.as_str();
+        let own = |seen: &Seen| {
+            let common = real(&seen.common);
+            real(&seen.top) == real(path)
+                && common.to_string_lossy() == self.origin.repository.as_str()
+                && real(&seen.registered).starts_with(common.join("worktrees"))
+        };
         seen.filter(own).map(There::Own).ok_or_else(|| {
             mismatch(format!("{shown} is not the worktree Sakuban made for this run any more, so it is left alone. Move or delete it yourself, then try again"))
         })
@@ -142,31 +151,44 @@ impl<'a> Checkout<'a> {
         format!("the run’s worktree {} is on {on} and not on {}", self.origin.worktree, self.origin.branch)
     }
 
-    pub fn require_on_branch(&self) -> Fallible<Head> {
+    fn require_there(&self) -> Fallible<Seen> {
         match self.look()? {
             There::Nothing => Err(mismatch(format!("the run’s worktree {} is missing", self.origin.worktree))),
-            There::Own(seen) if seen.head.branch.as_ref() == Some(&self.origin.branch) => Ok(seen.head),
-            There::Own(seen) => Err(mismatch(self.astray(&seen.head))),
+            There::Own(seen) => Ok(seen),
         }
     }
 
-    pub fn on_branch<T>(&self, task: impl FnOnce(&Path) -> Fallible<T>) -> Fallible<T> {
-        self.under_lock(|| self.require_on_branch().and_then(|_| task(self.path())))
+    fn git_of(&self, seen: &Seen) -> Git {
+        Git::in_worktree(self.path(), &seen.registered)
+    }
+
+    pub fn inside(&self) -> Fallible<Git> {
+        self.require_there().map(|seen| self.git_of(&seen))
+    }
+
+    pub fn require_on_branch(&self) -> Fallible<Head> {
+        let seen = self.require_there()?;
+        if seen.head.branch.as_ref() == Some(&self.origin.branch) { Ok(seen.head) } else { Err(mismatch(self.astray(&seen.head))) }
+    }
+
+    pub fn on_branch<T>(&self, task: impl FnOnce(&Git) -> Fallible<T>) -> Fallible<T> {
+        self.under_lock(|| self.require_on_branch().and_then(|_| self.inside()).and_then(|git| task(&git)))
     }
 
     pub fn save(&self, message: &str) -> Fallible<Kept> {
         self.under_lock(|| {
-            let There::Own(Seen { head, .. }) = self.look()? else { return Ok(Kept::default()) };
+            let There::Own(seen) = self.look()? else { return Ok(Kept::default()) };
+            let (git, head) = (self.git_of(&seen), seen.head);
             if head.branch.as_ref() == Some(&self.origin.branch) {
-                return save(self.path(), message);
+                return save(&git, message);
             }
-            let (files, why) = (unsaved_in(self.path())?, self.astray(&head));
+            let (files, why) = (unsaved_in(&git)?, self.astray(&head));
             Ok(Kept { commit: None, elsewhere: Some(why.clone()), left: (!files.is_empty()).then_some(Left { files, why }) })
         })
     }
 
     fn tip(&self, repo: &RepoPaths) -> Fallible<Option<String>> {
-        resolve_commit(&repo.toplevel, &format!("{LOCAL}{}", self.origin.branch))
+        author(repo).commit(&format!("{LOCAL}{}", self.origin.branch))
     }
 
     fn is_known(&self, commit: &str) -> Fallible<bool> {
@@ -175,12 +197,12 @@ impl<'a> Checkout<'a> {
             return Ok(true);
         }
         for known in self.origin.known() {
-            if git(&repo.toplevel, &["merge-base", "--is-ancestor", commit, known], &NOTHING)?.success() {
+            if author(repo).holds(&["merge-base", "--is-ancestor", commit, known])? {
                 return Ok(true);
             }
         }
         let own = format!("--exclude={}", self.origin.branch);
-        let elsewhere = git(&repo.toplevel, &["rev-list", "-1", commit, "--not", &own, "--branches", "--tags", "--remotes"], &NOTHING)?;
+        let elsewhere = author(repo).run(&["rev-list", "-1", commit, "--not", &own, "--branches", "--tags", "--remotes"])?;
         Ok(elsewhere.success() && elsewhere.stdout.is_empty())
     }
 
@@ -225,8 +247,8 @@ impl<'a> Checkout<'a> {
         self.require_worktree_removable()
     }
 
-    fn require_saved(&self, loss: Loss) -> Fallible<()> {
-        let files = if loss == Loss::Refused { unsaved_in(self.path())? } else { Vec::new() };
+    fn require_saved(&self, git: &Git, loss: Loss) -> Fallible<()> {
+        let files = if loss == Loss::Refused { unsaved_in(git)? } else { Vec::new() };
         if files.is_empty() {
             return Ok(());
         }
@@ -240,15 +262,18 @@ impl<'a> Checkout<'a> {
             (There::Nothing, None) => Ok(()),
             (There::Nothing, Some(repo)) => {
                 let is_registered = checked_out_at(repo, &self.origin.branch)?.iter().any(|at| real(at) == real(self.path()));
-                if is_registered { git_ok(&repo.toplevel, &remove).map(drop) } else { Ok(()) }
+                if is_registered { author(repo).ok(&remove).map(drop) } else { Ok(()) }
             }
-            (There::Own(seen), None) => self.require_removable(&seen.head).and_then(|()| self.require_saved(loss)).and_then(|()| self.remove_folder()),
+            (There::Own(seen), None) => {
+                self.require_removable(&seen.head).and_then(|()| self.require_saved(&self.git_of(&seen), loss)).and_then(|()| self.remove_folder())
+            }
             (There::Own(seen), Some(repo)) => {
                 self.require_removable(&seen.head)?;
-                self.require_saved(loss)?;
-                let is_gits_to_refuse = loss == Loss::Refused && repositories_in(self.path())?.is_empty();
+                let own = self.git_of(&seen);
+                self.require_saved(&own, loss)?;
+                let is_gits_to_refuse = loss == Loss::Refused && repositories_in(&own)?.is_empty();
                 let remove = remove.into_iter().filter(|arg| !(is_gits_to_refuse && *arg == "--force")).collect::<Vec<_>>();
-                match git(&repo.toplevel, &remove, &NOTHING)? {
+                match author(repo).run(&remove)? {
                     done if done.success() || seen.registered.exists() => answer(&remove, &done).map(drop),
                     _ => self.remove_folder(),
                 }
@@ -273,24 +298,24 @@ impl<'a> Checkout<'a> {
             let Some(tip) = self.tip(repo)? else { return Ok(()) };
             self.require_not_elsewhere(repo)?;
             self.require_known(&tip)?;
-            git_retry(&repo.toplevel, &["update-ref", "-d", &format!("{LOCAL}{}", self.origin.branch), &tip], &NOTHING)?;
-            git(&repo.toplevel, &["config", "--remove-section", &format!("branch.{}", self.origin.branch)], &NOTHING).map(drop)
+            author(repo).retry(&["update-ref", "-d", &format!("{LOCAL}{}", self.origin.branch), &tip])?;
+            author(repo).run(&["config", "--remove-section", &format!("branch.{}", self.origin.branch)]).map(drop)
         })
     }
 
     pub fn require_on_the_way(&self, commit: &str) -> Fallible<()> {
         let Some(repo) = self.repo else { return Err(mismatch("the repository is missing")) };
         let name = format!("{LOCAL}{}", self.origin.branch);
-        if git(&repo.toplevel, &["merge-base", "--is-ancestor", commit, &name], &NOTHING)?.success() {
+        if author(repo).holds(&["merge-base", "--is-ancestor", commit, &name])? {
             return Ok(());
         }
         Err(mismatch(format!("the branch {} does not hold the commit the run ended with", self.origin.branch)))
     }
 
-    fn require_moved_only_here(&self, repo: &RepoPaths, from: &str) -> Fallible<()> {
+    fn require_moved_only_here(&self, git: &Git, repo: &RepoPaths, from: &str) -> Fallible<()> {
         self.require_not_elsewhere(repo)?;
         let Some(tip) = self.tip(repo)?.filter(|tip| tip != from) else { return Ok(()) };
-        let been = git(self.path(), &["log", "--walk-reflogs", "--format=%H", "HEAD"], &NOTHING)?.text();
+        let been = git.run(&["log", "--walk-reflogs", "--format=%H", "HEAD"])?.text();
         if been.lines().any(|commit| commit == tip) {
             return Ok(());
         }
@@ -298,44 +323,43 @@ impl<'a> Checkout<'a> {
         Err(mismatch(format!("the branch {} was moved to {short} from somewhere else, so nothing was undone", self.origin.branch)))
     }
 
-    fn put_head_back(&self, head: &Head, from: &str) -> Fallible<()> {
-        let (path, name) = (self.path(), format!("{LOCAL}{}", self.origin.branch));
-        let is_behind = |at: &str| git(path, &["merge-base", "--is-ancestor", at, &name], &NOTHING).map(|done| done.success());
+    fn put_head_back(&self, git: &Git, head: &Head, from: &str) -> Fallible<()> {
+        let name = format!("{LOCAL}{}", self.origin.branch);
+        let is_behind = |at: &str| git.holds(&["merge-base", "--is-ancestor", at, &name]);
         match (self.repo, &head.branch, &head.commit) {
-            (Some(repo), None, Some(commit)) if is_behind(commit)? => self.require_moved_only_here(repo, from)?,
+            (Some(repo), None, Some(commit)) if is_behind(commit)? => self.require_moved_only_here(git, repo, from)?,
             _ => return Err(mismatch(format!("{}, so nothing was undone there", self.astray(head)))),
         }
-        git_ok(path, &["symbolic-ref", "HEAD", &name]).map(drop)
+        git.ok(&["symbolic-ref", "HEAD", &name]).map(drop)
     }
 
-    fn set_aside(&self, run: &str, registered: &Path, from: &str, checked: Checked) -> Fallible<Option<Aside>> {
-        let path = self.path();
-        let tip = git_ok(path, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-        let is_clean = git_ok(path, &["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty();
-        let has_commits = !git_ok(path, &["rev-list", "-1", &tip, "--not", from])?.is_empty();
+    fn set_aside(git: &Git, run: &str, registered: &Path, from: &str, checked: Checked) -> Fallible<Option<Aside>> {
+        let tip = git.ok(&["rev-parse", "--verify", "HEAD^{commit}"])?;
+        let is_clean = git.ok(&["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty();
+        let has_commits = !git.ok(&["rev-list", "-1", &tip, "--not", from])?.is_empty();
         if is_clean && !has_commits {
             return Ok(None);
         }
         let message = format!("Sakuban: what was in the worktree of run {run} before its check was undone");
-        let commit = as_a_commit(path, &registered.join("index"), (from, &tip), &message, checked)?;
+        let commit = as_a_commit(git, &registered.join("index"), (from, &tip), &message, checked)?;
         let name = format!("refs/sakuban/undone/{run}/{}", commit.get(..12).unwrap_or(&commit));
-        git_retry(path, &["update-ref", &name, &commit], &NOTHING)?;
+        git.retry(&["update-ref", &name, &commit])?;
         Ok(Some(Aside { name, has_commits }))
     }
 
     pub fn undo(&self, run: &str, from: &str, checked: Checked, tell: impl FnOnce(Aside)) -> Fallible<()> {
-        let path = self.path();
         self.under_lock(|| {
-            let There::Own(Seen { head, registered, .. }) = self.look()? else { return Ok(()) };
-            if head.branch.as_ref() != Some(&self.origin.branch) {
-                self.put_head_back(&head, from)?;
+            let There::Own(seen) = self.look()? else { return Ok(()) };
+            let git = self.git_of(&seen);
+            if seen.head.branch.as_ref() != Some(&self.origin.branch) {
+                self.put_head_back(&git, &seen.head, from)?;
             }
-            if let Some(aside) = self.set_aside(run, &registered, from, checked)? {
+            if let Some(aside) = Self::set_aside(&git, run, &seen.registered, from, checked)? {
                 tell(aside);
             }
-            git_retry(path, &["reset", "--hard", "--quiet", from], &NOTHING)?;
-            git_retry(path, &["clean", "-d", "--force", "--force", "--quiet"], &NOTHING)?;
-            match git_ok(path, &["status", "--porcelain=v1", "--untracked-files=all"])?.trim() {
+            git.retry(&["reset", "--hard", "--quiet", from])?;
+            git.retry(&["clean", "-d", "--force", "--force", "--quiet"])?;
+            match git.ok(&["status", "--porcelain=v1", "--untracked-files=all"])?.trim() {
                 "" => Ok(()),
                 left => Err(failed(left.lines().take(UNDONE_SHOWN).collect::<Vec<_>>().join("; "))),
             }

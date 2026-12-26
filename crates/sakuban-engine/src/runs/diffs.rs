@@ -1,11 +1,10 @@
 use std::collections::HashMap;
-use std::path::Path;
 
 use sakuban_core::text::utf16_len;
 use sakuban_core::{ApiError, FileChange, FileChangeStatus};
 
+use super::guarded::Git;
 use crate::Fallible;
-use crate::git::{GitOptions, git, git_ok_with};
 
 pub const DIFF_FLAGS: [&str; 5] = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "-M"];
 
@@ -92,19 +91,19 @@ fn file_change(change: &Change<'_>, counts: Counts) -> FileChange {
     FileChange { path: change.path.to_owned(), old_path, status, added: counts.added, removed: counts.removed, binary: counts.binary }
 }
 
-pub fn diff_files(cwd: &Path, base: &str, head: Option<&str>, pathspecs: &[&str]) -> Fallible<Vec<FileChange>> {
-    Ok(diff(cwd, base, head, pathspecs, &["--raw", "-z", "--numstat", "-z"])?.files)
+pub(crate) fn diff_files(git: &Git, base: &str, head: Option<&str>, pathspecs: &[&str]) -> Fallible<Vec<FileChange>> {
+    Ok(diff(git, base, head, pathspecs, &["--raw", "-z", "--numstat", "-z"])?.files)
 }
 
-pub fn diff_with_patch(cwd: &Path, base: &str, head: Option<&str>, pathspecs: &[&str]) -> Fallible<DiffBundle> {
-    let mut bundle = diff(cwd, base, head, pathspecs, &["--src-prefix=a/", "--dst-prefix=b/", "--raw", "-z", "--numstat", "-z", "--patch"])?;
+pub(crate) fn diff_with_patch(git: &Git, base: &str, head: Option<&str>, pathspecs: &[&str]) -> Fallible<DiffBundle> {
+    let mut bundle = diff(git, base, head, pathspecs, &["--src-prefix=a/", "--dst-prefix=b/", "--raw", "-z", "--numstat", "-z", "--patch"])?;
     if !bundle.diff.is_empty() {
         bundle.diff.push('\n');
     }
     Ok(bundle)
 }
 
-fn diff(cwd: &Path, base: &str, head: Option<&str>, pathspecs: &[&str], shown: &[&str]) -> Fallible<DiffBundle> {
+fn diff(git: &Git, base: &str, head: Option<&str>, pathspecs: &[&str], shown: &[&str]) -> Fallible<DiffBundle> {
     let mut args = vec!["diff"];
     args.extend(DIFF_FLAGS);
     args.extend(shown);
@@ -112,13 +111,7 @@ fn diff(cwd: &Path, base: &str, head: Option<&str>, pathspecs: &[&str], shown: &
     args.extend(head);
     args.push("--");
     args.extend(pathspecs);
-    Ok(parse_diff_bundle(&git_ok_with(cwd, &args, &GitOptions::default())?))
-}
-
-pub fn resolve_commit(cwd: &Path, name: &str) -> Fallible<Option<String>> {
-    let found = git(cwd, &["rev-parse", "--verify", "--quiet", name], &GitOptions::default())?;
-    let sha = found.text().trim().to_owned();
-    Ok((!sha.is_empty()).then_some(sha))
+    Ok(parse_diff_bundle(&git.ok(&args)?))
 }
 
 pub fn validate_repo_path(input: Option<&str>) -> Fallible<Option<String>> {

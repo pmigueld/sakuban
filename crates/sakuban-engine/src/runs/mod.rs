@@ -9,6 +9,7 @@ pub mod ending;
 pub mod engine;
 mod files;
 mod follow;
+mod guarded;
 pub mod lifecycle;
 pub mod lock;
 pub mod origin;
@@ -20,4 +21,5 @@ mod unsaved;
 mod work;
 pub mod wrapper;
 
+pub(crate) use guarded::Git;
 pub(crate) use work::checked_out_at;

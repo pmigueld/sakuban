@@ -12,7 +12,6 @@ use sakuban_core::{ApiError, Run, RunEndReason, RunEnding, RunEventKind, RunIsol
 
 use super::checkout::{Checkout, folder_in};
 use super::desk::{Desk, Flight, Landing, Link, Output, Report, complain, on_a_thread};
-use super::diffs::resolve_commit;
 use super::ending::{Facts, judge};
 use super::engine::RunStep;
 use super::lifecycle::{Begin, Event, StopReason, Unstarted};
@@ -20,7 +19,7 @@ use super::origin::Stage;
 use super::output::{LineReader, last_lines};
 use super::processes::{self, Ask, Process};
 use super::store::{ExitInfo, ProcInfo, RunPaths, RunText, plain, read_json, remove_quietly};
-use super::unsaved::Kept;
+use super::unsaved::{Kept, changed_in};
 use super::{clock, files, scripts, work, wrapper};
 use crate::agents::{Detected, LaunchInput, LaunchIsolation, ReadBackInput, ReadBackOutcome, agent_env, agent_specs, get_agent, without_credentials};
 use crate::context::{Context, ParserKind};
@@ -141,7 +140,7 @@ fn size_of(file: &Path) -> u64 {
 
 fn own_folder(link: &Link, run: &Run, repo: Option<&RepoPaths>, prefix: &str) -> Fallible<PathBuf> {
     let origin = work::own(link, run)?;
-    let folder = Checkout::of(&origin, repo).on_branch(|worktree| folder_in(worktree, prefix));
+    let folder = Checkout::of(&origin, repo).on_branch(|git| folder_in(git.folder(), prefix));
     folder.map_err(|error| refused(format!("The agent was not started: {error}")))
 }
 
@@ -657,9 +656,9 @@ fn is_checkable(link: &Link, run: &Run) -> bool {
         let origin = work::own(link, run)?;
         let repo = repository_paths(&link.ctx().root)?;
         folder_in(Path::new(&origin.worktree), repo.as_ref().map_or("", |repo| &repo.prefix))?;
-        Checkout::of(&origin, repo.as_ref()).on_branch(|worktree| {
-            let at_the_result = resolve_commit(worktree, "HEAD^{commit}")?.as_ref() == Some(&result);
-            if at_the_result && work::is_clean(worktree)? { Ok(()) } else { Err(refused("the worktree has changes that could not be committed")) }
+        Checkout::of(&origin, repo.as_ref()).on_branch(|git| {
+            let at_the_result = git.commit("HEAD^{commit}")?.as_ref() == Some(&result);
+            if at_the_result && changed_in(git)?.is_empty() { Ok(()) } else { Err(refused("the worktree has changes that could not be committed")) }
         })
     };
     match checkable() {

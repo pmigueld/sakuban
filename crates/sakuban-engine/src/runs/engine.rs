@@ -13,8 +13,9 @@ use super::branches::{branch_name_for, branch_namespace};
 use super::checkout::{Checkout, Loss, repository_of};
 use super::continuation::{ContinuationInput, ResumeInput, build_continuation_note, build_resume_note, unfinished_reason_of};
 use super::desk::{self, Cancelling, Flight, Landing, Link, Ownership, Shared, on_a_thread, turn};
-use super::diffs::{DIFF_FLAGS, DiffBundle, diff_files, diff_with_patch, resolve_commit, validate_repo_path};
+use super::diffs::{DIFF_FLAGS, DiffBundle, diff_files, diff_with_patch, validate_repo_path};
 use super::follow::{self, Recovered, Try, mode_of, reason_name, status_name};
+use super::guarded::Git;
 use super::lifecycle::{Begin, Event, Unstarted};
 use super::lock::{self, Claim, LockFile};
 use super::origin::{Origin, Proof, made_for};
@@ -26,7 +27,7 @@ use super::work::{self, Checked, TempDir, Uncommitted};
 use super::{clock, scripts};
 use crate::agents::{Detected, get_agent, validate_effort, validate_model};
 use crate::context::Context;
-use crate::git::{GitOptions, RepoInfo, RepoPaths, git, git_is_missing, git_ok, read_blobs, repo_info, repository_paths, spec_repo_path, with_repo_lock};
+use crate::git::{RepoInfo, RepoPaths, git_is_missing, read_blobs, repo_info, repository_paths, spec_repo_path, with_repo_lock};
 use crate::moves::Folder;
 use crate::parsers::create_parser;
 use crate::places::{Places, RealPlaces, leftovers_message, place_name};
@@ -824,9 +825,9 @@ impl RunEngine {
         }
         let Some(base) = &run.base_commit else { return refused("This run has no commits to apply.") };
         let head = self.result_of(&repo.paths, &run)?;
-        let top = &repo.paths.toplevel;
+        let git = Git::of_the_author(&repo.paths.toplevel);
         let outside_spec = format!(":(top,exclude,literal){}", spec_repo_path(self.ctx(), &repo.paths));
-        let files = diff_files(top, base, Some(&head), &[&outside_spec])?.len();
+        let files = diff_files(&git, base, Some(&head), &[&outside_spec])?.len();
         if files == 0 {
             return refused("This run changed nothing outside the specification.");
         }
@@ -835,8 +836,8 @@ impl RunEngine {
         with_repo_lock(&repo.paths.common_dir, || {
             let output = format!("--output={patch}");
             let args = [["diff"].as_slice(), &DIFF_FLAGS, &["--binary", "--full-index", &output, base, &head, "--", &outside_spec]].concat();
-            git_ok(top, &args)?;
-            let applied = git(top, &["apply", "--index", "--whitespace=nowarn", &patch], &GitOptions::default())?;
+            git.ok(&args)?;
+            let applied = git.run(&["apply", "--index", "--whitespace=nowarn", &patch])?;
             if applied.success() { Ok(()) } else { refused(not_applied(&applied.stderr, run.branch.as_deref())) }
         })?;
         drop(dir);
@@ -959,7 +960,7 @@ impl RunEngine {
         let has_folder = held.run.worktree_path.as_ref().is_some_and(|path| Path::new(path).symlink_metadata().is_ok());
         let has_place = held.run.isolation.as_ref().is_some_and(|isolation| self.link.shared.places.exists(self.ctx(), isolation));
         let has_branch = match (&held.repo, &held.run.branch) {
-            (Some(repo), Some(branch)) => resolve_commit(&repo.toplevel, &format!("refs/heads/{branch}"))?.is_some(),
+            (Some(repo), Some(branch)) => Git::of_the_author(&repo.toplevel).commit(&format!("refs/heads/{branch}"))?.is_some(),
             _ => false,
         };
         Ok(!has_folder && !has_place && !has_branch)
@@ -1139,6 +1140,10 @@ impl RunEngine {
         })
     }
 
+    fn in_the_worktree(&self, repo: &RepoPaths, run: &Run) -> Fallible<Git> {
+        Checkout::of(&work::own(&self.link, run)?, Some(repo)).inside().map_err(|error| because("The run’s changes cannot be shown", error))
+    }
+
     pub fn diff(&self, id: &str, path: Option<&str>, scope: DiffScope, against: Option<&str>) -> Fallible<DiffBundle> {
         let run = self.get(id)?;
         let against = against.map(|other| self.get(other)).transpose()?;
@@ -1179,7 +1184,8 @@ impl RunEngine {
             (None, DiffScope::All) => None,
         };
         let pathspecs = within.as_deref().into_iter().collect::<Vec<_>>();
-        diff_with_patch(worktree.unwrap_or(&repo.toplevel), &base, head.as_deref(), &pathspecs)
+        let git = if worktree.is_some() { self.in_the_worktree(&repo, &run)? } else { Git::of_the_author(&repo.toplevel) };
+        diff_with_patch(&git, &base, head.as_deref(), &pathspecs)
     }
 }
 

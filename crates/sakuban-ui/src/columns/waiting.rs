@@ -37,6 +37,8 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>, look: &'static Look) -> El 
             .color(look.color.desk_ink)
             .wrap()
             .align(rune::Align::Center)
+            .min_w(0.0)
+            .shrink()
             .max_w(352.0)
             .px(24.0)
     };

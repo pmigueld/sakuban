@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use rune_update::transport::Transport;
 use sakuban_core::Request;
-use sakuban_ui::{Backend, Capabilities, HostRequest, Inbound, Inbox, Opening, PICTURE_BYTES, Ticket};
+use sakuban_ui::{Backend, Capabilities, DraftCopy, HostRequest, Inbound, Inbox, Opening, PICTURE_BYTES, Ticket};
 
 use crate::desk::{Desk, Window};
 use crate::links::Links;
@@ -60,7 +60,8 @@ impl Backend for Desktop {
                 Err(problem) => host.desk.tell(&problem),
             },
             HostRequest::StorePreference { key, value } => host.preferences.keep(&key, &value),
-            HostRequest::ImportFiles | HostRequest::ExportFiles | HostRequest::DiscardDraft { .. } => {}
+            HostRequest::DiscardDraft { opening, draft: DraftCopy::Kept { id } } => host.desk.forget_draft(opening, &id),
+            HostRequest::ImportFiles | HostRequest::ExportFiles | HostRequest::DiscardDraft { draft: DraftCopy::OfSave { .. }, .. } => {}
         }
     }
 
@@ -76,9 +77,9 @@ impl Backend for Desktop {
         thread::spawn(move || {
             let result = pictures::fetch(web.as_ref(), &url, PICTURE_BYTES, LONGEST_FETCH);
             if let (true, Err(problem)) = (crate::debugging(), &result) {
-                eprintln!("[sakuban] {url}: {problem}");
+                eprintln!("[sakuban] {}", problem.for_the_log(&url));
             }
-            inbox.push(Inbound::Picture { url, result });
+            inbox.push(Inbound::Picture { url, result: result.map_err(|problem| problem.to_string()) });
         });
         true
     }

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use sakuban_core::*;
-use sakuban_ui::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Opening, Ticket};
+use sakuban_ui::{Backend, Capabilities, DraftCopy, HostReply, HostRequest, Inbound, Inbox, Opening, Ticket};
 
 use super::data::file;
 
@@ -180,6 +180,14 @@ impl Fake {
                 _ => None,
             })
             .collect()
+    }
+
+    pub fn forgotten(&self) -> Vec<(Opening, String)> {
+        let kept = |request: HostRequest| match request {
+            HostRequest::DiscardDraft { opening, draft: DraftCopy::Kept { id } } => Some((opening, id)),
+            _ => None,
+        };
+        self.hosted().into_iter().filter_map(kept).collect()
     }
 
     pub fn hosted(&self) -> Vec<HostRequest> {

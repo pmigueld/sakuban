@@ -54,6 +54,7 @@ pub fn tree(plan: &Plan, root: &Path) -> Done {
         copy(&plan.repository.packaging("icons").join(format!("{size}.png")), &icons.join(format!("{size}x{size}/apps/{ID}.png")))?;
     }
     copy(&plan.repository.packaging("icons/sakuban.svg"), &icons.join(format!("scalable/apps/{ID}.svg")))?;
+    write(&share.join("doc/sakuban/third-party.txt"), &plan.notices)?;
     copy(&plan.repository.root.join("LICENSE"), &share.join("doc/sakuban/copyright"))
 }
 

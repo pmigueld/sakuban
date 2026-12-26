@@ -81,6 +81,7 @@ pub fn orphan(state: &AppState, cx: &mut Cx<AppState>) -> Option<El> {
     let label = match session.what() {
         Editing::Section { .. } => "Save as a new chapter",
         Editing::FirstCard => "Save as another chapter",
+        Editing::Chapter { key, .. } if state.spec.chapter(key).is_some() => "Save as a new chapter",
         Editing::Chapter { .. } => "Save as a chapter again",
     };
     let save = Save { label, act: store::save_as_chapter, by_key: *session.what() == Editing::FirstCard };

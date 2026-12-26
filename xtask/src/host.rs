@@ -44,8 +44,7 @@ impl Repository {
     }
 
     pub fn version(&self) -> Done<String> {
-        let version = package(&self.metadata()?, "sakuban").and_then(|package| package["version"].as_str().map(Into::into));
-        version.ok_or_else(|| "cargo metadata names no version of sakuban".into())
+        self.locked("sakuban")
     }
 
     pub fn target_folder(&self) -> Done<PathBuf> {

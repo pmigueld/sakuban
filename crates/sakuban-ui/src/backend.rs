@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rune::Waker;
 use sakuban_core::{ApiResult, Request, ServerEvent};
 
+use crate::store::KeptDraft;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Ticket(pub u64);
 
@@ -57,8 +59,14 @@ pub enum HostRequest {
     OpenLink(String),
     ImportFiles,
     ExportFiles,
-    DiscardDraft { opening: Opening, path: String },
+    DiscardDraft { opening: Opening, draft: DraftCopy },
     StorePreference { key: String, value: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DraftCopy {
+    OfSave { path: String },
+    Kept { id: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,9 +80,16 @@ pub struct RecentFolder {
 pub struct HostReply {
     pub open: Option<String>,
     pub opening: Opening,
-    pub recent: Vec<RecentFolder>,
+    pub recent: Option<Vec<RecentFolder>>,
     pub problem: Option<String>,
     pub notice: Option<String>,
+    pub drafts: Vec<KeptDraft>,
+}
+
+impl HostReply {
+    pub fn recent(&self) -> &[RecentFolder] {
+        self.recent.as_deref().unwrap_or_default()
+    }
 }
 
 pub const PICTURE_BYTES: usize = 16 * 1024 * 1024;

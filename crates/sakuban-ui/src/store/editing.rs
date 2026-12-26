@@ -5,6 +5,7 @@ use super::chapters::{write_chapter, write_new_file};
 use super::edit_queue::{Change, Outcome};
 use super::edit_session::{Destination, EditEffect, EditEvent, EditPhase, EditSession, Editing, SaveOutcome, SavePlace, Writing};
 use super::files::{is_one_file, tell_of_orphan};
+use super::kept_draft::forget;
 use super::preferences::{READ_ONLY, keep};
 use super::run_actions::show_run;
 use super::section_draft::{SectionDraft, draft_source, first_chapter_source, open_section};
@@ -73,14 +74,19 @@ pub fn open_raw_chapter(state: &mut AppState, tx: &mut Tx, key: Option<&str>) {
 }
 
 fn open(state: &mut AppState, tx: &mut Tx, what: Editing, draft: SectionDraft, source: String) {
-    let raw = matches!(what, Editing::Chapter { .. });
+    show_editor(state, tx, EditSession::new(what, draft, state.attempts).written_from(source));
+}
+
+pub(crate) fn show_editor(state: &mut AppState, tx: &mut Tx, session: EditSession) {
+    let raw = matches!(session.what(), Editing::Chapter { .. });
+    let draft = session.draft();
     let field = if !raw && (draft.title.is_empty() || draft.title == NEW_SECTION_TITLE) { DraftField::Title } else { DraftField::Body };
     let mut title = TextEdit::new(draft.title.as_str());
     title.set_selection(0, draft.title.len());
     let mut body = TextEdit::new(draft.body.as_str());
-    body.set_caret(if raw { 0 } else { draft.body.len() });
+    body.set_caret(if raw { session.last_change() } else { draft.body.len() });
     state.draft = DraftFields { title, body, last: field };
-    state.editing = Some(EditSession::new(what, draft, state.attempts).written_from(source));
+    state.editing = Some(session);
     tx.focus_when_shown(field.key(), true);
 }
 
@@ -109,7 +115,9 @@ pub fn edit(state: &mut AppState, tx: &mut Tx, event: EditEvent) {
                 });
             }
             EditEffect::Ended => {
-                state.editing = None;
+                if let Some(id) = state.editing.take().as_ref().and_then(|ended| ended.kept().id()) {
+                    forget(state, id);
+                }
                 state.draft = DraftFields::default();
             }
             EditEffect::Depart(destination) => depart(state, tx, destination),
@@ -216,7 +224,7 @@ fn save(state: &mut AppState, tx: &mut Tx, draft: SectionDraft, place: SavePlace
             let source = first_chapter_source(&draft);
             write_chapter(state, tx, &draft.title, Some(source), then);
         }
-        (Editing::Chapter { key, .. }, SavePlace::NewChapter) => write_new_file(state, format!("{key}.md"), draft.body, then),
+        (Editing::Chapter { key, .. }, SavePlace::NewChapter) => write_new_file(state, path_beside(state, &key), draft.body, then),
         (Editing::Section { reference }, SavePlace::Own) => {
             let base = session.source().to_owned();
             let source = draft_source(&open_section(&base), &draft);
@@ -224,6 +232,13 @@ fn save(state: &mut AppState, tx: &mut Tx, draft: SectionDraft, place: SavePlace
         }
         (Editing::Chapter { key, base_hash }, SavePlace::Own) => save_raw_chapter(state, tx, key, base_hash, draft.body, unless_orphaned(then)),
     }
+}
+
+fn path_beside(state: &AppState, key: &str) -> String {
+    let further = (2..).map(|number| format!("{key}-unsaved-{number}"));
+    let mut keys = [key.to_owned(), format!("{key}-unsaved")].into_iter().chain(further);
+    let free = keys.find(|key| state.spec.chapter(key).is_none());
+    format!("{}.md", free.as_deref().unwrap_or(key))
 }
 
 fn unless_orphaned(then: impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static) -> impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static {

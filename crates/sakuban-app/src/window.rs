@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::desk::{Desk, Window};
 use crate::host::{Desktop, Host, Screen};
-use crate::leaving::{save_at_once, saves_before_quitting};
+use crate::leaving::{Saved, leave_at_once, saves_before_quitting};
 use crate::links::Links;
 use crate::preferences::Preferences;
 use crate::project::Engines;
@@ -134,7 +134,7 @@ fn on_open_args(_: &mut AppState, launch: &LaunchArgs) {
 
 fn on_quit(state: &mut AppState, tx: &mut Tx) {
     if let (Some(host), true) = (host(), rune::session_ending()) {
-        save_at_once(state, tx, SESSION_END);
+        leave_at_once(state, tx, &host.desk, SESSION_END);
         host.preferences.flush();
     }
 }
@@ -151,13 +151,14 @@ fn on_quit_cleanup(_: &mut AppState, cleanup: QuitCleanup, _: &mut Tx) {
 fn stop(app: &AppHandle<AppState>) {
     let (tell, told) = mpsc::channel();
     app.update(move |state, tx| {
-        let saved = save_at_once(state, tx, SESSION_END);
+        let Some(host) = host() else { return };
+        let saved = leave_at_once(state, tx, &host.desk, SESSION_END);
         let _ = tell.send(saved);
-        if saved {
+        if saved == Saved::Everything {
             tx.quit();
         }
     });
-    if told.recv_timeout(SESSION_END + SESSION_END) == Ok(true) {
+    if told.recv_timeout(SESSION_END + SESSION_END) == Ok(Saved::Everything) {
         thread::sleep(CLOSING);
     }
     if let Some(host) = host() {

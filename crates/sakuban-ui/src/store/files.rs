@@ -15,6 +15,9 @@ const CHAPTER_GONE: &str =
 const SECTION_GONE: &str =
     "The section you were editing is no longer in the file. What you wrote is still in the editor: copy it, save it as a new chapter, or discard it.";
 
+const PLACE_CHANGED: &str =
+    "Sakuban stopped before this text was saved, and its place in the document has changed since. Copy it, save it as a new chapter, or discard it.";
+
 pub(crate) type Renames = BTreeMap<String, String>;
 
 pub(crate) struct ChapterMove {
@@ -120,7 +123,9 @@ fn rebuild(state: &mut AppState, renames: &Renames) {
 
 impl AppState {
     pub fn orphaned_draft(&self) -> Option<&'static str> {
-        let (orphaned, explanation) = match self.editing.as_ref()?.what() {
+        let session = self.editing.as_ref()?;
+        let (orphaned, explanation) = match session.what() {
+            _ if session.kept().is_apart() => (true, PLACE_CHANGED),
             Editing::FirstCard => (!self.spec.chapters.is_empty(), LATE_FIRST_CARD),
             Editing::Chapter { key, .. } => (self.spec.chapter(key).is_none(), CHAPTER_GONE),
             Editing::Section { reference } => (self.spec.section(reference).is_none(), SECTION_GONE),

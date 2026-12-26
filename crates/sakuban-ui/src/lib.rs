@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use rune::{App, AppSpec, El};
 
-pub use backend::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Opening, PICTURE_BYTES, RecentFolder, Ticket};
+pub use backend::{Backend, Capabilities, DraftCopy, HostReply, HostRequest, Inbound, Inbox, Opening, PICTURE_BYTES, RecentFolder, Ticket};
 pub use state::AppState;
 
 pub const WINDOW_SIZE: (f32, f32) = (1360.0, 860.0);

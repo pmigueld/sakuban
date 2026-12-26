@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
 use xtask::host::Repository;
-use xtask::{Done, bundle, check, comments, doctor, verify, web};
+use xtask::{Done, bundle, check, comments, doctor, release, verify, web};
 
 const USAGE: &str = "usage: cargo xtask <task>
 
@@ -11,6 +11,7 @@ const USAGE: &str = "usage: cargo xtask <task>
       --format a,b     app, zip, dmg on macOS; tar, deb, rpm, appimage on Linux
       --target triple  build for this target instead of this computer
       --binary file    package a program that is already built
+  release folder       checks that a folder holds every file of a release, and adds SHA256SUMS and NOTES.md
   verify [folder]      the TLA+ models of verify/tla
   doctor               what this computer is missing; changes nothing
   comments [path…]     comments that should not be there
@@ -23,6 +24,7 @@ fn task(args: &[String]) -> Done {
         Some("check") => check::check(&repository, rest),
         Some("web") => web::web(&repository, rest),
         Some("bundle") => bundle::bundle(&repository, rest),
+        Some("release") => release::release(&repository, rest),
         Some("verify") => verify::verify(&repository, rest),
         Some("doctor") => doctor::doctor(&repository),
         Some("comments") => comments::comments(&repository, rest),

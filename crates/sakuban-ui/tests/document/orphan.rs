@@ -1,6 +1,7 @@
 use rune::{Key, KeyEvent, Mods};
 use sakuban_ui::state::{Layout, Overlay};
-use sakuban_ui::store::{self, EditEvent};
+use sakuban_ui::store::{self, EditEvent, Editing, KeptDraft, SectionDraft, UnsavedDraft};
+use sakuban_ui::{HostReply, Opening};
 
 use crate::shell::open_sized;
 use crate::support::{Fake, Window};
@@ -380,4 +381,27 @@ fn letters_are_no_shortcuts_while_a_button_of_the_raw_chapter_has_the_keys() {
     }
     let state = &window.app.state;
     assert!(state.editing.is_some() && !state.margin_open && state.overlay.is_none() && !state.any_popup_open() && state.context_highlight == before);
+}
+
+#[test]
+fn text_kept_from_the_last_time_is_shown_once_even_while_its_section_is_still_there() {
+    let raw = Editing::Chapter { key: "01-engine".into(), base_hash: "older".into() };
+    let section = Editing::Section { reference: RUNS.into() };
+    for layout in LAYOUTS {
+        for (what, label, saved) in [(section.clone(), "Save as a new chapter", "03-kept.md"), (raw.clone(), "Save as a new chapter", "01-engine-unsaved.md")] {
+            let mut window = window(layout, sakuban_ui::WINDOW_SIZE);
+            let draft = SectionDraft { title: "Kept".into(), body: "Typed at the end.".into() };
+            let unsaved = UnsavedDraft { what, source: "## Runs\n\nOlder.".into(), draft };
+            let drafts = vec![KeptDraft { id: "a".into(), unsaved }];
+            window.fake.host_says(HostReply { open: Some("/again".into()), opening: Opening(9), drafts, ..HostReply::default() });
+            window.rest();
+            assert_eq!((window.shows(PANEL), fields(&window), window.focused().as_str()), (true, 1, BODY), "{layout:?}");
+            assert!(told(&window).starts_with("Sakuban stopped before this text was saved"));
+            window.write(" More.");
+            assert_eq!((text(&window), window.see(SAVE).name.as_str()), ("Typed at the end. More.", label));
+            window.tap(SAVE);
+            assert!(window.app.state.editing.is_none() && !window.shows(PANEL));
+            assert!(window.fake.on_disk(saved).unwrap().contains("Typed at the end. More."), "{saved}");
+        }
+    }
 }

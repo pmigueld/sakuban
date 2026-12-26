@@ -185,7 +185,7 @@ fn files(state: &AppState, look: &'static Look) -> El {
     let here = state.host.open.as_deref();
     let others: Vec<Entry> = state
         .host
-        .recent
+        .recent()
         .iter()
         .filter(|folder| Some(folder.path.as_str()) != here)
         .map(|folder| {

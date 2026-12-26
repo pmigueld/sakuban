@@ -87,7 +87,7 @@ fn message(inbound: Inbound) -> Value {
         Inbound::Connected(connected) => json!({ "connected": connected }),
         Inbound::Host(reply) => json!({ "host": {
             "open": reply.open,
-            "recent": reply.recent.iter().map(|folder| json!({ "id": folder.id, "name": folder.name, "path": folder.path })).collect::<Value>(),
+            "recent": reply.recent().iter().map(|folder| json!({ "id": folder.id, "name": folder.name, "path": folder.path })).collect::<Value>(),
             "problem": reply.problem,
             "notice": reply.notice,
         } }),

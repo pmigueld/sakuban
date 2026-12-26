@@ -61,10 +61,16 @@ pub fn wait_until<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
 pub struct Gate {
     open: Mutex<bool>,
     changed: Condvar,
+    reached: AtomicBool,
 }
 
 impl Gate {
+    pub fn is_reached(&self) -> bool {
+        self.reached.load(Ordering::Relaxed)
+    }
+
     pub fn pass(&self) {
+        self.reached.store(true, Ordering::Relaxed);
         let open = self.open.lock().unwrap();
         let (open, waited) = self.changed.wait_timeout_while(open, PATIENCE, |open| !*open).unwrap();
         assert!(*open && !waited.timed_out(), "the gate stayed shut");

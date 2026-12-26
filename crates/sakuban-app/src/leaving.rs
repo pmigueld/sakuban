@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use rune::{App, AppHandle, MessageButton, MessageDialog, MessageResult, QuitReason, QuitResponse, Tx};
 use sakuban_ui::AppState;
 use sakuban_ui::state::NoticeKind;
-use sakuban_ui::store::{has_unsaved_text, notify, settle_editing};
+use sakuban_ui::store::{EditEvent, edit, has_unsaved_text, notify, settle_editing, unsaved_draft};
+
+use crate::desk::Desk;
 
 const LOOK_AGAIN: Duration = Duration::from_millis(25);
 const UNSAVED: &str = "The text you are writing could not be saved.";
@@ -56,14 +58,17 @@ pub fn save_then(state: &mut AppState, tx: &mut Tx, then: impl FnOnce(&mut AppSt
     });
 }
 
-pub fn save_at_once(state: &mut AppState, tx: &mut Tx, longest: Duration) -> bool {
+pub fn leave_at_once(state: &mut AppState, tx: &mut Tx, desk: &Desk, longest: Duration) -> Saved {
     let clock = Instant::now();
     settle_editing(state, tx, |_, _, _| {});
     while state.is_writing() && clock.elapsed() < longest {
         thread::sleep(Duration::from_millis(2));
         state.poll(0.0, tx);
     }
-    !state.is_writing() && !has_unsaved_text(state)
+    if let Some((unsaved, replaces)) = unsaved_draft(state) {
+        desk.keep_draft(state.host.opening, &unsaved, replaces);
+    }
+    if state.is_writing() || has_unsaved_text(state) { Saved::NotTheText } else { Saved::Everything }
 }
 
 fn look_until_written(app: &AppHandle<AppState>) {
@@ -88,7 +93,10 @@ fn look_until_written(app: &AppHandle<AppState>) {
 fn ask_to_lose_the_text(state: &mut AppState, tx: &mut Tx) {
     let (keep, lose) = (MessageButton::cancel("Keep Writing"), MessageButton::destructive("Quit Without Saving"));
     match MessageDialog::warning(UNSAVED).detail(UNSAVED_HOW).button(keep).button(lose).try_show() {
-        MessageResult::Clicked(1) => tx.quit(),
+        MessageResult::Clicked(1) => {
+            edit(state, tx, EditEvent::Close);
+            tx.quit();
+        }
         MessageResult::Unsupported => {
             notify(state, tx, NoticeKind::Error, format!("{UNSAVED} Save it or discard it, then quit."));
         }

@@ -11,6 +11,27 @@ pub enum Editing {
     Chapter { key: String, base_hash: String },
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Kept {
+    #[default]
+    Nowhere,
+    InPlace(String),
+    Apart(String),
+}
+
+impl Kept {
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::Nowhere => None,
+            Self::InPlace(id) | Self::Apart(id) => Some(id),
+        }
+    }
+
+    pub fn is_apart(&self) -> bool {
+        matches!(self, Self::Apart(_))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveOutcome {
     Saved,
@@ -78,16 +99,39 @@ pub struct EditSession {
     phase: EditPhase,
     seq: Seq,
     source: String,
+    kept: Kept,
     recovery_paths: Vec<String>,
 }
 
 impl EditSession {
     pub fn new(what: Editing, opened: SectionDraft, seq: Seq) -> Self {
-        Self { what, draft: opened.clone(), opened, phase: EditPhase::Writing(Writing::Open), seq, source: String::new(), recovery_paths: Vec::new() }
+        Self {
+            what,
+            draft: opened.clone(),
+            opened,
+            phase: EditPhase::Writing(Writing::Open),
+            seq,
+            source: String::new(),
+            kept: Kept::Nowhere,
+            recovery_paths: Vec::new(),
+        }
     }
 
     pub(crate) fn written_from(self, source: String) -> Self {
         Self { source, ..self }
+    }
+
+    pub(crate) fn with_kept(self, draft: SectionDraft, kept: Kept) -> Self {
+        Self { draft, kept, ..self }
+    }
+
+    pub(crate) fn last_change(&self) -> usize {
+        let same = self.draft.body.chars().rev().zip(self.opened.body.chars().rev()).take_while(|(now, before)| now == before);
+        self.draft.body.len() - same.map(|(char, _)| char.len_utf8()).sum::<usize>()
+    }
+
+    pub(crate) fn kept(&self) -> &Kept {
+        &self.kept
     }
 
     pub(crate) fn source(&self) -> &str {
@@ -170,7 +214,7 @@ impl EditSession {
 
     pub(crate) fn discard_recovery(&mut self, backend: &dyn crate::Backend, opening: crate::Opening) {
         for path in self.recovery_paths.drain(..) {
-            backend.host(crate::HostRequest::DiscardDraft { opening, path });
+            backend.host(crate::HostRequest::DiscardDraft { opening, draft: crate::DraftCopy::OfSave { path } });
         }
     }
 

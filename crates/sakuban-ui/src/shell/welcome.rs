@@ -72,7 +72,7 @@ pub(super) fn view(state: &AppState, look: &'static Look) -> El {
     let actions = row().flex_wrap().justify_center().gap(8.0).pt(20.0).children(open).children(start).children(import);
     let kept = can.browser_files.then(|| said(KEPT_HERE, c.ink_3).font(TextStyle { size: 12.0, line_height: 18.0, ..look.text.ui }).pt(12.0));
     let problem = state.host.problem.as_deref().map(|problem| said(problem, c.bad).key("problem").role("alert").pt(16.0));
-    let recent = (!state.host.recent.is_empty()).then(|| {
+    let recent = (!state.host.recent().is_empty()).then(|| {
         col()
             .key("recent")
             .role("group")
@@ -80,7 +80,7 @@ pub(super) fn view(state: &AppState, look: &'static Look) -> El {
             .w_full()
             .pt(32.0)
             .child(label(look, "Recent").px(6.0).pb(4.0))
-            .children(state.host.recent.iter().enumerate().map(|(at, folder)| recent_folder(look, at, folder)))
+            .children(state.host.recent().iter().enumerate().map(|(at, folder)| recent_folder(look, at, folder)))
     });
     let sheet = note(look)
         .key("welcome")

@@ -35,6 +35,7 @@ pub struct Page {
     pub read_only: Cell<bool>,
     standing: RefCell<HostReply>,
     document: RefCell<Option<String>>,
+    before: RefCell<Option<(Opening, String)>>,
     unfinished: RefCell<Unfinished>,
     leaving: Cell<bool>,
     channel: Option<BroadcastChannel>,
@@ -53,6 +54,7 @@ impl Page {
             read_only: Cell::new(stored(sakuban_ui::store::preferences::READ_ONLY).as_deref() == Some("true")),
             standing: RefCell::default(),
             document: RefCell::default(),
+            before: RefCell::default(),
             unfinished: RefCell::default(),
             leaving: Cell::new(false),
             channel: BroadcastChannel::new(CHANNEL).ok(),
@@ -75,8 +77,17 @@ impl Page {
         self.announce(|reply| reply.problem = Some(text.into()));
     }
 
-    pub fn document(&self) -> Option<String> {
-        self.document.borrow().clone()
+    pub fn document_of(&self, opening: Opening) -> Option<String> {
+        let before = self.before.borrow().clone().filter(|(before, _)| *before == opening).map(|(_, document)| document);
+        before.or_else(|| self.document.borrow().clone().filter(|_| opening == self.opening.get()))
+    }
+
+    pub fn answers(&self, opening: Opening) -> bool {
+        opening == self.opening.get() || self.document_of(opening).is_some()
+    }
+
+    pub fn shows_the_newest(&self) -> bool {
+        self.displayed.get() == self.opening.get()
     }
 
     pub fn is_open(&self, document: &str) -> bool {
@@ -85,6 +96,9 @@ impl Page {
 
     pub fn opened(&self, document: &str) {
         if !self.is_open(document) {
+            if self.shows_the_newest() {
+                *self.before.borrow_mut() = self.document.borrow().clone().map(|document| (self.opening.get(), document));
+            }
             self.opening.set(Opening(self.opening.get().0 + 1));
         }
         *self.document.borrow_mut() = Some(document.to_owned());
@@ -95,8 +109,8 @@ impl Page {
         stored(OPEN_KEY)
     }
 
-    pub fn tell_other_tabs(&self) {
-        if let (Some(channel), Some(document)) = (&self.channel, self.document()) {
+    pub fn tell_other_tabs(&self, opening: Opening) {
+        if let (Some(channel), Some(document)) = (&self.channel, self.document_of(opening)) {
             channel.post_message(&document.into()).ok();
         }
     }
@@ -113,8 +127,8 @@ impl Page {
         }
     }
 
-    pub fn begin(&self, ticket: Ticket, request: &Request) {
-        if let (Request::WriteFile { path, content, base_hash }, Some(document)) = (request, self.document()) {
+    pub fn begin(&self, opening: Opening, ticket: Ticket, request: &Request) {
+        if let (Request::WriteFile { path, content, base_hash }, Some(document)) = (request, self.document_of(opening)) {
             let leftover = Leftover { document, path: path.clone(), content: content.clone(), base_hash: base_hash.clone() };
             self.unfinished.borrow_mut().begin(ticket.0, leftover);
             self.note();
@@ -122,9 +136,7 @@ impl Page {
     }
 
     pub fn discard(&self, opening: Opening, path: &str) {
-        if opening == self.opening.get()
-            && let Some(document) = self.document()
-        {
+        if let Some(document) = self.document_of(opening) {
             self.unfinished.borrow_mut().discard(&document, path);
             self.note();
         }

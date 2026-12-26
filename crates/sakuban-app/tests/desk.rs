@@ -18,8 +18,8 @@ fn a_folder_opens_and_answers() {
     let folder = bench.temp.folder("a");
     bench.desk.open(folder.clone());
     let reply = bench.host();
-    assert_eq!((reply.open.as_deref(), reply.opening, reply.problem, reply.notice), (folder.to_str(), Opening(1), None, None));
-    assert_eq!(reply.recent.iter().map(|recent| recent.name.as_str()).collect::<Vec<_>>(), ["a"]);
+    assert_eq!((reply.open.as_deref(), reply.opening, reply.problem.as_deref(), reply.notice.as_deref()), (folder.to_str(), Opening(1), None, None));
+    assert_eq!(reply.recent().iter().map(|recent| recent.name.as_str()).collect::<Vec<_>>(), ["a"]);
     bench.hear("the connection", |message| matches!(message, Inbound::Connected(true)).then_some(()));
     bench.desk.send(Opening(1), Ticket(7), Request::Runs);
     assert_eq!(bench.answer(Ticket(7)), Ok(Reply::Done));
@@ -34,7 +34,7 @@ fn a_specification_folder_opens_its_project_and_says_so() {
     let reply = bench.host();
     assert_eq!(reply.open.as_deref(), spec.parent().unwrap().to_str());
     assert_eq!(reply.notice.as_deref(), Some("Opened project: the folder you chose, spec, is its specification folder."));
-    assert_eq!(reply.recent.len(), 1);
+    assert_eq!(reply.recent().len(), 1);
 }
 
 #[test]
@@ -44,12 +44,59 @@ fn a_request_is_refused_once_another_folder_is_open() {
     let first = bench.open(&a);
     let second = bench.open(&b);
     assert_eq!((first, second), (Opening(1), Opening(2)));
-    bench.desk.send(first, Ticket(1), write("lost"));
-    assert!(matches!(bench.answer(Ticket(1)), Err(ApiError::Refused(_))));
     bench.desk.send(second, Ticket(2), write("kept"));
     assert_eq!(bench.answer(Ticket(2)), Ok(Reply::Done));
+    bench.desk.send(first, Ticket(1), write("lost"));
+    assert!(matches!(bench.answer(Ticket(1)), Err(ApiError::Refused(_))));
     let logged = bench.made.logged();
     assert!(!logged.iter().any(|line| line.ends_with("lost")) && logged.contains(&"b kept".into()), "{logged:?}");
+}
+
+#[test]
+fn a_folder_answers_until_the_interface_asks_the_next_one_for_something() {
+    let mut bench = Bench::new(Made::default());
+    let (a, b) = (bench.temp.folder("a"), bench.temp.folder("b"));
+    let (first, second) = (bench.open(&a), bench.open(&b));
+    bench.desk.send(first, Ticket(1), write("typed meanwhile"));
+    assert_eq!(bench.answer(Ticket(1)), Ok(Reply::Done));
+    let shown = |bench: &Bench| bench.titles.0.lock().unwrap().last().and_then(|(name, _)| name.clone());
+    assert_eq!(shown(&bench).as_deref(), Some("a"));
+    bench.desk.send(second, Ticket(2), Request::Workspace);
+    assert_eq!(bench.answer(Ticket(2)), Ok(Reply::Done));
+    assert_eq!(shown(&bench).as_deref(), Some("b"));
+    let made = bench.made.clone();
+    wait_until("a to close", || made.logged().contains(&"a closed".into()).then_some(()));
+    assert_eq!(made.logged()[..3], ["a opened", "b opened", "a typed meanwhile"]);
+}
+
+#[test]
+fn a_folder_nobody_went_on_to_closes_when_a_third_one_opens() {
+    let mut bench = Bench::new(Made::default());
+    let (a, b, c) = (bench.temp.folder("a"), bench.temp.folder("b"), bench.temp.folder("c"));
+    let (first, second, third) = (bench.open(&a), bench.open(&b), bench.open(&c));
+    let made = bench.made.clone();
+    wait_until("b to close", || made.logged().contains(&"b closed".into()).then_some(()));
+    bench.desk.send(second, Ticket(1), Request::Runs);
+    assert!(matches!(bench.answer(Ticket(1)), Err(ApiError::Refused(_))));
+    bench.desk.send(first, Ticket(2), write("still here"));
+    assert_eq!(bench.answer(Ticket(2)), Ok(Reply::Done));
+    bench.desk.send(third, Ticket(3), Request::Workspace);
+    assert_eq!(bench.answer(Ticket(3)), Ok(Reply::Done));
+    wait_until("a to close", || made.logged().contains(&"a closed".into()).then_some(()));
+}
+
+#[test]
+fn asking_for_the_folder_that_is_still_shown_stays_in_it() {
+    let mut bench = Bench::new(Made::default());
+    let (a, b) = (bench.temp.folder("a"), bench.temp.folder("b"));
+    let first = bench.open(&a);
+    bench.open(&b);
+    assert_eq!(bench.open(&a), first);
+    bench.desk.send(first, Ticket(1), write("still here"));
+    assert_eq!(bench.answer(Ticket(1)), Ok(Reply::Done));
+    let made = bench.made.clone();
+    wait_until("b to close", || made.logged().contains(&"b closed".into()).then_some(()));
+    assert_eq!(made.logged().iter().filter(|line| line.as_str() == "a opened").count(), 1);
 }
 
 #[test]
@@ -120,14 +167,16 @@ fn a_folder_opens_again_only_after_it_has_closed() {
     let mut bench = Bench::new(made);
     let (a, b) = (bench.temp.folder("a"), bench.temp.folder("b"));
     bench.open(&a);
-    bench.open(&b);
+    let second = bench.open(&b);
+    bench.desk.send(second, Ticket(1), Request::Workspace);
+    assert_eq!(bench.answer(Ticket(1)), Ok(Reply::Done));
     bench.desk.open(a.clone());
     std::thread::sleep(Duration::from_millis(30));
-    assert_eq!(bench.made.logged(), ["a opened", "b opened"]);
+    assert_eq!(bench.made.logged(), ["a opened", "b opened", "b workspace"]);
     gate.open();
     assert_eq!(bench.host().opening, Opening(3));
     let logged = bench.made.logged();
-    assert_eq!(logged[2..4], ["a closed", "a opened"]);
+    assert_eq!(logged[3..5], ["a closed", "a opened"]);
 }
 
 #[test]
@@ -187,7 +236,7 @@ fn a_recent_folder_is_opened_by_its_id() {
     bench.desk.open_recent("/elsewhere");
     assert_eq!(bench.host().problem.as_deref(), Some("That folder is no longer in the list."));
     bench.desk.clear_recent();
-    assert!(bench.host().recent.is_empty());
+    assert!(bench.host().recent.is_some_and(|recent| recent.is_empty()));
 }
 
 #[test]

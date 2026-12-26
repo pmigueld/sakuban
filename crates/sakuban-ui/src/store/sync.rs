@@ -7,7 +7,7 @@ use sakuban_core::{ApiError, ApiResult, IncomingListing, Reply, Request, Run, Se
 
 use super::files::apply_files;
 use super::notices::notify;
-use super::opening::say_what_is_lost;
+use super::opening::{folder_is_ready, stay_here};
 use super::selection::select;
 use super::session::{SessionEffect, SessionEvent};
 use crate::backend::HostReply;
@@ -51,33 +51,32 @@ pub(crate) fn apply_incoming(state: &mut AppState, listing: IncomingListing) {
     }
 }
 
-pub fn host_answered(state: &mut AppState, tx: &mut Tx, reply: HostReply) {
-    let HostReply { open, opening, recent, problem, notice } = reply;
+pub fn host_answered(state: &mut AppState, tx: &mut Tx, mut reply: HostReply) {
+    if let Some(recent) = reply.recent.take() {
+        state.host.recent = Some(recent);
+    }
+    if reply.open.is_some() && (state.host.open != reply.open || state.host.opening != reply.opening) {
+        folder_is_ready(state, tx, reply);
+        return;
+    }
+    let HostReply { open, problem, notice, .. } = reply;
     if let Some(text) = notice {
         notify(state, tx, NoticeKind::Info, text);
     }
-    if !recent.is_empty() {
-        state.host.recent = recent;
+    match problem {
+        Some(text) if open.is_none() && state.host.open.is_some() => notify(state, tx, NoticeKind::Error, text),
+        problem => state.host.problem = problem,
     }
-    let Some(root) = open else {
-        match problem {
-            Some(text) if state.host.open.is_some() => notify(state, tx, NoticeKind::Error, text),
-            problem => state.host.problem = problem,
+    if open.is_some() {
+        stay_here(state);
+        if matches!(state.phase, Phase::Failed(_)) {
+            load_workspace(state, tx);
         }
-        return;
-    };
-    state.host.problem = problem;
-    if state.host.open.as_ref() != Some(&root) || state.host.opening != opening {
-        if state.host.open.is_some() {
-            say_what_is_lost(state, tx);
-            state.leave_workspace();
-        }
-        state.host.open = Some(root);
-        state.host.opening = opening;
-        session(state, tx, SessionEvent::Open);
-    } else if matches!(state.phase, Phase::Failed(_)) {
-        load_workspace(state, tx);
     }
+}
+
+pub(crate) fn open_session(state: &mut AppState, tx: &mut Tx) {
+    session(state, tx, SessionEvent::Open);
 }
 
 pub fn handle_server_event(state: &mut AppState, tx: &mut Tx, event: ServerEvent) {

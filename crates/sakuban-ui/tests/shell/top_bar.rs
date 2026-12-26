@@ -211,7 +211,7 @@ fn the_browser_has_its_files_in_the_header_and_no_branch_or_runs() {
 fn a_desktop_without_a_menu_bar_opens_folders_from_the_header() {
     let mut window = open();
     let recent = |name: &str| RecentFolder { id: name.into(), name: name.into(), path: format!("~/{name}") };
-    window.act(move |state, _| state.host.recent = vec![recent("notes"), recent("atlas")]);
+    window.act(move |state, _| state.host.recent = Some(vec![recent("notes"), recent("atlas")]));
     window.tap("files");
     assert_eq!(window.names("menu-item"), ["Open a folder…", "~/notes", "~/atlas"]);
     window.tap("files-menu/open");

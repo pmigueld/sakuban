@@ -38,7 +38,7 @@ The interface reaches everything outside itself through one list, the `Backend` 
 
 At most eight requests are worked on at once. Changes to chapters are made one at a time and in the order they were asked for, and anything asked after a change waits until that change is written, so an answer never shows the text from before it.
 
-A request belongs to the workspace it was asked in. The host numbers every opening of a folder, tells the interface the number, and expects it back with each request. A request that carries another number is refused, however long it waited: something saved in one workspace can never be written into the next. Events carry the number too, and the interface drops those of a workspace that is no longer shown.
+A request belongs to the workspace it was asked in. The host numbers every opening of a folder, tells the interface the number, and expects it back with each request. A request for a workspace the app has left is refused, however long it waited: something saved in one workspace can never be written into the next. Events carry the number too, and the interface drops those of a workspace that is no longer shown.
 
 ### What this does not stop <!-- section:id="desktop-limits" status="done" -->
 
@@ -64,15 +64,15 @@ The window shows Sakuban's own interface and nothing else.
 
 ## Opening a workspace <!-- section:id="desktop-workspace" status="done" -->
 
-One workspace is open at a time, in one window. The author opens a folder from the File menu, from the welcome page shown when nothing is open, by dropping it on the window, or by naming it when the app is started. On macOS a folder can also be dropped on the app's icon. The app starts in the folder that was open last, with the window where it was.
+One workspace is open at a time, in one window. The author opens a folder from the File menu, from the Files button in the header where the desktop shows no menu, from the welcome page shown when nothing is open, by dropping it on the window, or by naming it when the app is started. On macOS a folder can also be dropped on the app's icon. The app starts in the folder that was open last, with the window where it was.
 
-Another folder is opened only once the text being written is saved and every change is on disk. If the text cannot be saved, the folder stays open and the editor says why. Then an engine is opened for the new folder and the old one is closed in the background; runs in that folder carry on, see [[#desktop-lifetime]]. The interface keeps nothing from one workspace to the next. Choosing the folder that is already open changes nothing.
+Another folder is opened only once the text being written is saved and every change is on disk. If the text cannot be saved, the folder stays open and the editor says why. Then an engine is opened for the new folder. Until it is ready the author can go on writing in the old one, and that text is saved before the window changes over; the old engine is closed in the background after that. Runs in the old folder carry on, see [[#desktop-lifetime]]. The interface keeps nothing from one workspace to the next. Choosing the folder that is already open changes nothing.
 
 Choosing a project's specification folder opens the project, as in [[05-server#process|Process]], and the app says that it did. The project, not the folder chosen, is what is remembered.
 
 If a folder cannot be opened, the app says why, and what was open stays open; with nothing open, the welcome page says it. The ten folders opened last are kept in `desktop.json` in the author's Sakuban folder; folders that no longer exist are not offered, and the File menu can clear the list.
 
-On Linux the menu is offered to the desktop's global menu, which KDE Plasma has. Where the desktop has none, no menu is shown, and another folder is opened by dropping it on the window or with `sakuban <folder>`.
+On Linux the menu is offered to the desktop's global menu, which KDE Plasma has. Where the desktop has none, no menu bar is shown, and the header has a Files button instead, with “Open a folder…” and the folders opened recently.
 
 ## Environment <!-- section:id="desktop-environment" status="done" -->
 
@@ -84,7 +84,7 @@ A profile that takes more than six seconds, or a shell that is not one of the co
 
 ## The context command <!-- section:id="desktop-context" status="done" -->
 
-The app's own program answers `sakuban context`, so a slice can be handed to an agent in a chat harness without Sakuban's source on the machine. On macOS it is `Sakuban.app/Contents/MacOS/sakuban context [ref] [--chain] [--root <folder>]`; the Linux packages install it as `sakuban`. It prints and exits; it opens no window and does not need the app to be running. `sakuban propose` works the same way.
+The app's own program answers `sakuban context`, so a slice can be handed to an agent in a chat harness without Sakuban's source on the machine. On macOS it is `Sakuban.app/Contents/MacOS/sakuban context [ref] [--chain] [--root <folder>]`; the `.deb` and the `.rpm` install it as `sakuban`. It prints and exits; it opens no window and does not need the app to be running. `sakuban propose` works the same way.
 
 ## Runs and the app's lifetime <!-- section:id="desktop-lifetime" status="done" -->
 
@@ -97,7 +97,7 @@ On macOS, closing the window leaves the app running. On Linux it quits the app.
 - The system ends the session. The app saves at once and waits at most three seconds.
 - A program asks it to stop, with `SIGTERM`, `SIGINT` or `SIGHUP`, as a terminal does when it is closed. The app saves at once in the same way and then ends. The same signal a second time ends it without waiting.
 
-A text that cannot be saved in these two cases is kept in the author's Sakuban folder, `~/.sakuban/state/<workspace>/drafts/`, where only the author can read it. The next time that workspace opens it is in the editor again, for the author to save or to discard. If its section or chapter has changed in the meantime, it is shown above the document instead and can be saved as a new chapter. The copy goes once the text is saved or discarded. Unsaved text is lost only when the app is killed or the machine stops.
+A text that cannot be saved in these two cases is kept in the author's Sakuban folder, `~/.sakuban/state/<workspace>/drafts/`, where only the author can read it. The next time that workspace opens it is in the editor again, for the author to save or to discard. If its section or chapter has changed in the meantime, it is shown above the document instead and can be saved as a new chapter. The copy goes once the text is saved or discarded. No copy is kept while the author types, so unsaved text is lost when the app is killed or the machine stops.
 
 ## Building <!-- section:id="desktop-building" status="done" -->
 
@@ -111,6 +111,8 @@ Building needs git, a C compiler and the Rust toolchain that `rust-toolchain.tom
 | `cargo xtask web` | The web editor, in `dist/web`. |
 
 The macOS app needs macOS 13. A Linux package needs at least the glibc it was built with; the container in `packaging/linux/Dockerfile` is Ubuntu 22.04, so what it makes runs with glibc 2.35 and newer.
+
+Every package and the web editor carry the licence texts of the libraries, typefaces and icons in them, gathered from their sources when the package is made. A library that ships without its licence text stops the build.
 
 ## Releasing <!-- section:id="desktop-releasing" status="draft" -->
 

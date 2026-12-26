@@ -63,7 +63,7 @@ fn walking_down_a_long_column_draws_again_only_what_changed() {
 
 #[test]
 fn what_a_column_needs_is_worked_out_once_for_each_specification() {
-    let mut window = long(500);
+    let mut window = long(2000);
     let spec = window.app.state.spec.clone();
     let count = window.fake.sent().len();
     let builds = |window: &mut Window, act: &mut dyn FnMut(&mut Window)| {

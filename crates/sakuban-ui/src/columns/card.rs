@@ -100,7 +100,7 @@ fn prose(state: &AppState, look: &'static Look, scene: &Scene, chapter_key: &str
     let chapter_key = chapter_key.to_owned();
     let body = kit::markdown(look, "body", source, Prose::Card).ink(ink);
     let body = if italic { body.italic() } else { body };
-    let body = body.links(move |target| Linked::in_spec(&spec, &chapter_key, target)).on_link(go_to).pictures(state.pictures());
+    let body = body.links(move |target| Linked::in_spec(&spec, &chapter_key, target)).on_link(go_to).pictures(state.pictures()).selectable(true);
     (!source.trim().is_empty()).then(|| col().w_full().min_w(0.0).pl(20.0).pr(16.8).child(body.el()))
 }
 

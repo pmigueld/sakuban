@@ -110,6 +110,15 @@ fn a_running_check_can_be_stopped_and_not_judged() {
 }
 
 #[test]
+fn changes_without_a_known_commit_are_not_offered_and_say_why() {
+    let mut w = showing(ended("a"));
+    w.click("detail-tabs-1");
+    assert!(shows(&w, "detail-apply"));
+    edit(&mut w, "a", |run| run.outcome.as_mut().unwrap().head_commit = None);
+    assert!(!shows(&w, "detail-apply") && says(&w, "no note of the commit this run ended with"));
+}
+
+#[test]
 fn work_that_was_left_uncommitted_is_shown_with_the_run() {
     let why = "the run’s worktree /work/a is on no branch and not on sakuban/a".to_owned();
     let mut w = showing(Run { leftovers: Some(Leftovers::Uncommitted { why, files: vec!["work.txt".into(), "src/app.rs".into()], more: 3 }), ..ended("a") });

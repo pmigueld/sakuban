@@ -236,17 +236,10 @@ pub(crate) fn with_what_is_left(result: ScriptResult, left: Option<String>) -> S
     ScriptResult { passed: false, error: Some(error), ..result }
 }
 
-fn tip_of(repo: &RepoPaths, run: &Run) -> Fallible<Option<String>> {
+pub(crate) fn tip_of(repo: &RepoPaths, run: &Run) -> Fallible<Option<String>> {
     match &run.branch {
         Some(branch) => resolve_commit(&repo.toplevel, &format!("refs/heads/{branch}")),
         None => Ok(None),
-    }
-}
-
-pub(crate) fn head_of(repo: &RepoPaths, run: &Run) -> Fallible<Option<String>> {
-    match run.outcome.as_ref().and_then(|outcome| outcome.head_commit.clone()) {
-        Some(head) => Ok(Some(head)),
-        None => tip_of(repo, run),
     }
 }
 

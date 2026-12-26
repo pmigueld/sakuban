@@ -232,7 +232,7 @@ The history of the specification is its git history.
 
 A run's result reaches the author's own checkout in two ways, kept apart because code and specification are different things.
 
-- **Code**: one action applies everything the run changed outside the specification folder to the author's checkout and stages it. Nothing is committed: the author reviews the staged changes with their own tools and commits them. It is all or nothing. If any file does not apply to the checkout as it stands, nothing is changed and the reason is shown; the run's branch can still be merged or cherry-picked with git. Applying marks the run as adopted.
+- **Code**: one action applies everything the run changed outside the specification folder to the author's checkout and stages it. Nothing is committed: the author reviews the staged changes with their own tools and commits them. It is all or nothing. If any file does not apply to the checkout as it stands, nothing is changed and the reason is shown; the run's branch can still be merged or cherry-picked with git. What is applied is what the run was shown to have changed when it ended, not what is on its branch by now; if Sakuban has no note of that commit, the changes are neither shown nor applied, and the run says so. Applying marks the run as adopted.
 - **Specification**: each of the run's [[#proposals]] is accepted or declined on its own.
 
 This action is the only way Sakuban writes to the author's files outside the specification, and it happens only when the author asks.

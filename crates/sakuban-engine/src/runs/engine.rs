@@ -789,14 +789,33 @@ impl RunEngine {
         })
     }
 
+    fn result_of(&self, repo: &RepoPaths, run: &Run) -> Fallible<String> {
+        let (id, paths) = (run.id.clone(), repo.clone());
+        let (origin, is_earlier) = self.link.look(move |desk| {
+            desk.work_in(&paths);
+            (desk.store.origin(&id), desk.store.is_earlier(&id))
+        })?;
+        let Some((origin, result)) = origin.and_then(|origin| origin.result.clone().map(|result| (origin, result))) else {
+            let branch = run.branch.as_deref().unwrap_or_default();
+            return refused(format!(
+                "Sakuban has no note of the commit this run ended with, so its changes can be neither shown nor applied. Compare or merge its branch {branch} with git instead."
+            ));
+        };
+        if is_earlier {
+            let on_its_branch = Checkout::of(&origin, Some(repo)).require_on_the_way(&result);
+            on_its_branch.map_err(|error| because("The run’s changes can be neither shown nor applied", error))?;
+        }
+        Ok(result)
+    }
+
     pub fn apply_code(&self, id: &str) -> Fallible<Applied> {
         let repo = self.require_repo()?;
         let run = self.require(id)?;
         if run.is_active() {
             return refused("This run is still in progress.");
         }
-        let head = work::head_of(&repo.paths, &run)?;
-        let (Some(base), Some(head)) = (&run.base_commit, head) else { return refused("This run has no commits to apply.") };
+        let Some(base) = &run.base_commit else { return refused("This run has no commits to apply.") };
+        let head = self.result_of(&repo.paths, &run)?;
         let top = &repo.paths.toplevel;
         let outside_spec = format!(":(top,exclude,literal){}", spec_repo_path(self.ctx(), &repo.paths));
         let files = diff_files(top, base, Some(&head), &[&outside_spec])?.len();
@@ -834,7 +853,8 @@ impl RunEngine {
         let run = self.get(id)?;
         let changed = run.outcome.as_ref().map(|outcome: &RunOutcome| outcome.spec_files.as_slice()).unwrap_or_default();
         let Some(repo) = repository_paths(&self.ctx().root)?.filter(|_| !changed.is_empty()) else { return Ok(Vec::new()) };
-        let (Some(base), Some(head)) = (&run.base_commit, work::head_of(&repo, &run)?) else { return Ok(Vec::new()) };
+        let Some(base) = &run.base_commit else { return Ok(Vec::new()) };
+        let head = self.result_of(&repo, &run)?;
         let within = format!("{}/", spec_repo_path(self.ctx(), &repo));
         let chapter = |path: &str| path.strip_prefix(&within).filter(|path| work::is_chapter(path) && !path.contains(['\n', '\0'])).map(str::to_owned);
         let before = |path: &str| Some(format!("{base}:{path}"));
@@ -1124,12 +1144,16 @@ impl RunEngine {
         };
         let Some(repo) = repository_paths(&self.ctx().root)? else { return nothing() };
         let base = match &against {
-            Some(other) => work::head_of(&repo, other)?,
+            Some(other) => Some(self.result_of(&repo, other)?),
             None => run.base_commit.clone(),
         };
         let Some(base) = base else { return nothing() };
         let worktree = work::worktree_at(&run).filter(|_| against.is_none() && run.is_active());
-        let head = if worktree.is_some() { None } else { work::head_of(&repo, &run)? };
+        let head = match worktree {
+            Some(_) => None,
+            None if run.is_active() => work::tip_of(&repo, &run)?,
+            None => Some(self.result_of(&repo, &run)?),
+        };
         if worktree.is_none() && head.is_none() {
             return nothing();
         }

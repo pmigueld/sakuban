@@ -398,6 +398,48 @@ fn a_result_is_a_commit_and_not_a_name_that_can_move() {
     assert_eq!(bench.status(), "A  notes.txt\nA  src/feature.txt");
 }
 
+#[test]
+fn the_result_of_an_ended_run_is_never_taken_from_where_its_branch_is_now() {
+    for (earlier, how) in [(true, "no commit"), (true, "no outcome"), (true, "elsewhere"), (false, "no commit"), (false, "no outcome"), (false, "no note")] {
+        let bench = Bench::new();
+        let first = bench.engine();
+        let run = first.whole("ok");
+        first.close();
+        let mut outcome = read_json(&bench.record(&run.id)).unwrap()["outcome"].clone();
+        write(&tree(&run).join("src/planted.txt"), "planted\n");
+        git(tree(&run), &["add", "-A"]);
+        match how {
+            "elsewhere" => {
+                let tree_of_it = git(tree(&run), &["write-tree"]);
+                outcome["headCommit"] = json!(bench.git(&["commit-tree", "-p", run.base_commit.as_ref().unwrap(), "-m", "Planted", &tree_of_it]));
+            }
+            "no outcome" => outcome = Value::Null,
+            _ => outcome["headCommit"] = Value::Null,
+        }
+        git(tree(&run), &["commit", "-q", "-m", "Later"]);
+        bench.rewrite(&run.id, json!({ "outcome": outcome }));
+        if earlier {
+            bench.as_an_earlier_version_left(&first, &run.id);
+        } else if how == "no note" {
+            let mut marker = read_json(&first.marker_file(&run.id)).unwrap();
+            marker["result"] = Value::Null;
+            fs::write(first.marker_file(&run.id), marker.to_string()).unwrap();
+        }
+        let runs = bench.engine();
+        let shown = runs.diff(&run.id, None, DiffScope::Code, None);
+        if earlier || how == "no note" {
+            for told in [refusal(shown), refusal(runs.apply_code(&run.id).map(|applied| applied.files))] {
+                assert!(told.contains(branch(&run)) && told.contains("commit"), "{told}");
+            }
+            assert_eq!(bench.status(), "", "{earlier} {how}");
+        } else {
+            assert_eq!(paths_of(&shown.unwrap().files), ["notes.txt", "src/feature.txt"], "{how}");
+            runs.apply_code(&run.id).unwrap();
+            assert_eq!(bench.status(), "A  notes.txt\nA  src/feature.txt", "{how}");
+        }
+    }
+}
+
 fn nested(user: Value) -> (Bench, PathBuf) {
     let mut bench = Bench::new();
     let repo = bench.root.clone();

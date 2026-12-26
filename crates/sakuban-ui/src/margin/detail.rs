@@ -452,7 +452,13 @@ fn changes(l: L, s: &AppState, r: &Arc<Run>, may_apply: bool) -> El {
             o.removed,
         )),
     );
-    if may_apply && !o.files.is_empty() {
+    if o.head_commit.is_none() && !o.files.is_empty() {
+        let branch = r.branch.as_deref().unwrap_or_default();
+        let why = format!(
+            "Sakuban has no note of the commit this run ended with, so these changes can be neither shown nor applied. Compare or merge its branch {branch} with git instead."
+        );
+        out = out.child(note(l, why).color(l.color.warn));
+    } else if may_apply && !o.files.is_empty() {
         let branch = s.git.as_ref().and_then(|g| g.branch.as_deref()).unwrap_or("my checkout");
         let (label, words) = match &r.applied_at {
             Some(at) => ("Apply again".into(), format!("Applied and staged {}.", store::format_date_time(Some(at)))),

@@ -11,3 +11,4 @@ mod release;
 #[cfg(unix)]
 mod support;
 mod verify;
+mod workflows;

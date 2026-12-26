@@ -1,10 +1,13 @@
-use rune::Tx;
-use sakuban_core::{section_source, split_ref};
+use std::sync::Arc;
 
+use rune::Tx;
+use sakuban_core::Chapter;
+
+use super::chapters::new_chapter_path;
 use super::edit_session::{EditSession, Editing, Kept};
-use super::editing::show_editor;
+use super::editing::{raw_content, show_editor, source_of};
 use super::notices::notify;
-use super::section_draft::{SectionDraft, draft_source, first_chapter_source, open_section};
+use super::section_draft::{SectionDraft, draft_source, first_chapter_source, open_section, title_text};
 use super::selection::{select_now, show_layout};
 use crate::backend::{DraftCopy, HostRequest};
 use crate::state::{AppState, Layout, NoticeKind, Phase};
@@ -89,43 +92,30 @@ fn go_to(state: &mut AppState, tx: &mut Tx, what: &Editing) {
     }
 }
 
-fn same_text(one: &str, other: &str) -> bool {
-    let plain = |text: &str| text.replace("\r\n", "\n");
-    plain(one).trim_end() == plain(other).trim_end()
-}
-
 fn place_of(state: &AppState, unsaved: &UnsavedDraft) -> Place {
     let UnsavedDraft { what, source, draft } = unsaved;
+    if what.chapter_key().is_some_and(|key| state.two_files_of(&key).is_some()) {
+        return Place::Changed;
+    }
     match what {
+        Editing::FirstCard if state.spec.chapters.is_empty() => Place::AsItWas { opened: SectionDraft::default() },
         Editing::FirstCard => {
-            let written = first_chapter_source(draft);
-            if state.spec.chapters.is_empty() {
-                Place::AsItWas { opened: SectionDraft::default() }
-            } else if state.spec.chapters.iter().any(|chapter| same_text(&chapter.content, &written)) {
-                Place::Saved
-            } else {
-                Place::Changed
-            }
+            let (path, written) = (new_chapter_path(&[], &title_text(&draft.title)), first_chapter_source(draft));
+            let is_it = |chapter: &Arc<Chapter>| chapter.path == path && *chapter.content == *written;
+            if state.spec.chapters.iter().any(is_it) { Place::Saved } else { Place::Changed }
         }
         Editing::Section { reference } => {
-            let key = split_ref(reference).0;
             let opened = open_section(source);
-            let written = draft_source(&opened, draft);
-            let now = state.spec.section(reference).zip(state.spec.chapter(&key)).map(|(section, chapter)| section_source(chapter, section));
-            let is_written = |chapter: &sakuban_core::Chapter| chapter.sections.iter().any(|section| same_text(&section_source(chapter, section), &written));
-            if state.spec.chapter(&key).is_some_and(|chapter| is_written(chapter)) {
-                Place::Saved
-            } else if now.as_deref() == Some(source) && state.two_files_of(&key).is_none() {
-                Place::AsItWas { opened: opened.draft }
-            } else {
-                Place::Changed
+            let written = draft_source(&opened, draft).replace("\r\n", "\n");
+            match source_of(state, reference) {
+                Some(now) if now == written => Place::Saved,
+                Some(now) if now == *source => Place::AsItWas { opened: opened.draft },
+                _ => Place::Changed,
             }
         }
         Editing::Chapter { key, base_hash } => match state.spec.chapter(key) {
-            Some(chapter) if same_text(&chapter.content, &draft.body) => Place::Saved,
-            Some(chapter) if chapter.hash == *base_hash && state.two_files_of(key).is_none() => {
-                Place::AsItWas { opened: SectionDraft { title: String::new(), body: chapter.content.to_string() } }
-            }
+            Some(chapter) if *chapter.content == *raw_content(chapter, &draft.body) => Place::Saved,
+            Some(chapter) if chapter.hash == *base_hash => Place::AsItWas { opened: SectionDraft { title: String::new(), body: chapter.content.to_string() } },
             _ => Place::Changed,
         },
     }

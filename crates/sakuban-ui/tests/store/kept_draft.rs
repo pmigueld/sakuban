@@ -91,6 +91,49 @@ fn text_whose_section_changed_or_went_is_saved_as_a_new_chapter() {
     }
 }
 
+fn of_section(reference: &str, source: &str, body: &str) -> KeptDraft {
+    let what = Editing::Section { reference: reference.into() };
+    KeptDraft { id: "a".into(), unsaved: UnsavedDraft { what, source: source.into(), draft: draft("X", body) } }
+}
+
+#[test]
+fn text_for_a_chapter_that_two_files_could_be_is_offered_on_its_own() {
+    let both = [("a.MD", "\n\n# X\n\nOne."), ("a.md", "# Y")];
+    let apart = |files: &[(&str, &str)], kept: KeptDraft| {
+        let typed = kept.unsaved.draft.body.clone();
+        let mut desk = opened(files, vec![kept]);
+        assert_eq!((body(&desk), desk.state.orphaned_draft(), desk.fake.forgotten().len()), (Some(typed.as_str()), Some(PLACE_CHANGED), 0));
+        desk.act(store::save_as_chapter);
+        assert_eq!((desk.state.editing.is_none(), desk.fake.forgotten().len()), (true, 1));
+        for (path, text) in files {
+            assert_eq!(desk.fake.on_disk(path).as_deref(), Some(*text));
+        }
+    };
+    for files in [both, [both[1], both[0]], [("a.MD", "\n\n# X\n\nOne."), ("a.md", "# X")], [("a.MD", "# X\n\nTyped."), ("a.md", "# X\n\nTyped.")]] {
+        apart(&files, of_section("a#x", "# X\n\nOne.", "Typed."));
+        apart(&files, of_section("a#gone", "# X\n\nOne.", "Typed."));
+        let what = Editing::Chapter { key: "a".into(), base_hash: hash_text(files[1].1) };
+        for text in ["# X\n\nTyped.", files[0].1, files[1].1] {
+            apart(&files, KeptDraft { id: "a".into(), unsaved: UnsavedDraft { what: what.clone(), source: String::new(), draft: draft("", text) } });
+        }
+    }
+}
+
+#[test]
+fn a_copy_that_makes_no_sense_never_keeps_the_folder_from_opening() {
+    for files in [&[][..], &[("01-doc.md", DOC)], &[("a.MD", "\n\n# X"), ("a.md", "# Y")], &[("a.md", "")]] {
+        for (reference, source) in [("", ""), ("#", "\n\n"), ("a", "text"), ("a#", "\r\n\r\n"), ("a#x", "######"), ("01-doc#runs#runs", "## Runs")] {
+            let desk = opened(files, vec![of_section(reference, source, "Typed.\n\n")]);
+            assert_eq!((body(&desk), desk.state.orphaned_draft()), (Some("Typed.\n\n"), Some(PLACE_CHANGED)), "{reference:?}");
+        }
+        for key in ["", "#", "a", "01-doc"] {
+            let what = Editing::Chapter { key: key.into(), base_hash: String::new() };
+            let desk = opened(files, vec![KeptDraft { id: "a".into(), unsaved: UnsavedDraft { what, source: String::new(), draft: draft("", "Typed.") } }]);
+            assert_eq!((body(&desk), desk.state.orphaned_draft()), (Some("Typed."), Some(PLACE_CHANGED)), "{key:?}");
+        }
+    }
+}
+
 #[test]
 fn a_whole_chapter_goes_back_to_its_place_only_while_the_file_is_as_it_was() {
     let mut desk = opened(&[("01-doc.md", DOC)], vec![raw("a", DOC, "# One\n\nAll new.\n")]);
@@ -112,6 +155,38 @@ fn a_whole_chapter_goes_back_to_its_place_only_while_the_file_is_as_it_was() {
 }
 
 #[test]
+fn a_whole_chapter_counts_as_saved_only_as_a_save_would_write_it() {
+    let crlf = |text: &str| text.replace('\n', "\r\n");
+    for (now, typed) in [
+        (DOC.to_owned(), format!("{DOC}\n\n")),
+        (format!("{DOC}\n"), DOC.to_owned()),
+        (DOC.to_owned(), DOC.trim_end().to_owned()),
+        (DOC.to_owned(), format!("{}  \n", DOC.trim_end())),
+        (DOC.to_owned(), crlf(DOC)),
+        (format!("{}\n", crlf(DOC)), DOC.to_owned()),
+    ] {
+        let desk = opened(&[("01-doc.md", &now)], vec![raw("a", &now, &typed)]);
+        assert_eq!((body(&desk), desk.state.raw_chapter_key(), desk.fake.forgotten().len()), (Some(typed.as_str()), Some("01-doc"), 0), "{typed:?}");
+        let desk = opened(&[("01-doc.md", &now)], vec![raw("a", "# Older\n", &typed)]);
+        assert_eq!((body(&desk), desk.state.orphaned_draft()), (Some(typed.as_str()), Some(PLACE_CHANGED)), "{typed:?}");
+    }
+    for (base, typed) in [
+        (DOC.to_owned(), format!("{DOC}\n\n")),
+        (crlf(DOC), format!("{DOC}\r\n")),
+        (crlf(DOC), "# One".into()),
+        (format!("{}\n", crlf(DOC)), format!("{DOC}\r\n")),
+    ] {
+        let mut desk = Desk::with(&[("01-doc.md", &base)]);
+        desk.act(|state, tx| store::open_raw_chapter(state, tx, Some("01-doc")));
+        edit(&mut desk, EditEvent::Body(typed.clone()));
+        edit(&mut desk, EditEvent::Save);
+        let now = desk.fake.on_disk("01-doc.md").unwrap();
+        let desk = opened(&[("01-doc.md", &now)], vec![raw("a", &base, &typed)]);
+        assert_eq!((desk.state.editing.is_none(), desk.fake.forgotten().len()), (true, 1), "{typed:?} over {base:?}");
+    }
+}
+
+#[test]
 fn a_first_card_goes_back_to_an_empty_folder_and_beside_other_chapters() {
     let mut desk = opened(&[], vec![first_card("a")]);
     assert_eq!((body(&desk), desk.state.orphaned_draft()), (Some("Begin here."), None));
@@ -127,7 +202,7 @@ fn a_first_card_goes_back_to_an_empty_folder_and_beside_other_chapters() {
 #[test]
 fn text_that_did_reach_the_file_after_all_is_forgotten_without_a_word() {
     let saved = DOC.replace("A run is one try.", "Typed at the end.");
-    let renamed = DOC.replace("## Runs\n\nA run is one try.", "## Tries\n\nTyped at the end.");
+    let renamed = DOC.replace("## Runs\n\nA run is one try.", "## Tries <!-- section:id=\"runs\" -->\n\nTyped at the end.");
     let mut under_a_new_name = section("b", "Typed at the end.");
     under_a_new_name.unsaved.draft.title = "Tries".into();
     for (now, kept) in [(&saved, section("a", "Typed at the end.")), (&saved, raw("a", DOC, &saved)), (&renamed, under_a_new_name)] {
@@ -136,6 +211,29 @@ fn text_that_did_reach_the_file_after_all_is_forgotten_without_a_word() {
     }
     let desk = opened(&[("00-plan.md", "# Plan\n\nBegin here.\n")], vec![first_card("a")]);
     assert_eq!((desk.state.editing.is_none(), desk.fake.forgotten().len()), (true, 1));
+}
+
+#[test]
+fn text_that_only_another_section_has_was_not_saved() {
+    let twins = DOC.replace("A run is one try.", "A run is one try.\n\n## Runs\n\nThe same words.");
+    let mut desk = opened(&[("01-doc.md", &twins)], vec![section("a", "The same words.")]);
+    assert_eq!((body(&desk), desk.state.editing_ref(), desk.fake.forgotten().len()), (Some("The same words."), Some(RUNS), 0));
+    edit(&mut desk, EditEvent::Save);
+    assert_eq!((desk.fake.on_disk("01-doc.md"), desk.fake.forgotten().len()), (Some(twins.replace("A run is one try.", "The same words.")), 1));
+
+    let other_name = twins.replace("## Runs\n\nA run is one try.\n\n## Runs", "## Tries");
+    let mut under_a_new_name = section("a", "The same words.");
+    under_a_new_name.unsaved.draft.title = "Tries".into();
+    let below = format!("{DOC}\n## Later\n\nThe same words.\n");
+    let changed = below.replace("one try", "several tries").replace("Later", "Runs");
+    for (now, kept) in [(other_name, under_a_new_name), (changed, section("a", "The same words."))] {
+        let desk = opened(&[("01-doc.md", &now)], vec![kept]);
+        assert_eq!((body(&desk), desk.state.orphaned_draft()), (Some("The same words."), Some(PLACE_CHANGED)), "{now}");
+        assert!(desk.fake.forgotten().is_empty());
+    }
+
+    let desk = opened(&[("05-plan.md", "# Plan\n\nBegin here.\n")], vec![first_card("a")]);
+    assert_eq!((body(&desk), desk.state.orphaned_draft(), desk.fake.forgotten().len()), (Some("Begin here."), Some(PLACE_CHANGED), 0));
 }
 
 #[test]

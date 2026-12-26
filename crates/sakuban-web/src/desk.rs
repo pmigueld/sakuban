@@ -247,7 +247,15 @@ impl<S: Storage> Desk<S> {
             Err(StorageError::Changed) => return Err(ApiError::Conflict { file: self.read(&from).await? }),
             Err(error) => return Err(error.into()),
         }
-        self.read(&to).await?.ok_or_else(|| ApiError::Failed("The chapter could not be read back after renaming".into()))
+        self.cache.remove(&from);
+        match self.read(&to).await {
+            Ok(Some(file)) => Ok(file),
+            result => {
+                self.cache.remove(&to);
+                self.refresh_error = Some(result.err().unwrap_or(StorageError::Gone));
+                Ok(SpecFile { path: to, ..source })
+            }
+        }
     }
 
     async fn delete(&mut self, path: &str, base_hash: &str) -> Result<(), ApiError> {

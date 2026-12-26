@@ -436,8 +436,8 @@ impl SpecWatcher {
     }
 
     #[doc(hidden)]
-    pub fn after_removal(&self, path: &str) {
-        held(&self.shared.book).known.insert(path.to_owned(), String::new());
+    pub fn expect_news_of<'a>(&self, paths: impl IntoIterator<Item = &'a str>) {
+        held(&self.shared.book).known.extend(paths.into_iter().map(|path| (path.to_owned(), String::new())));
     }
 
     pub fn flush(&self) -> Fallible<WorkspaceContents> {

@@ -1,5 +1,5 @@
 use rune::{TextEdit, Tx};
-use sakuban_core::{Eol, NEW_SECTION_TITLE, parse_heading_line, section_source, split_ref, text::is_blank};
+use sakuban_core::{Chapter, Eol, NEW_SECTION_TITLE, parse_heading_line, section_source, split_ref, text::is_blank};
 
 use super::chapters::{write_chapter, write_new_file};
 use super::edit_queue::{Change, Outcome};
@@ -35,10 +35,9 @@ pub fn start_editing(state: &mut AppState, tx: &mut Tx, reference: &str) {
     open(state, tx, Editing::Section { reference: reference.into() }, open_section(&source).draft, source);
 }
 
-fn source_of(state: &AppState, reference: &str) -> Option<String> {
+pub(crate) fn source_of(state: &AppState, reference: &str) -> Option<String> {
     let section = state.spec.section(reference)?;
-    let chapter = state.spec.chapter(&section.chapter_key)?;
-    Some(section_source(chapter, section))
+    Some(section_source(state.spec.chapter_of(section)?, section))
 }
 
 pub fn open_first_card(state: &mut AppState, tx: &mut Tx) {
@@ -93,9 +92,6 @@ pub(crate) fn show_editor(state: &mut AppState, tx: &mut Tx, session: EditSessio
 pub fn edit(state: &mut AppState, tx: &mut Tx, event: EditEvent) {
     let Some(session) = &mut state.editing else { return };
     let before = session.phase().clone();
-    if session.asks_to_discard() && matches!(event, EditEvent::Escape | EditEvent::Discard) {
-        session.discard_recovery(state.backend.as_ref(), state.host.opening);
-    }
     let effects = session.on(event);
     state.attempts = session.seq();
     let now = session.phase().clone();
@@ -115,8 +111,11 @@ pub fn edit(state: &mut AppState, tx: &mut Tx, event: EditEvent) {
                 });
             }
             EditEffect::Ended => {
-                if let Some(id) = state.editing.take().as_ref().and_then(|ended| ended.kept().id()) {
-                    forget(state, id);
+                if let Some(ended) = state.editing.take() {
+                    ended.retire_saves(state.backend.as_ref(), state.host.opening);
+                    if let Some(id) = ended.kept().id() {
+                        forget(state, id);
+                    }
                 }
                 state.draft = DraftFields::default();
             }
@@ -275,6 +274,11 @@ pub fn save_section_source(
     ask_edit(state, tx, key, edit, |state, tx, outcome| then(state, tx, saved(outcome, CHANGED_MEANWHILE)));
 }
 
+pub(crate) fn raw_content(chapter: &Chapter, typed: &str) -> String {
+    let whole = chapter.eol == Eol::CrLf && chapter.content.matches('\n').count() == chapter.content.matches("\r\n").count();
+    if whole { typed.replace("\r\n", "\n").replace('\n', "\r\n") } else { typed.into() }
+}
+
 fn save_raw_chapter(
     state: &mut AppState,
     tx: &mut Tx,
@@ -283,9 +287,8 @@ fn save_raw_chapter(
     content: String,
     then: impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static,
 ) {
-    let edit = move |chapter: &sakuban_core::Chapter| {
-        let whole = chapter.eol == Eol::CrLf && chapter.content.matches('\n').count() == chapter.content.matches("\r\n").count();
-        let content = if whole { content.replace("\r\n", "\n").replace('\n', "\r\n") } else { content.clone() };
+    let edit = move |chapter: &Chapter| {
+        let content = raw_content(chapter, &content);
         if chapter.hash == base_hash || *chapter.content == *content { Change::write(content) } else { Change::Stale }
     };
     ask_edit(state, tx, key, edit, |state, tx, outcome| then(state, tx, saved(outcome, CHAPTER_CHANGED_MEANWHILE)));

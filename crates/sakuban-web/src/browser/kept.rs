@@ -7,6 +7,8 @@ use super::directory::DirectoryStorage;
 use super::js::{field, has, settle, window};
 use crate::storage::{Found, MemoryStorage, Storage, StorageError, Text};
 
+const CHOICE: &str = "sakuban_browser_store";
+const UNAVAILABLE: &str = "Cannot open the document in this browser right now. Check site storage access and reload to try again.";
 const PRIVATE_FOLDER: &str = "document";
 
 pub enum Kept {
@@ -17,32 +19,32 @@ pub enum Kept {
 
 impl Kept {
     pub async fn in_this_browser(database: Option<&Database>) -> Result<Self, String> {
-        const KEY: &str = "sakuban_browser_store";
-        let missing = || "Cannot reopen this browser’s document storage. Restore site access and reload to try again.".to_owned();
-        let chosen = super::page::stored(KEY);
-        let storage = match chosen.as_deref() {
-            Some("database") => Self::Database(database.ok_or_else(missing)?.clone()),
-            Some("directory") => Self::Directory(DirectoryStorage::new(private_files().await.ok_or_else(missing)?, vec![PRIVATE_FOLDER.into()])),
-            _ => {
-                if let Some(db) = database
-                    && !db.list().await.map_err(|e| e.text())?.is_empty()
-                {
-                    Self::Database(db.clone())
-                } else if let Some(root) = private_files().await {
-                    Self::Directory(DirectoryStorage::new(root, vec![PRIVATE_FOLDER.into()]))
-                } else if let Some(db) = database {
-                    Self::Database(db.clone())
-                } else {
-                    Self::Memory(MemoryStorage::default())
-                }
-            }
+        let directory = |root| Self::Directory(DirectoryStorage::new(root, vec![PRIVATE_FOLDER.into()]));
+        let storage = match super::page::stored(CHOICE).as_deref() {
+            Some("database") => Self::Database(database.ok_or(UNAVAILABLE)?.clone()),
+            Some("directory") => directory(private_files().await?.ok_or(UNAVAILABLE)?),
+            Some(_) => return Err(UNAVAILABLE.into()),
+            None => match database {
+                Some(database) if !database.list().await.map_err(|error| error.text())?.is_empty() => Self::Database(database.clone()),
+                database => match (private_files().await, database) {
+                    (Ok(Some(root)), _) => directory(root),
+                    (_, Some(database)) => Self::Database(database.clone()),
+                    (_, None) => Self::Memory(MemoryStorage::default()),
+                },
+            },
         };
-        match &storage {
-            Self::Directory(_) => super::page::store(KEY, "directory"),
-            Self::Database(_) => super::page::store(KEY, "database"),
-            Self::Memory(_) => {}
-        }
         Ok(storage)
+    }
+
+    pub fn remember_choice(&self) {
+        let choice = match self {
+            Self::Directory(_) => "directory",
+            Self::Database(_) => "database",
+            Self::Memory(_) => return,
+        };
+        if super::page::stored(CHOICE).is_none() {
+            super::page::store(CHOICE, choice);
+        }
     }
 
     pub fn lasts(&self) -> bool {
@@ -95,12 +97,15 @@ impl Storage for Kept {
     }
 }
 
-async fn private_files() -> Option<FileSystemDirectoryHandle> {
+async fn private_files() -> Result<Option<FileSystemDirectoryHandle>, &'static str> {
     let window = window();
     let can_write = has(&field(&field(&window, "FileSystemFileHandle"), "prototype"), "createWritable");
-    let storage = field(&window.navigator(), "storage");
+    let storage = js_sys::Reflect::get(&window.navigator(), &"storage".into()).map_err(|_| UNAVAILABLE)?;
     if !can_write || !storage.is_object() || !has(&storage, "getDirectory") {
-        return None;
+        return Ok(None);
     }
-    settle(window.navigator().storage().get_directory()).await.ok().map(JsCast::unchecked_into)
+    let get = field(&storage, "getDirectory").dyn_into::<js_sys::Function>().map_err(|_| UNAVAILABLE)?;
+    let request = get.call0(&storage).map_err(|_| UNAVAILABLE)?;
+    let root = settle(js_sys::Promise::resolve(&request)).await.map_err(|_| UNAVAILABLE)?;
+    root.dyn_into::<FileSystemDirectoryHandle>().map(Some).map_err(|_| UNAVAILABLE)
 }

@@ -554,6 +554,28 @@ fn a_change_made_by_a_program_at_any_step_of_a_save_is_on_disk_or_in_the_queue()
 }
 
 #[test]
+fn a_change_made_while_a_disk_without_exchanges_holds_the_old_text_is_queued() {
+    let outside = format!("{INTRO}A program got here.\n");
+    let (copied, swap) = (SaveStep::Copied, SaveStep::Swap);
+    let gaps = [(Disk::Renames, copied, Outside::Write), (Disk::Renames, copied, Outside::Replace), (Disk::Renames, copied, Outside::Remove)];
+    for (disk, step, action) in gaps.into_iter().chain([(Disk::Renames, swap, Outside::Write), (Disk::Links, swap, Outside::Write)]) {
+        let ws = Workspace::new();
+        let done = std::cell::Cell::new(false);
+        let target = ws.root.join("spec/01-intro.md");
+        let meddle = |now| {
+            if now == step && !done.replace(true) {
+                act(action, &target, &outside);
+            }
+        };
+        write_spec_file_on(&ws.ctx, disk, CHAPTER, &mine(), Some(&hash_text(INTRO)), &meddle).unwrap();
+        let proposed = (action != Outside::Remove).then_some(outside.as_str());
+        let case = format!("{action:?} before {step:?} where the disk {disk:?}");
+        assert_eq!((ws.read("spec/01-intro.md"), changes(&read_queue(&ws.ctx))), (mine(), vec![(Some(INTRO), proposed)]), "{case}");
+        assert!(done.get() && names_in(&ws.root.join("spec")).iter().all(|name| !name.starts_with('.')), "{case}");
+    }
+}
+
+#[test]
 fn a_new_chapter_and_a_rename_never_land_on_a_file_that_came_meanwhile() {
     for disk in DISKS {
         let ws = Workspace::new();

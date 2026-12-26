@@ -110,3 +110,20 @@ fn failed_saves_after_pagehide_survive_later_answers() {
     unfinished.answered(2, &Err(ApiError::Conflict { file: None }), true, 1000.0);
     assert_eq!(unfinished.at(60_000.0), [on("a.md", "one"), on("b.md", "two")]);
 }
+
+#[test]
+fn saves_that_failed_go_when_their_editor_closes_and_no_other_save_does() {
+    let mut unfinished = Unfinished::default();
+    for (ticket, path) in [(1, "a.md"), (2, "b.md"), (3, "a.md")] {
+        unfinished.begin(ticket, on(path, "typed"));
+    }
+    unfinished.begin(4, Leftover { document: "other".into(), ..on("a.md", "typed") });
+    unfinished.answered(1, &broken(), false, 1000.0);
+    unfinished.answered(2, &broken(), false, 1000.0);
+    unfinished.answered(4, &broken(), true, 1000.0);
+    unfinished.discard("browser", "a.md");
+    assert_eq!(unfinished.at(1000.0), [on("b.md", "typed"), on("a.md", "typed"), Leftover { document: "other".into(), ..on("a.md", "typed") }]);
+    unfinished.answered(3, &broken(), true, 1000.0);
+    unfinished.discard("browser", "a.md");
+    assert_eq!(unfinished.at(1000.0).len(), 2);
+}

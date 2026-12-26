@@ -1,4 +1,5 @@
 use rune::machine::{Attempt, Effects, Seq};
+use sakuban_core::split_ref;
 
 use super::files::Renames;
 use super::section_draft::{SectionDraft, title_text};
@@ -9,6 +10,16 @@ pub enum Editing {
     Section { reference: String },
     FirstCard,
     Chapter { key: String, base_hash: String },
+}
+
+impl Editing {
+    pub(crate) fn chapter_key(&self) -> Option<String> {
+        match self {
+            Self::Section { reference } => Some(split_ref(reference).0),
+            Self::Chapter { key, .. } => Some(key.clone()),
+            Self::FirstCard => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -196,12 +207,7 @@ impl EditSession {
             }
             (Editing::Chapter { key, .. }, SavePlace::NewChapter) => format!("{key}.md"),
             (what, SavePlace::Own) => {
-                let key = match what {
-                    Editing::Section { reference } => sakuban_core::split_ref(reference).0,
-                    Editing::Chapter { key, .. } => key.clone(),
-                    Editing::FirstCard => return,
-                };
-                let Some(chapter) = state.spec.chapter(&key) else { return };
+                let Some(chapter) = what.chapter_key().and_then(|key| state.spec.chapter(&key)) else { return };
                 chapter.path.clone()
             }
         };
@@ -212,8 +218,8 @@ impl EditSession {
         }
     }
 
-    pub(crate) fn discard_recovery(&mut self, backend: &dyn crate::Backend, opening: crate::Opening) {
-        for path in self.recovery_paths.drain(..) {
+    pub(crate) fn retire_saves(&self, backend: &dyn crate::Backend, opening: crate::Opening) {
+        for path in self.recovery_paths.iter().cloned() {
             backend.host(crate::HostRequest::DiscardDraft { opening, draft: crate::DraftCopy::OfSave { path } });
         }
     }

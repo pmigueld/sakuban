@@ -4,7 +4,7 @@
 
 **No agents, and nothing in their place.** Starting an agent from a page needs a program on the author's machine that listens for it, which is what ADR 0033 gave up. So the web editor has no runs, no history and no queue of outside changes. Its `Capabilities` say so, and views leave out what is not there rather than show it greyed out. A request for one answers `Unsupported`.
 
-**Two places for a document.** In browsers that let a page open a folder, such as Chrome and Edge, it is a folder on the author's computer. In every browser it can be one document kept by the browser itself, in the site's private folder, or in its database where that cannot be written. Markdown files are brought in and saved out, so nothing is locked in there.
+**Two places for a document.** In browsers that let a page open a folder, such as Chrome and Edge, it is a folder on the author's computer. In every browser it can be one document kept by the browser itself, in the site's private folder, or in its database where that cannot be written. The browser remembers which of the two it took. When that place cannot be opened later, the page says so and opens nothing, rather than showing an empty document from the other one. A new visitor whose browser refuses the private folder, as a private window does in Firefox and Safari, gets the database. Markdown files are brought in and saved out, so nothing is locked in there.
 
 **The same promises as the app, as far as a page can keep them.**
 

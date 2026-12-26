@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::sync::Arc;
 
 use sakuban_core::text::{is_blank, trim, utf16_len};
 use sakuban_core::{ApiError, Chapter, Commit, RepositoryState, Section, SectionVersion, parse_chapter, section_source, slugify};
@@ -52,8 +51,7 @@ pub fn section_history(ctx: &Context, reference: &str) -> Fallible<Vec<SectionVe
     }
     let workspace = workspace_of(ctx, &list_spec_files(ctx)?);
     let section = workspace.section(reference).or_else(|| workspace.resolve_stored_ref(reference));
-    let holds = |chapter: &&Arc<Chapter>, section: &Section| chapter.sections.iter().any(|held| std::ptr::eq(held, section));
-    let Some((section, chapter)) = section.and_then(|section| Some((section, workspace.chapters.iter().find(|chapter| holds(chapter, section))?))) else {
+    let Some((section, chapter)) = section.and_then(|section| Some((section, workspace.chapter_of(section)?))) else {
         return Err(ApiError::NotFound(format!("There is no section {reference} in the specification")));
     };
     let working = SectionVersion { commit: None, title: section.title.clone(), source: section_source(chapter, section) };

@@ -161,6 +161,12 @@ impl SpecWorkspace {
         self.by_ref.get(reference).map(|at| self.at(*at))
     }
 
+    pub fn chapter_of(&self, section: &Section) -> Option<&Arc<Chapter>> {
+        let holds = |chapter: &&Arc<Chapter>| chapter.sections.as_ptr_range().contains(&std::ptr::from_ref(section));
+        let named = self.by_ref.get(&section.reference).map(|at| &self.chapters[at.chapter]);
+        named.filter(holds).or_else(|| self.chapters.iter().find(holds))
+    }
+
     pub fn at(&self, index: SectionIndex) -> &Section {
         &self.chapters[index.chapter].sections[index.section]
     }

@@ -1,10 +1,11 @@
-use rune::Key;
+use rune::{Key, Mods, Tx};
 use sakuban_ui::shell::{Kind, plain_line, search_spec};
-use sakuban_ui::state::Overlay;
-use sakuban_ui::store;
+use sakuban_ui::state::{Layout, Overlay};
+use sakuban_ui::{AppState, store};
 use serde::Deserialize;
 
 use super::{open, spec_of};
+use crate::support::Window;
 
 #[derive(Deserialize)]
 struct Golden {
@@ -149,4 +150,81 @@ fn the_list_of_shortcuts_follows_reading_mode() {
     assert!(reading.iter().all(|row| !row.contains("Undo") && !row.contains("Edit the selected")), "{reading:?}");
     window.press(Key::Escape);
     assert_eq!(window.app.state.overlay, None);
+}
+
+fn find(window: &mut Window, text: &str) {
+    window.press_with(Key::Text("k".into()), Mods { cmd: true, ..Mods::NONE });
+    window.write(text);
+    window.press(Key::Enter);
+}
+
+fn typing(open: fn(&mut AppState, &mut Tx)) -> Window {
+    let mut window = super::open();
+    window.act(|state, tx| store::set_layout(state, tx, Layout::Page));
+    window.act(open);
+    window.rest();
+    window.write("More. ");
+    assert!(store::has_unsaved_text(&window.app.state));
+    window
+}
+
+fn text(window: &Window) -> Option<&str> {
+    window.app.state.editing.as_ref().map(|session| session.draft().body.as_str())
+}
+
+const RAW: fn(&mut AppState, &mut Tx) = |state, tx| store::open_raw_chapter(state, tx, Some("01-engine"));
+const SECTION: fn(&mut AppState, &mut Tx) = |state, tx| store::start_editing(state, tx, "01-engine#agents");
+
+#[test]
+fn finding_a_section_leaves_raw_text_open_as_it_is() {
+    for overtaken in [false, true] {
+        let mut window = typing(RAW);
+        let typed = text(&window).map(str::to_owned);
+        if overtaken {
+            window.fake.change("01-engine.md", "# Engine\n\nNewer.\n");
+            window.rest();
+        }
+        find(&mut window, "mar");
+        assert_eq!(window.app.state.selected.as_deref(), Some("02-interface#margin"));
+        assert!(window.focused().ends_with("02-interface#margin"), "{}", window.focused());
+        assert_eq!((window.app.state.raw_chapter_key(), text(&window).map(str::to_owned)), (Some("01-engine"), typed.clone()));
+        find(&mut window, "engine");
+        assert_eq!((window.app.state.selected.as_deref(), window.focused().as_str()), (Some("01-engine#engine"), "draft-body"));
+        assert_eq!((window.app.state.raw_chapter_key(), text(&window).map(str::to_owned)), (Some("01-engine"), typed));
+        assert!(window.fake.writes().is_empty());
+    }
+}
+
+#[test]
+fn finding_another_section_saves_the_one_being_written_and_goes_there() {
+    let mut window = typing(SECTION);
+    find(&mut window, "mar");
+    assert!(window.app.state.editing.is_none() && window.fake.on_disk("01-engine.md").unwrap().contains("More."));
+    assert_eq!(window.app.state.selected.as_deref(), Some("02-interface#margin"));
+    assert!(window.focused().ends_with("02-interface#margin"));
+
+    let mut window = typing(SECTION);
+    window.fake.fail_next_write("The disk is full");
+    find(&mut window, "mar");
+    assert_eq!((window.app.state.selected.as_deref(), window.focused().as_str()), (Some("01-engine#agents"), "draft-body"));
+    assert!(text(&window).is_some_and(|text| text.contains("More.")));
+}
+
+#[test]
+fn finding_the_section_being_written_goes_on_writing() {
+    let mut window = typing(SECTION);
+    let typed = text(&window).map(str::to_owned);
+    find(&mut window, "agents");
+    assert_eq!((window.app.state.editing_ref(), text(&window).map(str::to_owned)), (Some("01-engine#agents"), typed));
+    assert_eq!((window.focused().as_str(), window.fake.writes().len()), ("draft-body", 0));
+}
+
+#[test]
+fn finding_a_section_that_the_save_gives_another_name_goes_there_all_the_same() {
+    let mut window = Window::with(&[("a.md", "# A\n\n## New section\n\nOne.\n\n## New section\n\nTwo.\n")]);
+    window.act(|state, tx| store::start_editing(state, tx, "a#new-section"));
+    window.act(|state, tx| store::edit(state, tx, store::EditEvent::Title("First".into())));
+    find(&mut window, "new-section-2");
+    assert_eq!((window.app.state.editing.is_none(), window.app.state.selected.as_deref()), (true, Some("a#new-section")));
+    assert!(window.focused().ends_with("a#new-section"), "{}", window.focused());
 }

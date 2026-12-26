@@ -229,3 +229,43 @@ fn sections_that_link_to_one_place_are_listed_once_and_in_order_even_when_refs_r
     println!("backlinks: {quickest:?}");
     assert!(quickest < Duration::from_millis(100), "{quickest:?}");
 }
+
+#[test]
+fn a_section_is_found_with_the_file_it_is_in_when_two_files_are_one_chapter() {
+    let long = "Before.\n\n\n# X\n\n## In\n\n### Deep\n\n## On\n\nOne.";
+    for other in ["# Y", "# X\n\n## In", "# X\n\n### Deep\n\n# In\n\n## On", "", "\n\n\n\n\n\n\n\n\n\n\n\n## Deep\n\n### X"] {
+        for files in [[spec_file("a.MD", long), spec_file("a.md", other)], [spec_file("a.MD", other), spec_file("a.md", long)]] {
+            let ws = SpecWorkspace::build(&files, None);
+            for (chapter, section) in ws.chapters.iter().flat_map(|chapter| chapter.sections.iter().map(move |section| (chapter, section))) {
+                let found = ws.chapter_of(section).unwrap();
+                assert!(Arc::ptr_eq(found, chapter));
+                assert!(section_source(found, section).ends_with(&section.body));
+                assert!(ws.chapter_of(&section.clone()).is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn every_question_about_a_section_has_an_answer_when_two_files_are_one_chapter() {
+    let texts = ["# Y", "\n\n\n\n# X\n\n## In\n\nOne.", "# In\n\n# X\n\n### Out", "", "# X\n\n## Out\n\n## In\n\n### Y\n\n### Deep"];
+    for (first, second) in texts.iter().flat_map(|first| texts.iter().map(move |second| (first, second))) {
+        let ws = SpecWorkspace::build(&[spec_file("a.MD", first), spec_file("a.md", second)], None);
+        for section in ws.sections() {
+            for (target, placement) in
+                ws.sections().flat_map(|target| [Placement::Before, Placement::After, Placement::Child].map(|placement| (target, placement)))
+            {
+                let (section, target) = (ws.section(&section.reference).unwrap(), ws.section(&target.reference).unwrap());
+                let one_file = Arc::ptr_eq(ws.chapter_of(section).unwrap(), ws.chapter_of(target).unwrap());
+                let preview = preview_drop(&ws, &section.reference, &target.reference, placement);
+                assert_eq!(preview == DropPreview::OtherChapter, !one_file, "{} on {} in {first:?} and {second:?}", section.reference, target.reference);
+            }
+            for scope in [RunScope::Slice, RunScope::Chain] {
+                assert!(compile_context(&ws, &section.reference, scope, &CompileOptions::default()).is_some());
+            }
+            assert!(card_lights(&ws, Some(&section.reference)).contains_key(&section.reference));
+            assert!(!alignment_targets(&ws, Some(&section.reference)).is_empty());
+            assert_eq!(ws.lineage(section).iter().filter(|step| matches!(step, LineageStep::Section(_))).count(), ws.ancestors(section).len());
+        }
+    }
+}

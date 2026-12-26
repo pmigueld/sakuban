@@ -2,24 +2,39 @@ use rune::Tx;
 use sakuban_core::{MoveDirection, NavDirection, RunScope, column_neighbor};
 
 use super::edit_session::{Destination, EditEvent, Editing};
-use super::editing::edit;
+use super::editing::{edit, settle_editing};
 use super::preferences::{CONTENTS_OPEN, LAYOUT, MARGIN_OPEN, keep};
 use crate::state::{AppState, Layout, MarginTab, Overlay, View};
 
 const CONTENTS_NEED: f32 = 860.0;
 const MARGIN_NEEDS: f32 = 1140.0;
 
-pub fn select(state: &mut AppState, tx: &mut Tx, reference: Option<&str>, scroll: bool) {
-    let leaving = match state.editing.as_ref().map(|session| session.what()) {
+fn leaves_the_editor(state: &AppState, reference: Option<&str>) -> bool {
+    match state.editing.as_ref().map(|session| session.what()) {
         None | Some(Editing::Chapter { .. }) => false,
         Some(Editing::FirstCard) => reference.is_some(),
         Some(Editing::Section { reference: edited }) => reference != Some(edited),
-    };
-    if leaving {
+    }
+}
+
+pub fn select(state: &mut AppState, tx: &mut Tx, reference: Option<&str>, scroll: bool) {
+    if leaves_the_editor(state, reference) {
         edit(state, tx, EditEvent::Leave(Destination::Section { reference: reference.map(Into::into), scroll }));
     } else {
         select_now(state, reference, scroll);
     }
+}
+
+pub fn go_to_section(state: &mut AppState, tx: &mut Tx, reference: &str, there: impl FnOnce(&mut AppState, &mut Tx) + 'static) {
+    let (chosen, seen) = (reference.to_owned(), state.renamed.len());
+    let go = move |state: &mut AppState, tx: &mut Tx, may_go: bool| {
+        let reference = state.renamed_since(seen, chosen);
+        if may_go && state.spec.section(&reference).is_some() {
+            select_now(state, Some(&reference), true);
+            there(state, tx);
+        }
+    };
+    if leaves_the_editor(state, Some(reference)) { settle_editing(state, tx, go) } else { go(state, tx, true) }
 }
 
 pub(crate) fn select_now(state: &mut AppState, reference: Option<&str>, scroll: bool) {

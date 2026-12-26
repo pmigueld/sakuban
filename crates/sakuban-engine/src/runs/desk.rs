@@ -12,6 +12,7 @@ use sakuban_core::{
 };
 
 use super::checkout::{folder_in, repository_of};
+use super::engine::RunObserver;
 use super::follow::{self, Order};
 use super::lifecycle::{Begin, Effect, Ending, Event, Lifecycle, StopReason, Unstarted};
 use super::lock::{self, LockFile};
@@ -26,6 +27,7 @@ use crate::parsers::ParsedEvent;
 use crate::places::Places;
 use crate::{Fallible, failed};
 
+const KILLED_WAIT: Duration = Duration::from_secs(2);
 const SAVE_EVERY: Duration = Duration::from_secs(1);
 const GONE: &str = "Sakuban has closed this workspace.";
 const UNANSWERED: &str = "Sakuban could not finish this request.";
@@ -69,6 +71,7 @@ pub(crate) struct Shared {
     pub places: Arc<dyn Places>,
     pub wrapper: Vec<String>,
     pub grace: Duration,
+    pub step: RunObserver,
     pub instance: String,
     pub lock_file: PathBuf,
     pub takeover: Mutex<()>,
@@ -260,7 +263,7 @@ impl Desk {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.look_at_the_clock();
-            if matches!(self.door, Door::Closing(_)) && self.in_flight.is_empty() {
+            if matches!(self.door, Door::Closing(_)) && self.in_flight.is_empty() && self.lives.is_empty() {
                 break;
             }
         }
@@ -294,10 +297,14 @@ impl Desk {
         let now = Instant::now();
         let due = self.lives.iter().filter(|(_, life)| life.kill_at.is_some_and(|at| at <= now)).map(|(id, _)| id.clone()).collect::<Vec<_>>();
         for id in due {
-            if let Some(life) = self.lives.get_mut(&id) {
-                life.kill_at = None;
+            let Some(life) = self.lives.get_mut(&id) else { continue };
+            life.kill_at = None;
+            if life.machine.was_killed() {
+                self.lives.remove(&id);
+                self.leave(&id);
+            } else {
+                self.advance(&id, Event::GraceOver);
             }
-            self.advance(&id, Event::GraceOver);
         }
         self.stragglers.retain(|straggler| {
             if straggler.kill_at > now {
@@ -324,15 +331,24 @@ impl Desk {
             Door::Closing(waiting) => waiting.push(done),
             Door::Open => self.door = Door::Closing(vec![done]),
         }
-        for (_, life) in self.lives.drain() {
+        for (_, life) in self.lives.extract_if(|_, life| !life.machine.is_stopping()) {
             if let Some(script) = life.script {
                 script.stop(scripts::Because::Shutdown);
             }
         }
-        for (_, agent) in self.agents.drain() {
-            let _ = agent.orders.send(Order::Leave);
+        for life in self.lives.values_mut().filter(|life| life.machine.was_killed()) {
+            life.kill_at = Instant::now().checked_add(KILLED_WAIT);
+        }
+        for id in self.agents.keys().filter(|id| !self.lives.contains_key(*id)).cloned().collect::<Vec<_>>() {
+            self.leave(&id);
         }
         closed
+    }
+
+    fn leave(&mut self, id: &str) {
+        if let Some(agent) = self.agents.remove(id) {
+            let _ = agent.orders.send(Order::Leave);
+        }
     }
 
     pub fn not_owner_reason(&self) -> String {
@@ -548,7 +564,13 @@ impl Desk {
                         life.kill_at = Instant::now().checked_add(self.link.shared.grace);
                     }
                 }
-                Effect::Kill => self.signal(id, Ask::Kill),
+                Effect::Kill => {
+                    self.signal(id, Ask::Kill);
+                    let is_open = self.is_open();
+                    if let Some(life) = self.lives.get_mut(id).filter(|_| !is_open) {
+                        life.kill_at = Instant::now().checked_add(KILLED_WAIT);
+                    }
+                }
                 Effect::RunScript(kind) => self.run_script(id, kind),
                 Effect::StopScript => {
                     if let Some(script) = self.lives.get(id).and_then(|life| life.script.as_ref()) {
@@ -589,10 +611,8 @@ impl Desk {
 
     pub fn track(&mut self, id: &str, pid: u32, process: Option<Process>, proc: Option<ProcInfo>, orders: Sender<Order>) {
         self.agents.insert(id.to_owned(), Agent { pid, process, proc, orders, saved_at: None });
-        if !self.is_open()
-            && let Some(agent) = self.agents.remove(id)
-        {
-            let _ = agent.orders.send(Order::Leave);
+        if !self.is_open() && !self.has_life(id) {
+            self.leave(id);
         }
     }
 

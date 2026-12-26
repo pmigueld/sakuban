@@ -40,15 +40,26 @@ const LEFT_BEHIND_WAIT: Duration = Duration::from_secs(2);
 const LEFT_BEHIND_POLL: Duration = Duration::from_millis(50);
 const NEVER_BEGUN: &str = "Sakuban stopped before this run started. Start it again.";
 
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunStep {
+    FollowAgain,
+}
+
+#[doc(hidden)]
+pub type RunObserver = Arc<dyn Fn(RunStep) + Send + Sync>;
+
 pub struct RunOptions {
     pub wrapper: Vec<String>,
     pub grace: Duration,
     pub places: Arc<dyn Places>,
+    #[doc(hidden)]
+    pub step: RunObserver,
 }
 
 impl RunOptions {
     pub fn new(wrapper: Vec<String>) -> Self {
-        Self { wrapper, grace: Duration::from_secs(5), places: Arc::new(RealPlaces) }
+        Self { wrapper, grace: Duration::from_secs(5), places: Arc::new(RealPlaces), step: Arc::new(|_| {}) }
     }
 }
 
@@ -157,6 +168,7 @@ impl RunEngine {
             places: options.places,
             wrapper: options.wrapper,
             grace: options.grace,
+            step: options.step,
             instance: clock::uuid(),
             takeover: Mutex::new(()),
         };
@@ -363,45 +375,57 @@ impl RunEngine {
         let setup = ctx.scripts.setup.is_some() && isolation == IsolationMode::Off;
         let (kept, text) = (run.clone(), context.text.clone());
         let origin = Origin::new(&run, &id, Proof::Marker, &repository_of(&repo.paths)).ok_or_else(|| failed("The run has no branch or folder of its own."))?;
-        let ended = self.link.ask(move |desk| {
+        let (ended, making) = self.link.ask(move |desk| {
             let id = kept.id.clone();
+            if !desk.is_open() {
+                return refused("Sakuban is closing this workspace.");
+            }
             desk.store.write_text(&id, RunText::Context, &text)?;
             desk.store.add(kept, origin)?;
+            let making = desk.take_off(Flight::Making, &id);
             desk.publish(&id);
-            Ok(desk.begin(&id, Begin::Preparing, setup))
+            Ok((desk.begin(&id, Begin::Preparing, setup), making))
         })?;
         let made = work::create_worktree(&self.link, repo, &run);
+        let run_id = id.clone();
+        let is_awaited = self.link.look(move |desk| desk.has_life(&run_id))?;
         if let Err(error) = made {
             self.link.change(&id, |run| run.worktree_removed = true)?;
-            self.link.tell(&id, Event::Failed(Unstarted::failed(format!("The worktree could not be created: {error}"))));
-            let _ = ended.recv();
-        } else if !self.link.look(|desk| desk.is_open() && desk.is_owner())? {
+            let how = Unstarted::failed(format!("The worktree could not be created: {error}"));
+            if is_awaited {
+                self.link.tell(&id, Event::Failed(how));
+                let _ = ended.recv();
+            } else {
+                follow::record_unstarted(&self.link, &id, &how)?;
+            }
+        } else if !is_awaited {
             let how = Unstarted::failed("Sakuban stopped before this run started.");
             follow::record_unstarted(&self.link, &id, &how)?;
         } else if let Some(place) = place_for(ctx, &id, isolation)? {
-            self.make_place(repo, &id, place, isolation, &target.agent.spec.program)?;
+            self.make_place(repo, &id, place, isolation, &target.agent.spec.program, making)?;
         } else {
             self.link.tell(&id, Event::Ready);
-            self.link.look(desk::Desk::pump)?;
+            self.link.look(move |desk| {
+                desk.land(making);
+                desk.pump();
+            })?;
         }
         Ok(self.link.run(&id)?.unwrap_or(run))
     }
 
-    fn make_place(&self, repo: &RepoInfo, id: &str, place: RunIsolation, mode: IsolationMode, program: &str) -> Fallible<()> {
+    fn make_place(&self, repo: &RepoInfo, id: &str, place: RunIsolation, mode: IsolationMode, program: &str, making: Landing) -> Fallible<()> {
         let scripts = &self.ctx().scripts;
         if scripts.setup.is_some() || scripts.check.is_some() {
             self.link.say(id, "The workspace’s setup and check commands are not run for an isolated run: they would run its code on your machine");
         }
         settle_place(&self.link, id, Some(place.clone()))?;
         let (link, repo, id, program) = (self.link.clone(), repo.paths.clone(), id.to_owned(), program.to_owned());
-        let run = id.clone();
-        let landing = self.link.look(move |desk| desk.take_off(Flight::Making, &run))?;
         on_a_thread("sakuban-place", move || {
             let event = match make_isolated(&link, &repo, &id, place, mode, &program) {
                 Ok(()) => Event::Ready,
                 Err(error) => Event::Failed(Unstarted::failed(error.to_string())),
             };
-            drop(landing);
+            drop(making);
             link.tell(&id, event);
             let _ = link.look(desk::Desk::pump);
         })
@@ -536,19 +560,7 @@ impl RunEngine {
             None => (seen, std::fs::symlink_metadata(&paths.stderr).map_or(0, |info| info.len())),
         };
         let process = proc.as_ref().and_then(|proc| Process::started_as(proc.pid, proc.start_time.as_deref()));
-        let still_running = process.is_some();
-        follow::follow_again(&self.link, Recovered { run, proc, process, parser, paths, offsets })?;
-        let run_id = id.to_owned();
-        if still_running {
-            return self.link.look(move |desk| {
-                desk.status(&run_id, "Sakuban restarted; following this run again", false);
-                drop(desk.begin(&run_id, Begin::Running, false));
-            });
-        }
-        let collected = self.link.look(move |desk| {
-            drop(desk.begin(&run_id, Begin::Exited, false));
-            desk.landing_of(Flight::Collecting, &run_id)
-        })?;
+        let collected = follow::follow_again(&self.link, Recovered { run, proc, process, parser, paths, offsets })?;
         if let Some(collected) = collected {
             let _ = collected.recv();
         }

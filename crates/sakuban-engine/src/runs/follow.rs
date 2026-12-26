@@ -14,7 +14,8 @@ use super::checkout::{Checkout, folder_in};
 use super::desk::{Desk, Flight, Landing, Link, Output, Report, complain, on_a_thread};
 use super::diffs::resolve_commit;
 use super::ending::{Facts, judge};
-use super::lifecycle::{Event, StopReason, Unstarted};
+use super::engine::RunStep;
+use super::lifecycle::{Begin, Event, StopReason, Unstarted};
 use super::origin::Stage;
 use super::output::{LineReader, last_lines};
 use super::processes::{self, Ask, Process};
@@ -233,10 +234,8 @@ fn launch(link: &Link, id: &str) -> Fallible<Follow> {
     let told = format!("Started {}{model} {place}", run.agent_label);
     let run_id = id.to_owned();
     link.ask(move |desk| {
-        desk.store.note(&run_id, |origin| origin.stage = Stage::Begun)?;
-        if let Err(error) = desk.store.write_proc(&run_id, &proc) {
-            complain(&run_id, "what is known of its process could not be kept", &error);
-        }
+        desk.store.write_proc(&run_id, &proc)?;
+        desk.store.note(&run_id, |origin| origin.stage = Stage::Begun).inspect_err(|_| drop(desk.store.remove_proc(&run_id)))?;
         desk.track(&run_id, pid, process, Some(proc), sender);
         if let Some(run) = desk.store.get_mut(&run_id) {
             run.status = RunStatus::Running;
@@ -304,7 +303,7 @@ fn reap(mut child: Child, orders: Sender<Order>) {
     let _ = thread::Builder::new().name("sakuban-reaper".into()).stack_size(128 * 1024).spawn(waiting);
 }
 
-pub(crate) fn follow_again(link: &Link, recovered: Recovered) -> Fallible<()> {
+pub(crate) fn follow_again(link: &Link, recovered: Recovered) -> Fallible<Option<Receiver<()>>> {
     let Recovered { run, proc, process, parser, paths, offsets } = recovered;
     let started = run.started_at.as_deref().and_then(clock::parse).unwrap_or_else(clock::now_ms);
     let spent = Duration::from_millis(u64::try_from(clock::now_ms() - started).unwrap_or(0));
@@ -328,8 +327,18 @@ pub(crate) fn follow_again(link: &Link, recovered: Recovered) -> Fallible<()> {
         orders,
     };
     let id = run.id;
-    link.look(move |desk| desk.track(&id, pid, process, proc, sender))?;
-    on_a_thread("sakuban-run", move || follow.go_carefully())
+    let collected = link.look(move |desk| {
+        let from = if process.is_some() { Begin::Running } else { Begin::Exited };
+        desk.track(&id, pid, process, proc, sender);
+        if from == Begin::Running {
+            desk.status(&id, "Sakuban restarted; following this run again", false);
+        }
+        drop(desk.begin(&id, from, false));
+        desk.landing_of(Flight::Collecting, &id)
+    })?;
+    (link.shared.step)(RunStep::FollowAgain);
+    on_a_thread("sakuban-run", move || follow.go_carefully())?;
+    Ok(collected)
 }
 
 impl Follow {
@@ -459,7 +468,7 @@ impl Follow {
         let id = self.id.clone();
         let _ = self.link.look(move |desk| {
             let check = match found {
-                Ok(Some(found)) => found.save(desk, &id),
+                Ok(Some(found)) => found.save(desk, &id) && desk.is_open(),
                 Ok(None) => false,
                 Err(error) => {
                     desk.abandon(&id, format!("This run could not be finalised: {error}"));

@@ -1,5 +1,6 @@
 mod at_once;
 mod bench;
+mod closing;
 mod commands;
 mod continuing;
 mod facade;

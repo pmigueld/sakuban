@@ -33,7 +33,7 @@ fn run(folder: &Folder, command: &[&str], minutes: f64) -> Started {
     let env = BTreeMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]);
     let options = ScriptOptions { config, cwd: folder.path().into(), env, log_file: folder.join("log.txt"), grace: Duration::from_millis(300) };
     let ((spawned, pid), (ended, done)) = (mpsc::channel(), mpsc::channel());
-    let handle = start_script(options, move |pid| spawned.send(pid).unwrap(), move |result| ended.send(result).unwrap());
+    let handle = start_script(options, move |pid| spawned.send(pid).map_err(|error| error.to_string()), move |result| ended.send(result).unwrap());
     Started { handle, pid, done }
 }
 

@@ -1,5 +1,10 @@
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+#[cfg(unix)]
+use std::sync::{Mutex, PoisonError};
+#[cfg(unix)]
+use std::{io, thread};
 
+use super::store::plain;
 #[cfg(unix)]
 use crate::process;
 
@@ -61,6 +66,69 @@ pub(crate) fn hand_down(command: &mut Command, pipe: &std::io::PipeReader) -> i3
 #[cfg(not(unix))]
 pub(crate) fn hand_down(_command: &mut Command, _pipe: &std::io::PipeReader) -> i32 {
     0
+}
+
+#[cfg(unix)]
+pub(crate) fn spawn_once_on_record(command: &mut Command, record: impl FnOnce(u32) -> Result<(), String> + Send) -> Result<Child, String> {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    let told = |error: io::Error| plain(&error);
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let (mut born, birth) = io::pipe().map_err(told)?;
+    let (word, mut go) = io::pipe().map_err(told)?;
+    let (tell, own_go, wait) = (birth.as_raw_fd(), go.as_raw_fd(), word.as_raw_fd());
+    unsafe {
+        command.pre_exec(move || {
+            let pid = libc::getpid().to_ne_bytes();
+            let mut byte = 0_u8;
+            libc::close(own_go);
+            if libc::write(tell, pid.as_ptr().cast(), pid.len()) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            libc::close(tell);
+            loop {
+                match libc::read(wait, (&raw mut byte).cast(), 1) {
+                    1 => return Ok(()),
+                    0 => return Err(io::Error::from_raw_os_error(libc::ECANCELED)),
+                    _ if io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) => {}
+                    _ => return Err(io::Error::last_os_error()),
+                }
+            }
+        });
+    }
+    thread::scope(|scope| {
+        let recording = scope.spawn(move || {
+            let mut pid = [0; size_of::<libc::pid_t>()];
+            if born.read_exact(&mut pid).is_err() {
+                return Ok(());
+            }
+            record(u32::try_from(libc::pid_t::from_ne_bytes(pid)).unwrap_or_default())?;
+            go.write_all(b"g").map_err(|error| plain(&error))
+        });
+        let spawned = command.spawn();
+        drop(birth);
+        let recorded = recording.join().unwrap_or_else(|_| Err("Sakuban made a mistake".into()));
+        match (recorded, spawned) {
+            (Ok(()), spawned) => spawned.map_err(told),
+            (Err(why), spawned) => {
+                if let Ok(mut child) = spawned {
+                    ask_group(child.id(), Ask::Kill);
+                    let _ = child.wait();
+                }
+                Err(why)
+            }
+        }
+    })
+}
+
+#[cfg(not(unix))]
+pub(crate) fn spawn_once_on_record(command: &mut Command, record: impl FnOnce(u32) -> Result<(), String> + Send) -> Result<Child, String> {
+    let mut child = command.spawn().map_err(|error| plain(&error))?;
+    record(child.id()).inspect_err(|_| drop(child.kill())).map(|()| child)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

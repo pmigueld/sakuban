@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use sakuban_core::ScriptResult;
 
-use super::desk::{Landing, Link, complain};
+use super::desk::{Landing, Link};
 use super::lifecycle::Event;
 use super::scripts::{ScriptHandle, ScriptOptions, start_script};
 use super::store::{ScriptKind, ScriptProcInfo};
@@ -36,10 +36,7 @@ pub fn start(link: &Link, id: &str, kind: ScriptKind, config: ScriptConfig, cwd:
         let (link, id) = (link.clone(), id.to_owned());
         move |pid| {
             let info = ScriptProcInfo { kind, pid, start_time: processes::start_time(pid, true) };
-            let run = id.clone();
-            if let Err(error) = link.ask(move |desk| desk.store.write_script_proc(&run, &info)) {
-                complain(&id, "what is known of its command could not be kept", &error);
-            }
+            link.ask(move |desk| desk.store.write_script_proc(&id, &info)).map_err(|error| error.to_string())
         }
     };
     let (link, id) = (link.clone(), id.to_owned());

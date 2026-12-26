@@ -157,6 +157,14 @@ impl Lifecycle {
         matches!(self.phase, Phase::Running | Phase::Stopping(..))
     }
 
+    pub const fn is_stopping(&self) -> bool {
+        matches!(self.phase, Phase::Stopping(..) | Phase::Starting(Work::Cancelling))
+    }
+
+    pub const fn was_killed(&self) -> bool {
+        matches!(self.phase, Phase::Stopping(_, Stopping::Killed))
+    }
+
     pub const fn holds_slot(&self) -> bool {
         self.is_followed() || matches!(self.phase, Phase::SettingUp(_) | Phase::Starting(_) | Phase::Finishing(Ending::AgentEnded(_)) | Phase::Checking(_))
     }

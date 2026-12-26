@@ -170,7 +170,11 @@ impl ScriptHandle {
     }
 }
 
-pub fn start_script(options: ScriptOptions, on_spawn: impl FnOnce(u32) + Send + 'static, on_done: impl FnOnce(ScriptResult) + Send + 'static) -> ScriptHandle {
+pub fn start_script(
+    options: ScriptOptions,
+    on_spawn: impl FnOnce(u32) -> Result<(), String> + Send + 'static,
+    on_done: impl FnOnce(ScriptResult) + Send + 'static,
+) -> ScriptHandle {
     let started = ScriptResult {
         command: without_credentials(&options.config.command),
         started_at: clock::now(),
@@ -185,10 +189,9 @@ pub fn start_script(options: ScriptOptions, on_spawn: impl FnOnce(u32) + Send + 
     let (handle, sender) = (ScriptHandle { started: started.clone(), orders: orders.clone() }, orders);
     thread::spawn(move || {
         let (mut phase, mut offset) = (Phase::Starting { stop: None }, 0);
-        let first = match spawn(&options, &mut offset) {
+        let first = match spawn(&options, &mut offset, on_spawn) {
             Ok(mut child) => {
                 let pid = child.id();
-                on_spawn(pid);
                 thread::spawn(move || {
                     let exit = child.wait().map_or(Exit { code: None, signal: None }, |status| {
                         let (code, signal) = outcome(&status);
@@ -264,7 +267,7 @@ pub fn minutes(minutes: f64) -> Duration {
     Duration::try_from_secs_f64(minutes * 60.0).unwrap_or(Duration::MAX)
 }
 
-fn spawn(options: &ScriptOptions, offset: &mut u64) -> Result<Child, String> {
+fn spawn(options: &ScriptOptions, offset: &mut u64, on_spawn: impl FnOnce(u32) -> Result<(), String> + Send) -> Result<Child, String> {
     let told = |error: std::io::Error| plain(&error);
     let mut log = files::append(&options.log_file).map_err(told)?;
     log.write_all(format!("$ {}\n", without_credentials(&options.config.command).join(" ")).as_bytes()).map_err(told)?;
@@ -274,7 +277,8 @@ fn spawn(options: &ScriptOptions, offset: &mut u64) -> Result<Child, String> {
     command.args(args).current_dir(&options.cwd).env_clear().envs(&options.env);
     command.stdin(Stdio::null()).stdout(log.try_clone().map_err(told)?).stderr(log);
     processes::detach(&mut command);
-    command.spawn().map_err(|error| format!("{program}: {}", plain(&error)))
+    let on_record = |pid| on_spawn(pid).map_err(|error| format!("its process could not be put on record: {error}"));
+    processes::spawn_once_on_record(&mut command, on_record).map_err(|error| format!("{program}: {error}"))
 }
 
 fn output_tail(file: &Path, offset: u64) -> String {

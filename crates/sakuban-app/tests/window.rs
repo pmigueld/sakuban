@@ -10,7 +10,8 @@ fn place() -> WindowPlacement {
 #[test]
 fn the_window_comes_back_where_it_was() {
     let back = place_from(&place_text(&place()).unwrap()).unwrap();
-    assert_eq!((back.position, back.content_position, back.content_size, back.scale, back.maximized), ((10, 20), (10, 48), (900, 700), 2.0, false));
+    let given_to_rune = if cfg!(target_os = "macos") { (10, 48) } else { (10, 20) };
+    assert_eq!((back.position, back.content_position, back.content_size, back.scale, back.maximized), (given_to_rune, (10, 48), (900, 700), 2.0, false));
 }
 
 #[test]

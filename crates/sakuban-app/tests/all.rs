@@ -8,6 +8,7 @@ mod login;
 mod pictures;
 mod preferences;
 mod recent;
+mod running;
 mod support;
 mod window;
 mod workers;

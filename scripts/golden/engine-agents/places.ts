@@ -94,7 +94,7 @@ const SETUP = [
   `git worktree add -q -b ${BRANCH} ../tree HEAD`,
 ].join('\n');
 
-const LINKED = ['git', 'sh', 'cat', 'rm', 'rmdir', 'mkdir', 'sed', 'touch'];
+const LINKED = ['git', 'sh', 'cat', 'rm', 'rmdir', 'mkdir', 'sed', 'touch', 'find', 'basename'];
 
 type Step =
   | 'make' | 'collect' | 'exists' | 'stop' | 'remove'
@@ -173,9 +173,11 @@ const SCENARIOS: Scenario[] = [
   { name: 'the volume cannot be asked after', steps: ['make', { rules: { docker: refuses('"volume inspect"*', 'Cannot connect to the Docker daemon') } }, 'exists', { prepare: '' }, 'collect', 'remove'] },
   { name: 'the volume cannot be asked after and nothing is said', steps: ['make', { rules: { docker: silent('"volume inspect"*') } }, { prepare: '' }, 'remove'] },
   { name: 'the volume holds no clone', steps: ['make', { shell: `rm -rf ${IN_VOLUME}` }, { prepare: '' }, 'exists'] },
-  { name: 'the volume holds other work', steps: ['make', { shell: `cd docker/volumes/${NAME}; rm -rf repo; git init -q repo; cd repo; git commit -q --allow-empty -m other` }, { prepare: '' }, 'exists'] },
-  { name: 'the agent moved to another branch', steps: ['make', { shell: `cd ${IN_VOLUME}; git checkout -q -b elsewhere; git commit -q --allow-empty -m moved` }, { prepare: '' }, 'collect'] },
+  { name: 'the volume holds other work', steps: ['make', { shell: `cd docker/volumes/${NAME}; rm -rf repo; git init -q repo; cd repo; git -c user.name=Agent -c user.email=agent@example.com commit -q --allow-empty -m other` }, { prepare: '' }, 'exists'] },
+  { name: 'the agent moved to another branch', steps: ['make', { shell: `cd ${IN_VOLUME}; git checkout -q -b elsewhere; git -c user.name=Agent -c user.email=agent@example.com commit -q --allow-empty -m moved` }, { prepare: '' }, 'collect'] },
   { name: 'the run has no base commit', run: { baseCommit: null }, steps: ['make', { prepare: '' }] },
+  { name: 'the base commit is cut short', run: { baseCommit: 'abcdef1' }, steps: ['make', { prepare: '' }] },
+  { name: 'the worktree is recorded as removed and is there', run: { worktreeRemoved: true }, steps: ['make', { shell: WORK_IN(IN_VOLUME) }, 'collect'] },
   { name: 'the base commit is no commit', run: { baseCommit: '--help' }, steps: ['make', { prepare: '' }] },
   { name: 'the container does not start', steps: ['make', { rules: { docker: refuses('"run --detach"*', 'port is taken') } }, { prepare: '' }] },
   { name: 'the volume cannot be read', steps: ['make', { rules: { docker: refuses('exec*', 'git: not found', 127) } }, { prepare: '' }] },
@@ -213,6 +215,10 @@ const SCENARIOS: Scenario[] = [
   { ...BOX, name: 'a driver that cannot be turned off when the copy is made', shell: "git config --global 'filter.a=b.smudge' cat", steps: ['make'] },
   { ...BOX, name: 'the sandbox cannot be made', rules: { sbx: refuses('create*', 'sign in first') }, steps: ['make', 'exists', { rules: {} }, 'make'] },
   { ...BOX, name: 'the sandbox branch is not there', run: { branch: 'nowhere' }, steps: ['make'] },
+  {
+    ...BOX, name: 'an older copy is in the way', rules: { sbx: refuses('create*', 'sign in first') },
+    steps: ['make', { shell: `for folder in home/*/*; do mkdir -p "$folder/${NAME}.stage"; touch "$folder/${NAME}.stage/left"; done` }, { rules: {} }, 'make'],
+  },
   { ...BOX, name: 'the sandbox does not start', steps: ['make', { rules: { sbx: silent('run*') } }, { prepare: '' }, 'collect'] },
   { ...BOX, name: 'what was left in the sandbox cannot be committed', steps: ['make', { rules: { sbx: rule('exec*', long) } }, 'collect'] },
   { ...BOX, name: 'the sandbox cannot be stopped before', steps: ['make', { rules: { sbx: refuses('stop*', 'busy') } }, 'stop', 'collect'] },
@@ -262,6 +268,9 @@ const END = [
   `git log --all --format='%H %an <%ae> | %cn <%ce> | %B'`,
   `off=$(for name in evil proc; do for value in smudge= clean= process= required=false; do printf ' -c filter.%s.%s' $name $value; done; done)`,
   'if [ -d ../tree ]; then git -C ../tree log -1 --format=%H; git -C ../tree $off status --porcelain; fi',
+  'if [ -e .git/FETCH_HEAD ]; then echo a fetch head was written; fi',
+  `find ../home -type d '(' -name pi-sessions -o -name '*.pi' ')' -perm 700 -exec basename {} ';' | sed 's/^/private /'`,
+  `find ../home -path '*.stage/left' -exec basename {} ';'`,
 ].join('\n');
 
 function play(scenario: Scenario) {

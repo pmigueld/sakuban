@@ -1,3 +1,4 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use rune::{Color, Curve, Easing, El, Icon, Key, KeyEvent, PointerEvent, ScrollSpec, Shadow, TextEdit, TextStyle, Transition, Tx, col, el, icon, row, text};
@@ -413,7 +414,7 @@ pub struct Palette<'a> {
 }
 
 pub fn start_palette(state: &mut AppState) {
-    state.kit_ui.highlighted = 0;
+    state.kit_ui.highlighted = None;
 }
 
 pub fn palette(
@@ -428,7 +429,8 @@ pub fn palette(
     let Palette { key: name, label, placeholder, empty, query, results } = palette;
     let keys: Rc<[String]> = results.iter().flat_map(|(_, found)| found).map(|found| format!("{name}-{}", found.key)).collect();
     let count = keys.len();
-    let highlighted = state.kit_ui.highlighted.min(count.saturating_sub(1));
+    let listed = listing(&keys);
+    let highlighted = state.kit_ui.highlighted.filter(|(list, _)| *list == listed).map_or(0, |(_, at)| at);
     let on_close: Act = Rc::new(on_close);
     let list_key = format!("{name}-list");
     let chosen = results.iter().flat_map(|(_, found)| found).nth(highlighted).map(|found| Rc::clone(&found.act));
@@ -438,12 +440,11 @@ pub fn palette(
         .font(TextStyle { size: 14.0, ..look.text.ui })
         .autofocus()
         .placeholder(placeholder)
-        .on_change(|state, _| state.kit_ui.highlighted = 0)
         .on_key({
             let keys = Rc::clone(&keys);
             move |state, event, tx| match event.key {
-                Key::Down => step(state, &keys, 1, tx),
-                Key::Up => step(state, &keys, count.saturating_sub(1), tx),
+                Key::Down => step(state, (listed, highlighted + 1), &keys, tx),
+                Key::Up => step(state, (listed, highlighted + count.saturating_sub(1)), &keys, tx),
                 Key::Enter => {
                     if let Some(act) = &chosen {
                         close(state, tx);
@@ -477,7 +478,7 @@ pub fn palette(
             list = list.child(super::label(look, section).px(10.4).pt(6.0).pb(3.0));
         }
         for found in found {
-            list = list.child(option(look, &keys[at], found, (at, count), at == highlighted, Rc::clone(&on_close)));
+            list = list.child(option(look, &keys[at], found, (at, count), (listed, at == highlighted), Rc::clone(&on_close)));
             at += 1;
         }
     }
@@ -490,7 +491,7 @@ pub fn palette(
     modal(look, name, panel, true, on_close)
 }
 
-fn option(look: &Look, key: &str, found: Found, (at, count): (usize, usize), on: bool, on_close: Act) -> El {
+fn option(look: &Look, key: &str, found: Found, (at, count): (usize, usize), (listed, on): (u64, bool), on_close: Act) -> El {
     let c = &look.color;
     let Found { label, detail, beneath, tag, icon: glyph, act, .. } = found;
     let under = beneath.as_ref().map(|beneath| match beneath {
@@ -523,10 +524,10 @@ fn option(look: &Look, key: &str, found: Found, (at, count): (usize, usize), on:
         .radius(look.radius.control)
         .fill(if on { c.quiet_hover } else { Color::TRANSPARENT })
         .on_pointer_move_local(move |state: &mut AppState, _: PointerEvent, tx: &mut Tx| {
-            if state.kit_ui.highlighted == at {
+            if on {
                 tx.live_only();
             }
-            state.kit_ui.highlighted = at;
+            state.kit_ui.highlighted = Some((listed, at));
         })
         .on_press(move |state: &mut AppState, tx: &mut Tx| {
             on_close(state, tx);
@@ -538,10 +539,17 @@ fn option(look: &Look, key: &str, found: Found, (at, count): (usize, usize), on:
         .children(tag.map(|tag| super::label(look, tag).a11y_hidden()))
 }
 
-fn step(state: &mut AppState, keys: &[String], by: usize, tx: &mut Tx) -> bool {
+fn listing(keys: &[String]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    keys.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn step(state: &mut AppState, (listed, to): (u64, usize), keys: &[String], tx: &mut Tx) -> bool {
     if !keys.is_empty() {
-        state.kit_ui.highlighted = (state.kit_ui.highlighted + by) % keys.len();
-        tx.scroll_into_view(keys[state.kit_ui.highlighted].clone());
+        let at = to % keys.len();
+        state.kit_ui.highlighted = Some((listed, at));
+        tx.scroll_into_view(keys[at].clone());
     }
     true
 }

@@ -81,9 +81,9 @@ fn typing_and_moving_in_large_documents() {
     }
 }
 #[test]
-fn ten_thousand_children_reuse_marks() {
+fn ten_thousand_children_reuse_marks_and_alignment() {
     let files = [("01-large.md".to_owned(), chapter(10000, 1))];
-    for layout in [Layout::Page] {
+    for layout in [Layout::Columns, Layout::Page] {
         let mut w = window(&files, layout);
         w.act(|s, t| {
             s.margin_open = false;
@@ -91,7 +91,7 @@ fn ten_thousand_children_reuse_marks() {
             store::start_editing(s, t, "01-large#large")
         });
         w.rest();
-        let work = |w: &Window| w.app.state.document_ui.mark_builds.get();
+        let work = |w: &Window| (w.app.state.document_ui.mark_builds.get(), w.app.state.columns_ui.work().goals);
         let before = work(&w);
         for _ in 0..3 {
             w.app.key(KeyEvent::from(Key::Text("x".into())));

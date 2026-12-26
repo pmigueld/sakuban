@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use crate::runs::clock::random_bytes;
@@ -168,17 +168,14 @@ impl Folder {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Way {
-    Rename,
-    Link,
-    Copy,
+fn publication(result: io::Result<()>) -> io::Result<()> {
+    result.map_err(|e| {
+        if is_unsupported(&e) { io::Error::new(ErrorKind::Unsupported, "This disk does not support safe exclusive rename. Nothing was moved.") } else { e }
+    })
 }
 
-const WAYS: [Way; 3] = [Way::Rename, Way::Link, Way::Copy];
-
 pub(crate) fn rename_to_free_name(from: &Path, to: &Path) -> io::Result<()> {
-    WAYS.into_iter().map(|way| way.go(from, to)).find(|done| !done.as_ref().is_err_and(is_unsupported)).unwrap_or_else(|| Err(ErrorKind::Unsupported.into()))
+    publication(rename_exclusively(from, to))
 }
 
 fn is_unsupported(error: &io::Error) -> bool {
@@ -189,41 +186,6 @@ fn is_unsupported(error: &io::Error) -> bool {
     error.kind() == ErrorKind::Unsupported
 }
 
-impl Way {
-    fn go(self, from: &Path, to: &Path) -> io::Result<()> {
-        match self {
-            Self::Rename => rename_exclusively(from, to),
-            Self::Link => {
-                fs::hard_link(from, to)?;
-                if is_same_file(from, to) { leave(from, to) } else { Ok(()) }
-            }
-            Self::Copy => {
-                let text = fs::read(from)?;
-                let permissions = plain_permissions(&fs::metadata(from)?);
-                let mut copy = File::options().write(true).create_new(true).open(to)?;
-                let copied = copy.write_all(&text).and_then(|()| fs::set_permissions(to, permissions)).and_then(|()| fs::read(from));
-                match copied {
-                    Ok(now) if now == text => leave(from, to),
-                    Ok(_) => undone(to, io::Error::other("it changed while it was renamed")),
-                    Err(error) => undone(to, error),
-                }
-            }
-        }
-    }
-}
-
-fn leave(from: &Path, to: &Path) -> io::Result<()> {
-    match fs::remove_file(from) {
-        Err(error) if error.kind() != ErrorKind::NotFound => undone(to, error),
-        _ => Ok(()),
-    }
-}
-
-fn undone(made: &Path, error: io::Error) -> io::Result<()> {
-    let _ = fs::remove_file(made);
-    Err(error)
-}
-
 #[cfg(unix)]
 fn rename_exclusively(from: &Path, to: &Path) -> io::Result<()> {
     at::rename_exclusively((libc::AT_FDCWD, &at::name(from.as_os_str())?), (libc::AT_FDCWD, &at::name(to.as_os_str())?))
@@ -232,18 +194,6 @@ fn rename_exclusively(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(not(unix))]
 fn rename_exclusively(_from: &Path, _to: &Path) -> io::Result<()> {
     Err(ErrorKind::Unsupported.into())
-}
-
-#[cfg(unix)]
-fn is_same_file(one: &Path, other: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let identity = |path: &Path| fs::symlink_metadata(path).ok().map(|info| (info.dev(), info.ino()));
-    identity(one).is_some_and(|one| Some(one) == identity(other))
-}
-
-#[cfg(not(unix))]
-fn is_same_file(one: &Path, other: &Path) -> bool {
-    fs::read(one).ok() == fs::read(other).ok()
 }
 
 #[cfg(test)]
@@ -263,63 +213,41 @@ mod tests {
         names
     }
 
-    fn go(way: Option<Way>, from: &Path, to: &Path) -> io::Result<()> {
-        way.map_or_else(|| rename_to_free_name(from, to), |way| way.go(from, to))
-    }
-
-    fn with_every_way(test: impl Fn(Option<Way>, &Path)) {
-        in_a_folder(|folder| test(None, folder));
-        for way in WAYS {
-            in_a_folder(|folder| {
-                let (from, to) = (folder.join("probe"), folder.join("probed"));
-                fs::write(&from, "").unwrap();
-                if way.go(&from, &to).is_err_and(|error| is_unsupported(&error)) {
-                    return;
-                }
-                fs::remove_file(to).unwrap();
-                test(Some(way), folder);
-            });
-        }
-    }
-
     #[test]
     fn whatever_the_file_system_can_do_a_text_moves_to_a_free_name_and_never_over_another() {
-        with_every_way(|way, folder| {
+        in_a_folder(|folder| {
             let (from, to, taken) = (folder.join("from"), folder.join("to"), folder.join("taken"));
             fs::write(&from, "mine").unwrap();
             fs::write(&taken, "theirs").unwrap();
-            assert_eq!(go(way, &from, &taken).unwrap_err().kind(), ErrorKind::AlreadyExists, "{way:?}");
+            assert_eq!(rename_to_free_name(&from, &taken).unwrap_err().kind(), ErrorKind::AlreadyExists);
             assert_eq!((fs::read_to_string(&from).unwrap().as_str(), fs::read_to_string(&taken).unwrap().as_str()), ("mine", "theirs"));
-            go(way, &from, &to).unwrap();
-            assert_eq!((names(folder), fs::read_to_string(&to).unwrap().as_str()), (vec!["taken".to_owned(), "to".to_owned()], "mine"), "{way:?}");
-            assert_eq!(go(way, &from, &to).unwrap_err().kind(), ErrorKind::NotFound, "{way:?}");
+            rename_to_free_name(&from, &to).unwrap();
+            assert_eq!((names(folder), fs::read_to_string(&to).unwrap().as_str()), (vec!["taken".to_owned(), "to".to_owned()], "mine"));
+            assert_eq!(rename_to_free_name(&from, &to).unwrap_err().kind(), ErrorKind::NotFound);
         });
     }
 
     #[test]
     fn of_many_that_move_to_one_name_one_arrives_and_the_others_stay() {
-        with_every_way(|way, folder| {
+        in_a_folder(|folder| {
             let arrived = std::thread::scope(|scope| {
                 let movers: Vec<_> = (0..8)
                     .map(|mover| {
                         let from = folder.join(format!("from-{mover}"));
                         fs::write(&from, mover.to_string()).unwrap();
-                        scope.spawn(move || go(way, &from, &folder.join("to")).is_ok())
+                        scope.spawn(move || rename_to_free_name(&from, &folder.join("to")).is_ok())
                     })
                     .collect();
                 movers.into_iter().map(|mover| mover.join().unwrap()).filter(|arrived| *arrived).count()
             });
-            assert_eq!((arrived, names(folder).len()), (1, 8), "{way:?}");
+            assert_eq!((arrived, names(folder).len()), (1, 8));
         });
     }
 
     #[test]
-    fn only_a_refusal_of_the_way_itself_leads_to_the_next() {
-        assert!(!is_unsupported(&ErrorKind::AlreadyExists.into()) && !is_unsupported(&ErrorKind::PermissionDenied.into()));
-        assert!(is_unsupported(&ErrorKind::Unsupported.into()));
-        #[cfg(unix)]
-        for (code, unsupported) in [(libc::ENOTSUP, true), (libc::EINVAL, true), (libc::ENOSYS, true), (libc::EEXIST, false), (libc::EACCES, false)] {
-            assert_eq!(is_unsupported(&io::Error::from_raw_os_error(code)), unsupported);
-        }
+    fn unsupported_exclusive_rename_refuses_instead_of_copying() {
+        let err = publication(Err(ErrorKind::Unsupported.into())).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported);
+        assert!(err.to_string().contains("Nothing was moved"));
     }
 }

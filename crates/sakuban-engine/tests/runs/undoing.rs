@@ -94,20 +94,171 @@ fn a_check_that_changed_nothing_sets_nothing_aside() {
     assert_eq!(set_aside(&bench), Vec::<String>::new());
 }
 
+fn sh(folder: &Path, script: &str) {
+    assert!(std::process::Command::new("/bin/sh").args(["-c", script]).current_dir(folder).status().unwrap().success(), "{script}");
+}
+
+fn told(runs: &Runs, id: &str) -> String {
+    runs.log(id).iter().map(|event| event.text.as_str()).collect::<Vec<_>>().join("\n")
+}
+
+fn assert_nothing_undone(bench: &Bench, id: &str, worktree: &Path, what: &str) -> String {
+    let runs = bench.engine();
+    let why = runs.now(id).check.unwrap().error.unwrap();
+    assert!(why.contains(what) && why.contains("nothing was undone") && !told(&runs, id).contains("is kept as"), "{why}");
+    assert!(worktree.join("junk.txt").exists());
+    assert_eq!(set_aside(bench), Vec::<String>::new());
+    why
+}
+
 #[test]
-fn nothing_is_undone_after_a_crash_when_not_everything_can_be_kept() {
-    let commit = "git add -A && git -c user.name=C -c user.email=c@example.com commit -q -m own";
-    for (inside, outside) in [("true", "true"), (commit, "true"), (commit, "git add own 2>/dev/null && git commit -q -m link")] {
+fn nothing_is_undone_when_git_cannot_take_an_edit() {
+    for how in ["safecrlf", "filter", "unreadable"] {
         let (bench, id, worktree) = died_during_a_check("echo x > junk.txt");
-        fs::create_dir(worktree.join("own")).unwrap();
-        write(&worktree.join("own/work.txt"), "by the author\n");
-        let made = std::process::Command::new("/bin/sh").args(["-c", &format!("git init -q && {inside}")]).current_dir(worktree.join("own")).status();
-        assert!(made.unwrap().success());
-        assert!(std::process::Command::new("/bin/sh").args(["-c", outside]).current_dir(&worktree).status().unwrap().success());
+        let (file, text) = (worktree.join("src/app.txt"), if how == "safecrlf" { "an hour of work\r\n" } else { "an hour of work\n" });
+        match how {
+            "safecrlf" => sh(&bench.root, "git config core.autocrlf input; git config core.safecrlf true"),
+            "filter" => {
+                write(&worktree.join(".gitattributes"), "*.txt filter=locked\n");
+                sh(&bench.root, "git config filter.locked.clean false; git config filter.locked.required true");
+            }
+            _ => {}
+        }
+        write(&file, text);
+        if how == "unreadable" {
+            sh(&worktree, "chmod 000 src/app.txt");
+        }
+        assert_nothing_undone(&bench, &id, &worktree, if how == "filter" { "locked" } else { "src/app.txt" });
+        sh(&worktree, "chmod 644 src/app.txt");
+        assert_eq!(fs::read_to_string(file).unwrap(), text, "{how}");
+    }
+}
+
+#[test]
+fn nothing_is_undone_while_git_is_locked_and_the_branch_keeps_its_commits() {
+    for detached in [false, true] {
+        let (bench, id, worktree) = died_during_a_check("echo x > junk.txt");
+        sh(&worktree, "git commit -q --allow-empty -m Own");
+        if detached {
+            sh(&worktree, "git checkout -q --detach HEAD~1");
+        }
+        let at = |worktree: &Path| {
+            (
+                git(worktree, &["rev-parse", "HEAD"]),
+                git(worktree, &["rev-parse", "--abbrev-ref", "HEAD"]),
+                git(worktree, &["for-each-ref", "--format=%(subject)", "refs/heads/sakuban"]),
+            )
+        };
+        let before = at(&worktree);
+        write(&PathBuf::from(git(&worktree, &["rev-parse", "--absolute-git-dir"])).join("index.lock"), "");
         let runs = bench.engine();
         let why = runs.now(&id).check.unwrap().error.unwrap();
-        assert!(why.contains("own") && why.contains("repository of its own") && why.contains("nothing was undone"), "{why}");
-        assert_eq!(fs::read_to_string(worktree.join("own/work.txt")).unwrap(), "by the author\n");
-        assert!(worktree.join("junk.txt").exists());
+        assert!(why.contains("index.lock") && why.contains("nothing was undone") && why.contains(&the_only_one(&bench, &runs, &id)), "{why}");
+        assert_eq!(at(&worktree), before);
+        assert!(worktree.join("junk.txt").exists() && before.2 == "Own");
     }
+}
+
+#[test]
+fn what_is_ignored_only_by_the_rules_of_today_stays_where_it_is() {
+    for commit in ["true", "git add .gitignore; git commit -q -m Rules"] {
+        let (bench, id, worktree) = died_during_a_check("echo x > junk.txt");
+        write(&worktree.join(".env"), "KEY=typed by hand\n");
+        write(&worktree.join("notes-local/plan.md"), "an hour of notes\n");
+        sh(&worktree, &format!("printf '.env\\nnotes-local/\\n' >> .gitignore; {commit}"));
+        let runs = bench.engine();
+        assert_eq!(runs.now(&id).check.unwrap().error.as_deref(), Some("Sakuban stopped while it was running"));
+        assert_eq!(fs::read_to_string(worktree.join(".env")).unwrap(), "KEY=typed by hand\n");
+        assert_eq!(fs::read_to_string(worktree.join("notes-local/plan.md")).unwrap(), "an hour of notes\n");
+        assert_eq!(git(&worktree, &["status", "--porcelain", "-uall"]), "?? .env\n?? notes-local/plan.md");
+        let kept = the_only_one(&bench, &runs, &id);
+        assert!(bench.git(&["show", &format!("{kept}:.gitignore")]).contains("notes-local/"));
+        let log = told(&runs, &id);
+        assert!(log.contains(".env, notes-local/plan.md were left"), "{log}");
+    }
+}
+
+#[test]
+fn a_file_that_is_no_longer_tracked_is_kept_before_the_old_one_comes_back() {
+    let (bench, id, worktree) = died_during_a_check("true");
+    sh(&worktree, "git rm -q --cached src/app.txt; echo src/app.txt >> .gitignore; git add .gitignore; git commit -q -m Untracked; echo mine > src/app.txt");
+    let runs = bench.engine();
+    let kept = the_only_one(&bench, &runs, &id);
+    assert_eq!(bench.git(&["show", &format!("{kept}:src/app.txt")]), "mine");
+    assert_eq!(fs::read_to_string(worktree.join("src/app.txt")).unwrap(), "app\n");
+}
+
+#[test]
+fn an_ignored_folder_in_the_place_of_a_file_is_not_replaced_by_it() {
+    let (bench, id, worktree) = died_during_a_check("true");
+    sh(&worktree, "echo cache >> .gitignore; rm src/app.txt; mkdir src/app.txt; echo mine > src/app.txt/cache");
+    let runs = bench.engine();
+    assert_eq!(fs::read_to_string(worktree.join("src/app.txt/cache")).unwrap(), "mine\n");
+    assert!(told(&runs, &id).contains("src/app.txt"), "{}", told(&runs, &id));
+}
+
+#[test]
+fn an_edit_in_a_submodule_is_left_alone() {
+    let update = "git -c protocol.file.allow=always submodule --quiet update --init";
+    let bench = Bench::scripts(json!({ "setup": shell(update), "check": shell(&format!("echo x > junk.txt; {WAIT_FOR_GO}")) }));
+    let lib = bench.home.join("lib-origin");
+    fs::create_dir_all(&lib).unwrap();
+    sh(&lib, "git init -q; echo lib > lib.txt; git add -A; git -c user.name=C -c user.email=c@example.com commit -q -m lib");
+    let url = format!("file://{}", lib.display());
+    bench.git(&["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", &url, "lib"]);
+    bench.git(&["commit", "-q", "-m", "A submodule"]);
+    bench.git(&["config", "submodule.recurse", "true"]);
+    let mut host = Host::start(&bench, 1, "ok");
+    let id = host.runs[0].clone();
+    wait_until("the check to run", || bench.log.join("ready").exists());
+    host.kill();
+    let worktree = PathBuf::from(read_json(&bench.record(&id)).unwrap()["worktreePath"].as_str().unwrap());
+    write(&worktree.join("lib/lib.txt"), "an hour of work\n");
+    let runs = bench.engine();
+    the_only_one(&bench, &runs, &id);
+    assert_eq!(fs::read_to_string(worktree.join("lib/lib.txt")).unwrap(), "an hour of work\n");
+    assert!(!worktree.join("junk.txt").exists());
+}
+
+const COMMIT: &str = "git add -A && git -c user.name=C -c user.email=c@example.com commit -q -m own";
+
+fn with_a_repository(inside: &str) -> (Bench, String, PathBuf) {
+    let (bench, id, worktree) = died_during_a_check("echo x > junk.txt");
+    write(&worktree.join("own/work.txt"), "by the author\n");
+    sh(&worktree.join("own"), &format!("git init -q && {inside}"));
+    (bench, id, worktree)
+}
+
+#[test]
+fn a_repository_that_holds_more_than_its_commits_keeps_everything_as_it_is() {
+    let ignored = format!("echo cache > .gitignore && {COMMIT} && echo mine > cache");
+    let stashed = format!("{COMMIT} && echo more >> work.txt && git -c user.name=C -c user.email=c@example.com stash -q && echo by the author > work.txt");
+    for inside in ["true", &format!("{COMMIT} && echo new > new.txt"), &ignored, &stashed] {
+        let (bench, id, worktree) = with_a_repository(inside);
+        let why = assert_nothing_undone(&bench, &id, &worktree, "own");
+        assert!(why.contains("repository of its own"), "{why}");
+        assert_eq!(fs::read_to_string(worktree.join("own/work.txt")).unwrap(), "by the author\n");
+    }
+}
+
+#[test]
+fn a_repository_whose_commits_hold_all_of_it_is_kept_by_them() {
+    for outside in ["true", "git add own 2>/dev/null && git commit -q -m link"] {
+        let (bench, id, worktree) = with_a_repository(&format!("{COMMIT} && git branch other"));
+        sh(&worktree, outside);
+        let head = git(&worktree.join("own"), &["rev-parse", "HEAD"]);
+        let runs = bench.engine();
+        assert_eq!(runs.now(&id).check.unwrap().error.as_deref(), Some("Sakuban stopped while it was running"));
+        assert!(!worktree.join("own").exists() && !worktree.join("junk.txt").exists());
+        assert_eq!(git(&worktree, &["status", "--porcelain"]), "");
+        assert_eq!(bench.git(&["show", &format!("{head}:work.txt")]), "by the author");
+        let holding = bench.git(&["for-each-ref", "--format=%(refname)", "--contains", &head]);
+        assert!(holding.lines().count() >= 2 && holding.lines().all(|name| name.starts_with(&format!("refs/sakuban/undone/{id}/"))), "{holding}");
+        assert_eq!(bench.git(&["ls-tree", "--object-only", &kept_files(&bench, &id), "own"]), head);
+    }
+}
+
+fn kept_files(bench: &Bench, id: &str) -> String {
+    let prefix = format!("refs/sakuban/undone/{id}/");
+    set_aside(bench).into_iter().find(|name| name.strip_prefix(&prefix).is_some_and(|rest| !rest.contains('/'))).unwrap()
 }

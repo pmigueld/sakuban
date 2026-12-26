@@ -7,14 +7,14 @@ use sakuban_core::ApiError;
 use super::guarded::Git;
 use super::origin::Origin;
 use super::store::plain;
-use super::unsaved::{Kept, Left, as_a_commit, named, repositories_in, save, unsaved_in};
-use super::work::{Checked, checked_out_at, real};
+use super::undone::{Back, Undone};
+use super::unsaved::{Kept, Left, named, repositories_in, save, unsaved_in};
+use super::work::{checked_out_at, real};
 use crate::git::{RepoPaths, answer, git_is_missing, with_repo_lock};
 use crate::{Fallible, failed};
 
 const LOOK: [&str; 7] = ["rev-parse", "--show-toplevel", "--git-common-dir", "--absolute-git-dir", "HEAD^{commit}", "--symbolic-full-name", "HEAD"];
 const LOCAL: &str = "refs/heads/";
-const UNDONE_SHOWN: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Head {
@@ -32,11 +32,6 @@ struct Seen {
     common: PathBuf,
     registered: PathBuf,
     head: Head,
-}
-
-pub(crate) struct Aside {
-    pub name: String,
-    pub has_commits: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,46 +318,23 @@ impl<'a> Checkout<'a> {
         Err(mismatch(format!("the branch {} was moved to {short} from somewhere else, so nothing was undone", self.origin.branch)))
     }
 
-    fn put_head_back(&self, git: &Git, head: &Head, from: &str) -> Fallible<()> {
+    fn require_undoable(&self, git: &Git, head: &Head, from: &str) -> Fallible<()> {
         let name = format!("{LOCAL}{}", self.origin.branch);
-        let is_behind = |at: &str| git.holds(&["merge-base", "--is-ancestor", at, &name]);
         match (self.repo, &head.branch, &head.commit) {
-            (Some(repo), None, Some(commit)) if is_behind(commit)? => self.require_moved_only_here(git, repo, from)?,
-            _ => return Err(mismatch(format!("{}, so nothing was undone there", self.astray(head)))),
+            (_, Some(branch), _) if *branch == self.origin.branch => Ok(()),
+            (Some(repo), None, Some(commit)) if git.holds(&["merge-base", "--is-ancestor", commit, &name])? => self.require_moved_only_here(git, repo, from),
+            _ => Err(mismatch(format!("{}, so nothing was undone there", self.astray(head)))),
         }
-        git.ok(&["symbolic-ref", "HEAD", &name]).map(drop)
     }
 
-    fn set_aside(git: &Git, run: &str, registered: &Path, from: &str, checked: Checked) -> Fallible<Option<Aside>> {
-        let tip = git.ok(&["rev-parse", "--verify", "HEAD^{commit}"])?;
-        let is_clean = git.ok(&["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty();
-        let has_commits = !git.ok(&["rev-list", "-1", &tip, "--not", from])?.is_empty();
-        if is_clean && !has_commits {
-            return Ok(None);
-        }
-        let message = format!("Sakuban: what was in the worktree of run {run} before its check was undone");
-        let commit = as_a_commit(git, &registered.join("index"), (from, &tip), &message, checked)?;
-        let name = format!("refs/sakuban/undone/{run}/{}", commit.get(..12).unwrap_or(&commit));
-        git.retry(&["update-ref", &name, &commit])?;
-        Ok(Some(Aside { name, has_commits }))
-    }
-
-    pub fn undo(&self, run: &str, from: &str, checked: Checked, tell: impl FnOnce(Aside)) -> Fallible<()> {
+    pub fn undo(&self, run: &str, from: &str, tell: impl FnOnce(&str)) -> Fallible<Undone> {
         self.under_lock(|| {
-            let There::Own(seen) = self.look()? else { return Ok(()) };
-            let git = self.git_of(&seen);
-            if seen.head.branch.as_ref() != Some(&self.origin.branch) {
-                self.put_head_back(&git, &seen.head, from)?;
-            }
-            if let Some(aside) = Self::set_aside(&git, run, &seen.registered, from, checked)? {
-                tell(aside);
-            }
-            git.retry(&["reset", "--hard", "--quiet", from])?;
-            git.retry(&["clean", "-d", "--force", "--force", "--quiet"])?;
-            match git.ok(&["status", "--porcelain=v1", "--untracked-files=all"])?.trim() {
-                "" => Ok(()),
-                left => Err(failed(left.lines().take(UNDONE_SHOWN).collect::<Vec<_>>().join("; "))),
-            }
+            let There::Own(seen) = self.look()? else { return Ok(Undone::default()) };
+            let (git, head, branch) = (self.git_of(&seen), &seen.head, &self.origin.branch);
+            self.require_undoable(&git, head, from)?;
+            let tip = git.ok(&["rev-parse", "--verify", &format!("{LOCAL}{branch}^{{commit}}")])?;
+            let detached_at = head.commit.as_deref().filter(|_| head.branch.is_none());
+            Back { git: &git, run, branch, from, tip: &tip }.put_back(detached_at, tell)
         })
     }
 }

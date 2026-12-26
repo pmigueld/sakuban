@@ -4,14 +4,15 @@ use std::sync::Arc;
 
 use sakuban_core::{Run, RunCommit, RunOutcome, ScriptResult, SpecFile, hash_text};
 
-use super::checkout::{Aside, Checkout};
+use super::checkout::Checkout;
 use super::clock;
 use super::desk::Link;
 use super::diffs::diff_files;
 use super::guarded::Git;
 use super::origin::{Origin, Stage};
 use super::store::plain;
-use super::unsaved::{Kept, Left};
+use super::undone::Undone;
+use super::unsaved::{Kept, Left, named};
 use crate::git::{RepoInfo, RepoPaths, answer, commit_identity_env, head_tree_and_branch, read_blobs, repository_paths, spec_repo_path, with_repo_lock};
 use crate::places::leftovers_message;
 use crate::{Fallible, failed};
@@ -175,20 +176,19 @@ pub(crate) fn measure(link: &Link, run: &Run, summary: Option<String>) -> Fallib
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Checked {
-    ToItsEnd,
-    CutShort,
+    AsNoted,
     ByAnEarlierVersion,
 }
 
 fn undo(link: &Link, run: &Run, checked: Checked) -> Fallible<()> {
     let origin = match own(link, run) {
-        Err(_) if checked != Checked::ByAnEarlierVersion => return Ok(()),
+        Err(_) if checked == Checked::AsNoted => return Ok(()),
         origin => origin?,
     };
     let from = match (&origin.stage, checked) {
         (Stage::Checking { from }, _) => Some(from),
         (_, Checked::ByAnEarlierVersion) => origin.result.as_ref(),
-        (_, Checked::ToItsEnd | Checked::CutShort) => None,
+        (_, Checked::AsNoted) => None,
     };
     let Some(from) = from else { return Ok(()) };
     let repo = repository_paths(&link.ctx().root)?;
@@ -196,24 +196,31 @@ fn undo(link: &Link, run: &Run, checked: Checked) -> Fallible<()> {
     if checked == Checked::ByAnEarlierVersion {
         checkout.require_on_the_way(from)?;
     }
-    let undone = checkout.undo(&run.id, from, checked, |Aside { name, has_commits }| {
-        if has_commits {
-            link.say_error(
-                &run.id,
-                format!("Commits were made on the run’s branch since its check began. They are not part of its result, and are kept as {name}"),
-            );
-        } else {
-            link.say(&run.id, format!("What changed in the worktree since the check began was undone, and is kept as {name}"));
-        }
-    });
+    let undone = checkout.undo(&run.id, from, |_| {});
     let id = run.id.clone();
     link.ask(move |desk| desk.store.note(&id, |origin| origin.stage = Stage::Begun))?;
-    undone
+    let Undone { kept, has_commits, left } = undone?;
+    match kept {
+        Some(name) if has_commits => {
+            let told = format!("Commits were made on the run’s branch since its check began. They are not part of its result, and are kept as {name}");
+            link.say_error(&run.id, told);
+        }
+        Some(name) => link.say(&run.id, format!("What changed in the worktree since the check began was undone, and is kept as {name}")),
+        None => {}
+    }
+    if !left.is_empty() {
+        let (left, were) = (named(&left), if left.len() == 1 { "was" } else { "were" });
+        let told = format!(
+            "{left} {were} left in the worktree: ignored by rules that are undone now, or a repository of its own. A continuation commits what is there, so move it away first if it is not part of the work"
+        );
+        link.say_error(&run.id, told);
+    }
+    Ok(())
 }
 
 pub(crate) fn undo_check(link: &Link, run: &Run, checked: Checked) -> Option<String> {
     let left = undo(link, run, checked).err()?;
-    let what = format!("What the check changed in the worktree could not all be undone: {left}");
+    let what = format!("What the check changed in the worktree could not be undone: {left}");
     link.say_error(&run.id, what.clone());
     Some(what)
 }

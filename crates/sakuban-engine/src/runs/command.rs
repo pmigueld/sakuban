@@ -46,7 +46,7 @@ pub fn start(link: &Link, id: &str, kind: ScriptKind, config: ScriptConfig, cwd:
         if kind == ScriptKind::Check
             && let Ok(Some(run)) = link.run(&id)
         {
-            result = work::with_what_is_left(result, work::undo_check(&link, &run, Checked::ToItsEnd));
+            result = work::with_what_is_left(result, work::undo_check(&link, &run, Checked::AsNoted));
         }
         let told = describe_script(kind.label(), &result);
         let passed = result.passed;

@@ -576,7 +576,7 @@ impl RunEngine {
     fn settle_scripts(&self, run: &Run) -> Fallible<()> {
         let id = run.id.clone();
         let (proc, is_earlier) = self.link.look(move |desk| (desk.store.read_script_proc(&id), desk.store.is_earlier(&id)))?;
-        let mut checked = Checked::CutShort;
+        let mut checked = Checked::AsNoted;
         if let Some(proc) = proc {
             self.stop_left_behind(proc.pid, proc.start_time.as_deref());
             if is_earlier && proc.kind == ScriptKind::Check {

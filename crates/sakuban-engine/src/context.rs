@@ -156,7 +156,6 @@ impl Context {
         use std::io::Write;
         let root = Folder::open(fs::canonicalize(&self.root).map_err(at(&self.root))?).map_err(at(&self.root))?;
         let data = root.child(".sakuban".as_ref(), 0o700).map_err(at(&self.data_dir))?;
-        data.private().map_err(at(&self.data_dir))?;
         let name = ".gitignore".as_ref();
         let ignore = data.join(name);
         match data.create(name) {

@@ -192,3 +192,13 @@ fn review_data_directory_cannot_be_a_link() {
     assert!(ws.ctx.ensure_data_dir().is_err());
     assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
 }
+
+#[test]
+fn a_group_writable_data_folder_opens() {
+    use std::os::unix::fs::PermissionsExt;
+    let ws = Workspace::without_repository(&[]);
+    fs::create_dir(&ws.ctx.data_dir).unwrap();
+    fs::set_permissions(&ws.ctx.data_dir, fs::Permissions::from_mode(0o775)).unwrap();
+    ws.ctx.ensure_data_dir().unwrap();
+    assert_eq!(ws.read(".sakuban/.gitignore"), "*\n");
+}

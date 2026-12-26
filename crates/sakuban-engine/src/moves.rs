@@ -117,14 +117,6 @@ mod at {
             let fd = done(unsafe { libc::openat(self.handle.as_raw_fd(), name(file)?.as_ptr(), flags, 0o666 as libc::c_int) })?;
             Ok(unsafe { File::from_raw_fd(fd) })
         }
-        pub(crate) fn private(&self) -> io::Result<()> {
-            use std::os::unix::fs::MetadataExt;
-            let info = self.handle.metadata()?;
-            if info.uid() != unsafe { libc::geteuid() } || info.mode() & 0o022 != 0 {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "The data folder must be owned by you and not writable by other users"));
-            }
-            Ok(())
-        }
         pub(crate) fn kind(&self, of: &OsStr) -> io::Result<Kind> {
             let mut info = std::mem::MaybeUninit::<libc::stat>::uninit();
             done(unsafe { libc::fstatat(self.handle.as_raw_fd(), name(of)?.as_ptr(), info.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) })?;
@@ -168,9 +160,6 @@ impl Folder {
         Err(ErrorKind::Unsupported.into())
     }
     pub(crate) fn create(&self, _: &OsStr) -> io::Result<File> {
-        Err(ErrorKind::Unsupported.into())
-    }
-    pub(crate) fn private(&self) -> io::Result<()> {
         Err(ErrorKind::Unsupported.into())
     }
     pub(crate) fn kind(&self, of: &OsStr) -> io::Result<Kind> {

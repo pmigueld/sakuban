@@ -10,6 +10,6 @@
 
 **A counterexample becomes a test of its own**, cut down by hand to its shortest input. No test is kept that is expected to fail, so it lands together with the fix.
 
-**What the models assume.** The interface keeps in step with the engine because events reach it through one inbox, in the order they were sent; if delivery could reorder, events would need versions. A program outside Sakuban that writes a chapter between a change's read and its rename is queued for review instead of being overwritten (ADR 0025), except for a write still in flight at the instant of the rename. `SpecWrites` is checked with `OutsideAtAnyTime = TRUE` and says so as `NoLostOutsideWrite`.
+**What the models assume.** The interface keeps in step with the engine because events reach it through one inbox, in the order they were sent; if delivery could reorder, events would need versions. A program outside Sakuban that writes a chapter between a change's read and its rename is queued for review instead of being overwritten; ADR 0025 names the few writes that can still be lost. `SpecWrites` is checked with `OutsideAtAnyTime = TRUE` and says so as `NoLostOutsideWrite`.
 
 **A check must be able to fail.** A generator that a filter empties, a walk that drops the transitions a check reads, or a property that draws one branch of a small choice per run shows nothing. Small choices are enumerated inside each run, and a test that looks only at some of what it generated or walked counts what it saw and fails when that is nothing.

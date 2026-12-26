@@ -21,6 +21,7 @@ const PLACE_CHANGED: &str =
 pub(crate) type Renames = BTreeMap<String, String>;
 
 pub(crate) struct ChapterMove {
+    pub seen: HashSet<String>,
     pub from: String,
     pub to: String,
     pub sections: Vec<(String, String)>,
@@ -29,7 +30,7 @@ pub(crate) struct ChapterMove {
 impl ChapterMove {
     pub fn of(chapter: &Chapter, to: &str) -> Self {
         let sections = chapter.sections.iter().map(|section| (section.reference.clone(), section.id.clone())).collect();
-        Self { from: chapter.path.clone(), to: to.into(), sections }
+        Self { seen: HashSet::new(), from: chapter.path.clone(), to: to.into(), sections }
     }
 
     fn renames(&self, files: &[SpecFile]) -> Renames {
@@ -60,6 +61,9 @@ pub(crate) fn is_one_file(state: &mut AppState, tx: &mut Tx, key: &str) -> bool 
 }
 
 pub(crate) fn apply_files(state: &mut AppState, tx: &mut Tx, changed: Vec<SpecFile>, removed: &[String]) {
+    for pending in &mut state.moving {
+        pending.seen.extend(changed.iter().map(|f| f.path.clone()).chain(removed.iter().cloned()));
+    }
     let mut renames = Renames::new();
     let before = state.files.len();
     let gone: HashSet<&str> = removed.iter().map(String::as_str).collect();

@@ -80,7 +80,7 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
     let mut runs = store::section_runs(&s.runs, &x.reference);
     runs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     if let RunRecord::Unread(reason) = &s.run_record {
-        out = out.child(boxed(l, note(l, format!("The record of runs could not be read: {reason} It is read again when the server answers."))).role("alert"))
+        out = out.child(boxed(l, note(l, format!("The record of runs could not be read: {reason} It is read again shortly."))).role("alert"))
     }
     let working = runs.iter().filter(|r| r.is_active()).count();
     if working > 0 {

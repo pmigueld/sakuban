@@ -125,8 +125,8 @@ fn rename_settled(state: &mut AppState, key: &str, mut target: String) {
         return;
     }
     state.moving.push(ChapterMove::of(&chapter, &target));
-    state.call(Request::RenameFile { from: chapter.path.clone(), to: target }, move |state, tx, result| {
-        let moved = state.moving.iter().position(|moving| moving.from == chapter.path).map(|at| state.moving.remove(at));
+    state.call(Request::RenameFile { from: chapter.path.clone(), to: target.clone() }, move |state, tx, result| {
+        let moved = state.moving.iter().position(|moving| moving.from == chapter.path && moving.to == target).map(|at| state.moving.remove(at));
         renamed(state, tx, &chapter.path, moved, result);
     });
 }
@@ -134,9 +134,13 @@ fn rename_settled(state: &mut AppState, key: &str, mut target: String) {
 fn renamed(state: &mut AppState, tx: &mut Tx, from: &str, moved: Option<ChapterMove>, result: ApiResult) {
     match result {
         Ok(Reply::Renamed { file, rewritten, skipped }) => {
+            let current = |path: &String| moved.as_ref().is_none_or(|m| !m.seen.contains(path));
+            let removed = Some(from.to_owned()).filter(current);
+            let changes = std::iter::once(file.clone()).chain(rewritten).filter(|f| current(&f.path)).collect();
+            let pending = state.moving.len();
             state.moving.extend(moved.map(|moved| ChapterMove { to: file.path.clone(), ..moved }));
-            apply_files(state, tx, std::iter::once(file).chain(rewritten).collect(), &[from.to_owned()]);
-            state.moving.retain(|moving| moving.from != from);
+            apply_files(state, tx, changes, removed.as_slice());
+            state.moving.truncate(pending);
             if !skipped.is_empty() {
                 let names = skipped.join(", ");
                 let text = format!("Links to the old name were left in {names}, which changed on disk meanwhile. Update them by hand.");
@@ -169,8 +173,14 @@ pub fn delete_chapter(state: &mut AppState, tx: &mut Tx, key: &str) {
         return;
     }
     let Some(chapter) = state.spec.chapter(key).cloned() else { return };
-    state.call(Request::DeleteFile { path: chapter.path.clone(), base_hash: chapter.hash.clone() }, move |state, tx, result| match result {
-        Ok(_) => apply_files(state, tx, Vec::new(), std::slice::from_ref(&chapter.path)),
-        Err(error) => notify(state, tx, NoticeKind::Error, reason_of(&error, NOT_DELETED)),
+    state.moving.push(ChapterMove::of(&chapter, ""));
+    state.call(Request::DeleteFile { path: chapter.path.clone(), base_hash: chapter.hash.clone() }, move |state, tx, result| {
+        let seen =
+            state.moving.iter().position(|m| m.from == chapter.path && m.to.is_empty()).is_some_and(|i| state.moving.remove(i).seen.contains(&chapter.path));
+        match result {
+            Ok(_) if seen => {}
+            Ok(_) => apply_files(state, tx, Vec::new(), std::slice::from_ref(&chapter.path)),
+            Err(error) => notify(state, tx, NoticeKind::Error, reason_of(&error, NOT_DELETED)),
+        }
     });
 }

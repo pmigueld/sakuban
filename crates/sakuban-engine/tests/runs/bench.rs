@@ -248,7 +248,11 @@ impl Runs {
     }
 
     pub fn done(&self, id: &str) -> Run {
-        wait(&format!("run {id} to finish"), || Some(self.now(id)).filter(|run| !run.is_active()))
+        let end = wait(&format!("run {id} to finish"), || Some(self.now(id)).filter(|run| !run.is_active()));
+        if self.ctx.scripts.check.is_none() {
+            let _ = self.engine.cancel(id);
+        }
+        end
     }
 
     pub fn whole(&self, scenario: &str) -> Run {

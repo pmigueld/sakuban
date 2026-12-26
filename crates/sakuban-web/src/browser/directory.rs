@@ -78,10 +78,13 @@ impl DirectoryStorage {
         written
     }
 
-    pub async fn remove(&self, path: &str) -> Result<(), StorageError> {
+    pub async fn remove(&self, path: &str, expected: &str) -> Result<(), StorageError> {
         let (folders, name) = split_folder(path);
         let Some(folder) = self.folder(&folders, false).await? else { return Ok(()) };
-        present(settle(folder.remove_entry(name)).await).map(|_| ())
+        if self.read(path).await?.is_none_or(|text| hash_text(&text.content) != expected) {
+            return Err(StorageError::Changed);
+        }
+        settle(folder.remove_entry(name)).await.map(|_| ())
     }
 
     async fn replace(&self, path: &str, handle: &FileSystemFileHandle, content: &str, expected: &str) -> Result<(), StorageError> {

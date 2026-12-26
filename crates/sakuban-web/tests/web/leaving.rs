@@ -100,3 +100,13 @@ fn a_newer_save_of_the_same_chapter_replaces_the_one_that_failed() {
     unfinished.begin(3, on("a.md", "three"));
     assert_eq!(unfinished.at(1000.0), [on("b.md", "two"), on("a.md", "three")]);
 }
+
+#[test]
+fn failed_saves_after_pagehide_survive_later_answers() {
+    let mut unfinished = Unfinished::default();
+    unfinished.begin(1, on("a.md", "one"));
+    unfinished.begin(2, on("b.md", "two"));
+    unfinished.answered(1, &broken(), true, 1000.0);
+    unfinished.answered(2, &Err(ApiError::Conflict { file: None }), true, 1000.0);
+    assert_eq!(unfinished.at(60_000.0), [on("a.md", "one"), on("b.md", "two")]);
+}

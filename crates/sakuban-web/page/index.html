@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<title>Sakuban (策盤) · Just according to keikaku</title>
-<meta name="description" content="A living specification that agents build from, as one flowing document. This is its editor, for a folder on your computer or a document kept in your browser.">
+<title>Sakuban (策盤) · Markdown editor</title>
+<meta name="description" content="Edit a Markdown specification in a local folder or keep it in this browser. Export a copy before clearing browser data.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfbfc">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17171a">
@@ -22,11 +22,11 @@
 <img src="favicon.svg" alt="" width="48" height="48">
 <h1>Sakuban</h1>
 <p id="message">Opening the editor…</p>
-<p class="slow">This takes longer than it should. Sakuban needs a browser from 2023 or later, and its folder has to come from a web server: opened as a file on your disk, it cannot start.</p>
+<p class="slow">Still waiting? Open Sakuban from an HTTPS site or a local web server. It cannot start from a file on disk. If the page still does not load, try a current browser.</p>
 <noscript><p>Sakuban is an editor and needs JavaScript. Turn it on for this page and load it again.</p></noscript>
 </main>
 <div id="stopped" role="alert" hidden>
-<p>Sakuban stopped because of a fault in the program. Everything saved is safe; text you had not saved yet is not. Load the page again to go on.</p>
+<p>Sakuban stopped. Everything saved is safe. Unsaved edits may be lost. Reload to continue.</p>
 <button type="button">Load again</button>
 </div>
 <script type="module" src="boot.js?v=@boot.js@"></script>

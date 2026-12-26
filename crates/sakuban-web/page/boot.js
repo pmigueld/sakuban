@@ -29,7 +29,7 @@ if (typeof WebAssembly !== 'object' || typeof WebAssembly.instantiate !== 'funct
     say(
       tooOld
         ? 'This browser is too old for Sakuban. Update it, or open this page in a current Chrome, Edge, Firefox or Safari.'
-        : 'Sakuban could not start. Load the page again; if that does not help, the details below say why.',
+        : 'Sakuban could not start. Load the page again. If it still fails, check the details below.',
       String(error)
     );
   }

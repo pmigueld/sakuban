@@ -1,6 +1,6 @@
 # The context a model receives is compiled deterministically from the specification
 
-The specification is the only input a run gets, so the compiler (`src/core/context.ts`) is the product's core contract. It is deterministic: the same specification always yields the same text and the same revision.
+The specification is the only input a run gets, so the compiler (`crates/sakuban-core/src/context.rs`) is the product's core contract. It is deterministic: the same specification always yields the same text and the same revision.
 
 The parts, in this order:
 
@@ -11,6 +11,6 @@ The parts, in this order:
 
 An **outline** of where the target sits is included for orientation only and is not part of the revision, and neither is the fixed **brief** every run receives. Improving either's wording therefore does not make earlier runs look out of date. If anything the context carries (a quoted block, a title in the outline, or the specification folder the brief names) contains one of the compiler's tags, opening or closing, tag names are picked that none of it contains.
 
-The revision is the guarantee that what the author saw is what runs. A request to start runs may carry the revision the author was shown; if the server compiles a different one, the request is refused with 409.
+The revision is the guarantee that what the author saw is what runs. A request to start runs may carry the revision the author was shown; if the engine compiles a different one, the request is refused as `Outdated` and no run starts.
 
-`sakuban context` (`server/cli.ts`), and `sakuban-helper context` in the desktop app, run the same compiler on the command line, so any agent session, not only a Sakuban run, can be handed exactly the slice of the specification it should read.
+`sakuban context` (`crates/sakuban-engine/src/cli.rs`) runs the same compiler on the command line, so any agent session, not only a Sakuban run, can be handed exactly the slice of the specification it should read.

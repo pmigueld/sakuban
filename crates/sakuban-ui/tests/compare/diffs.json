@@ -1,0 +1,8955 @@
+{
+ "patches": [
+  {
+   "name": "empty",
+   "patch": "",
+   "lines": []
+  },
+  {
+   "name": "one file, a binary file and git bookkeeping",
+   "patch": "diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,3 +1,3 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n export { a, b };\n\\ No newline at end of file\ndiff --git a/logo.png b/logo.png\nnew file mode 100644\nBinary files /dev/null and b/logo.png differ\n",
+   "lines": [
+    [
+     "file",
+     "src/a.ts"
+    ],
+    [
+     "hunk",
+     "@@ -1,3 +1,3 @@"
+    ],
+    [
+     "context",
+     " const a = 1;"
+    ],
+    [
+     "del",
+     "-const b = 2;"
+    ],
+    [
+     "add",
+     "+const b = 3;"
+    ],
+    [
+     "context",
+     " export { a, b };"
+    ],
+    [
+     "meta",
+     "\\ No newline at end of file"
+    ],
+    [
+     "file",
+     "logo.png"
+    ],
+    [
+     "meta",
+     "new file mode 100644"
+    ],
+    [
+     "meta",
+     "Binary files /dev/null and b/logo.png differ"
+    ]
+   ]
+  },
+  {
+   "name": "lines that look like headers",
+   "patch": "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- not a header\n+++ not a header either",
+   "lines": [
+    [
+     "file",
+     "x"
+    ],
+    [
+     "hunk",
+     "@@ -1 +1 @@"
+    ],
+    [
+     "del",
+     "--- not a header"
+    ],
+    [
+     "add",
+     "+++ not a header either"
+    ]
+   ]
+  },
+  {
+   "name": "a rename with a change",
+   "patch": "diff --git a/old name.md b/new name.md\nsimilarity index 90%\nrename from old name.md\nrename to new name.md\nindex 1..2 100644\n--- a/old name.md\n+++ b/new name.md\n@@ -1,2 +1,2 @@ # Title\n # Title\n-one\n+two",
+   "lines": [
+    [
+     "file",
+     "new name.md"
+    ],
+    [
+     "meta",
+     "rename from old name.md"
+    ],
+    [
+     "meta",
+     "rename to new name.md"
+    ],
+    [
+     "hunk",
+     "@@ -1,2 +1,2 @@ # Title"
+    ],
+    [
+     "context",
+     " # Title"
+    ],
+    [
+     "del",
+     "-one"
+    ],
+    [
+     "add",
+     "+two"
+    ]
+   ]
+  },
+  {
+   "name": "a deleted file",
+   "patch": "diff --git a/x b/x\ndeleted file mode 100644\n--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n",
+   "lines": [
+    [
+     "file",
+     "x"
+    ],
+    [
+     "meta",
+     "deleted file mode 100644"
+    ],
+    [
+     "hunk",
+     "@@ -1 +0,0 @@"
+    ],
+    [
+     "del",
+     "-gone"
+    ]
+   ]
+  },
+  {
+   "name": "a quoted path",
+   "patch": "diff --git \"a/caf\\303\\251.md\" \"b/caf\\303\\251.md\"\n@@ -1 +1 @@\n-a\n+b",
+   "lines": [
+    [
+     "file",
+     "\"a/caf\\303\\251.md\" \"b/caf\\303\\251.md\""
+    ],
+    [
+     "hunk",
+     "@@ -1 +1 @@"
+    ],
+    [
+     "del",
+     "-a"
+    ],
+    [
+     "add",
+     "+b"
+    ]
+   ]
+  },
+  {
+   "name": "a path that holds the separator",
+   "patch": "diff --git a/x b/y.md b/x b/y.md\n@@ -1 +1 @@\n-a\n+b",
+   "lines": [
+    [
+     "file",
+     "y.md b/x b/y.md"
+    ],
+    [
+     "hunk",
+     "@@ -1 +1 @@"
+    ],
+    [
+     "del",
+     "-a"
+    ],
+    [
+     "add",
+     "+b"
+    ]
+   ]
+  },
+  {
+   "name": "empty lines in and between hunks",
+   "patch": "diff --git a/x b/x\n@@ -1,3 +1,3 @@\n \n-\n+\n\n@@ -9 +9 @@\n kept",
+   "lines": [
+    [
+     "file",
+     "x"
+    ],
+    [
+     "hunk",
+     "@@ -1,3 +1,3 @@"
+    ],
+    [
+     "context",
+     " "
+    ],
+    [
+     "del",
+     "-"
+    ],
+    [
+     "add",
+     "+"
+    ],
+    [
+     "hunk",
+     "@@ -9 +9 @@"
+    ],
+    [
+     "context",
+     " kept"
+    ]
+   ]
+  },
+  {
+   "name": "text before any file",
+   "patch": "warning: something\n@@ -1 +1 @@\n+added",
+   "lines": [
+    [
+     "hunk",
+     "@@ -1 +1 @@"
+    ],
+    [
+     "add",
+     "+added"
+    ]
+   ]
+  }
+ ],
+ "words": [
+  {
+   "before": "",
+   "after": "",
+   "changes": []
+  },
+  {
+   "before": "",
+   "after": "All of it is new.",
+   "changes": [
+    [
+     "add",
+     "All of it is new."
+    ]
+   ]
+  },
+  {
+   "before": "All of it is gone.",
+   "after": "",
+   "changes": [
+    [
+     "del",
+     "All of it is gone."
+    ]
+   ]
+  },
+  {
+   "before": "Surrounding spaces in the name are removed.",
+   "after": "Surrounding spaces in the name are removed. A name longer than 20 characters is cut.",
+   "changes": [
+    [
+     "same",
+     "Surrounding spaces in the name are removed."
+    ],
+    [
+     "add",
+     " A name longer than 20 characters is cut."
+    ]
+   ]
+  },
+  {
+   "before": "returns Hello",
+   "after": "returns Goodbye",
+   "changes": [
+    [
+     "same",
+     "returns "
+    ],
+    [
+     "del",
+     "Hello"
+    ],
+    [
+     "add",
+     "Goodbye"
+    ]
+   ]
+  },
+  {
+   "before": "# Title\n\nOne two  three.\n",
+   "after": "# Title\n\nOne  two three four.\n\n- a list\n",
+   "changes": [
+    [
+     "same",
+     "# Title\n\nOne"
+    ],
+    [
+     "del",
+     " two"
+    ],
+    [
+     "same",
+     "  "
+    ],
+    [
+     "add",
+     "two "
+    ],
+    [
+     "same",
+     "three"
+    ],
+    [
+     "add",
+     " four"
+    ],
+    [
+     "same",
+     ".\n"
+    ],
+    [
+     "add",
+     "\n- a list\n"
+    ]
+   ]
+  },
+  {
+   "before": "a b c a b c",
+   "after": "c b a c b a",
+   "changes": [
+    [
+     "del",
+     "a"
+    ],
+    [
+     "add",
+     "c"
+    ],
+    [
+     "same",
+     " b "
+    ],
+    [
+     "del",
+     "c "
+    ],
+    [
+     "same",
+     "a "
+    ],
+    [
+     "add",
+     "c "
+    ],
+    [
+     "same",
+     "b "
+    ],
+    [
+     "del",
+     "c"
+    ],
+    [
+     "add",
+     "a"
+    ]
+   ]
+  },
+  {
+   "before": "don’t, can’t; won’t",
+   "after": "don’t — can; won’t!",
+   "changes": [
+    [
+     "same",
+     "don’t"
+    ],
+    [
+     "del",
+     ","
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "— "
+    ],
+    [
+     "same",
+     "can"
+    ],
+    [
+     "del",
+     "’t"
+    ],
+    [
+     "same",
+     "; won’t"
+    ],
+    [
+     "add",
+     "!"
+    ]
+   ]
+  },
+  {
+   "before": "Straße naïve façade",
+   "after": "Strasse naïve facade",
+   "changes": [
+    [
+     "del",
+     "Straße"
+    ],
+    [
+     "add",
+     "Strasse"
+    ],
+    [
+     "same",
+     " naïve "
+    ],
+    [
+     "del",
+     "façade"
+    ],
+    [
+     "add",
+     "facade"
+    ]
+   ]
+  },
+  {
+   "before": "日本語のテキスト",
+   "after": "日本語テキストです",
+   "changes": [
+    [
+     "same",
+     "日本語"
+    ],
+    [
+     "del",
+     "の"
+    ],
+    [
+     "same",
+     "テキスト"
+    ],
+    [
+     "add",
+     "です"
+    ]
+   ]
+  },
+  {
+   "before": "one\ttwo\r\nthree four",
+   "after": "one two\nthree four",
+   "changes": [
+    [
+     "same",
+     "one"
+    ],
+    [
+     "del",
+     "\t"
+    ],
+    [
+     "add",
+     " "
+    ],
+    [
+     "same",
+     "two"
+    ],
+    [
+     "del",
+     "\r\n"
+    ],
+    [
+     "add",
+     "\n"
+    ],
+    [
+     "same",
+     "three"
+    ],
+    [
+     "del",
+     " "
+    ],
+    [
+     "add",
+     " "
+    ],
+    [
+     "same",
+     "four"
+    ]
+   ]
+  },
+  {
+   "before": "👩‍👩‍👧 family",
+   "after": "👨‍👩‍👧 family",
+   "changes": [
+    [
+     "del",
+     "👩"
+    ],
+    [
+     "add",
+     "👨"
+    ],
+    [
+     "same",
+     "‍👩‍👧 family"
+    ]
+   ]
+  },
+  {
+   "before": "`code` and [[link|label]]",
+   "after": "`other code` and [[link#part|label]]",
+   "changes": [
+    [
+     "same",
+     "`"
+    ],
+    [
+     "add",
+     "other "
+    ],
+    [
+     "same",
+     "code` and [[link"
+    ],
+    [
+     "add",
+     "#part"
+    ],
+    [
+     "same",
+     "|label]]"
+    ]
+   ]
+  },
+  {
+   "before": "x1é\nbranchbranch  👍(日",
+   "after": "x1é×the-branchbranch  👍(日",
+   "changes": [
+    [
+     "same",
+     "x1é"
+    ],
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "add",
+     "×the-"
+    ],
+    [
+     "same",
+     "branchbranch  👍(日"
+    ]
+   ]
+  },
+  {
+   "before": "\n ,",
+   "after": ", a , )",
+   "changes": [
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "add",
+     ","
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "a "
+    ],
+    [
+     "same",
+     ","
+    ],
+    [
+     "add",
+     " )"
+    ]
+   ]
+  },
+  {
+   "before": ", × . \n _ the . . 👍 👍 the )",
+   "after": "   branch\n\n thebranch, -x1_",
+   "changes": [
+    [
+     "del",
+     ", × . "
+    ],
+    [
+     "add",
+     "   branch"
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "add",
+     "\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "_"
+    ],
+    [
+     "add",
+     "thebranch,"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "the . . 👍 👍 the )"
+    ],
+    [
+     "add",
+     "-x1_"
+    ]
+   ]
+  },
+  {
+   "before": "branch",
+   "after": "b\n 👍anch",
+   "changes": [
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "b\n 👍anch"
+    ]
+   ]
+  },
+  {
+   "before": "👍",
+   "after": "x1\n-",
+   "changes": [
+    [
+     "del",
+     "👍"
+    ],
+    [
+     "add",
+     "x1\n-"
+    ]
+   ]
+  },
+  {
+   "before": "×)é",
+   "after": "×)éthex1,",
+   "changes": [
+    [
+     "same",
+     "×)"
+    ],
+    [
+     "del",
+     "é"
+    ],
+    [
+     "add",
+     "éthex1,"
+    ]
+   ]
+  },
+  {
+   "before": ",.runarun)👍 x1,",
+   "after": "\n\n    ) branch ) × the",
+   "changes": [
+    [
+     "del",
+     ",.runarun"
+    ],
+    [
+     "add",
+     "\n\n    "
+    ],
+    [
+     "same",
+     ")"
+    ],
+    [
+     "del",
+     "👍"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "x1,"
+    ],
+    [
+     "add",
+     "branch ) × the"
+    ]
+   ]
+  },
+  {
+   "before": "日 -_(x1_,_",
+   "after": "_ \n   the - _ the \n\n , branch   × run",
+   "changes": [
+    [
+     "del",
+     "日"
+    ],
+    [
+     "add",
+     "_"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "\n   the "
+    ],
+    [
+     "same",
+     "-"
+    ],
+    [
+     "add",
+     " "
+    ],
+    [
+     "same",
+     "_"
+    ],
+    [
+     "del",
+     "(x1_"
+    ],
+    [
+     "add",
+     " the \n\n "
+    ],
+    [
+     "same",
+     ","
+    ],
+    [
+     "del",
+     "_"
+    ],
+    [
+     "add",
+     " branch   × run"
+    ]
+   ]
+  },
+  {
+   "before": "é the ×a  the-.-👍.",
+   "after": "x1run",
+   "changes": [
+    [
+     "del",
+     "é the ×a  the-.-👍."
+    ],
+    [
+     "add",
+     "x1run"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "( branch 日 _ - run",
+   "changes": [
+    [
+     "add",
+     "( branch 日 _ - run"
+    ]
+   ]
+  },
+  {
+   "before": "\n ( \n\n ) run branch a",
+   "after": "日 the ( branch \n",
+   "changes": [
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "add",
+     "日"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "the "
+    ],
+    [
+     "same",
+     "( "
+    ],
+    [
+     "del",
+     "\n\n ) run "
+    ],
+    [
+     "same",
+     "branch "
+    ],
+    [
+     "del",
+     "a"
+    ],
+    [
+     "add",
+     "\n"
+    ]
+   ]
+  },
+  {
+   "before": "( 日 👍 x1    _ the 👍 the _ 👍",
+   "after": "( 日 👍 x1    _ the 👍 th👍",
+   "changes": [
+    [
+     "same",
+     "( 日 👍 x1    _ the 👍 "
+    ],
+    [
+     "del",
+     "the _ "
+    ],
+    [
+     "add",
+     "th"
+    ],
+    [
+     "same",
+     "👍"
+    ]
+   ]
+  },
+  {
+   "before": "the",
+   "after": "t  ,",
+   "changes": [
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "t  ,"
+    ]
+   ]
+  },
+  {
+   "before": ",thex1",
+   "after": "× the _ 日 a ,",
+   "changes": [
+    [
+     "add",
+     "× the _ 日 a "
+    ],
+    [
+     "same",
+     ","
+    ],
+    [
+     "del",
+     "thex1"
+    ]
+   ]
+  },
+  {
+   "before": ") x1 . \n _ \n ,",
+   "after": "a1 . \n _ \n ,",
+   "changes": [
+    [
+     "del",
+     ")"
+    ],
+    [
+     "add",
+     "a1"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "x1 "
+    ],
+    [
+     "same",
+     ". \n _ \n ,"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n)(👍branch-run(é👍\n\n-the",
+   "after": "\n\n)(👍baé)ranch-run(é👍\n\n-the",
+   "changes": [
+    [
+     "same",
+     "\n\n)(👍"
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "baé)ranch"
+    ],
+    [
+     "same",
+     "-run(é👍\n\n-the"
+    ]
+   ]
+  },
+  {
+   "before": "   a _ the ) \n a    \n\n x1",
+   "after": "   a _ the ) \n a    \n\n x1",
+   "changes": [
+    [
+     "same",
+     "   a _ the ) \n a    \n\n x1"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n × x1 × run    a",
+   "after": "\n\n ×× run    a",
+   "changes": [
+    [
+     "same",
+     "\n\n ×"
+    ],
+    [
+     "del",
+     " x1 "
+    ],
+    [
+     "same",
+     "× run    a"
+    ]
+   ]
+  },
+  {
+   "before": "branch  )the×\n\n👍 )branch👍",
+   "after": "branch  )the×\n\n👍a )branch👍",
+   "changes": [
+    [
+     "same",
+     "branch  )the×\n\n👍"
+    ],
+    [
+     "add",
+     "a"
+    ],
+    [
+     "same",
+     " )branch👍"
+    ]
+   ]
+  },
+  {
+   "before": "👍 a a   👍 (    . _",
+   "after": "👍 a a   👍 (    .x1-  the",
+   "changes": [
+    [
+     "same",
+     "👍 a a   👍 (    ."
+    ],
+    [
+     "del",
+     " _"
+    ],
+    [
+     "add",
+     "x1-  the"
+    ]
+   ]
+  },
+  {
+   "before": ", \n\n ( the",
+   "after": ", _ the",
+   "changes": [
+    [
+     "same",
+     ", "
+    ],
+    [
+     "del",
+     "\n\n"
+    ],
+    [
+     "add",
+     "_"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "( "
+    ],
+    [
+     "same",
+     "the"
+    ]
+   ]
+  },
+  {
+   "before": "x1日)-branch\n\n)_x1",
+   "after": "  -)-branch\n\n)_x1",
+   "changes": [
+    [
+     "del",
+     "x1日"
+    ],
+    [
+     "add",
+     "  -"
+    ],
+    [
+     "same",
+     ")-branch\n\n)_x1"
+    ]
+   ]
+  },
+  {
+   "before": "éthe,",
+   "after": "éthe(×",
+   "changes": [
+    [
+     "same",
+     "éthe"
+    ],
+    [
+     "del",
+     ","
+    ],
+    [
+     "add",
+     "(×"
+    ]
+   ]
+  },
+  {
+   "before": ",\n\n_\n  run_\n\n_",
+   "after": "_\n  run_\n\n_",
+   "changes": [
+    [
+     "del",
+     ",\n\n"
+    ],
+    [
+     "same",
+     "_\n  run_\n\n_"
+    ]
+   ]
+  },
+  {
+   "before": "_ branch ) run branch _ (",
+   "after": "_ bran  \n\n_. ) run branch _ (",
+   "changes": [
+    [
+     "same",
+     "_ "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "bran  \n\n_."
+    ],
+    [
+     "same",
+     " ) run branch _ ("
+    ]
+   ]
+  },
+  {
+   "before": "x1 × run a a \n\n",
+   "after": "x1 × run a a \n\n👍 × 👍",
+   "changes": [
+    [
+     "same",
+     "x1 × run a a \n\n"
+    ],
+    [
+     "add",
+     "👍 × 👍"
+    ]
+   ]
+  },
+  {
+   "before": "a run × 日 branch ( , 日 -",
+   "after": "\n\n(a",
+   "changes": [
+    [
+     "del",
+     "a run × 日 branch "
+    ],
+    [
+     "add",
+     "\n\n"
+    ],
+    [
+     "same",
+     "("
+    ],
+    [
+     "del",
+     " , 日 -"
+    ],
+    [
+     "add",
+     "a"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "",
+   "changes": []
+  },
+  {
+   "before": "👍\n\n\n👍abranch日,the👍\n-",
+   "after": "👍\n\n. 👍 branchranch日,the👍\n-",
+   "changes": [
+    [
+     "same",
+     "👍\n\n"
+    ],
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "add",
+     ". "
+    ],
+    [
+     "same",
+     "👍"
+    ],
+    [
+     "del",
+     "abranch"
+    ],
+    [
+     "add",
+     " branchranch"
+    ],
+    [
+     "same",
+     "日,the👍\n-"
+    ]
+   ]
+  },
+  {
+   "before": "日",
+   "after": "branché( _日\n\n日(×",
+   "changes": [
+    [
+     "add",
+     "branché( _"
+    ],
+    [
+     "same",
+     "日"
+    ],
+    [
+     "add",
+     "\n\n日(×"
+    ]
+   ]
+  },
+  {
+   "before": ")aa)👍_\n\na  .",
+   "after": "👍 ) x1 _ 日 - x1 branch ( é branch",
+   "changes": [
+    [
+     "del",
+     ")aa)"
+    ],
+    [
+     "same",
+     "👍"
+    ],
+    [
+     "add",
+     " ) x1 "
+    ],
+    [
+     "same",
+     "_"
+    ],
+    [
+     "del",
+     "\n\na  ."
+    ],
+    [
+     "add",
+     " 日 - x1 branch ( é branch"
+    ]
+   ]
+  },
+  {
+   "before": "   ) x1 a the 日 _ run",
+   "after": "   ) x1 a therun",
+   "changes": [
+    [
+     "same",
+     "   ) x1 a "
+    ],
+    [
+     "del",
+     "the 日 _ run"
+    ],
+    [
+     "add",
+     "therun"
+    ]
+   ]
+  },
+  {
+   "before": "-a\nthe.a",
+   "after": ") ( ae.a",
+   "changes": [
+    [
+     "del",
+     "-a\nthe"
+    ],
+    [
+     "add",
+     ") ( ae"
+    ],
+    [
+     "same",
+     ".a"
+    ]
+   ]
+  },
+  {
+   "before": "  -branch()x1日👍(",
+   "after": "the\n_x1(the-,,thex1",
+   "changes": [
+    [
+     "del",
+     "  -branch"
+    ],
+    [
+     "add",
+     "the\n_x1"
+    ],
+    [
+     "same",
+     "("
+    ],
+    [
+     "del",
+     ")x1日👍("
+    ],
+    [
+     "add",
+     "the-,,thex1"
+    ]
+   ]
+  },
+  {
+   "before": "branchrun-x1arunrun日  ,×",
+   "after": "br   ×nchrun-x1arunrun日  ,×",
+   "changes": [
+    [
+     "del",
+     "branchrun"
+    ],
+    [
+     "add",
+     "br   ×nchrun"
+    ],
+    [
+     "same",
+     "-x1arunrun日  ,×"
+    ]
+   ]
+  },
+  {
+   "before": "é (",
+   "after": "👍 a branch branch _ ) a - 日 \n a",
+   "changes": [
+    [
+     "del",
+     "é"
+    ],
+    [
+     "add",
+     "👍"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "("
+    ],
+    [
+     "add",
+     "a branch branch _ ) a - 日 \n a"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n-×.é\n\nrun×x1",
+   "after": "é 日 - . . 👍 日 branch",
+   "changes": [
+    [
+     "del",
+     "\n\n"
+    ],
+    [
+     "add",
+     "é 日 "
+    ],
+    [
+     "same",
+     "-"
+    ],
+    [
+     "del",
+     "×"
+    ],
+    [
+     "add",
+     " "
+    ],
+    [
+     "same",
+     "."
+    ],
+    [
+     "del",
+     "é\n\nrun×x1"
+    ],
+    [
+     "add",
+     " . 👍 日 branch"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n\n)日👍é\n\n",
+   "after": "\n\n\n)日.\n\n",
+   "changes": [
+    [
+     "same",
+     "\n\n\n)日"
+    ],
+    [
+     "del",
+     "👍é"
+    ],
+    [
+     "add",
+     "."
+    ],
+    [
+     "same",
+     "\n\n"
+    ]
+   ]
+  },
+  {
+   "before": "branch\n\n_×a.),👍\n\nthe.,",
+   "after": ".(  run(  x1branch(x1",
+   "changes": [
+    [
+     "del",
+     "branch\n\n_×a"
+    ],
+    [
+     "same",
+     "."
+    ],
+    [
+     "del",
+     "),👍\n\nthe.,"
+    ],
+    [
+     "add",
+     "(  run(  x1branch(x1"
+    ]
+   ]
+  },
+  {
+   "before": "\n run x1 _ run ) x1 \n\n \n é \n\n run",
+   "after": "     run é the",
+   "changes": [
+    [
+     "del",
+     "\n "
+    ],
+    [
+     "add",
+     "     "
+    ],
+    [
+     "same",
+     "run "
+    ],
+    [
+     "del",
+     "x1 _ run ) x1 \n\n \n "
+    ],
+    [
+     "same",
+     "é "
+    ],
+    [
+     "del",
+     "\n\n run"
+    ],
+    [
+     "add",
+     "the"
+    ]
+   ]
+  },
+  {
+   "before": "- . \n × 👍 \n ( ) _ a \n\n",
+   "after": "a 日 . .",
+   "changes": [
+    [
+     "del",
+     "-"
+    ],
+    [
+     "add",
+     "a"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "日 "
+    ],
+    [
+     "same",
+     ". "
+    ],
+    [
+     "del",
+     "\n × 👍 \n ( ) _ a \n\n"
+    ],
+    [
+     "add",
+     "."
+    ]
+   ]
+  },
+  {
+   "before": "\n\n_(  éx1é",
+   "after": "\n\n_(  éx1é,x1 -",
+   "changes": [
+    [
+     "same",
+     "\n\n_(  éx1é"
+    ],
+    [
+     "add",
+     ",x1 -"
+    ]
+   ]
+  },
+  {
+   "before": ")\n\n_,the×",
+   "after": "_a.éébranch\n\n\n\n",
+   "changes": [
+    [
+     "del",
+     ")"
+    ],
+    [
+     "add",
+     "_a.éébranch"
+    ],
+    [
+     "same",
+     "\n\n"
+    ],
+    [
+     "del",
+     "_,the×"
+    ],
+    [
+     "add",
+     "\n\n"
+    ]
+   ]
+  },
+  {
+   "before": "_branch",
+   "after": "_bran   branch . x1h",
+   "changes": [
+    [
+     "del",
+     "_branch"
+    ],
+    [
+     "add",
+     "_bran   branch . x1h"
+    ]
+   ]
+  },
+  {
+   "before": "a \n\n  ",
+   "after": "   👍 👍 . run",
+   "changes": [
+    [
+     "del",
+     "a"
+    ],
+    [
+     "add",
+     "   👍"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "\n\n  "
+    ],
+    [
+     "add",
+     "👍 . run"
+    ]
+   ]
+  },
+  {
+   "before": ")×××  ",
+   "after": ")👍))  ",
+   "changes": [
+    [
+     "same",
+     ")"
+    ],
+    [
+     "del",
+     "×××"
+    ],
+    [
+     "add",
+     "👍))"
+    ],
+    [
+     "same",
+     "  "
+    ]
+   ]
+  },
+  {
+   "before": "× 👍 \n the a run the run    × \n\n × a",
+   "after": "",
+   "changes": [
+    [
+     "del",
+     "× 👍 \n the a run the run    × \n\n × a"
+    ]
+   ]
+  },
+  {
+   "before": "run",
+   "after": ".   n",
+   "changes": [
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     ".   n"
+    ]
+   ]
+  },
+  {
+   "before": "run,)the  a,.\n日",
+   "after": "\n ( (   ",
+   "changes": [
+    [
+     "del",
+     "run,)the  a,."
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "日"
+    ],
+    [
+     "add",
+     " ( (   "
+    ]
+   ]
+  },
+  {
+   "before": "  )   branch - ( run )",
+   "after": "  )   brch - ( run )",
+   "changes": [
+    [
+     "same",
+     "  )   "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "brch"
+    ],
+    [
+     "same",
+     " - ( run )"
+    ]
+   ]
+  },
+  {
+   "before": "   ,    \n\n a",
+   "after": ")__,the(",
+   "changes": [
+    [
+     "del",
+     "   "
+    ],
+    [
+     "add",
+     ")__"
+    ],
+    [
+     "same",
+     ","
+    ],
+    [
+     "del",
+     "    \n\n a"
+    ],
+    [
+     "add",
+     "the("
+    ]
+   ]
+  },
+  {
+   "before": "branch,\né",
+   "after": "brathe   nch,\né",
+   "changes": [
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "brathe   nch"
+    ],
+    [
+     "same",
+     ",\né"
+    ]
+   ]
+  },
+  {
+   "before": ".",
+   "after": ")      -",
+   "changes": [
+    [
+     "del",
+     "."
+    ],
+    [
+     "add",
+     ")      -"
+    ]
+   ]
+  },
+  {
+   "before": "  _ 日 \n\n é . 日 👍",
+   "after": ",,é×é  --))\né👍",
+   "changes": [
+    [
+     "add",
+     ",,é×é"
+    ],
+    [
+     "same",
+     "  "
+    ],
+    [
+     "del",
+     "_ 日 "
+    ],
+    [
+     "add",
+     "--))"
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "\n "
+    ],
+    [
+     "same",
+     "é"
+    ],
+    [
+     "del",
+     " . 日 "
+    ],
+    [
+     "same",
+     "👍"
+    ]
+   ]
+  },
+  {
+   "before": "日_x1- ×-",
+   "after": ", the - (",
+   "changes": [
+    [
+     "del",
+     "日_x1-"
+    ],
+    [
+     "add",
+     ","
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "×"
+    ],
+    [
+     "add",
+     "the "
+    ],
+    [
+     "same",
+     "-"
+    ],
+    [
+     "add",
+     " ("
+    ]
+   ]
+  },
+  {
+   "before": "( (    x1 branch branch run    ,",
+   "after": "( (    x1 branch branch   ,",
+   "changes": [
+    [
+     "same",
+     "( (    x1 branch branch"
+    ],
+    [
+     "del",
+     " run    "
+    ],
+    [
+     "add",
+     "   "
+    ],
+    [
+     "same",
+     ","
+    ]
+   ]
+  },
+  {
+   "before": ".\n    branch_branch(👍run",
+   "after": ".\n    branch_branch(👍run",
+   "changes": [
+    [
+     "same",
+     ".\n    branch_branch(👍run"
+    ]
+   ]
+  },
+  {
+   "before": "日\n\nthe×the日日éthe👍éa)",
+   "after": "日\n\nthe×t)× the👍éa)",
+   "changes": [
+    [
+     "same",
+     "日\n\nthe×"
+    ],
+    [
+     "add",
+     "t)× "
+    ],
+    [
+     "same",
+     "the"
+    ],
+    [
+     "del",
+     "日日éthe"
+    ],
+    [
+     "same",
+     "👍éa)"
+    ]
+   ]
+  },
+  {
+   "before": "👍 \n a × ) - - run ( the 日 the a",
+   "after": "the   run a    ( run    ×",
+   "changes": [
+    [
+     "del",
+     "👍 \n a × ) - - "
+    ],
+    [
+     "add",
+     "the   "
+    ],
+    [
+     "same",
+     "run "
+    ],
+    [
+     "add",
+     "a    "
+    ],
+    [
+     "same",
+     "( "
+    ],
+    [
+     "del",
+     "the 日 the a"
+    ],
+    [
+     "add",
+     "run    ×"
+    ]
+   ]
+  },
+  {
+   "before": " ",
+   "after": "é.)",
+   "changes": [
+    [
+     "del",
+     " "
+    ],
+    [
+     "add",
+     "é.)"
+    ]
+   ]
+  },
+  {
+   "before": "run",
+   "after": "runx1.",
+   "changes": [
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "runx1."
+    ]
+   ]
+  },
+  {
+   "before": "x1) -.x1",
+   "after": "x1) -.x1",
+   "changes": [
+    [
+     "same",
+     "x1) -.x1"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": ") é \n",
+   "changes": [
+    [
+     "add",
+     ") é \n"
+    ]
+   ]
+  },
+  {
+   "before": " é)",
+   "after": " é)-\n\n(",
+   "changes": [
+    [
+     "same",
+     " é)"
+    ],
+    [
+     "add",
+     "-\n\n("
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "branch a \n\n \n\n ( ( the   run \n",
+   "changes": [
+    [
+     "add",
+     "branch a \n\n \n\n ( ( the   run \n"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n-日abranch",
+   "after": "\n\n-日abranch-👍",
+   "changes": [
+    [
+     "same",
+     "\n\n-日abranch"
+    ],
+    [
+     "add",
+     "-👍"
+    ]
+   ]
+  },
+  {
+   "before": "run 👍 \n\n ( the _   the branch",
+   "after": "rébranchun 👍 \n\n ( the _   the branch",
+   "changes": [
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "rébranchun"
+    ],
+    [
+     "same",
+     " 👍 \n\n ( the _   the branch"
+    ]
+   ]
+  },
+  {
+   "before": "éx1×👍",
+   "after": "_(日\n×",
+   "changes": [
+    [
+     "del",
+     "éx1"
+    ],
+    [
+     "add",
+     "_(日\n"
+    ],
+    [
+     "same",
+     "×"
+    ],
+    [
+     "del",
+     "👍"
+    ]
+   ]
+  },
+  {
+   "before": ")  é\n(×-é.\n\n\na",
+   "after": ")  é\n(×-é.\n\n\na-\n\n👍(",
+   "changes": [
+    [
+     "same",
+     ")  é\n(×-é.\n\n\na"
+    ],
+    [
+     "add",
+     "-\n\n👍("
+    ]
+   ]
+  },
+  {
+   "before": "_(x1ax1-\n\n",
+   "after": "a )    👍 ( a ,   ",
+   "changes": [
+    [
+     "del",
+     "_"
+    ],
+    [
+     "add",
+     "a )    👍 "
+    ],
+    [
+     "same",
+     "("
+    ],
+    [
+     "del",
+     "x1ax1-\n\n"
+    ],
+    [
+     "add",
+     " a ,   "
+    ]
+   ]
+  },
+  {
+   "before": "( a a the the )   × 👍",
+   "after": "branch×👍\n\na the the )   × 👍",
+   "changes": [
+    [
+     "del",
+     "( "
+    ],
+    [
+     "add",
+     "branch×👍\n\n"
+    ],
+    [
+     "same",
+     "a "
+    ],
+    [
+     "del",
+     "a "
+    ],
+    [
+     "same",
+     "the the )   × 👍"
+    ]
+   ]
+  },
+  {
+   "before": ",  (👍  )branch) runx1👍",
+   "after": "thethe)é\na",
+   "changes": [
+    [
+     "del",
+     ",  (👍  "
+    ],
+    [
+     "add",
+     "thethe"
+    ],
+    [
+     "same",
+     ")"
+    ],
+    [
+     "del",
+     "branch) runx1👍"
+    ],
+    [
+     "add",
+     "é\na"
+    ]
+   ]
+  },
+  {
+   "before": "thebranch\na.(.",
+   "after": "thebranch\né",
+   "changes": [
+    [
+     "same",
+     "thebranch\n"
+    ],
+    [
+     "del",
+     "a.(."
+    ],
+    [
+     "add",
+     "é"
+    ]
+   ]
+  },
+  {
+   "before": "x1x1branch\nrunx1aa,",
+   "after": "x1runénch\nrunx1aa,",
+   "changes": [
+    [
+     "del",
+     "x1x1branch"
+    ],
+    [
+     "add",
+     "x1runénch"
+    ],
+    [
+     "same",
+     "\nrunx1aa,"
+    ]
+   ]
+  },
+  {
+   "before": "_",
+   "after": "× - run _ 👍 ×   é , \n\n   the ×",
+   "changes": [
+    [
+     "add",
+     "× - run "
+    ],
+    [
+     "same",
+     "_"
+    ],
+    [
+     "add",
+     " 👍 ×   é , \n\n   the ×"
+    ]
+   ]
+  },
+  {
+   "before": "é\nrun×,日\nrun👍(",
+   "after": "\n\n    (é\nrun×,日\nrun👍(",
+   "changes": [
+    [
+     "add",
+     "\n\n    ("
+    ],
+    [
+     "same",
+     "é\nrun×,日\nrun👍("
+    ]
+   ]
+  },
+  {
+   "before": "é\n\n\n\n    the( ",
+   "after": "é\n\n\n\n    the( ",
+   "changes": [
+    [
+     "same",
+     "é\n\n\n\n    the( "
+    ]
+   ]
+  },
+  {
+   "before": "\n _   日    a 👍 é  ",
+   "after": " 👍×_👍_\n\n×",
+   "changes": [
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "👍×"
+    ],
+    [
+     "same",
+     "_"
+    ],
+    [
+     "del",
+     "   日    a "
+    ],
+    [
+     "same",
+     "👍"
+    ],
+    [
+     "del",
+     " é  "
+    ],
+    [
+     "add",
+     "_\n\n×"
+    ]
+   ]
+  },
+  {
+   "before": "( . . ) × x1 \n\n . é 👍",
+   "after": "( .   × x1 \n\n . é 👍",
+   "changes": [
+    [
+     "same",
+     "( ."
+    ],
+    [
+     "del",
+     " . ) "
+    ],
+    [
+     "add",
+     "   "
+    ],
+    [
+     "same",
+     "× x1 \n\n . é 👍"
+    ]
+   ]
+  },
+  {
+   "before": "- 日 branch",
+   "after": "- 日 br日 )    thench",
+   "changes": [
+    [
+     "same",
+     "- 日 "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "br日 )    thench"
+    ]
+   ]
+  },
+  {
+   "before": " . runruné日 .👍.a",
+   "after": " .  branchthe\n\nné日 .👍.a",
+   "changes": [
+    [
+     "same",
+     " ."
+    ],
+    [
+     "del",
+     " runruné"
+    ],
+    [
+     "add",
+     "  branchthe\n\nné"
+    ],
+    [
+     "same",
+     "日 .👍.a"
+    ]
+   ]
+  },
+  {
+   "before": "branch",
+   "after": "b)h",
+   "changes": [
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "b)h"
+    ]
+   ]
+  },
+  {
+   "before": "branch ×_,日runéé  ",
+   "after": "branch ×_,日runéa",
+   "changes": [
+    [
+     "same",
+     "branch ×_,日"
+    ],
+    [
+     "del",
+     "runéé  "
+    ],
+    [
+     "add",
+     "runéa"
+    ]
+   ]
+  },
+  {
+   "before": "👍",
+   "after": "_é..",
+   "changes": [
+    [
+     "del",
+     "👍"
+    ],
+    [
+     "add",
+     "_é.."
+    ]
+   ]
+  },
+  {
+   "before": "日 _ 👍 ( é - ,",
+   "after": "日 _ 👍 ( é - ,× (",
+   "changes": [
+    [
+     "same",
+     "日 _ 👍 ( é - ,"
+    ],
+    [
+     "add",
+     "× ("
+    ]
+   ]
+  },
+  {
+   "before": "-)thebranchrun  日  é日)",
+   "after": "-)thebranchrun  é日)",
+   "changes": [
+    [
+     "same",
+     "-)thebranchrun  "
+    ],
+    [
+     "del",
+     "日  "
+    ],
+    [
+     "same",
+     "é日)"
+    ]
+   ]
+  },
+  {
+   "before": "_ x1 the , (",
+   "after": "\n ) , _ run 日 \n",
+   "changes": [
+    [
+     "del",
+     "_"
+    ],
+    [
+     "add",
+     "\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "x1"
+    ],
+    [
+     "add",
+     ")"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "the "
+    ],
+    [
+     "same",
+     ", "
+    ],
+    [
+     "del",
+     "("
+    ],
+    [
+     "add",
+     "_ run 日 \n"
+    ]
+   ]
+  },
+  {
+   "before": "the ×",
+   "after": "👍 👍 run , _",
+   "changes": [
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "👍"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "×"
+    ],
+    [
+     "add",
+     "👍 run , _"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": ")\n\n).",
+   "changes": [
+    [
+     "add",
+     ")\n\n)."
+    ]
+   ]
+  },
+  {
+   "before": "日 × , \n _",
+   "after": "(,",
+   "changes": [
+    [
+     "del",
+     "日 × "
+    ],
+    [
+     "add",
+     "("
+    ],
+    [
+     "same",
+     ","
+    ],
+    [
+     "del",
+     " \n _"
+    ]
+   ]
+  },
+  {
+   "before": ". \n   , 日 👍 ( 👍 👍 ) branch , 👍",
+   "after": ". \n   branch ) \n 👍 ( 👍 👍 ) branch , 👍",
+   "changes": [
+    [
+     "same",
+     ". \n   "
+    ],
+    [
+     "del",
+     ","
+    ],
+    [
+     "add",
+     "branch"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "日"
+    ],
+    [
+     "add",
+     ")"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "\n "
+    ],
+    [
+     "same",
+     "👍 ( 👍 👍 ) branch , 👍"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "",
+   "changes": []
+  },
+  {
+   "before": "\n the\n\n\n",
+   "after": "\n _\n",
+   "changes": [
+    [
+     "same",
+     "\n "
+    ],
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "_"
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "\n\n"
+    ]
+   ]
+  },
+  {
+   "before": "  the(é.",
+   "after": "  the(é- 👍",
+   "changes": [
+    [
+     "same",
+     "  the(é"
+    ],
+    [
+     "del",
+     "."
+    ],
+    [
+     "add",
+     "- 👍"
+    ]
+   ]
+  },
+  {
+   "before": "x1  x1",
+   "after": "x1      x1",
+   "changes": [
+    [
+     "same",
+     "x1"
+    ],
+    [
+     "del",
+     "  "
+    ],
+    [
+     "add",
+     "      "
+    ],
+    [
+     "same",
+     "x1"
+    ]
+   ]
+  },
+  {
+   "before": "run . . ,",
+   "after": "日a _(., ",
+   "changes": [
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "日a"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "_("
+    ],
+    [
+     "same",
+     "."
+    ],
+    [
+     "del",
+     " . "
+    ],
+    [
+     "same",
+     ","
+    ],
+    [
+     "add",
+     " "
+    ]
+   ]
+  },
+  {
+   "before": "日×branch× ",
+   "after": "x1 é ) × × ) , _ \n\n \n\n \n \n\n",
+   "changes": [
+    [
+     "del",
+     "日"
+    ],
+    [
+     "add",
+     "x1 é ) "
+    ],
+    [
+     "same",
+     "×"
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     " "
+    ],
+    [
+     "same",
+     "× "
+    ],
+    [
+     "add",
+     ") , _ \n\n \n\n \n \n\n"
+    ]
+   ]
+  },
+  {
+   "before": "runabranch,_日x1,x1athex1",
+   "after": "- the , \n the (",
+   "changes": [
+    [
+     "del",
+     "runabranch"
+    ],
+    [
+     "add",
+     "- the "
+    ],
+    [
+     "same",
+     ","
+    ],
+    [
+     "del",
+     "_日x1,x1athex1"
+    ],
+    [
+     "add",
+     " \n the ("
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "日the\nx1",
+   "changes": [
+    [
+     "add",
+     "日the\nx1"
+    ]
+   ]
+  },
+  {
+   "before": "run,×.é",
+   "after": "run,×.éa",
+   "changes": [
+    [
+     "same",
+     "run,×."
+    ],
+    [
+     "del",
+     "é"
+    ],
+    [
+     "add",
+     "éa"
+    ]
+   ]
+  },
+  {
+   "before": "   a , - \n the the",
+   "after": "      \n the the",
+   "changes": [
+    [
+     "del",
+     "   a , - "
+    ],
+    [
+     "add",
+     "      "
+    ],
+    [
+     "same",
+     "\n the the"
+    ]
+   ]
+  },
+  {
+   "before": "× - the branch - -   ,",
+   "after": "× - the branch -    ,",
+   "changes": [
+    [
+     "same",
+     "× - the branch -"
+    ],
+    [
+     "del",
+     " -   "
+    ],
+    [
+     "add",
+     "    "
+    ],
+    [
+     "same",
+     ","
+    ]
+   ]
+  },
+  {
+   "before": ",×,- ,,_  ",
+   "after": ",×,- ,,_ x1    _",
+   "changes": [
+    [
+     "same",
+     ",×,- ,,_"
+    ],
+    [
+     "del",
+     "  "
+    ],
+    [
+     "add",
+     " x1    _"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n _   ( \n\n _   a   x1",
+   "after": "\n\n _  _the.( _   a   x1",
+   "changes": [
+    [
+     "same",
+     "\n\n _"
+    ],
+    [
+     "del",
+     "   "
+    ],
+    [
+     "add",
+     "  _the."
+    ],
+    [
+     "same",
+     "( "
+    ],
+    [
+     "del",
+     "\n\n "
+    ],
+    [
+     "same",
+     "_   a   x1"
+    ]
+   ]
+  },
+  {
+   "before": "runthe_,a.run",
+   "after": "runthe_,a.日un",
+   "changes": [
+    [
+     "same",
+     "runthe_,a."
+    ],
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "日un"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "",
+   "changes": []
+  },
+  {
+   "before": "x1 the",
+   "after": "x1 t  .",
+   "changes": [
+    [
+     "same",
+     "x1 "
+    ],
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "t  ."
+    ]
+   ]
+  },
+  {
+   "before": "  \n(é\n\n\n\n×.a👍\n",
+   "after": "",
+   "changes": [
+    [
+     "del",
+     "  \n(é\n\n\n\n×.a👍\n"
+    ]
+   ]
+  },
+  {
+   "before": "( x1   ( _ branch 日 the run . \n × ,",
+   "after": "- 日 ( x1",
+   "changes": [
+    [
+     "del",
+     "("
+    ],
+    [
+     "add",
+     "-"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "x1   ( _ branch "
+    ],
+    [
+     "same",
+     "日 "
+    ],
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "("
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "run . \n × ,"
+    ],
+    [
+     "add",
+     "x1"
+    ]
+   ]
+  },
+  {
+   "before": "-runx1\nax1",
+   "after": "-ru\n\n    run (ax1",
+   "changes": [
+    [
+     "same",
+     "-"
+    ],
+    [
+     "del",
+     "runx1"
+    ],
+    [
+     "add",
+     "ru"
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "add",
+     "\n    run ("
+    ],
+    [
+     "same",
+     "ax1"
+    ]
+   ]
+  },
+  {
+   "before": "branch)-)x1",
+   "after": "branch)-.   👍",
+   "changes": [
+    [
+     "same",
+     "branch)-"
+    ],
+    [
+     "del",
+     ")x1"
+    ],
+    [
+     "add",
+     ".   👍"
+    ]
+   ]
+  },
+  {
+   "before": " the日)branchbranch日x1",
+   "after": "a .  ",
+   "changes": [
+    [
+     "add",
+     "a"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "the日)branchbranch日x1"
+    ],
+    [
+     "add",
+     ".  "
+    ]
+   ]
+  },
+  {
+   "before": "× . - run -   . - a",
+   "after": "× . × run -   . - a",
+   "changes": [
+    [
+     "same",
+     "× . "
+    ],
+    [
+     "del",
+     "-"
+    ],
+    [
+     "add",
+     "×"
+    ],
+    [
+     "same",
+     " run -   . - a"
+    ]
+   ]
+  },
+  {
+   "before": "x1 , 日 a   . . é",
+   "after": "x1 , 日 branch👍. . é",
+   "changes": [
+    [
+     "same",
+     "x1 , 日 "
+    ],
+    [
+     "del",
+     "a   "
+    ],
+    [
+     "add",
+     "branch👍"
+    ],
+    [
+     "same",
+     ". . é"
+    ]
+   ]
+  },
+  {
+   "before": " branch  ,日run\n\n",
+   "after": " bra) . 日 ,日run\n\n",
+   "changes": [
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "branch  "
+    ],
+    [
+     "add",
+     "bra) . 日 "
+    ],
+    [
+     "same",
+     ",日run\n\n"
+    ]
+   ]
+  },
+  {
+   "before": ". \n x1 x1 \n 👍 a a (",
+   "after": ". 👍\n x1 x1 \n 👍 a a (",
+   "changes": [
+    [
+     "same",
+     ". "
+    ],
+    [
+     "add",
+     "👍"
+    ],
+    [
+     "same",
+     "\n x1 x1 \n 👍 a a ("
+    ]
+   ]
+  },
+  {
+   "before": "branch 日 ) - a the    the a the the",
+   "after": "  ) branch a \n\n \n",
+   "changes": [
+    [
+     "del",
+     "branch 日 "
+    ],
+    [
+     "add",
+     "  "
+    ],
+    [
+     "same",
+     ") "
+    ],
+    [
+     "del",
+     "-"
+    ],
+    [
+     "add",
+     "branch"
+    ],
+    [
+     "same",
+     " a "
+    ],
+    [
+     "del",
+     "the    the"
+    ],
+    [
+     "add",
+     "\n\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "a the the"
+    ],
+    [
+     "add",
+     "\n"
+    ]
+   ]
+  },
+  {
+   "before": "(  run👍",
+   "after": "(\n\nx1(branché",
+   "changes": [
+    [
+     "same",
+     "("
+    ],
+    [
+     "del",
+     "  run👍"
+    ],
+    [
+     "add",
+     "\n\nx1(branché"
+    ]
+   ]
+  },
+  {
+   "before": "\n",
+   "after": "",
+   "changes": [
+    [
+     "del",
+     "\n"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "",
+   "changes": []
+  },
+  {
+   "before": ",,",
+   "after": "a👍\n\n\n-👍x1arun日é\n(",
+   "changes": [
+    [
+     "del",
+     ",,"
+    ],
+    [
+     "add",
+     "a👍\n\n\n-👍x1arun日é\n("
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "日 👍",
+   "changes": [
+    [
+     "add",
+     "日 👍"
+    ]
+   ]
+  },
+  {
+   "before": "-branch__ 👍  \n\n",
+   "after": "-branch_ 👍  \n\n",
+   "changes": [
+    [
+     "same",
+     "-"
+    ],
+    [
+     "del",
+     "branch__"
+    ],
+    [
+     "add",
+     "branch_"
+    ],
+    [
+     "same",
+     " 👍  \n\n"
+    ]
+   ]
+  },
+  {
+   "before": "run a run ()é×\n",
+   "after": "\n\n run _ \n\n the é ) . run x1 ( -",
+   "changes": [
+    [
+     "add",
+     "\n\n "
+    ],
+    [
+     "same",
+     "run "
+    ],
+    [
+     "del",
+     "a"
+    ],
+    [
+     "add",
+     "_"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "\n\n the é ) . "
+    ],
+    [
+     "same",
+     "run "
+    ],
+    [
+     "add",
+     "x1 "
+    ],
+    [
+     "same",
+     "("
+    ],
+    [
+     "del",
+     ")é×\n"
+    ],
+    [
+     "add",
+     " -"
+    ]
+   ]
+  },
+  {
+   "before": "__",
+   "after": "_) 日",
+   "changes": [
+    [
+     "del",
+     "__"
+    ],
+    [
+     "add",
+     "_) 日"
+    ]
+   ]
+  },
+  {
+   "before": "runx1branchbranch×  \n(\nrun\nx1branch",
+   "after": "runx1branchbranc👍(run(\nrun\nx1branch",
+   "changes": [
+    [
+     "del",
+     "runx1branchbranch×  \n"
+    ],
+    [
+     "add",
+     "runx1branchbranc👍"
+    ],
+    [
+     "same",
+     "("
+    ],
+    [
+     "add",
+     "run("
+    ],
+    [
+     "same",
+     "\nrun\nx1branch"
+    ]
+   ]
+  },
+  {
+   "before": "x1.👍,",
+   "after": "_branchruné(x1-x1.(",
+   "changes": [
+    [
+     "add",
+     "_branchruné("
+    ],
+    [
+     "same",
+     "x1"
+    ],
+    [
+     "add",
+     "-x1"
+    ],
+    [
+     "same",
+     "."
+    ],
+    [
+     "del",
+     "👍,"
+    ],
+    [
+     "add",
+     "("
+    ]
+   ]
+  },
+  {
+   "before": "-",
+   "after": "-",
+   "changes": [
+    [
+     "same",
+     "-"
+    ]
+   ]
+  },
+  {
+   "before": ". ) _ . - - _ ) a run",
+   "after": ". ) _ . - - _ ) a ru",
+   "changes": [
+    [
+     "same",
+     ". ) _ . - - _ ) a "
+    ],
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "ru"
+    ]
+   ]
+  },
+  {
+   "before": "-",
+   "after": "-_),",
+   "changes": [
+    [
+     "same",
+     "-"
+    ],
+    [
+     "add",
+     "_),"
+    ]
+   ]
+  },
+  {
+   "before": "( _ .    - , ) ,",
+   "after": "",
+   "changes": [
+    [
+     "del",
+     "( _ .    - , ) ,"
+    ]
+   ]
+  },
+  {
+   "before": "_ , )    👍 _ é branch x1 \n\n a .",
+   "after": "  ) ( - _ 👍   × - \n\n ×",
+   "changes": [
+    [
+     "del",
+     "_"
+    ],
+    [
+     "add",
+     "  )"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     ","
+    ],
+    [
+     "add",
+     "("
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     ")    👍"
+    ],
+    [
+     "add",
+     "-"
+    ],
+    [
+     "same",
+     " _ "
+    ],
+    [
+     "del",
+     "é"
+    ],
+    [
+     "add",
+     "👍   ×"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "-"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "x1 "
+    ],
+    [
+     "same",
+     "\n\n "
+    ],
+    [
+     "del",
+     "a ."
+    ],
+    [
+     "add",
+     "×"
+    ]
+   ]
+  },
+  {
+   "before": "é    _ , - ) _ 日 branch _",
+   "after": "é    _ , - ) _ 日 brax1 run branch (ch _",
+   "changes": [
+    [
+     "same",
+     "é    _ , - ) _ 日 "
+    ],
+    [
+     "add",
+     "brax1 run "
+    ],
+    [
+     "same",
+     "branch "
+    ],
+    [
+     "add",
+     "(ch "
+    ],
+    [
+     "same",
+     "_"
+    ]
+   ]
+  },
+  {
+   "before": "a",
+   "after": "athe 👍",
+   "changes": [
+    [
+     "del",
+     "a"
+    ],
+    [
+     "add",
+     "athe 👍"
+    ]
+   ]
+  },
+  {
+   "before": "日",
+   "after": "日)branch.",
+   "changes": [
+    [
+     "same",
+     "日"
+    ],
+    [
+     "add",
+     ")branch."
+    ]
+   ]
+  },
+  {
+   "before": "x1 - 日 , \n\n é",
+   "after": "   _",
+   "changes": [
+    [
+     "del",
+     "x1 - 日 , \n\n é"
+    ],
+    [
+     "add",
+     "   _"
+    ]
+   ]
+  },
+  {
+   "before": "-\n\n)the)",
+   "after": "-\nthe)",
+   "changes": [
+    [
+     "same",
+     "-\n"
+    ],
+    [
+     "del",
+     "\n)"
+    ],
+    [
+     "same",
+     "the)"
+    ]
+   ]
+  },
+  {
+   "before": "\n  _.日\n\nbranchbranch×",
+   "after": "\n  _.日\n\nbrantheanch×",
+   "changes": [
+    [
+     "same",
+     "\n  _.日\n\n"
+    ],
+    [
+     "del",
+     "branchbranch"
+    ],
+    [
+     "add",
+     "brantheanch"
+    ],
+    [
+     "same",
+     "×"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": ". 日",
+   "changes": [
+    [
+     "add",
+     ". 日"
+    ]
+   ]
+  },
+  {
+   "before": "a👍branch_\n\nthex1×",
+   "after": "a👍branc. × ( (h_\n\nthex1×",
+   "changes": [
+    [
+     "same",
+     "a👍"
+    ],
+    [
+     "del",
+     "branch_"
+    ],
+    [
+     "add",
+     "branc. × ( (h_"
+    ],
+    [
+     "same",
+     "\n\nthex1×"
+    ]
+   ]
+  },
+  {
+   "before": "👍(   ×👍-👍thex1👍,",
+   "after": "👍(   ×👍a-é-👍thex1👍,",
+   "changes": [
+    [
+     "same",
+     "👍(   ×👍"
+    ],
+    [
+     "add",
+     "a"
+    ],
+    [
+     "same",
+     "-"
+    ],
+    [
+     "add",
+     "é-"
+    ],
+    [
+     "same",
+     "👍thex1👍,"
+    ]
+   ]
+  },
+  {
+   "before": "\n branch × .",
+   "after": "a-branch branch × .",
+   "changes": [
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "add",
+     "a-branch"
+    ],
+    [
+     "same",
+     " branch × ."
+    ]
+   ]
+  },
+  {
+   "before": "\n\nx1run👍aéx1\n",
+   "after": "\n日un👍aéx1\n",
+   "changes": [
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "\nx1run"
+    ],
+    [
+     "add",
+     "日un"
+    ],
+    [
+     "same",
+     "👍aéx1\n"
+    ]
+   ]
+  },
+  {
+   "before": "👍 a a   👍 a - , × \n\n the",
+   "after": "👍 a a   👍 a - , × \n\n thrun ée",
+   "changes": [
+    [
+     "same",
+     "👍 a a   👍 a - , × \n\n "
+    ],
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "thrun ée"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": ",(日x1run日brancha",
+   "changes": [
+    [
+     "add",
+     ",(日x1run日brancha"
+    ]
+   ]
+  },
+  {
+   "before": "  👍    .",
+   "after": ".",
+   "changes": [
+    [
+     "del",
+     "  👍    "
+    ],
+    [
+     "same",
+     "."
+    ]
+   ]
+  },
+  {
+   "before": "   \n\n 日 ×",
+   "after": ",(,👍_×__  ",
+   "changes": [
+    [
+     "del",
+     "   \n\n 日 "
+    ],
+    [
+     "add",
+     ",(,👍_"
+    ],
+    [
+     "same",
+     "×"
+    ],
+    [
+     "add",
+     "__  "
+    ]
+   ]
+  },
+  {
+   "before": ",    \n 日 \n\n , é -   ",
+   "after": ",    \n 日 \n\n , é - branch the  ",
+   "changes": [
+    [
+     "same",
+     ",    \n 日 \n\n , é -"
+    ],
+    [
+     "del",
+     "   "
+    ],
+    [
+     "add",
+     " branch the  "
+    ]
+   ]
+  },
+  {
+   "before": "the x1 branch × 👍 branch ) run × ) 👍 branch   ",
+   "after": "x1_-👍日,",
+   "changes": [
+    [
+     "del",
+     "the x1 branch × "
+    ],
+    [
+     "add",
+     "x1_-"
+    ],
+    [
+     "same",
+     "👍"
+    ],
+    [
+     "del",
+     " branch ) run × ) 👍 branch   "
+    ],
+    [
+     "add",
+     "日,"
+    ]
+   ]
+  },
+  {
+   "before": "  × ( . , x1 . - run",
+   "after": "branch",
+   "changes": [
+    [
+     "del",
+     "  × ( . , x1 . - run"
+    ],
+    [
+     "add",
+     "branch"
+    ]
+   ]
+  },
+  {
+   "before": "- \n é ) run \n the ) _ \n 👍",
+   "after": "- \n é ) run \n the ) _ \n 👍  x1run",
+   "changes": [
+    [
+     "same",
+     "- \n é ) run \n the ) _ \n 👍"
+    ],
+    [
+     "add",
+     "  x1run"
+    ]
+   ]
+  },
+  {
+   "before": ").érun\n\n\n\nrunthe×",
+   "after": ").éru _  ,n\n\n\n\nrunthe×",
+   "changes": [
+    [
+     "same",
+     ")."
+    ],
+    [
+     "del",
+     "érun"
+    ],
+    [
+     "add",
+     "éru _  ,n"
+    ],
+    [
+     "same",
+     "\n\n\n\nrunthe×"
+    ]
+   ]
+  },
+  {
+   "before": "👍👍",
+   "after": "  ",
+   "changes": [
+    [
+     "del",
+     "👍👍"
+    ],
+    [
+     "add",
+     "  "
+    ]
+   ]
+  },
+  {
+   "before": "×) x1branch\nx1branch(  x1",
+   "after": "×) x1branch👍 ( _anch(  x1",
+   "changes": [
+    [
+     "same",
+     "×) x1branch"
+    ],
+    [
+     "del",
+     "\nx1branch"
+    ],
+    [
+     "add",
+     "👍 "
+    ],
+    [
+     "same",
+     "("
+    ],
+    [
+     "add",
+     " _anch("
+    ],
+    [
+     "same",
+     "  x1"
+    ]
+   ]
+  },
+  {
+   "before": "éé -.\n日\n_a",
+   "after": "éé -.\n日éa",
+   "changes": [
+    [
+     "same",
+     "éé -.\n日"
+    ],
+    [
+     "del",
+     "\n_a"
+    ],
+    [
+     "add",
+     "éa"
+    ]
+   ]
+  },
+  {
+   "before": "éa",
+   "after": "é×x1",
+   "changes": [
+    [
+     "del",
+     "éa"
+    ],
+    [
+     "add",
+     "é×x1"
+    ]
+   ]
+  },
+  {
+   "before": "_ - branch ×",
+   "after": "",
+   "changes": [
+    [
+     "del",
+     "_ - branch ×"
+    ]
+   ]
+  },
+  {
+   "before": "x1therun,.branch",
+   "after": "x1then,.branch",
+   "changes": [
+    [
+     "del",
+     "x1therun"
+    ],
+    [
+     "add",
+     "x1then"
+    ],
+    [
+     "same",
+     ",.branch"
+    ]
+   ]
+  },
+  {
+   "before": "the é x1 branch \n x1",
+   "after": "the \ne é x1 branch \n x1",
+   "changes": [
+    [
+     "same",
+     "the "
+    ],
+    [
+     "add",
+     "\ne "
+    ],
+    [
+     "same",
+     "é x1 branch \n x1"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n.",
+   "after": " \n\n-,runa.日 é(×",
+   "changes": [
+    [
+     "add",
+     " "
+    ],
+    [
+     "same",
+     "\n\n"
+    ],
+    [
+     "add",
+     "-,runa"
+    ],
+    [
+     "same",
+     "."
+    ],
+    [
+     "add",
+     "日 é(×"
+    ]
+   ]
+  },
+  {
+   "before": "\na×run \n\n",
+   "after": "日(branch)日",
+   "changes": [
+    [
+     "del",
+     "\na×run \n\n"
+    ],
+    [
+     "add",
+     "日(branch)日"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n   × 日 _ run",
+   "after": "\n\n    a _日 _ run",
+   "changes": [
+    [
+     "same",
+     "\n\n"
+    ],
+    [
+     "del",
+     "   ×"
+    ],
+    [
+     "add",
+     "    a"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "_"
+    ],
+    [
+     "same",
+     "日 _ run"
+    ]
+   ]
+  },
+  {
+   "before": ",branch\n\nbranché",
+   "after": "the \n   ",
+   "changes": [
+    [
+     "del",
+     ",branch"
+    ],
+    [
+     "add",
+     "the "
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "\nbranché"
+    ],
+    [
+     "add",
+     "   "
+    ]
+   ]
+  },
+  {
+   "before": ")x1x1(,-x1é,\n",
+   "after": ")x1x1(,-x1ébranch ,\n",
+   "changes": [
+    [
+     "same",
+     ")x1x1(,-"
+    ],
+    [
+     "del",
+     "x1é"
+    ],
+    [
+     "add",
+     "x1ébranch "
+    ],
+    [
+     "same",
+     ",\n"
+    ]
+   ]
+  },
+  {
+   "before": "  the \n\n _ é    日 branch \n 👍 _ branch 日",
+   "after": ")\n\nhe \n\n _ é    日 branch \n 👍 _ branch 日",
+   "changes": [
+    [
+     "del",
+     "  the"
+    ],
+    [
+     "add",
+     ")\n\nhe"
+    ],
+    [
+     "same",
+     " \n\n _ é    日 branch \n 👍 _ branch 日"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n_\n\nbranchbranch    ).×branch",
+   "after": ", \n\n   branch 👍 👍 x1",
+   "changes": [
+    [
+     "add",
+     ", "
+    ],
+    [
+     "same",
+     "\n\n"
+    ],
+    [
+     "del",
+     "_\n\nbranchbranch    ).×"
+    ],
+    [
+     "add",
+     "   "
+    ],
+    [
+     "same",
+     "branch"
+    ],
+    [
+     "add",
+     " 👍 👍 x1"
+    ]
+   ]
+  },
+  {
+   "before": "é\n日\n\na,",
+   "after": "\n\n×",
+   "changes": [
+    [
+     "del",
+     "é"
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "日"
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "\na,"
+    ],
+    [
+     "add",
+     "×"
+    ]
+   ]
+  },
+  {
+   "before": "branch 👍    × - 日 the",
+   "after": "branch 👍    ×. the",
+   "changes": [
+    [
+     "same",
+     "branch 👍    ×"
+    ],
+    [
+     "add",
+     "."
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "- 日 "
+    ],
+    [
+     "same",
+     "the"
+    ]
+   ]
+  },
+  {
+   "before": "the  _",
+   "after": "the\n × é ×  _",
+   "changes": [
+    [
+     "same",
+     "the"
+    ],
+    [
+     "add",
+     "\n × é ×"
+    ],
+    [
+     "same",
+     "  _"
+    ]
+   ]
+  },
+  {
+   "before": "日.×日.-",
+   "after": "  ",
+   "changes": [
+    [
+     "del",
+     "日.×日.-"
+    ],
+    [
+     "add",
+     "  "
+    ]
+   ]
+  },
+  {
+   "before": "run\n\na)arun)",
+   "after": "ru\n\n👍n\n\na)arun)",
+   "changes": [
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "ru"
+    ],
+    [
+     "same",
+     "\n\n"
+    ],
+    [
+     "add",
+     "👍n\n\n"
+    ],
+    [
+     "same",
+     "a)arun)"
+    ]
+   ]
+  },
+  {
+   "before": "a -x1,(branch👍,the",
+   "after": "_(,the×é  x1\nbranch  ",
+   "changes": [
+    [
+     "del",
+     "a -x1,"
+    ],
+    [
+     "add",
+     "_"
+    ],
+    [
+     "same",
+     "("
+    ],
+    [
+     "del",
+     "branch👍"
+    ],
+    [
+     "same",
+     ",the"
+    ],
+    [
+     "add",
+     "×é  x1\nbranch  "
+    ]
+   ]
+  },
+  {
+   "before": "\n branch_branch .theé👍",
+   "after": ". × \n a the 日",
+   "changes": [
+    [
+     "add",
+     ". × "
+    ],
+    [
+     "same",
+     "\n "
+    ],
+    [
+     "del",
+     "branch_branch"
+    ],
+    [
+     "add",
+     "a"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     ".theé👍"
+    ],
+    [
+     "add",
+     "the 日"
+    ]
+   ]
+  },
+  {
+   "before": "the branch branch ) \n   - _ branch   👍 .",
+   "after": "thé branch the \nbranch branch ) \n   - _ branch   👍 .",
+   "changes": [
+    [
+     "add",
+     "thé branch "
+    ],
+    [
+     "same",
+     "the "
+    ],
+    [
+     "add",
+     "\n"
+    ],
+    [
+     "same",
+     "branch branch ) \n   - _ branch   👍 ."
+    ]
+   ]
+  },
+  {
+   "before": ",",
+   "after": ",👍",
+   "changes": [
+    [
+     "same",
+     ","
+    ],
+    [
+     "add",
+     "👍"
+    ]
+   ]
+  },
+  {
+   "before": "( _",
+   "after": ") × the branch 日 (  ",
+   "changes": [
+    [
+     "del",
+     "("
+    ],
+    [
+     "add",
+     ")"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "_"
+    ],
+    [
+     "add",
+     "× the branch 日 (  "
+    ]
+   ]
+  },
+  {
+   "before": "run",
+   "after": "- .\n",
+   "changes": [
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "- .\n"
+    ]
+   ]
+  },
+  {
+   "before": "x1 , - ( (   a a . é . branch",
+   "after": "x1 , - ( (  a a . é . branch",
+   "changes": [
+    [
+     "same",
+     "x1 , - ( ("
+    ],
+    [
+     "del",
+     "   "
+    ],
+    [
+     "add",
+     "  "
+    ],
+    [
+     "same",
+     "a a . é . branch"
+    ]
+   ]
+  },
+  {
+   "before": "   _",
+   "after": "",
+   "changes": [
+    [
+     "del",
+     "   _"
+    ]
+   ]
+  },
+  {
+   "before": "日)×a\naébranché👍branch",
+   "after": "é   _ 日 👍   a × 日",
+   "changes": [
+    [
+     "add",
+     "é   _ "
+    ],
+    [
+     "same",
+     "日"
+    ],
+    [
+     "del",
+     ")×a\naébranché"
+    ],
+    [
+     "add",
+     " "
+    ],
+    [
+     "same",
+     "👍"
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "   a × 日"
+    ]
+   ]
+  },
+  {
+   "before": "a-",
+   "after": "a-",
+   "changes": [
+    [
+     "same",
+     "a-"
+    ]
+   ]
+  },
+  {
+   "before": "  run-×,runthe(-",
+   "after": "  run-×,rnthe(-",
+   "changes": [
+    [
+     "same",
+     "  run-×,"
+    ],
+    [
+     "del",
+     "runthe"
+    ],
+    [
+     "add",
+     "rnthe"
+    ],
+    [
+     "same",
+     "(-"
+    ]
+   ]
+  },
+  {
+   "before": "__\n",
+   "after": "_a 👍 ,\n",
+   "changes": [
+    [
+     "del",
+     "__"
+    ],
+    [
+     "add",
+     "_a 👍 ,"
+    ],
+    [
+     "same",
+     "\n"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "_ run x1",
+   "changes": [
+    [
+     "add",
+     "_ run x1"
+    ]
+   ]
+  },
+  {
+   "before": "branch日_",
+   "after": "branch日  _",
+   "changes": [
+    [
+     "same",
+     "branch日"
+    ],
+    [
+     "add",
+     "  "
+    ],
+    [
+     "same",
+     "_"
+    ]
+   ]
+  },
+  {
+   "before": "×👍_-\n👍",
+   "after": ",   branch\n👍",
+   "changes": [
+    [
+     "del",
+     "×👍_-"
+    ],
+    [
+     "add",
+     ",   branch"
+    ],
+    [
+     "same",
+     "\n👍"
+    ]
+   ]
+  },
+  {
+   "before": ") . \n \n\n × _ ,",
+   "after": "👍  (atherunbranch",
+   "changes": [
+    [
+     "del",
+     ") . \n \n\n × _ ,"
+    ],
+    [
+     "add",
+     "👍  (atherunbranch"
+    ]
+   ]
+  },
+  {
+   "before": "👍 x1 é a",
+   "after": "branch )",
+   "changes": [
+    [
+     "del",
+     "👍"
+    ],
+    [
+     "add",
+     "branch"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "x1 é a"
+    ],
+    [
+     "add",
+     ")"
+    ]
+   ]
+  },
+  {
+   "before": "   a",
+   "after": "x1 . _ run the × _ 👍 × .   \n\n",
+   "changes": [
+    [
+     "add",
+     "x1 . _ run the × _ 👍 × ."
+    ],
+    [
+     "same",
+     "   "
+    ],
+    [
+     "del",
+     "a"
+    ],
+    [
+     "add",
+     "\n\n"
+    ]
+   ]
+  },
+  {
+   "before": "\n . ×",
+   "after": "\n 👍a.",
+   "changes": [
+    [
+     "same",
+     "\n "
+    ],
+    [
+     "add",
+     "👍a"
+    ],
+    [
+     "same",
+     "."
+    ],
+    [
+     "del",
+     " ×"
+    ]
+   ]
+  },
+  {
+   "before": "runabranch ,\n\n.(the\n\nrun",
+   "after": "",
+   "changes": [
+    [
+     "del",
+     "runabranch ,\n\n.(the\n\nrun"
+    ]
+   ]
+  },
+  {
+   "before": "x1 ( a a the _ - (",
+   "after": "x1 ( a a the-- (",
+   "changes": [
+    [
+     "same",
+     "x1 ( a a the"
+    ],
+    [
+     "del",
+     " _ "
+    ],
+    [
+     "same",
+     "-"
+    ],
+    [
+     "add",
+     "-"
+    ],
+    [
+     "same",
+     " ("
+    ]
+   ]
+  },
+  {
+   "before": ".run a",
+   "after": ".run a)",
+   "changes": [
+    [
+     "same",
+     ".run a"
+    ],
+    [
+     "add",
+     ")"
+    ]
+   ]
+  },
+  {
+   "before": "the , . \n\n the x1 a run",
+   "after": "the , . \n\n the x1      \n\nrun",
+   "changes": [
+    [
+     "same",
+     "the , . \n\n the x1"
+    ],
+    [
+     "del",
+     " a "
+    ],
+    [
+     "add",
+     "      \n\n"
+    ],
+    [
+     "same",
+     "run"
+    ]
+   ]
+  },
+  {
+   "before": ",  arunrun日,,(x1)  .",
+   "after": "",
+   "changes": [
+    [
+     "del",
+     ",  arunrun日,,(x1)  ."
+    ]
+   ]
+  },
+  {
+   "before": "a×-a,.é",
+   "after": "a××a,.é",
+   "changes": [
+    [
+     "same",
+     "a×"
+    ],
+    [
+     "del",
+     "-"
+    ],
+    [
+     "add",
+     "×"
+    ],
+    [
+     "same",
+     "a,.é"
+    ]
+   ]
+  },
+  {
+   "before": "é\n\nthe  ,(run x1",
+   "after": "\n\n",
+   "changes": [
+    [
+     "del",
+     "é"
+    ],
+    [
+     "same",
+     "\n\n"
+    ],
+    [
+     "del",
+     "the  ,(run x1"
+    ]
+   ]
+  },
+  {
+   "before": "the    \n",
+   "after": "the    ",
+   "changes": [
+    [
+     "same",
+     "the    "
+    ],
+    [
+     "del",
+     "\n"
+    ]
+   ]
+  },
+  {
+   "before": "athe.",
+   "after": "atheé×",
+   "changes": [
+    [
+     "del",
+     "athe."
+    ],
+    [
+     "add",
+     "atheé×"
+    ]
+   ]
+  },
+  {
+   "before": "runrun\n\n(_)-x1",
+   "after": "runr  ×  \n(_)-x1",
+   "changes": [
+    [
+     "del",
+     "runrun"
+    ],
+    [
+     "add",
+     "runr  ×  "
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "same",
+     "(_)-x1"
+    ]
+   ]
+  },
+  {
+   "before": ". _",
+   "after": ") the , the \n .   é x1 × a 👍 .",
+   "changes": [
+    [
+     "add",
+     ") the , the \n "
+    ],
+    [
+     "same",
+     "."
+    ],
+    [
+     "add",
+     "   é"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "_"
+    ],
+    [
+     "add",
+     "x1 × a 👍 ."
+    ]
+   ]
+  },
+  {
+   "before": ",branch_ax1\n\n,,the",
+   "after": ",branch_a_   the\n\n,,the",
+   "changes": [
+    [
+     "same",
+     ","
+    ],
+    [
+     "del",
+     "branch_ax1"
+    ],
+    [
+     "add",
+     "branch_a_   the"
+    ],
+    [
+     "same",
+     "\n\n,,the"
+    ]
+   ]
+  },
+  {
+   "before": "_ .",
+   "after": "_ branch.",
+   "changes": [
+    [
+     "same",
+     "_ "
+    ],
+    [
+     "add",
+     "branch"
+    ],
+    [
+     "same",
+     "."
+    ]
+   ]
+  },
+  {
+   "before": " \n👍",
+   "after": " \n👍( )",
+   "changes": [
+    [
+     "same",
+     " \n👍"
+    ],
+    [
+     "add",
+     "( )"
+    ]
+   ]
+  },
+  {
+   "before": ".branch×\n\nx1.,",
+   "after": ".branch×\n   .,",
+   "changes": [
+    [
+     "same",
+     ".branch×\n"
+    ],
+    [
+     "del",
+     "\nx1"
+    ],
+    [
+     "add",
+     "   "
+    ],
+    [
+     "same",
+     ".,"
+    ]
+   ]
+  },
+  {
+   "before": "run x1    -",
+   "after": "run x1 日   -",
+   "changes": [
+    [
+     "same",
+     "run x1"
+    ],
+    [
+     "del",
+     "    "
+    ],
+    [
+     "add",
+     " 日   "
+    ],
+    [
+     "same",
+     "-"
+    ]
+   ]
+  },
+  {
+   "before": "👍\n日\n\n,\n\nx1  ,a日",
+   "after": "👍\n日\n\n,\n\nx1 branch ( _ ×a日",
+   "changes": [
+    [
+     "same",
+     "👍\n日\n\n,\n\nx1"
+    ],
+    [
+     "del",
+     "  ,"
+    ],
+    [
+     "add",
+     " branch ( _ ×"
+    ],
+    [
+     "same",
+     "a日"
+    ]
+   ]
+  },
+  {
+   "before": "..(-\n日",
+   "after": " \n\n.(\n\n\n\n(_a,,.\n\n",
+   "changes": [
+    [
+     "add",
+     " \n\n"
+    ],
+    [
+     "same",
+     "."
+    ],
+    [
+     "del",
+     "."
+    ],
+    [
+     "same",
+     "("
+    ],
+    [
+     "del",
+     "-"
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "日"
+    ],
+    [
+     "add",
+     "\n\n\n(_a,,.\n\n"
+    ]
+   ]
+  },
+  {
+   "before": "\n the _",
+   "after": "the _",
+   "changes": [
+    [
+     "del",
+     "\n "
+    ],
+    [
+     "same",
+     "the _"
+    ]
+   ]
+  },
+  {
+   "before": "日 ( _ a - ) branch ) , _",
+   "after": "日 ( _ a - ) \n\n×nch ) , _",
+   "changes": [
+    [
+     "same",
+     "日 ( _ a - ) "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "\n\n×nch"
+    ],
+    [
+     "same",
+     " ) , _"
+    ]
+   ]
+  },
+  {
+   "before": "× ( - \n 日 \n\n x1 branch × 日 - 日",
+   "after": "x1 × a (  ",
+   "changes": [
+    [
+     "del",
+     "× ( - \n 日 \n\n "
+    ],
+    [
+     "same",
+     "x1 "
+    ],
+    [
+     "del",
+     "branch "
+    ],
+    [
+     "same",
+     "× "
+    ],
+    [
+     "del",
+     "日"
+    ],
+    [
+     "add",
+     "a"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "- 日"
+    ],
+    [
+     "add",
+     "(  "
+    ]
+   ]
+  },
+  {
+   "before": "- é (    a (    × run 👍 é branch",
+   "after": "- é (    a ( ) run   × run 👍 é branch",
+   "changes": [
+    [
+     "same",
+     "- é (    a ("
+    ],
+    [
+     "del",
+     "    "
+    ],
+    [
+     "add",
+     " ) run   "
+    ],
+    [
+     "same",
+     "× run 👍 é branch"
+    ]
+   ]
+  },
+  {
+   "before": "_\n\n.therun(👍é_",
+   "after": "the)日)  branch-éthe)-×日",
+   "changes": [
+    [
+     "del",
+     "_\n\n.therun(👍é_"
+    ],
+    [
+     "add",
+     "the)日)  branch-éthe)-×日"
+    ]
+   ]
+  },
+  {
+   "before": "the run",
+   "after": "the rx1 \n 👍n",
+   "changes": [
+    [
+     "same",
+     "the "
+    ],
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "rx1 \n 👍n"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n××  -\n\n  ",
+   "after": "日a日..  日athe",
+   "changes": [
+    [
+     "del",
+     "\n\n××"
+    ],
+    [
+     "add",
+     "日a日.."
+    ],
+    [
+     "same",
+     "  "
+    ],
+    [
+     "del",
+     "-\n\n  "
+    ],
+    [
+     "add",
+     "日athe"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n 日 ( run 日",
+   "after": "\n\n 日 ( rué",
+   "changes": [
+    [
+     "same",
+     "\n\n 日 ( "
+    ],
+    [
+     "del",
+     "run 日"
+    ],
+    [
+     "add",
+     "rué"
+    ]
+   ]
+  },
+  {
+   "before": "a)a.👍.(",
+   "after": "a)a.👍.(",
+   "changes": [
+    [
+     "same",
+     "a)a.👍.("
+    ]
+   ]
+  },
+  {
+   "before": "é branch (    the ) branch",
+   "after": "",
+   "changes": [
+    [
+     "del",
+     "é branch (    the ) branch"
+    ]
+   ]
+  },
+  {
+   "before": "thex1_)",
+   "after": "👍run)日.\n\né×(éthe",
+   "changes": [
+    [
+     "del",
+     "thex1_"
+    ],
+    [
+     "add",
+     "👍run"
+    ],
+    [
+     "same",
+     ")"
+    ],
+    [
+     "add",
+     "日.\n\né×(éthe"
+    ]
+   ]
+  },
+  {
+   "before": "a)a,  👍日\n👍.\n",
+   "after": "a)a,  👍日\n.👍.\n",
+   "changes": [
+    [
+     "same",
+     "a)a,  👍日\n"
+    ],
+    [
+     "add",
+     "."
+    ],
+    [
+     "same",
+     "👍.\n"
+    ]
+   ]
+  },
+  {
+   "before": "×é",
+   "after": "_ ) \n\n a _ - - \n\n the    -",
+   "changes": [
+    [
+     "del",
+     "×é"
+    ],
+    [
+     "add",
+     "_ ) \n\n a _ - - \n\n the    -"
+    ]
+   ]
+  },
+  {
+   "before": ") , , \n\n",
+   "after": "athe(run  x1\n\n\n\n\n\n ",
+   "changes": [
+    [
+     "del",
+     ") , , "
+    ],
+    [
+     "add",
+     "athe(run  x1"
+    ],
+    [
+     "same",
+     "\n\n"
+    ],
+    [
+     "add",
+     "\n\n\n\n "
+    ]
+   ]
+  },
+  {
+   "before": ") ) a ) the _ . _",
+   "after": ") ) a ) the run _",
+   "changes": [
+    [
+     "same",
+     ") ) a ) the "
+    ],
+    [
+     "del",
+     "_"
+    ],
+    [
+     "add",
+     "run"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     ". "
+    ],
+    [
+     "same",
+     "_"
+    ]
+   ]
+  },
+  {
+   "before": "( x1 ) 👍      👍 the )",
+   "after": "1 ) 👍      👍 the )",
+   "changes": [
+    [
+     "del",
+     "("
+    ],
+    [
+     "add",
+     "1"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "x1 "
+    ],
+    [
+     "same",
+     ") 👍      👍 the )"
+    ]
+   ]
+  },
+  {
+   "before": "  the\n\n  é_branch👍-)\n(x1",
+   "after": "  the\n\nbranch👍-)\n(x1",
+   "changes": [
+    [
+     "same",
+     "  the\n\n"
+    ],
+    [
+     "del",
+     "  é_branch"
+    ],
+    [
+     "add",
+     "branch"
+    ],
+    [
+     "same",
+     "👍-)\n(x1"
+    ]
+   ]
+  },
+  {
+   "before": "_..日a\n\n a",
+   "after": "_..日a\n. a",
+   "changes": [
+    [
+     "same",
+     "_..日a\n"
+    ],
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "add",
+     "."
+    ],
+    [
+     "same",
+     " a"
+    ]
+   ]
+  },
+  {
+   "before": "branch ,",
+   "after": "br ,",
+   "changes": [
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "br"
+    ],
+    [
+     "same",
+     " ,"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "\nthe",
+   "changes": [
+    [
+     "add",
+     "\nthe"
+    ]
+   ]
+  },
+  {
+   "before": "\n ( \n\n 👍 branch branch . x1 a é \n",
+   "after": "\n \n\n \n\n ×",
+   "changes": [
+    [
+     "same",
+     "\n "
+    ],
+    [
+     "del",
+     "( "
+    ],
+    [
+     "same",
+     "\n\n "
+    ],
+    [
+     "del",
+     "👍 branch branch . x1 a é "
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "add",
+     "\n ×"
+    ]
+   ]
+  },
+  {
+   "before": "👍 é branch    é    日 é",
+   "after": "👍 é branch    é    日 é",
+   "changes": [
+    [
+     "same",
+     "👍 é branch    é    日 é"
+    ]
+   ]
+  },
+  {
+   "before": ")×,é)branch",
+   "after": "the \n 日 x1 ) × run ) é ,    (   ",
+   "changes": [
+    [
+     "add",
+     "the \n 日 x1 "
+    ],
+    [
+     "same",
+     ")"
+    ],
+    [
+     "add",
+     " "
+    ],
+    [
+     "same",
+     "×"
+    ],
+    [
+     "del",
+     ",é"
+    ],
+    [
+     "add",
+     " run "
+    ],
+    [
+     "same",
+     ")"
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     " é ,    (   "
+    ]
+   ]
+  },
+  {
+   "before": "日-日)(thebranch",
+   "after": "\n branch a . × \n\n",
+   "changes": [
+    [
+     "del",
+     "日-日)(thebranch"
+    ],
+    [
+     "add",
+     "\n branch a . × \n\n"
+    ]
+   ]
+  },
+  {
+   "before": "日the",
+   "after": "branch ( the run",
+   "changes": [
+    [
+     "del",
+     "日"
+    ],
+    [
+     "add",
+     "branch ( "
+    ],
+    [
+     "same",
+     "the"
+    ],
+    [
+     "add",
+     " run"
+    ]
+   ]
+  },
+  {
+   "before": "branch(a,👍\n\n",
+   "after": "branch(a,👍\n.",
+   "changes": [
+    [
+     "same",
+     "branch(a,👍\n"
+    ],
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "add",
+     "."
+    ]
+   ]
+  },
+  {
+   "before": "× x1 - \n\n - \n",
+   "after": "   branch \n x1 the a _ 日   , × the",
+   "changes": [
+    [
+     "del",
+     "×"
+    ],
+    [
+     "add",
+     "   branch"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "\n "
+    ],
+    [
+     "same",
+     "x1 "
+    ],
+    [
+     "del",
+     "-"
+    ],
+    [
+     "add",
+     "the"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "\n\n"
+    ],
+    [
+     "add",
+     "a"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "-"
+    ],
+    [
+     "add",
+     "_"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "add",
+     "日   , × the"
+    ]
+   ]
+  },
+  {
+   "before": "the 日 , 👍 ) 日 👍 👍 )",
+   "after": "the 日 , 👍 )  👍 👍 )",
+   "changes": [
+    [
+     "same",
+     "the 日 , 👍 )"
+    ],
+    [
+     "del",
+     " 日 "
+    ],
+    [
+     "add",
+     "  "
+    ],
+    [
+     "same",
+     "👍 👍 )"
+    ]
+   ]
+  },
+  {
+   "before": "the -",
+   "after": "t\n",
+   "changes": [
+    [
+     "del",
+     "the -"
+    ],
+    [
+     "add",
+     "t\n"
+    ]
+   ]
+  },
+  {
+   "before": ".    the é",
+   "after": "branch",
+   "changes": [
+    [
+     "del",
+     ".    the é"
+    ],
+    [
+     "add",
+     "branch"
+    ]
+   ]
+  },
+  {
+   "before": ", ",
+   "after": "\n\n . 👍",
+   "changes": [
+    [
+     "del",
+     ","
+    ],
+    [
+     "add",
+     "\n\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     ". 👍"
+    ]
+   ]
+  },
+  {
+   "before": " the)x1👍.run -run\n.x1",
+   "after": " the)x1👍.run -ru\n\n .   ..x1",
+   "changes": [
+    [
+     "same",
+     " the)x1👍.run -"
+    ],
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "ru"
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "add",
+     "\n "
+    ],
+    [
+     "same",
+     "."
+    ],
+    [
+     "add",
+     "   .."
+    ],
+    [
+     "same",
+     "x1"
+    ]
+   ]
+  },
+  {
+   "before": "- .",
+   "after": "- the",
+   "changes": [
+    [
+     "same",
+     "- "
+    ],
+    [
+     "del",
+     "."
+    ],
+    [
+     "add",
+     "the"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "a  ",
+   "changes": [
+    [
+     "add",
+     "a  "
+    ]
+   ]
+  },
+  {
+   "before": "   the ( 👍 branch (    a run      ",
+   "after": "runtherun))branch-)\nx1x1👍",
+   "changes": [
+    [
+     "del",
+     "   the ( 👍 "
+    ],
+    [
+     "add",
+     "runtherun))"
+    ],
+    [
+     "same",
+     "branch"
+    ],
+    [
+     "del",
+     " (    a run      "
+    ],
+    [
+     "add",
+     "-)\nx1x1👍"
+    ]
+   ]
+  },
+  {
+   "before": "a),éé×👍,,",
+   "after": "a),éé×👍,,日 (",
+   "changes": [
+    [
+     "same",
+     "a),éé×👍,,"
+    ],
+    [
+     "add",
+     "日 ("
+    ]
+   ]
+  },
+  {
+   "before": "_",
+   "after": "\n\n.,\n\né👍é_(branch\n日  ",
+   "changes": [
+    [
+     "del",
+     "_"
+    ],
+    [
+     "add",
+     "\n\n.,\n\né👍é_(branch\n日  "
+    ]
+   ]
+  },
+  {
+   "before": ".x1run_👍-run-",
+   "after": ".x1run_👍-a_×",
+   "changes": [
+    [
+     "same",
+     ".x1run_👍-"
+    ],
+    [
+     "del",
+     "run-"
+    ],
+    [
+     "add",
+     "a_×"
+    ]
+   ]
+  },
+  {
+   "before": "日 the 日",
+   "after": "branch   the    日",
+   "changes": [
+    [
+     "del",
+     "日 "
+    ],
+    [
+     "add",
+     "branch   "
+    ],
+    [
+     "same",
+     "the"
+    ],
+    [
+     "del",
+     " "
+    ],
+    [
+     "add",
+     "    "
+    ],
+    [
+     "same",
+     "日"
+    ]
+   ]
+  },
+  {
+   "before": "×-_branch,_--((",
+   "after": "×-_run \n\n ×ch,_--((",
+   "changes": [
+    [
+     "same",
+     "×-"
+    ],
+    [
+     "del",
+     "_branch"
+    ],
+    [
+     "add",
+     "_run \n\n ×ch"
+    ],
+    [
+     "same",
+     ",_--(("
+    ]
+   ]
+  },
+  {
+   "before": "××éé\n\n\nbranchbranchbranch\nabranch(",
+   "after": "××éé\n\n\nbranchbranchbranch\nabranch(",
+   "changes": [
+    [
+     "same",
+     "××éé\n\n\nbranchbranchbranch\nabranch("
+    ]
+   ]
+  },
+  {
+   "before": "x1 . _ . é - a       , - a _",
+   "after": "x1 . _\n\n,,日é - a       , - a _",
+   "changes": [
+    [
+     "same",
+     "x1 . _"
+    ],
+    [
+     "del",
+     " . "
+    ],
+    [
+     "add",
+     "\n\n,,日"
+    ],
+    [
+     "same",
+     "é - a       , - a _"
+    ]
+   ]
+  },
+  {
+   "before": ". , a 日 x1 x1 a é x1 branch",
+   "after": ". ,_a 日 x1 x1 a é x1 branch",
+   "changes": [
+    [
+     "same",
+     ". ,"
+    ],
+    [
+     "add",
+     "_a"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "a "
+    ],
+    [
+     "same",
+     "日 x1 x1 a é x1 branch"
+    ]
+   ]
+  },
+  {
+   "before": "a a x1 é",
+   "after": "a a x1 é     )",
+   "changes": [
+    [
+     "same",
+     "a a x1 é"
+    ],
+    [
+     "add",
+     "     )"
+    ]
+   ]
+  },
+  {
+   "before": "the×\n.👍×",
+   "after": "(×-x1runrun_日  branch",
+   "changes": [
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "("
+    ],
+    [
+     "same",
+     "×"
+    ],
+    [
+     "del",
+     "\n.👍×"
+    ],
+    [
+     "add",
+     "-x1runrun_日  branch"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "éthe_",
+   "changes": [
+    [
+     "add",
+     "éthe_"
+    ]
+   ]
+  },
+  {
+   "before": ". é   é \n the",
+   "after": ". é×  é \n the",
+   "changes": [
+    [
+     "same",
+     ". é"
+    ],
+    [
+     "del",
+     "   "
+    ],
+    [
+     "add",
+     "×  "
+    ],
+    [
+     "same",
+     "é \n the"
+    ]
+   ]
+  },
+  {
+   "before": ",_×.a((thex1\n\n日_  ",
+   "after": "-",
+   "changes": [
+    [
+     "del",
+     ",_×.a((thex1\n\n日_  "
+    ],
+    [
+     "add",
+     "-"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n   日 \n \n\n . - _       the ,",
+   "after": "))branché(the_x1é.  (  ",
+   "changes": [
+    [
+     "del",
+     "\n\n   日 \n \n\n "
+    ],
+    [
+     "add",
+     "))branché(the_x1é"
+    ],
+    [
+     "same",
+     "."
+    ],
+    [
+     "del",
+     " - _       the ,"
+    ],
+    [
+     "add",
+     "  (  "
+    ]
+   ]
+  },
+  {
+   "before": "((the  a.branché",
+   "after": "((the  a.brabranchhé",
+   "changes": [
+    [
+     "same",
+     "((the  a."
+    ],
+    [
+     "del",
+     "branché"
+    ],
+    [
+     "add",
+     "brabranchhé"
+    ]
+   ]
+  },
+  {
+   "before": ".   _ _a\n",
+   "after": ".   _×\n",
+   "changes": [
+    [
+     "same",
+     ".   _"
+    ],
+    [
+     "del",
+     " _a"
+    ],
+    [
+     "add",
+     "×"
+    ],
+    [
+     "same",
+     "\n"
+    ]
+   ]
+  },
+  {
+   "before": "branch branch _ branch , . é x1 é branch -",
+   "after": "   👍 a x1",
+   "changes": [
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "   👍"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "a"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "_ branch , . é "
+    ],
+    [
+     "same",
+     "x1"
+    ],
+    [
+     "del",
+     " é branch -"
+    ]
+   ]
+  },
+  {
+   "before": "× ) ) ) ×",
+   "after": "× ) )x1the×",
+   "changes": [
+    [
+     "same",
+     "× ) )"
+    ],
+    [
+     "del",
+     " ) "
+    ],
+    [
+     "add",
+     "x1the"
+    ],
+    [
+     "same",
+     "×"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "",
+   "changes": []
+  },
+  {
+   "before": ",×.👍\n\n.  \n\n\n\nthe日×",
+   "after": ",×.👍\n\n.  \n\n\n\nthe日×",
+   "changes": [
+    [
+     "same",
+     ",×.👍\n\n.  \n\n\n\nthe日×"
+    ]
+   ]
+  },
+  {
+   "before": "\n\n\n日 branch\n\n)runthe,",
+   "after": "",
+   "changes": [
+    [
+     "del",
+     "\n\n\n日 branch\n\n)runthe,"
+    ]
+   ]
+  },
+  {
+   "before": "the ) é         , run × é    a 日",
+   "after": "\n\n é x1   _ . _ × \n\n , × _",
+   "changes": [
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "\n\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     ") "
+    ],
+    [
+     "same",
+     "é"
+    ],
+    [
+     "del",
+     "         ,"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "x1   _"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     ". _ "
+    ],
+    [
+     "same",
+     "× "
+    ],
+    [
+     "del",
+     "é    a"
+    ],
+    [
+     "add",
+     "\n\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "日"
+    ],
+    [
+     "add",
+     ", × _"
+    ]
+   ]
+  },
+  {
+   "before": "the()a,x1 ",
+   "after": "the()a,x1 👍",
+   "changes": [
+    [
+     "same",
+     "the()a,x1 "
+    ],
+    [
+     "add",
+     "👍"
+    ]
+   ]
+  },
+  {
+   "before": "run ×",
+   "after": "r\n) ×",
+   "changes": [
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "r\n)"
+    ],
+    [
+     "same",
+     " ×"
+    ]
+   ]
+  },
+  {
+   "before": "日 - 日  ",
+   "after": "日 - 日é.  ",
+   "changes": [
+    [
+     "same",
+     "日 - 日"
+    ],
+    [
+     "add",
+     "é."
+    ],
+    [
+     "same",
+     "  "
+    ]
+   ]
+  },
+  {
+   "before": ")    , . , the",
+   "after": ")    ,× ). , the",
+   "changes": [
+    [
+     "same",
+     ")    ,"
+    ],
+    [
+     "add",
+     "×"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     ")"
+    ],
+    [
+     "same",
+     ". , the"
+    ]
+   ]
+  },
+  {
+   "before": "branch a _ branch   ",
+   "after": "branch \n\nrun-\n\n_ branch   ",
+   "changes": [
+    [
+     "same",
+     "branch "
+    ],
+    [
+     "del",
+     "a "
+    ],
+    [
+     "add",
+     "\n\nrun-\n\n"
+    ],
+    [
+     "same",
+     "_ branch   "
+    ]
+   ]
+  },
+  {
+   "before": "a\n(athe,branchx1日",
+   "after": "     x1 the -",
+   "changes": [
+    [
+     "del",
+     "a\n(athe,branchx1日"
+    ],
+    [
+     "add",
+     "     x1 the -"
+    ]
+   ]
+  },
+  {
+   "before": "   . the a 👍 (   . run",
+   "after": "   . t,é-👍 (   . run",
+   "changes": [
+    [
+     "same",
+     "   . "
+    ],
+    [
+     "del",
+     "the a "
+    ],
+    [
+     "add",
+     "t,é-"
+    ],
+    [
+     "same",
+     "👍 (   . run"
+    ]
+   ]
+  },
+  {
+   "before": "branch ( .",
+   "after": "    _\n👍\n  )👍-_)",
+   "changes": [
+    [
+     "del",
+     "branch ( ."
+    ],
+    [
+     "add",
+     "    _\n👍\n  )👍-_)"
+    ]
+   ]
+  },
+  {
+   "before": "a",
+   "after": "abranch the -  ",
+   "changes": [
+    [
+     "del",
+     "a"
+    ],
+    [
+     "add",
+     "abranch the -  "
+    ]
+   ]
+  },
+  {
+   "before": "  (×)athe日branch ",
+   "after": "-\n\n  ..👍branch  x1x1",
+   "changes": [
+    [
+     "add",
+     "-\n\n"
+    ],
+    [
+     "same",
+     "  "
+    ],
+    [
+     "del",
+     "(×)athe日"
+    ],
+    [
+     "add",
+     "..👍"
+    ],
+    [
+     "same",
+     "branch"
+    ],
+    [
+     "del",
+     " "
+    ],
+    [
+     "add",
+     "  x1x1"
+    ]
+   ]
+  },
+  {
+   "before": "the \n\n )    x1 the ( 日 x1  ",
+   "after": "👍 x1 , , x1 \n ) 日 ,    日 x1 run",
+   "changes": [
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "👍"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "\n\n"
+    ],
+    [
+     "add",
+     "x1"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     ")    "
+    ],
+    [
+     "add",
+     ", , "
+    ],
+    [
+     "same",
+     "x1 "
+    ],
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "("
+    ],
+    [
+     "add",
+     ")"
+    ],
+    [
+     "same",
+     " 日 "
+    ],
+    [
+     "add",
+     ",    日 "
+    ],
+    [
+     "same",
+     "x1"
+    ],
+    [
+     "del",
+     "  "
+    ],
+    [
+     "add",
+     " run"
+    ]
+   ]
+  },
+  {
+   "before": ")   branch run 👍 x1   ( × - 👍 👍",
+   "after": ")   branch r👍 x1   ( × - 👍 👍",
+   "changes": [
+    [
+     "same",
+     ")   branch "
+    ],
+    [
+     "del",
+     "run "
+    ],
+    [
+     "add",
+     "r"
+    ],
+    [
+     "same",
+     "👍 x1   ( × - 👍 👍"
+    ]
+   ]
+  },
+  {
+   "before": ".",
+   "after": "日 the",
+   "changes": [
+    [
+     "del",
+     "."
+    ],
+    [
+     "add",
+     "日 the"
+    ]
+   ]
+  },
+  {
+   "before": "\n run x1 é branch ) -",
+   "after": "\n run x1 é   ) _ 👍anch ) -",
+   "changes": [
+    [
+     "same",
+     "\n run x1 é"
+    ],
+    [
+     "add",
+     "   )"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "_"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "👍anch "
+    ],
+    [
+     "same",
+     ") -"
+    ]
+   ]
+  },
+  {
+   "before": "_run日👍",
+   "after": "_run日👍",
+   "changes": [
+    [
+     "same",
+     "_run日👍"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "👍",
+   "changes": [
+    [
+     "add",
+     "👍"
+    ]
+   ]
+  },
+  {
+   "before": ") (",
+   "after": ") ()the,",
+   "changes": [
+    [
+     "same",
+     ") ("
+    ],
+    [
+     "add",
+     ")the,"
+    ]
+   ]
+  },
+  {
+   "before": "- a    ( 👍 \n - 日 _",
+   "after": "- a    ( 👍 \n - 日__",
+   "changes": [
+    [
+     "same",
+     "- a    ( 👍 \n - 日"
+    ],
+    [
+     "del",
+     " _"
+    ],
+    [
+     "add",
+     "__"
+    ]
+   ]
+  },
+  {
+   "before": "branch👍\n\n  \n    ×👍",
+   "after": "branch👍a    ×👍",
+   "changes": [
+    [
+     "same",
+     "branch👍"
+    ],
+    [
+     "del",
+     "\n\n  \n"
+    ],
+    [
+     "add",
+     "a"
+    ],
+    [
+     "same",
+     "    ×👍"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "日  ×)",
+   "changes": [
+    [
+     "add",
+     "日  ×)"
+    ]
+   ]
+  },
+  {
+   "before": "  👍 . run branch - ) × a 👍 👍",
+   "after": "👍 , \n 👍 ) _    ) \n branch 👍  ",
+   "changes": [
+    [
+     "del",
+     "  "
+    ],
+    [
+     "same",
+     "👍 "
+    ],
+    [
+     "del",
+     "."
+    ],
+    [
+     "add",
+     ","
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "👍"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "-"
+    ],
+    [
+     "add",
+     ")"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "_    "
+    ],
+    [
+     "same",
+     ") "
+    ],
+    [
+     "del",
+     "×"
+    ],
+    [
+     "add",
+     "\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "a"
+    ],
+    [
+     "add",
+     "branch"
+    ],
+    [
+     "same",
+     " 👍"
+    ],
+    [
+     "del",
+     " 👍"
+    ],
+    [
+     "add",
+     "  "
+    ]
+   ]
+  },
+  {
+   "before": "- _ 日 - _ 👍 . , the the",
+   "after": "branch\n\n, 👍  _the",
+   "changes": [
+    [
+     "del",
+     "- _ 日 - _ 👍 . "
+    ],
+    [
+     "add",
+     "branch\n\n"
+    ],
+    [
+     "same",
+     ", "
+    ],
+    [
+     "del",
+     "the the"
+    ],
+    [
+     "add",
+     "👍  _the"
+    ]
+   ]
+  },
+  {
+   "before": "\n \n , \n\n branch _ run the",
+   "after": "\n \n , \n\n branch , 👍run the",
+   "changes": [
+    [
+     "same",
+     "\n \n , \n\n branch "
+    ],
+    [
+     "del",
+     "_"
+    ],
+    [
+     "add",
+     ","
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "👍"
+    ],
+    [
+     "same",
+     "run the"
+    ]
+   ]
+  },
+  {
+   "before": "( 👍   _ run × \n\n \n    (",
+   "after": "( 👍   _ run × \n\n \n( 👍 \n\n  (",
+   "changes": [
+    [
+     "same",
+     "( 👍   _ run × \n\n \n"
+    ],
+    [
+     "del",
+     "    "
+    ],
+    [
+     "same",
+     "("
+    ],
+    [
+     "add",
+     " 👍 \n\n  ("
+    ]
+   ]
+  },
+  {
+   "before": "-é",
+   "after": "日  _abranch日é",
+   "changes": [
+    [
+     "del",
+     "-"
+    ],
+    [
+     "add",
+     "日  _abranch日"
+    ],
+    [
+     "same",
+     "é"
+    ]
+   ]
+  },
+  {
+   "before": ".branch×",
+   "after": ".h×",
+   "changes": [
+    [
+     "same",
+     "."
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "h"
+    ],
+    [
+     "same",
+     "×"
+    ]
+   ]
+  },
+  {
+   "before": "é ) - - 日 \n\n é é \n 日 日 _ 日",
+   "after": "é ) - - 日 \n\n é é \n 日 日   ) é 👍_ 日",
+   "changes": [
+    [
+     "same",
+     "é ) - - 日 \n\n é é \n 日 日"
+    ],
+    [
+     "add",
+     "   )"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "é 👍"
+    ],
+    [
+     "same",
+     "_ 日"
+    ]
+   ]
+  },
+  {
+   "before": "run - run",
+   "after": "run run - run",
+   "changes": [
+    [
+     "same",
+     "run "
+    ],
+    [
+     "add",
+     "run "
+    ],
+    [
+     "same",
+     "- run"
+    ]
+   ]
+  },
+  {
+   "before": "run × a a , x1 branch a . .",
+   "after": "run × a a , x1 branch a 👍   .",
+   "changes": [
+    [
+     "same",
+     "run × a a , x1 branch a "
+    ],
+    [
+     "add",
+     "👍   "
+    ],
+    [
+     "same",
+     "."
+    ],
+    [
+     "del",
+     " ."
+    ]
+   ]
+  },
+  {
+   "before": "\n __-(-)\n\n)the×run",
+   "after": "\n __the a\n)the×run",
+   "changes": [
+    [
+     "same",
+     "\n "
+    ],
+    [
+     "del",
+     "__-(-)"
+    ],
+    [
+     "add",
+     "__the a"
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "same",
+     ")the×run"
+    ]
+   ]
+  },
+  {
+   "before": "é,(--,",
+   "after": "日 x1  ",
+   "changes": [
+    [
+     "del",
+     "é,(--,"
+    ],
+    [
+     "add",
+     "日 x1  "
+    ]
+   ]
+  },
+  {
+   "before": "a ) branch é × - 👍   ",
+   "after": "a×   ) branch é × - 👍   ",
+   "changes": [
+    [
+     "same",
+     "a"
+    ],
+    [
+     "del",
+     " "
+    ],
+    [
+     "add",
+     "×   "
+    ],
+    [
+     "same",
+     ") branch é × - 👍   "
+    ]
+   ]
+  },
+  {
+   "before": "  the x1 × branch run 👍 \n\n branch 👍 run",
+   "after": "日👍\n\n",
+   "changes": [
+    [
+     "del",
+     "  the x1 × branch run "
+    ],
+    [
+     "add",
+     "日"
+    ],
+    [
+     "same",
+     "👍"
+    ],
+    [
+     "del",
+     " "
+    ],
+    [
+     "same",
+     "\n\n"
+    ],
+    [
+     "del",
+     " branch 👍 run"
+    ]
+   ]
+  },
+  {
+   "before": "a - , _ . branch a ( _ . .   ",
+   "after": "日",
+   "changes": [
+    [
+     "del",
+     "a - , _ . branch a ( _ . .   "
+    ],
+    [
+     "add",
+     "日"
+    ]
+   ]
+  },
+  {
+   "before": "👍( ×.run.-×,, ",
+   "after": "👍( ×.run.-×,, ",
+   "changes": [
+    [
+     "same",
+     "👍( ×.run.-×,, "
+    ]
+   ]
+  },
+  {
+   "before": "👍,,aéé_\n.)_ .",
+   "after": "👍,,é , × )é_\n.)_ .",
+   "changes": [
+    [
+     "same",
+     "👍,,"
+    ],
+    [
+     "del",
+     "aéé_"
+    ],
+    [
+     "add",
+     "é , × )é_"
+    ],
+    [
+     "same",
+     "\n.)_ ."
+    ]
+   ]
+  },
+  {
+   "before": "日_",
+   "after": "\n . ._",
+   "changes": [
+    [
+     "del",
+     "日"
+    ],
+    [
+     "add",
+     "\n . ."
+    ],
+    [
+     "same",
+     "_"
+    ]
+   ]
+  },
+  {
+   "before": "- run 👍 a ) x1 . a x1",
+   "after": "_",
+   "changes": [
+    [
+     "del",
+     "- run 👍 a ) x1 . a x1"
+    ],
+    [
+     "add",
+     "_"
+    ]
+   ]
+  },
+  {
+   "before": "日branch-_\n\nrun\n日)the",
+   "after": "日branch-_\n\nrun\n日. é)the",
+   "changes": [
+    [
+     "same",
+     "日branch-_\n\nrun\n日"
+    ],
+    [
+     "add",
+     ". é"
+    ],
+    [
+     "same",
+     ")the"
+    ]
+   ]
+  },
+  {
+   "before": "()\n\nrun ,-×\n)é",
+   "after": "(- ×\nrun ,-×\n)é",
+   "changes": [
+    [
+     "same",
+     "("
+    ],
+    [
+     "del",
+     ")"
+    ],
+    [
+     "add",
+     "- ×"
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "same",
+     "run ,-×\n)é"
+    ]
+   ]
+  },
+  {
+   "before": " aé日\n.👍. ",
+   "after": "",
+   "changes": [
+    [
+     "del",
+     " aé日\n.👍. "
+    ]
+   ]
+  },
+  {
+   "before": "\n\néx1x1a ×a(×",
+   "after": "\n\néx1x1a-  a) ×a(×",
+   "changes": [
+    [
+     "same",
+     "\n\néx1x1a"
+    ],
+    [
+     "add",
+     "-  a)"
+    ],
+    [
+     "same",
+     " ×a(×"
+    ]
+   ]
+  },
+  {
+   "before": "aaruna👍  \nrun\n",
+   "after": "a\n \nuna👍  \nrun\n",
+   "changes": [
+    [
+     "del",
+     "aaruna"
+    ],
+    [
+     "add",
+     "a\n \nuna"
+    ],
+    [
+     "same",
+     "👍  \nrun\n"
+    ]
+   ]
+  },
+  {
+   "before": ".  .é)\n)a.  ,\n\n\n\n",
+   "after": ".  .é)\n)\n\n.  ,\n\n\n\n",
+   "changes": [
+    [
+     "same",
+     ".  .é)\n)"
+    ],
+    [
+     "del",
+     "a"
+    ],
+    [
+     "add",
+     "\n\n"
+    ],
+    [
+     "same",
+     ".  ,\n\n\n\n"
+    ]
+   ]
+  },
+  {
+   "before": "× ) branch a x1 x1 é × ) a   × branch",
+   "after": "a",
+   "changes": [
+    [
+     "del",
+     "× ) branch "
+    ],
+    [
+     "same",
+     "a"
+    ],
+    [
+     "del",
+     " x1 x1 é × ) a   × branch"
+    ]
+   ]
+  },
+  {
+   "before": ",_,\n-\n,-",
+   "after": "  ",
+   "changes": [
+    [
+     "del",
+     ",_,\n-\n,-"
+    ],
+    [
+     "add",
+     "  "
+    ]
+   ]
+  },
+  {
+   "before": ")runrunx1é)a(_run",
+   "after": ")run\n\n é ×unx1é)a(_run",
+   "changes": [
+    [
+     "same",
+     ")"
+    ],
+    [
+     "del",
+     "runrunx1é"
+    ],
+    [
+     "add",
+     "run\n\n é ×unx1é"
+    ],
+    [
+     "same",
+     ")a(_run"
+    ]
+   ]
+  },
+  {
+   "before": "therun",
+   "after": " ",
+   "changes": [
+    [
+     "del",
+     "therun"
+    ],
+    [
+     "add",
+     " "
+    ]
+   ]
+  },
+  {
+   "before": ". the),👍run  \nthe ",
+   "after": "👍branch\n\né. \n\n×,-é_the",
+   "changes": [
+    [
+     "del",
+     ". the),"
+    ],
+    [
+     "same",
+     "👍"
+    ],
+    [
+     "del",
+     "run  "
+    ],
+    [
+     "add",
+     "branch"
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "\né."
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "\n\n×,-é_the"
+    ]
+   ]
+  },
+  {
+   "before": "é the . \n é    ( x1",
+   "after": "\nthe  (",
+   "changes": [
+    [
+     "del",
+     "é the . "
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     " é    "
+    ],
+    [
+     "add",
+     "the  "
+    ],
+    [
+     "same",
+     "("
+    ],
+    [
+     "del",
+     " x1"
+    ]
+   ]
+  },
+  {
+   "before": "-",
+   "after": " ",
+   "changes": [
+    [
+     "del",
+     "-"
+    ],
+    [
+     "add",
+     " "
+    ]
+   ]
+  },
+  {
+   "before": "( × 日 ( )    👍   × the",
+   "after": ", é branch \n - a   ",
+   "changes": [
+    [
+     "del",
+     "("
+    ],
+    [
+     "add",
+     ","
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "×"
+    ],
+    [
+     "add",
+     "é"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "日"
+    ],
+    [
+     "add",
+     "branch"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "("
+    ],
+    [
+     "add",
+     "\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     ")    👍   ×"
+    ],
+    [
+     "add",
+     "-"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "a   "
+    ]
+   ]
+  },
+  {
+   "before": "\n , é a _ x1 run x1   . 日",
+   "after": "\n , é a _ , run x1   . 日",
+   "changes": [
+    [
+     "same",
+     "\n , é a _ "
+    ],
+    [
+     "del",
+     "x1"
+    ],
+    [
+     "add",
+     ","
+    ],
+    [
+     "same",
+     " run x1   . 日"
+    ]
+   ]
+  },
+  {
+   "before": ". ) ( , _ × _ \n\n   × \n\n",
+   "after": ". ) ( , _ × _ \n\n   × ",
+   "changes": [
+    [
+     "same",
+     ". ) ( , _ × _ \n\n   × "
+    ],
+    [
+     "del",
+     "\n\n"
+    ]
+   ]
+  },
+  {
+   "before": "\n",
+   "after": ", _ \n _",
+   "changes": [
+    [
+     "add",
+     ", _ "
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "add",
+     " _"
+    ]
+   ]
+  },
+  {
+   "before": "\n 👍 .   é _ _ x1 the",
+   "after": "\n 👍the))👍 .   é _ _ x1 the",
+   "changes": [
+    [
+     "same",
+     "\n 👍"
+    ],
+    [
+     "add",
+     "the))👍"
+    ],
+    [
+     "same",
+     " .   é _ _ x1 the"
+    ]
+   ]
+  },
+  {
+   "before": "é 日",
+   "after": "é 日x1_",
+   "changes": [
+    [
+     "same",
+     "é 日"
+    ],
+    [
+     "add",
+     "x1_"
+    ]
+   ]
+  },
+  {
+   "before": "   ( _ - . a ( _ )   branch the",
+   "after": "   ( _ - . a ( _ )   banch the",
+   "changes": [
+    [
+     "same",
+     "   ( _ - . a ( _ )   "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "banch"
+    ],
+    [
+     "same",
+     " the"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "",
+   "changes": []
+  },
+  {
+   "before": "×,.x1",
+   "after": "×,.x\n\n,",
+   "changes": [
+    [
+     "same",
+     "×,."
+    ],
+    [
+     "del",
+     "x1"
+    ],
+    [
+     "add",
+     "x\n\n,"
+    ]
+   ]
+  },
+  {
+   "before": "- a 👍 run ×",
+   "after": "👍_run 👍 run ×",
+   "changes": [
+    [
+     "del",
+     "-"
+    ],
+    [
+     "add",
+     "👍_run"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "a "
+    ],
+    [
+     "same",
+     "👍 run ×"
+    ]
+   ]
+  },
+  {
+   "before": ".branch  (",
+   "after": "-_)\n-",
+   "changes": [
+    [
+     "del",
+     ".branch  ("
+    ],
+    [
+     "add",
+     "-_)\n-"
+    ]
+   ]
+  },
+  {
+   "before": "é\n\n",
+   "after": "é _",
+   "changes": [
+    [
+     "same",
+     "é"
+    ],
+    [
+     "del",
+     "\n\n"
+    ],
+    [
+     "add",
+     " _"
+    ]
+   ]
+  },
+  {
+   "before": "-))",
+   "after": "-))",
+   "changes": [
+    [
+     "same",
+     "-))"
+    ]
+   ]
+  },
+  {
+   "before": ". run × , \n\n   x1    branch - run",
+   "after": ".run",
+   "changes": [
+    [
+     "same",
+     "."
+    ],
+    [
+     "del",
+     " "
+    ],
+    [
+     "same",
+     "run"
+    ],
+    [
+     "del",
+     " × , \n\n   x1    branch - run"
+    ]
+   ]
+  },
+  {
+   "before": "\n_日",
+   "after": "\n日",
+   "changes": [
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "del",
+     "_"
+    ],
+    [
+     "same",
+     "日"
+    ]
+   ]
+  },
+  {
+   "before": "run - 日 ) ,   ) the branch the \n",
+   "after": "run - 日 ) ,   ) the branch the .é run",
+   "changes": [
+    [
+     "same",
+     "run - 日 ) ,   ) the branch the "
+    ],
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "add",
+     ".é run"
+    ]
+   ]
+  },
+  {
+   "before": ".run,",
+   "after": ".ru",
+   "changes": [
+    [
+     "same",
+     "."
+    ],
+    [
+     "del",
+     "run,"
+    ],
+    [
+     "add",
+     "ru"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": ").👍",
+   "changes": [
+    [
+     "add",
+     ").👍"
+    ]
+   ]
+  },
+  {
+   "before": "\n",
+   "after": "\n",
+   "changes": [
+    [
+     "same",
+     "\n"
+    ]
+   ]
+  },
+  {
+   "before": " _x1\n \nthe.x1\n\n(👍branch",
+   "after": " _x1\n \n1\n\n(👍branch",
+   "changes": [
+    [
+     "same",
+     " _x1\n \n"
+    ],
+    [
+     "del",
+     "the.x1"
+    ],
+    [
+     "add",
+     "1"
+    ],
+    [
+     "same",
+     "\n\n(👍branch"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "(",
+   "changes": [
+    [
+     "add",
+     "("
+    ]
+   ]
+  },
+  {
+   "before": "×a日",
+   "after": "👍×a日",
+   "changes": [
+    [
+     "add",
+     "👍"
+    ],
+    [
+     "same",
+     "×a日"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "run,\n\na",
+   "changes": [
+    [
+     "add",
+     "run,\n\na"
+    ]
+   ]
+  },
+  {
+   "before": ")",
+   "after": "x1(runbranch,👍(\né-\nbranch",
+   "changes": [
+    [
+     "del",
+     ")"
+    ],
+    [
+     "add",
+     "x1(runbranch,👍(\né-\nbranch"
+    ]
+   ]
+  },
+  {
+   "before": " ,run- ×(thea_the日the",
+   "after": " ,run- ×(thea_the日th(\n\né\n",
+   "changes": [
+    [
+     "same",
+     " ,run- ×(thea_the日"
+    ],
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "th(\n\né\n"
+    ]
+   ]
+  },
+  {
+   "before": "a)the👍\na",
+   "after": "a)t\n-👍\na",
+   "changes": [
+    [
+     "same",
+     "a)"
+    ],
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "t\n-"
+    ],
+    [
+     "same",
+     "👍\na"
+    ]
+   ]
+  },
+  {
+   "before": "×日( aa",
+   "after": "   \n\na",
+   "changes": [
+    [
+     "del",
+     "×日( aa"
+    ],
+    [
+     "add",
+     "   \n\na"
+    ]
+   ]
+  },
+  {
+   "before": "athe,x1日)××_",
+   "after": ", \n\n é ( 日 branch × the run a \n -",
+   "changes": [
+    [
+     "del",
+     "athe"
+    ],
+    [
+     "same",
+     ","
+    ],
+    [
+     "del",
+     "x1"
+    ],
+    [
+     "add",
+     " \n\n é ( "
+    ],
+    [
+     "same",
+     "日"
+    ],
+    [
+     "del",
+     ")"
+    ],
+    [
+     "add",
+     " branch "
+    ],
+    [
+     "same",
+     "×"
+    ],
+    [
+     "del",
+     "×_"
+    ],
+    [
+     "add",
+     " the run a \n -"
+    ]
+   ]
+  },
+  {
+   "before": "_\n  branchrun",
+   "after": "_\n  brachrun",
+   "changes": [
+    [
+     "same",
+     "_\n  "
+    ],
+    [
+     "del",
+     "branchrun"
+    ],
+    [
+     "add",
+     "brachrun"
+    ]
+   ]
+  },
+  {
+   "before": "     \n\n a )",
+   "after": "run",
+   "changes": [
+    [
+     "del",
+     "     \n\n a )"
+    ],
+    [
+     "add",
+     "run"
+    ]
+   ]
+  },
+  {
+   "before": ") 👍 \n\n the . a",
+   "after": ") 👍 \n\n the . a",
+   "changes": [
+    [
+     "same",
+     ") 👍 \n\n the . a"
+    ]
+   ]
+  },
+  {
+   "before": "- branch x1 \n\n x1   . \n\n",
+   "after": "👍 👍 the the   ",
+   "changes": [
+    [
+     "del",
+     "-"
+    ],
+    [
+     "add",
+     "👍"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "👍"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "x1"
+    ],
+    [
+     "add",
+     "the"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "\n\n x1"
+    ],
+    [
+     "add",
+     "the"
+    ],
+    [
+     "same",
+     "   "
+    ],
+    [
+     "del",
+     ". \n\n"
+    ]
+   ]
+  },
+  {
+   "before": "( the \n\n 日 × _ × \n\n    .   _",
+   "after": "( the👍 - )    × _ × \n\n    .   _",
+   "changes": [
+    [
+     "same",
+     "( the"
+    ],
+    [
+     "add",
+     "👍"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "\n\n"
+    ],
+    [
+     "add",
+     "-"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "日 "
+    ],
+    [
+     "add",
+     ")    "
+    ],
+    [
+     "same",
+     "× _ × \n\n    .   _"
+    ]
+   ]
+  },
+  {
+   "before": "x1 )   x1 é - \n\n _ branch . \n",
+   "after": "x1 )   x1 é .×  \n\n _ branch . \n",
+   "changes": [
+    [
+     "same",
+     "x1 )   x1 é "
+    ],
+    [
+     "del",
+     "- "
+    ],
+    [
+     "add",
+     ".×  "
+    ],
+    [
+     "same",
+     "\n\n _ branch . \n"
+    ]
+   ]
+  },
+  {
+   "before": "×x1  _)×x1)the)",
+   "after": "×x1  _)×x1)the.)the",
+   "changes": [
+    [
+     "same",
+     "×x1  _)×x1)the"
+    ],
+    [
+     "add",
+     "."
+    ],
+    [
+     "same",
+     ")"
+    ],
+    [
+     "add",
+     "the"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "   a ×",
+   "changes": [
+    [
+     "add",
+     "   a ×"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": ",abranch  run-(",
+   "changes": [
+    [
+     "add",
+     ",abranch  run-("
+    ]
+   ]
+  },
+  {
+   "before": "branch _ 👍 branch 👍 👍 . the",
+   "after": "branch _ 👍 branch 👍 👍 . th-e",
+   "changes": [
+    [
+     "same",
+     "branch _ 👍 branch 👍 👍 . "
+    ],
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     "th-e"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "é x1",
+   "changes": [
+    [
+     "add",
+     "é x1"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "x1 run \n",
+   "changes": [
+    [
+     "add",
+     "x1 run \n"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "",
+   "changes": []
+  },
+  {
+   "before": ".×",
+   "after": ".é run - branch",
+   "changes": [
+    [
+     "same",
+     "."
+    ],
+    [
+     "del",
+     "×"
+    ],
+    [
+     "add",
+     "é run - branch"
+    ]
+   ]
+  },
+  {
+   "before": "-x1  日×\n\n",
+   "after": "-x1x1 _   é 日×\n\n",
+   "changes": [
+    [
+     "same",
+     "-"
+    ],
+    [
+     "del",
+     "x1  "
+    ],
+    [
+     "add",
+     "x1x1 _   é "
+    ],
+    [
+     "same",
+     "日×\n\n"
+    ]
+   ]
+  },
+  {
+   "before": "branch the a \n , 👍",
+   "after": "branch the a \n, branch \n 日 👍",
+   "changes": [
+    [
+     "same",
+     "branch the a \n"
+    ],
+    [
+     "del",
+     " "
+    ],
+    [
+     "same",
+     ", "
+    ],
+    [
+     "add",
+     "branch \n 日 "
+    ],
+    [
+     "same",
+     "👍"
+    ]
+   ]
+  },
+  {
+   "before": ", ( a \n ) \n",
+   "after": ", ( a \n 日",
+   "changes": [
+    [
+     "same",
+     ", ( a \n "
+    ],
+    [
+     "del",
+     ") \n"
+    ],
+    [
+     "add",
+     "日"
+    ]
+   ]
+  },
+  {
+   "before": "× x1 é × \n\n \n\n a x1 _ , the",
+   "after": "× x1run a run\n\n \n\n a x1 _ , the",
+   "changes": [
+    [
+     "same",
+     "× "
+    ],
+    [
+     "del",
+     "x1"
+    ],
+    [
+     "add",
+     "x1run"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "é"
+    ],
+    [
+     "add",
+     "a"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "× "
+    ],
+    [
+     "add",
+     "run"
+    ],
+    [
+     "same",
+     "\n\n \n\n a x1 _ , the"
+    ]
+   ]
+  },
+  {
+   "before": "_ ×",
+   "after": ",  (branch a.a",
+   "changes": [
+    [
+     "del",
+     "_"
+    ],
+    [
+     "add",
+     ",  (branch"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "×"
+    ],
+    [
+     "add",
+     "a.a"
+    ]
+   ]
+  },
+  {
+   "before": "runbranch,the×,_,a",
+   "after": "runbran.h,the×,_,a",
+   "changes": [
+    [
+     "del",
+     "runbranch"
+    ],
+    [
+     "add",
+     "runbran.h"
+    ],
+    [
+     "same",
+     ",the×,_,a"
+    ]
+   ]
+  },
+  {
+   "before": ".",
+   "after": ".) _ . \n\n",
+   "changes": [
+    [
+     "same",
+     "."
+    ],
+    [
+     "add",
+     ") _ . \n\n"
+    ]
+   ]
+  },
+  {
+   "before": "  x1    .",
+   "after": "  x,branch👍run    .",
+   "changes": [
+    [
+     "same",
+     "  "
+    ],
+    [
+     "del",
+     "x1"
+    ],
+    [
+     "add",
+     "x,branch👍run"
+    ],
+    [
+     "same",
+     "    ."
+    ]
+   ]
+  },
+  {
+   "before": "日\n\n_branché👍\nthe)run\n \n\n",
+   "after": "日\n\n_branché👍\n)x1branchhe)run\n \n\n",
+   "changes": [
+    [
+     "same",
+     "日\n\n_branché👍\n"
+    ],
+    [
+     "del",
+     "the"
+    ],
+    [
+     "same",
+     ")"
+    ],
+    [
+     "add",
+     "x1branchhe)"
+    ],
+    [
+     "same",
+     "run\n \n\n"
+    ]
+   ]
+  },
+  {
+   "before": "(×-x1(_日",
+   "after": "(×-x1(_日) .",
+   "changes": [
+    [
+     "same",
+     "(×-x1(_日"
+    ],
+    [
+     "add",
+     ") ."
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": ", a x1 a a",
+   "changes": [
+    [
+     "add",
+     ", a x1 a a"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "branch_run",
+   "changes": [
+    [
+     "add",
+     "branch_run"
+    ]
+   ]
+  },
+  {
+   "before": "\n × branch ) é \n the _   , the a",
+   "after": "é × 👍 é the ( run ( the \n\n 👍",
+   "changes": [
+    [
+     "del",
+     "\n"
+    ],
+    [
+     "add",
+     "é"
+    ],
+    [
+     "same",
+     " × "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "👍"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     ") "
+    ],
+    [
+     "same",
+     "é "
+    ],
+    [
+     "del",
+     "\n "
+    ],
+    [
+     "same",
+     "the "
+    ],
+    [
+     "del",
+     "_   ,"
+    ],
+    [
+     "add",
+     "("
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "run ( "
+    ],
+    [
+     "same",
+     "the "
+    ],
+    [
+     "del",
+     "a"
+    ],
+    [
+     "add",
+     "\n\n 👍"
+    ]
+   ]
+  },
+  {
+   "before": ", x1 _ a - branch branch _ the - × (",
+   "after": ", x1 _ a - branc× - x1ranch _ the - × (",
+   "changes": [
+    [
+     "same",
+     ", x1 _ a - "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "branc×"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "branch"
+    ],
+    [
+     "add",
+     "-"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "x1ranch "
+    ],
+    [
+     "same",
+     "_ the - × ("
+    ]
+   ]
+  },
+  {
+   "before": "x1 👍 👍 × the  ",
+   "after": "- . . ) - the \n\n .",
+   "changes": [
+    [
+     "del",
+     "x1"
+    ],
+    [
+     "add",
+     "-"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "👍"
+    ],
+    [
+     "add",
+     "."
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "👍"
+    ],
+    [
+     "add",
+     "."
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "×"
+    ],
+    [
+     "add",
+     ")"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "- "
+    ],
+    [
+     "same",
+     "the"
+    ],
+    [
+     "del",
+     "  "
+    ],
+    [
+     "add",
+     " \n\n ."
+    ]
+   ]
+  },
+  {
+   "before": "run the ×",
+   "after": "\n\n , × . run",
+   "changes": [
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     "\n\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "the"
+    ],
+    [
+     "add",
+     ","
+    ],
+    [
+     "same",
+     " ×"
+    ],
+    [
+     "add",
+     " . run"
+    ]
+   ]
+  },
+  {
+   "before": "(",
+   "after": "(× × a",
+   "changes": [
+    [
+     "same",
+     "("
+    ],
+    [
+     "add",
+     "× × a"
+    ]
+   ]
+  },
+  {
+   "before": "the x1 .   👍",
+   "after": "the  .   👍",
+   "changes": [
+    [
+     "same",
+     "the"
+    ],
+    [
+     "del",
+     " x1 "
+    ],
+    [
+     "add",
+     "  "
+    ],
+    [
+     "same",
+     ".   👍"
+    ]
+   ]
+  },
+  {
+   "before": "a",
+   "after": ") _ é ( 👍",
+   "changes": [
+    [
+     "del",
+     "a"
+    ],
+    [
+     "add",
+     ") _ é ( 👍"
+    ]
+   ]
+  },
+  {
+   "before": "  👍.((.run_",
+   "after": "  👍.((.runrun\n\n(",
+   "changes": [
+    [
+     "same",
+     "  👍.((."
+    ],
+    [
+     "del",
+     "run_"
+    ],
+    [
+     "add",
+     "runrun\n\n("
+    ]
+   ]
+  },
+  {
+   "before": "     - x1 \n   )    ( a",
+   "after": "    . \n branch \n   )    ( a",
+   "changes": [
+    [
+     "del",
+     "     -"
+    ],
+    [
+     "add",
+     "    ."
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "x1"
+    ],
+    [
+     "add",
+     "\n"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "branch "
+    ],
+    [
+     "same",
+     "\n   )    ( a"
+    ]
+   ]
+  },
+  {
+   "before": "  -(×日run",
+   "after": "  -(×日.a_n",
+   "changes": [
+    [
+     "same",
+     "  -(×日"
+    ],
+    [
+     "del",
+     "run"
+    ],
+    [
+     "add",
+     ".a_n"
+    ]
+   ]
+  },
+  {
+   "before": "",
+   "after": "  branch   ",
+   "changes": [
+    [
+     "add",
+     "  branch   "
+    ]
+   ]
+  },
+  {
+   "before": "branchérunbranch",
+   "after": "branchérunbch",
+   "changes": [
+    [
+     "del",
+     "branchérunbranch"
+    ],
+    [
+     "add",
+     "branchérunbch"
+    ]
+   ]
+  },
+  {
+   "before": "- run   \n ×   x1 , 日 the",
+   "after": ",,x1👍,×",
+   "changes": [
+    [
+     "del",
+     "- run   \n ×   "
+    ],
+    [
+     "add",
+     ",,"
+    ],
+    [
+     "same",
+     "x1"
+    ],
+    [
+     "del",
+     " "
+    ],
+    [
+     "add",
+     "👍"
+    ],
+    [
+     "same",
+     ","
+    ],
+    [
+     "del",
+     " 日 the"
+    ],
+    [
+     "add",
+     "×"
+    ]
+   ]
+  },
+  {
+   "before": "× x1 . ,",
+   "after": "×   ). ,",
+   "changes": [
+    [
+     "same",
+     "×"
+    ],
+    [
+     "del",
+     " x1 "
+    ],
+    [
+     "add",
+     "   )"
+    ],
+    [
+     "same",
+     ". ,"
+    ]
+   ]
+  },
+  {
+   "before": ",×👍\n ",
+   "after": ",\n\n    x1 é ",
+   "changes": [
+    [
+     "same",
+     ","
+    ],
+    [
+     "del",
+     "×👍"
+    ],
+    [
+     "same",
+     "\n"
+    ],
+    [
+     "add",
+     "\n    x1"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "add",
+     "é "
+    ]
+   ]
+  },
+  {
+   "before": " run  branch_the)",
+   "after": "  \n abranchx1_日日_👍é",
+   "changes": [
+    [
+     "del",
+     " run"
+    ],
+    [
+     "same",
+     "  "
+    ],
+    [
+     "del",
+     "branch_the)"
+    ],
+    [
+     "add",
+     "\n abranchx1_日日_👍é"
+    ]
+   ]
+  },
+  {
+   "before": "_👍",
+   "after": "ax1run  runx1",
+   "changes": [
+    [
+     "del",
+     "_👍"
+    ],
+    [
+     "add",
+     "ax1run  runx1"
+    ]
+   ]
+  },
+  {
+   "before": "the    ) _ branch",
+   "after": "the    )branch_ branch",
+   "changes": [
+    [
+     "same",
+     "the    )"
+    ],
+    [
+     "add",
+     "branch_"
+    ],
+    [
+     "same",
+     " "
+    ],
+    [
+     "del",
+     "_ "
+    ],
+    [
+     "same",
+     "branch"
+    ]
+   ]
+  },
+  {
+   "before": "x1(👍_the×x1×branch\na×",
+   "after": "x_ _ (the×x1×branch\na×",
+   "changes": [
+    [
+     "del",
+     "x1"
+    ],
+    [
+     "add",
+     "x_ _ "
+    ],
+    [
+     "same",
+     "("
+    ],
+    [
+     "del",
+     "👍_the"
+    ],
+    [
+     "add",
+     "the"
+    ],
+    [
+     "same",
+     "×x1×branch\na×"
+    ]
+   ]
+  }
+ ]
+}

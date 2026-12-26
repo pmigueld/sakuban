@@ -4,14 +4,22 @@ use std::process::{Command, Stdio};
 
 pub struct Claim {
     pub taken: bool,
-    _lock: Option<File>,
+    lock: Option<File>,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        if let Some(lock) = self.lock.take().filter(|_| !self.taken) {
+            let _ = lock.unlock();
+        }
+    }
 }
 
 pub fn claim(home: &Path) -> Claim {
     let _ = std::fs::create_dir_all(home);
     let lock = OpenOptions::new().create(true).truncate(false).write(true).open(home.join("desktop.lock")).ok();
     let taken = lock.as_ref().is_some_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
-    Claim { taken, _lock: lock }
+    Claim { taken, lock }
 }
 
 pub fn bundle_of(program: &Path) -> Option<PathBuf> {

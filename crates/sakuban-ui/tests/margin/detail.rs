@@ -1,5 +1,5 @@
 use super::*;
-use sakuban_core::{ApiError, Continuation, DiffScope, Reply, Request, RunEndReason, RunEnding, RunIsolation, RunStatus, RunVerdict};
+use sakuban_core::{ApiError, Continuation, DiffScope, Leftovers, Reply, Request, RunEndReason, RunEnding, RunIsolation, RunStatus, RunVerdict};
 use sakuban_ui::store::format_date_time;
 
 use crate::support::script;
@@ -107,6 +107,33 @@ fn a_running_check_can_be_stopped_and_not_judged() {
     assert!(says(&w, "Running…") && !shows(&w, "detail-adopt") && !shows(&w, "detail-delete"));
     w.click("detail-stop");
     assert_eq!(w.fake.count(|r| matches!(r, Request::CancelRun { .. })), 1);
+}
+
+#[test]
+fn work_that_was_left_uncommitted_is_shown_with_the_run() {
+    let why = "the run’s worktree /work/a is on no branch and not on sakuban/a".to_owned();
+    let mut w = showing(Run { leftovers: Some(Leftovers::Uncommitted { why, files: vec!["work.txt".into(), "src/app.rs".into()], more: 3 }), ..ended("a") });
+    assert!(says(&w, "work.txt, src/app.rs and 3 more") && says(&w, "is on no branch") && says(&w, "only in its worktree"));
+    edit(&mut w, "a", |run| run.leftovers = Some(Leftovers::Committed { commit: "0123456789abcdef".into() }));
+    assert!(says(&w, "01234567") && !says(&w, "work.txt"));
+    edit(&mut w, "a", |run| run.leftovers = None);
+    assert!(!shows(&w, "detail-leftovers"));
+}
+
+#[test]
+fn the_questions_say_what_goes_with_a_worktree() {
+    let mut w = showing(Run { isolation: Some(RunIsolation::Sandbox { sandbox: "sakuban-a".into() }), ..ended("a") });
+    press(&mut w, "detail-remove");
+    for said in ["is committed to the run’s branch first", "nothing is removed", "git ignores", "sandbox", "The branch and this record are kept"] {
+        assert!(asked(&w).contains(said), "{said}: {}", asked(&w));
+    }
+    w.click("question-cancel");
+    press(&mut w, "detail-delete");
+    assert!(asked(&w).contains("everything in it") && asked(&w).contains("cannot be undone"));
+}
+
+fn asked(w: &Window) -> String {
+    seen(w).into_iter().find(|seen| seen.key == "question").expect("a question is open").description
 }
 
 #[test]

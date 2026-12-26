@@ -49,6 +49,7 @@ pub fn run(id: &str) -> Run {
         worktree_removed: false,
         usage: RunUsage::default(),
         outcome: None,
+        leftovers: None,
         verdict: None,
         applied_at: None,
         proposal_decisions: BTreeMap::new(),

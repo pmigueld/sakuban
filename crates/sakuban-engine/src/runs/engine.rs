@@ -4,13 +4,13 @@ use std::thread;
 use std::time::Duration;
 
 use sakuban_core::{
-    ApiError, CompileOptions, CompiledContext, ContextDrift, Continuation, DiffScope, IsolationMode, ProposalDecision, ProposalFile, Run, RunEndReason,
-    RunIsolation, RunOutcome, RunScope, RunStatus, RunTarget, RunUsage, RunVerdict, RunsAvailability, RunsBlocker, ServerEvent, SpecWorkspace, chapter_key_of,
-    compile_context, context_drift, text,
+    ApiError, CompileOptions, CompiledContext, ContextDrift, Continuation, DiffScope, IsolationMode, Leftovers, ProposalDecision, ProposalFile, Run,
+    RunEndReason, RunIsolation, RunOutcome, RunScope, RunStatus, RunTarget, RunUsage, RunVerdict, RunsAvailability, RunsBlocker, ServerEvent, SpecWorkspace,
+    chapter_key_of, compile_context, context_drift, text,
 };
 
 use super::branches::{branch_name_for, branch_namespace};
-use super::checkout::{Checkout, repository_of};
+use super::checkout::{Checkout, Loss, repository_of};
 use super::continuation::{ContinuationInput, ResumeInput, build_continuation_note, build_resume_note, unfinished_reason_of};
 use super::desk::{self, Cancelling, Flight, Landing, Link, Ownership, Shared, on_a_thread, turn};
 use super::diffs::{DIFF_FLAGS, DiffBundle, diff_files, diff_with_patch, resolve_commit, validate_repo_path};
@@ -21,13 +21,14 @@ use super::origin::{Origin, Proof, made_for};
 use super::output::replay_lines;
 use super::processes::{self, Process};
 use super::store::{RunText, ScriptKind, new_run_id};
+use super::unsaved::Kept;
 use super::work::{self, Checked, TempDir, Uncommitted};
 use super::{clock, scripts};
 use crate::agents::{Detected, get_agent, validate_effort, validate_model};
 use crate::context::Context;
 use crate::git::{GitOptions, RepoInfo, RepoPaths, git, git_is_missing, git_ok, read_blobs, repo_info, repository_paths, spec_repo_path, with_repo_lock};
 use crate::parsers::create_parser;
-use crate::places::{Places, RealPlaces, place_name};
+use crate::places::{Places, RealPlaces, leftovers_message, place_name};
 use crate::watch::Asking;
 use crate::workspace::workspace_of;
 use crate::{Fallible, failed};
@@ -365,6 +366,7 @@ impl RunEngine {
             worktree_removed: false,
             usage: RunUsage::default(),
             outcome: None,
+            leftovers: None,
             verdict: None,
             applied_at: None,
             proposal_decisions: Default::default(),
@@ -891,7 +893,7 @@ impl RunEngine {
         self.require_owner()?;
         let repo = repository_paths(&self.ctx().root)?;
         let (id, paths) = (id.to_owned(), repo.clone());
-        let (run, sharing, origin, landing) = self.link.ask(move |desk| {
+        let (run, runs, sharing, origin, landing) = self.link.ask(move |desk| {
             if let Some(repo) = &paths {
                 desk.work_in(repo);
             }
@@ -907,9 +909,10 @@ impl RunEngine {
                 return refused("A continuation of this run is still using the worktree.");
             }
             let landing = desk.reserve(flight, &id)?;
-            Ok((run, sharing, desk.store.origin(&id), landing))
+            let runs = sharing.iter().filter_map(|other| desk.store.get(other)).cloned().collect();
+            Ok((run, runs, sharing, desk.store.origin(&id), landing))
         })?;
-        Ok(Held { run, sharing, origin, repo, landing })
+        Ok(Held { run, runs, sharing, origin, repo, landing })
     }
 
     fn remove_place(&self, held: &Held, isolation: &RunIsolation) -> Fallible<()> {
@@ -944,7 +947,7 @@ impl RunEngine {
         if known {
             return refused(format!("{unknown}, so nothing was removed. Remove run {maker} instead, which the worktree and branch are named after."));
         }
-        let folder = held.run.worktree_path.as_ref().map(|path| format!("`git worktree remove --force {}`", quoted(path)));
+        let folder = held.run.worktree_path.as_ref().map(|path| format!("`git worktree remove {}`", quoted(path)));
         let branch = held.run.branch.as_ref().map(|branch| format!("`git branch -D {branch}`"));
         let place = held.run.isolation.as_ref().map(|isolation| match isolation {
             RunIsolation::Container { volume, .. } => format!("`docker volume rm {volume}`"),
@@ -984,13 +987,56 @@ impl RunEngine {
         };
         let checkout = Checkout::of(origin, held.repo.as_ref());
         let not_removed = |error| because("The worktree was not removed", error);
+        self.require_brought_out(held).map_err(not_removed)?;
         if !held.run.worktree_removed {
-            checkout.require_worktree_removable().map_err(not_removed)?;
+            checkout.require_worktree_removable().and_then(|()| self.save_what_is_uncommitted(held, &checkout)).map_err(not_removed)?;
         }
         if let Some(isolation) = &held.run.isolation {
             self.remove_place(held, isolation)?;
         }
-        if held.run.worktree_removed { Ok(()) } else { checkout.remove_worktree().map_err(not_removed) }
+        if held.run.worktree_removed { Ok(()) } else { checkout.remove_worktree(Loss::Refused).map_err(not_removed) }
+    }
+
+    fn require_brought_out(&self, held: &Held) -> Fallible<()> {
+        let Some(isolation) = &held.run.isolation else { return Ok(()) };
+        if !held.runs.iter().any(|run| run.end_reason == Some(RunEndReason::BringOutFailed)) || !self.link.shared.places.exists(self.ctx(), isolation) {
+            return Ok(());
+        }
+        let place = mode_of(isolation);
+        refused(format!(
+            "the run’s work could not be brought out of its {place} and is nowhere else. Bring it out again first, or delete the run if you do not need its work"
+        ))
+    }
+
+    fn save_what_is_uncommitted(&self, held: &Held, checkout: &Checkout<'_>) -> Fallible<()> {
+        let is_the_agents = |run: &&Run| matches!(run.leftovers, Some(Leftovers::Uncommitted { .. }));
+        let message = match held.runs.iter().find(is_the_agents) {
+            Some(run) => leftovers_message(run),
+            None => format!("Sakuban: what was uncommitted in the worktree of run {} when it was removed\n", held.run.id),
+        };
+        let Kept { commit, left, .. } = checkout.save(&message)?;
+        let (id, sharing) = (held.run.id.clone(), held.sharing.clone());
+        let note = match (&left, &commit) {
+            (Some(left), _) => Some(left.note()),
+            (None, Some(commit)) => Some(Leftovers::Committed { commit: commit.clone() }),
+            (None, None) => None,
+        };
+        self.link.ask(move |desk| {
+            for other in &sharing {
+                if let Some(run) = desk.store.get_mut(other).filter(|run| note.is_some() || !matches!(run.leftovers, Some(Leftovers::Committed { .. }))) {
+                    run.leftovers.clone_from(&note);
+                }
+            }
+            if let Some(commit) = commit {
+                desk.saw(&id, std::slice::from_ref(&commit));
+                let short = commit.get(..8).unwrap_or(&commit);
+                desk.status(&id, format!("Committed what was uncommitted in the worktree, as {short} on its branch"), false);
+            }
+            sharing.iter().try_for_each(|other| desk.keep(other))
+        })?;
+        let Some(left) = left else { return Ok(()) };
+        let these = if left.files.len() == 1 { "it" } else { "them" };
+        refused(format!("{} would be lost, because no commit has {these}: {}. Commit, move or delete {these} yourself, then try again", left.named(), left.why))
     }
 
     pub fn delete_run(&self, id: &str) -> Fallible<()> {
@@ -1033,7 +1079,7 @@ impl RunEngine {
         if let Some(isolation) = &held.run.isolation {
             self.remove_place(held, isolation)?;
         }
-        checkout.remove_worktree().and_then(|()| checkout.delete_branch()).map_err(not_deleted)
+        checkout.remove_worktree(Loss::Accepted).and_then(|()| checkout.delete_branch()).map_err(not_deleted)
     }
 
     pub fn rename_chapter(&self, from: &str, to: &str) -> Fallible<()> {
@@ -1120,6 +1166,7 @@ struct Parent {
 
 struct Held {
     run: Run,
+    runs: Vec<Run>,
     sharing: Vec<String>,
     origin: Option<Origin>,
     repo: Option<RepoPaths>,
@@ -1175,6 +1222,7 @@ fn next_run(parent: &Run, agent: &Detected, continuation: Continuation, note: &s
         worktree_removed: false,
         usage: RunUsage::default(),
         outcome: None,
+        leftovers: None,
         verdict: None,
         applied_at: None,
         error: None,

@@ -381,6 +381,13 @@ pub struct RunOutcome {
     pub head_commit: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Leftovers {
+    Uncommitted { why: String, files: Vec<String>, more: usize },
+    Committed { commit: String },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RunEndReason {
@@ -496,6 +503,8 @@ pub struct Run {
     pub worktree_removed: bool,
     pub usage: RunUsage,
     pub outcome: Option<RunOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leftovers: Option<Leftovers>,
     pub verdict: Option<RunVerdict>,
     #[serde(default)]
     pub applied_at: Option<String>,

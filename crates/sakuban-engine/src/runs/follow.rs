@@ -20,6 +20,7 @@ use super::origin::Stage;
 use super::output::{LineReader, last_lines};
 use super::processes::{self, Ask, Process};
 use super::store::{ExitInfo, ProcInfo, RunPaths, RunText, plain, read_json, remove_quietly};
+use super::unsaved::Kept;
 use super::{clock, files, scripts, work, wrapper};
 use crate::agents::{Detected, LaunchInput, LaunchIsolation, ReadBackInput, ReadBackOutcome, agent_env, agent_specs, get_agent, without_credentials};
 use crate::context::{Context, ParserKind};
@@ -630,13 +631,19 @@ fn commit_what_is_left(link: &Link, run: &Run) {
     if work::worktree_at(run).is_none() {
         return;
     }
+    let result = format!("The run’s result is what is on {}", run.branch.as_deref().unwrap_or_default());
     match work::commit_leftovers(link, run) {
-        Ok(true) => link.say(&run.id, "Committed the changes the agent left uncommitted"),
-        Ok(false) => {}
-        Err(ApiError::Refused(why)) => {
-            let branch = run.branch.as_deref().unwrap_or_default();
-            link.say_error(&run.id, format!("What the agent left could not be committed: {why}. The run’s result is what is on {branch}"));
+        Ok(Kept { commit, left, elsewhere }) => {
+            if commit.is_some() {
+                link.say(&run.id, "Committed the changes the agent left uncommitted");
+            }
+            match (left, elsewhere) {
+                (Some(left), _) => link.say_error(&run.id, format!("What the agent left in {} could not be committed: {}. {result}", left.named(), left.why)),
+                (None, Some(why)) => link.say_error(&run.id, format!("When the agent ended, {why}. {result}")),
+                (None, None) => {}
+            }
         }
+        Err(ApiError::Refused(why)) => link.say_error(&run.id, format!("What the agent left could not be committed: {why}. {result}")),
         Err(error) => link.say_error(&run.id, format!("Uncommitted changes could not be committed: {error}")),
     }
 }

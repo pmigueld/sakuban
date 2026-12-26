@@ -24,13 +24,14 @@ struct Seen {
     role: String,
     name: String,
     value: String,
+    description: String,
     states: Vec<String>,
 }
 
 fn walk(node: &Value, seen: &mut Vec<Seen>) {
     let field = |name: &str| node.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
     let states = node.get("states").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
-    seen.push(Seen { key: field("key"), role: field("role"), name: field("name"), value: field("value"), states });
+    seen.push(Seen { key: field("key"), role: field("role"), name: field("name"), value: field("value"), description: field("description"), states });
     for child in node.get("children").and_then(Value::as_array).into_iter().flatten() {
         walk(child, seen);
     }

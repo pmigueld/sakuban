@@ -7,6 +7,7 @@ use sakuban_core::ApiError;
 use super::diffs::resolve_commit;
 use super::origin::Origin;
 use super::store::plain;
+use super::unsaved::{Kept, Left, named, repositories_in, save, unsaved_in};
 use super::work::{checked_out_at, real};
 use crate::git::{GitOptions, RepoPaths, answer, git, git_is_missing, git_ok, git_retry, with_repo_lock};
 use crate::{Fallible, failed};
@@ -32,6 +33,12 @@ struct Seen {
     common: PathBuf,
     registered: PathBuf,
     head: Head,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Loss {
+    Refused,
+    Accepted,
 }
 
 pub(crate) struct Checkout<'a> {
@@ -138,6 +145,17 @@ impl<'a> Checkout<'a> {
         self.under_lock(|| self.require_on_branch().and_then(|_| task(self.path())))
     }
 
+    pub fn save(&self, message: &str) -> Fallible<Kept> {
+        self.under_lock(|| {
+            let There::Own(Seen { head, .. }) = self.look()? else { return Ok(Kept::default()) };
+            if head.branch.as_ref() == Some(&self.origin.branch) {
+                return save(self.path(), message);
+            }
+            let (files, why) = (unsaved_in(self.path())?, self.astray(&head));
+            Ok(Kept { commit: None, elsewhere: Some(why.clone()), left: (!files.is_empty()).then_some(Left { files, why }) })
+        })
+    }
+
     fn tip(&self, repo: &RepoPaths) -> Fallible<Option<String>> {
         resolve_commit(&repo.toplevel, &format!("{LOCAL}{}", self.origin.branch))
     }
@@ -198,7 +216,15 @@ impl<'a> Checkout<'a> {
         self.require_worktree_removable()
     }
 
-    pub fn remove_worktree(&self) -> Fallible<()> {
+    fn require_saved(&self, loss: Loss) -> Fallible<()> {
+        let files = if loss == Loss::Refused { unsaved_in(self.path())? } else { Vec::new() };
+        if files.is_empty() {
+            return Ok(());
+        }
+        Err(mismatch(format!("{} changed in {} while it was being removed. Try again", named(&files), self.origin.worktree)))
+    }
+
+    pub fn remove_worktree(&self, loss: Loss) -> Fallible<()> {
         let path = self.origin.worktree.as_str();
         let remove = ["worktree", "remove", "--force", "--", path];
         self.under_lock(|| match (self.look()?, self.repo) {
@@ -207,9 +233,12 @@ impl<'a> Checkout<'a> {
                 let is_registered = checked_out_at(repo, &self.origin.branch)?.iter().any(|at| real(at) == real(self.path()));
                 if is_registered { git_ok(&repo.toplevel, &remove).map(drop) } else { Ok(()) }
             }
-            (There::Own(seen), None) => self.require_removable(&seen.head).and_then(|()| self.remove_folder()),
+            (There::Own(seen), None) => self.require_removable(&seen.head).and_then(|()| self.require_saved(loss)).and_then(|()| self.remove_folder()),
             (There::Own(seen), Some(repo)) => {
                 self.require_removable(&seen.head)?;
+                self.require_saved(loss)?;
+                let is_gits_to_refuse = loss == Loss::Refused && repositories_in(self.path())?.is_empty();
+                let remove = remove.into_iter().filter(|arg| !(is_gits_to_refuse && *arg == "--force")).collect::<Vec<_>>();
                 match git(&repo.toplevel, &remove, &NOTHING)? {
                     done if done.success() || seen.registered.exists() => answer(&remove, &done).map(drop),
                     _ => self.remove_folder(),

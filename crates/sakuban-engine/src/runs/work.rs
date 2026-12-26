@@ -10,9 +10,10 @@ use super::desk::Link;
 use super::diffs::{diff_files, resolve_commit};
 use super::origin::{Origin, Stage};
 use super::store::plain;
+use super::unsaved::{Kept, Left, borrowed};
 use crate::git::{
-    GitOptions, RepoInfo, RepoPaths, SAKUBAN_COMMIT_CONFIG, answer, commit_identity_env, git, git_ok, git_ok_with, git_retry, head_tree_and_branch, read_blobs,
-    repository_paths, spec_repo_path, with_repo_lock,
+    GitOptions, RepoInfo, RepoPaths, answer, commit_identity_env, git, git_ok, git_ok_with, git_retry, head_tree_and_branch, read_blobs, repository_paths,
+    spec_repo_path, with_repo_lock,
 };
 use crate::places::leftovers_message;
 use crate::{Fallible, failed};
@@ -83,10 +84,6 @@ pub(crate) fn snapshot(link: &Link, repo: &RepoPaths, uncommitted: Uncommitted) 
     })
 }
 
-fn borrowed(env: &[(String, String)]) -> Vec<(&str, Option<&str>)> {
-    env.iter().map(|(key, value)| (key.as_str(), Some(value.as_str()))).collect()
-}
-
 fn read_spec_tree(top: &Path, tree: &str, spec: &str) -> Fallible<Vec<SpecFile>> {
     let listing = git(top, &["ls-tree", "-r", "-z", &format!("{tree}:{spec}")], &NOTHING)?;
     if !listing.success() {
@@ -142,18 +139,13 @@ pub(crate) fn is_clean(worktree: &Path) -> Fallible<bool> {
     Ok(status.success() && status.stdout.is_empty())
 }
 
-pub(crate) fn commit_leftovers(link: &Link, run: &Run) -> Fallible<bool> {
+pub(crate) fn commit_leftovers(link: &Link, run: &Run) -> Fallible<Kept> {
     let origin = own(link, run)?;
-    Checkout::of(&origin, repository_paths(&link.ctx().root)?.as_ref()).on_branch(|worktree| {
-        if git_ok(worktree, &STATUS)?.is_empty() {
-            return Ok(false);
-        }
-        git_retry(worktree, &["add", "-A"], &NOTHING)?;
-        let identity = commit_identity_env(worktree)?;
-        let args = [SAKUBAN_COMMIT_CONFIG.as_slice(), &["commit", "--no-verify", "--quiet", "-F", "-"]].concat();
-        git_retry(worktree, &args, &GitOptions { input: Some(&leftovers_message(run)), env: &borrowed(&identity) })?;
-        Ok(true)
-    })
+    let kept = Checkout::of(&origin, repository_paths(&link.ctx().root)?.as_ref()).save(&leftovers_message(run))?;
+    let id = run.id.clone();
+    let note = kept.left.as_ref().map(Left::note);
+    link.look(move |desk| desk.store.get_mut(&id).map(|run| run.leftovers = note))?;
+    Ok(kept)
 }
 
 pub(crate) fn own(link: &Link, run: &Run) -> Fallible<Origin> {

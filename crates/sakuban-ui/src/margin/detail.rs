@@ -2,7 +2,10 @@ use super::*;
 use crate::runs::review::{Offered, Phase, Source, proposal_list};
 use crate::runs::{self, DiffOf, FileDiffs};
 use rune::{GrowthSpec, TextStyle};
-use sakuban_core::{DiffScope, FileChange, FileChangeStatus, ProposalFile, Reply, Request, Run, RunEndReason as End, RunMode, RunVerdict, SpecWorkspace};
+use sakuban_core::{
+    DiffScope, FileChange, FileChangeStatus, Leftovers, ProposalFile, Reply, Request, Run, RunEndReason as End, RunIsolation, RunMode, RunVerdict,
+    SpecWorkspace,
+};
 use std::sync::Arc;
 use store::{Resource, Shown};
 
@@ -227,15 +230,20 @@ fn actions(l: L, s: &AppState, r: &Run, busy: bool) -> El {
         out = out.child(action(l, r, key, label, move |s, t, id| store::set_verdict(s, t, id, (!on).then_some(verdict))).icon(icon).tip(tip).pressed(on).el());
     }
     if !r.worktree_removed && r.worktree_path.is_some() {
+        let place = match r.isolation {
+            Some(RunIsolation::Container { .. }) => " The run’s container goes too.",
+            Some(RunIsolation::Sandbox { .. }) => " The run’s sandbox goes too.",
+            None => "",
+        };
+        let message = format!(
+            "What is uncommitted in the folder is committed to the run’s branch first; if that fails, nothing is removed. Files that git ignores go with the folder.{place} The branch and this record are kept."
+        );
         out = out.child(
-            action(l, r, "remove", "Remove worktree", |s, _, id| {
+            action(l, r, "remove", "Remove worktree", move |s, _, id| {
                 let id = id.to_owned();
-                s.ask(kit::Question::new(
-                    "Remove this run’s worktree?",
-                    "The folder is removed. Its branch and record are kept.",
-                    "Remove worktree",
-                    move |s, t| store::remove_run_worktree(s, t, &id),
-                ));
+                s.ask(kit::Question::new("Remove this run’s worktree?", message.clone(), "Remove worktree", move |s, t| {
+                    store::remove_run_worktree(s, t, &id)
+                }));
             })
             .icon(&icons::FOLDER_X)
             .tip("Delete the worktree folder. The branch and this record are kept.")
@@ -243,7 +251,7 @@ fn actions(l: L, s: &AppState, r: &Run, busy: bool) -> El {
         );
     }
     let branch = r.branch.as_ref().map(|b| format!(" {b}")).unwrap_or_default();
-    let message = format!("Its worktree, its branch{branch} and its record are removed; this cannot be undone.");
+    let message = format!("Its worktree with everything in it, its branch{branch} and its record are removed; this cannot be undone.");
     out.child(
         action(l, r, "delete", "Delete", move |s, _, id| {
             let id = id.to_owned();
@@ -253,6 +261,30 @@ fn actions(l: L, s: &AppState, r: &Run, busy: bool) -> El {
         .danger()
         .el(),
     )
+}
+
+fn leftovers(l: L, left: &Leftovers) -> El {
+    let (said, ink) = match left {
+        Leftovers::Uncommitted { why, files, more } => {
+            let more = if *more == 0 { String::new() } else { format!(" and {more} more") };
+            let said = format!(
+                "Not all of its work is in its result. When it ended, this was uncommitted and only in its worktree: {}{more}. {}.",
+                files.join(", "),
+                capitalised(why)
+            );
+            (said, l.color.warn)
+        }
+        Leftovers::Committed { commit } => {
+            let short = &commit[..commit.floor_char_boundary(8)];
+            (format!("What was uncommitted in its worktree when that was removed is in commit {short} on its branch."), l.color.ink_2)
+        }
+    };
+    boxed(l, kit::value(l, said).wrap_anywhere().color(ink))
+}
+
+fn capitalised(sentence: &str) -> String {
+    let mut letters = sentence.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 const fn ending(reason: End) -> Option<&'static str> {
@@ -352,6 +384,7 @@ pub(super) fn body(l: L, s: &AppState, r: &Arc<Run>) -> El {
     if let Some(error) = r.error.as_deref().or_else(|| r.end_reason.and_then(ending)) {
         top = top.child(boxed(l, kit::value(l, error).wrap_anywhere().color(c.bad)).key("detail-ending"));
     }
+    top = top.children(r.leftovers.as_ref().map(|left| leftovers(l, left).key("detail-leftovers")));
     if r.end_reason == Some(End::UsageLimit) {
         let resets = r.resets_at.as_deref().map(|v| format!("The limit resets {}.", store::format_date_time(Some(v))));
         top = top.child(kit::value(l, resets.unwrap_or_else(|| "The agent did not say when the limit resets.".into())).color(c.ink_2).key("detail-resets"));

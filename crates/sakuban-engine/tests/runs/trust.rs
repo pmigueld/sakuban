@@ -502,7 +502,8 @@ fn a_continuation_of_an_earlier_version_takes_nothing_with_it_that_it_cannot_sho
         runs.delete_run(id).unwrap();
     }
     let told = refusal(runs.delete_run(&last.id));
-    for hand in ["git worktree remove --force", "git branch -D", run.worktree_path.as_ref().unwrap(), branch(&run)] {
+    assert!(!told.contains("--force"), "{told}");
+    for hand in ["git worktree remove", "git branch -D", run.worktree_path.as_ref().unwrap(), branch(&run)] {
         assert!(told.contains(hand), "{told}");
     }
     assert!(tree(&run).exists() && places.calls("remove").is_empty());

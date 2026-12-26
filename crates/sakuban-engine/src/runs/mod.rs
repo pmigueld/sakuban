@@ -16,6 +16,7 @@ pub mod output;
 pub mod processes;
 pub mod scripts;
 pub mod store;
+mod unsaved;
 mod work;
 pub mod wrapper;
 

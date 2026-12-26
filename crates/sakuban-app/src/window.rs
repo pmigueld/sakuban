@@ -22,7 +22,7 @@ const TITLE: &str = "Sakuban";
 const LAST_WINDOW: &str = "sakuban_window";
 const CLOSING: Duration = Duration::from_secs(10);
 const SESSION_END: Duration = Duration::from_secs(3);
-const WAITS: Waits = Waits { look_again: Duration::from_secs(2), closing: Duration::from_secs(30 * 60) };
+const WAITS: Waits = Waits { look_again: Duration::from_secs(2), closing: Duration::from_secs(60) };
 
 static HOST: OnceLock<Arc<Host>> = OnceLock::new();
 

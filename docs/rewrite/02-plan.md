@@ -110,6 +110,18 @@ The second review is numbered 1 to 32 and read `f797a28`. The same rule holds: a
 | 3, 12 | web |
 | 25, 26 | lead |
 
+## Third review: who fixes what
+
+The third review read `780b907` whole and is numbered 1 to 46. A failing test first, and an answer when a finding is wrong.
+
+| Findings | Owner | Files |
+| --- | --- | --- |
+| 2, 3, 4, 6, 10 to 15, 22 to 25, 31, 41 | runs | `sakuban-engine/src/{runs,places,agents}` |
+| 5, 7, 8, 9, 35 | files | `sakuban-engine/src/{workspace,moves,context,watch,lib}.rs`, `sakuban-ui/src/store/{files,chapters}.rs` |
+| 1, 16, 26 to 30, 42 | hosts | `sakuban-app`, `sakuban-ui/src/store/{opening,sync,editing,edit_session}.rs`, `state.rs`, `.github`, `packaging`, `xtask` |
+| 17, 18, 19, 36 to 39 | web | `sakuban-web`, the reading-mode part of `shell/top_bar.rs` |
+| 20, 21, 32, 33, 34, 40, 43 to 46 | views | `sakuban-ui/src/{document,columns,margin,shell,kit}`, `store/run_actions.rs` |
+
 ## Rules for the hosts (desktop and web)
 
 - **Opening a folder goes through the store.** Views call `store::open_another(state, tx, request)` and never send `ChooseFolder`, `OpenRecent` or `OpenFolder` themselves. It saves the open editor and waits for every write first. A host that learns of a folder by itself (the chooser returned, a folder was dropped on the icon, a second start named one) pushes `Inbound::Chosen(path)`; the store answers with `HostRequest::OpenFolder(path)`.

@@ -83,8 +83,11 @@ pub(super) fn follow(s: &mut AppState, t: &mut Tx) -> bool {
 pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
     let mut out = stack();
     let Some(git) = &s.git else {
-        return out
-            .child(note(l, "This workspace is not a git repository, so there is no history to show. Run git init in it to keep history and to start runs."));
+        return out.child(words(
+            l,
+            "margin-no-git",
+            "This workspace is not a git repository, so there is no history to show. Run `git init` in it to keep history and to start runs.",
+        ));
     };
     let h = &s.margin_ui.history;
     let dirty = &git.dirty_spec_files;
@@ -115,6 +118,7 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
                             kit::button(l, "margin-checkpoint", if busy { "Saving…" } else { "Checkpoint" })
                                 .small()
                                 .primary()
+                                .icon(&kit::icons::GIT_COMMIT_HORIZONTAL)
                                 .tip("Commit the specification folder, and only that folder")
                                 .disabled(busy)
                                 .on_press(save)
@@ -166,9 +170,9 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
                     card = card.child(note(l, "The section as first written.").px(10.))
                 }
                 card = card.child(if let Some(prev) = all.get(i + 1) {
-                    crate::runs::text_diff(l, &prev.source, &a.source)
+                    long::diff(l, &format!("margin-version-{i}-diff"), &prev.source, &a.source)
                 } else {
-                    kit::mono_block(l, a.source.clone())
+                    long::mono(l, &format!("margin-version-{i}-text"), a.source.as_str())
                 })
             }
             out = out.child(card)
@@ -181,7 +185,8 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
             .small()
             .quiet()
             .on_press(move |s, _| s.margin_ui.history.chapter = (!open).then(|| path.clone()))
-            .el(),
+            .el()
+            .expanded(open),
     );
     if open {
         match h.commits.shown(&c.path) {

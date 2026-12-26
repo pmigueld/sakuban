@@ -1,24 +1,36 @@
 mod detail;
+mod facts;
 mod history;
 mod launch;
 mod list;
+mod log;
+mod long;
 mod proposals;
+pub use detail::{Work, WorkEvent};
+pub use launch::{Launch, LaunchEvent};
+pub use log::{Line, merge_log};
+pub use long::pieces;
+pub use proposals::{Effect as ReviewEffect, Event as ReviewEvent, Offer, Phase as ReviewPhase, Review, Reviews, Source, refresh as refresh_reviews};
+
 use crate::{
     kit::{self, Size, choice},
     state::{AppState, MarginTab, View},
     store,
     theme::Look,
 };
-use rune::{Cx, El, Tx, col, row, text};
+use rune::{Cx, El, ScrollSpec, TextStyle, Tx, WakeKey, col, el, row, text};
 use sakuban_core::{ContextRole::*, ResolvedLink, RunScope, Section};
 type L = &'static Look;
+
+const VIEWPORT: &str = "margin-Runs";
+const TICK: WakeKey = WakeKey::new(0x006d_6172_6769_6e00);
 
 #[derive(Default)]
 pub struct State {
     history: history::History,
     launcher: launch::Launcher,
     detail: detail::Detail,
-    reviews: proposals::Reviews,
+    pub reviews: Reviews,
     now: i64,
 }
 
@@ -49,6 +61,32 @@ fn note(l: L, value: impl Into<String>) -> El {
 fn line(value: impl Into<String>) -> El {
     text(value.into()).grow(1.).shrink().truncate()
 }
+fn key_of(path: &str) -> String {
+    path.replace('%', "%25").replace('/', "%2F")
+}
+fn boxed(l: L, inner: El) -> El {
+    col().w_full().px(10.).py(8.).gap(8.).radius(l.radius.control).border(1., l.color.rule).fill(l.color.code_bg).child(inner)
+}
+fn words(l: L, key: &str, source: &str) -> El {
+    kit::markdown_line(l, key, source, TextStyle { size: 12.5, line_height: 18., ..l.text.ui }).ink(l.color.ink_2).el().w_full()
+}
+fn wikilink(l: L, key: &str, title: &str) -> El {
+    let c = &l.color;
+    text(title.to_owned())
+        .font(TextStyle { weight: 500., ..l.text.ui })
+        .color(c.accent_ink)
+        .spans([rune::Span::new(0, title.len()).underline(c.accent.alpha(0.4))])
+        .truncate()
+        .key(key.to_owned())
+        .role("link")
+        .label(title.to_owned())
+        .focusable(true)
+}
+fn scrolled(l: L, key: &str, stick_bottom: bool, content: El) -> El {
+    let viewport = col().key(key.to_owned()).w_full().grow(1.).min_h(0.).scroll(ScrollSpec { stick_bottom }).child(content);
+    let style = rune_kit::ScrollBarStyle::from_kit(&l.kit);
+    col().w_full().grow(1.).shrink().min_h(0.).child(style.fill_viewport(viewport)).child(rune_kit::scroll_bar(&l.kit, key, &format!("{key}-bar"), el()))
+}
 fn stack() -> El {
     col().w_full().gap(12.).padding(12.)
 }
@@ -58,6 +96,7 @@ fn pair() -> El {
 fn code(l: L, value: impl Into<String>) -> El {
     text(value.into()).font(l.text.code_small).color(l.color.ink_3).truncate()
 }
+
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     use MarginTab::*;
     let l = s.look(cx);
@@ -110,7 +149,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             kit::icon_button(l, "margin-close", &kit::icons::X, "Close the margin").small().tip("Close the margin ( ] )").on_press(store::toggle_margin).el(),
         ))
         .child(kit::tabs(l, "margin-tabs", "About this section", tabs, &s.margin_tab, |s, v, t| store::set_margin_tab(s, t, v)))
-        .child(kit::scroll_area(l, &format!("margin-{:?}", s.margin_tab), body))
+        .child(scrolled(l, &format!("margin-{:?}", s.margin_tab), run.is_some_and(|r| r.is_active()) && s.margin_ui.detail.follows_the_end(), body))
 }
 fn scope(l: L, s: &AppState) -> El {
     kit::segmented(
@@ -130,7 +169,10 @@ fn jump(l: L, key: String, title: String, id: String, detail: String) -> El {
         .label(title.clone())
         .help(id.clone())
         .focusable(true)
+        .px(6.)
         .py(5.)
+        .radius(l.radius.control)
+        .hover_fill(l.color.quiet_hover)
         .on_press(move |s: &mut AppState, t: &mut Tx| store::select(s, t, Some(&id), true))
         .child(line(title))
         .child(code(l, detail))
@@ -177,7 +219,7 @@ fn context(l: L, s: &AppState, x: &Section) -> El {
         )))
         .child(card)
         .child(pair().child(kit::label(l, "Full text").grow(1.)).child(kit::copy_button(l, s, "margin-copy", "Copy the context", c.text.clone(), Size::Small)))
-        .child(kit::mono_block(l, c.text.clone()))
+        .child(long::mono(l, "margin-text", c.text.as_str()))
 }
 fn links(l: L, s: &AppState, x: &Section) -> El {
     let mut out = stack().child(kit::label(l, "Links from this section"));

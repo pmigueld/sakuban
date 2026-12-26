@@ -22,26 +22,26 @@ struct Fields {
 pub(super) struct Launcher {
     fields: BTreeMap<String, Fields>,
     picks: Option<Picks>,
-    phase: Phase,
+    phase: Launch,
 }
-#[derive(Default, PartialEq)]
-enum Phase {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Launch {
     #[default]
     Idle,
     Starting,
 }
-enum Event {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchEvent {
     Start,
     Finished,
 }
-impl Phase {
-    fn on(&mut self, event: Event) -> bool {
-        match (&self, event) {
-            (Self::Idle, Event::Start) => *self = Self::Starting,
-            (Self::Starting, Event::Finished) => *self = Self::Idle,
-            _ => return false,
+impl Launch {
+    #[must_use]
+    pub const fn on(self, event: LaunchEvent) -> Self {
+        match event {
+            LaunchEvent::Start => Self::Starting,
+            LaunchEvent::Finished => Self::Idle,
         }
-        true
     }
 }
 pub(super) fn follow(s: &mut AppState) -> bool {
@@ -200,22 +200,27 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
     let mut out = kit::card(l).padding(12.).gap(10.).child(header).child(note(l, hint));
     let available = &s.runs_available;
     if !available.available {
-        out = out.child(note(l, available.reason.as_deref().unwrap_or("Runs are not available in this workspace.")));
+        let mut why =
+            col().w_full().gap(8.).child(words(l, "margin-unavailable", available.reason.as_deref().unwrap_or("Runs are not available in this workspace.")));
         if available.blocker == Some(RunsBlocker::NoCommits) && s.capabilities.git && s.git.as_ref().is_some_and(|g| !g.dirty_spec_files.is_empty()) {
-            out = out.child(
+            why = why.child(
                 kit::button(l, "margin-first", "Open History to make a checkpoint")
                     .small()
                     .on_press(|s, t| store::set_margin_tab(s, t, MarginTab::History))
                     .el(),
             )
         }
-        return out;
+        return out.child(boxed(l, why));
     }
     let retry = || kit::button(l, "margin-retry", "Try again").small().on_press(store::load_runs_and_agents).el();
     let agents = match &s.agents {
         AgentDiscovery::Loading => return out.child(note(l, "Looking for agents…")),
-        AgentDiscovery::Empty => return out.child(note(l, NONE)).child(retry()),
-        AgentDiscovery::Failed(reason) => return out.child(note(l, "Could not check which agents are installed.")).child(note(l, reason)).child(retry()),
+        AgentDiscovery::Empty => return out.child(kit::value(l, NONE).color(l.color.ink_2)).child(row().child(retry())),
+        AgentDiscovery::Failed(reason) => {
+            let why =
+                col().w_full().gap(8.).child(kit::value(l, "Could not check which agents are installed.")).child(note(l, reason)).child(row().child(retry()));
+            return out.child(boxed(l, why));
+        }
         AgentDiscovery::Ready(a) => a,
     };
     let Some(p) = &s.margin_ui.launcher.picks else { return out };
@@ -237,7 +242,7 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
             })
         })
         .collect();
-    let busy = s.margin_ui.launcher.phase == Phase::Starting;
+    let busy = s.margin_ui.launcher.phase == Launch::Starting;
     let name = if busy {
         "Starting…".into()
     } else if targets.is_empty() {
@@ -249,13 +254,16 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
     out.child(
         kit::button(l, "margin-start", name)
             .primary()
+            .icon(&kit::icons::PLAY)
             .fill_width()
             .disabled(busy || targets.is_empty())
             .on_press(move |s, t| {
-                if s.margin_ui.launcher.phase.on(Event::Start) {
+                let phase = s.margin_ui.launcher.phase;
+                if phase == Launch::Idle {
+                    s.margin_ui.launcher.phase = phase.on(LaunchEvent::Start);
                     store::start_runs(s, t, &id, s.scope, targets.clone(), |s, _, _| {
-                        s.margin_ui.launcher.phase.on(Event::Finished);
-                    })
+                        s.margin_ui.launcher.phase = s.margin_ui.launcher.phase.on(LaunchEvent::Finished);
+                    });
                 }
             })
             .el(),

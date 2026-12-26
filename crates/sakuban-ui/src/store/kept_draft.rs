@@ -5,7 +5,7 @@ use sakuban_core::Chapter;
 
 use super::chapters::new_chapter_path;
 use super::edit_session::{EditSession, Editing, Kept};
-use super::editing::{show_editor, source_of};
+use super::editing::{raw_content, show_editor, source_of};
 use super::notices::notify;
 use super::section_draft::{SectionDraft, draft_source, first_chapter_source, open_section, title_text};
 use super::selection::{select_now, show_layout};
@@ -92,11 +92,6 @@ fn go_to(state: &mut AppState, tx: &mut Tx, what: &Editing) {
     }
 }
 
-fn same_text(one: &str, other: &str) -> bool {
-    let plain = |text: &str| text.replace("\r\n", "\n");
-    plain(one).trim_end() == plain(other).trim_end()
-}
-
 fn place_of(state: &AppState, unsaved: &UnsavedDraft) -> Place {
     let UnsavedDraft { what, source, draft } = unsaved;
     if what.chapter_key().is_some_and(|key| state.two_files_of(&key).is_some()) {
@@ -119,7 +114,7 @@ fn place_of(state: &AppState, unsaved: &UnsavedDraft) -> Place {
             }
         }
         Editing::Chapter { key, base_hash } => match state.spec.chapter(key) {
-            Some(chapter) if same_text(&chapter.content, &draft.body) => Place::Saved,
+            Some(chapter) if *chapter.content == *raw_content(chapter, &draft.body) => Place::Saved,
             Some(chapter) if chapter.hash == *base_hash => Place::AsItWas { opened: SectionDraft { title: String::new(), body: chapter.content.to_string() } },
             _ => Place::Changed,
         },

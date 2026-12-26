@@ -155,6 +155,38 @@ fn a_whole_chapter_goes_back_to_its_place_only_while_the_file_is_as_it_was() {
 }
 
 #[test]
+fn a_whole_chapter_counts_as_saved_only_as_a_save_would_write_it() {
+    let crlf = |text: &str| text.replace('\n', "\r\n");
+    for (now, typed) in [
+        (DOC.to_owned(), format!("{DOC}\n\n")),
+        (format!("{DOC}\n"), DOC.to_owned()),
+        (DOC.to_owned(), DOC.trim_end().to_owned()),
+        (DOC.to_owned(), format!("{}  \n", DOC.trim_end())),
+        (DOC.to_owned(), crlf(DOC)),
+        (format!("{}\n", crlf(DOC)), DOC.to_owned()),
+    ] {
+        let desk = opened(&[("01-doc.md", &now)], vec![raw("a", &now, &typed)]);
+        assert_eq!((body(&desk), desk.state.raw_chapter_key(), desk.fake.forgotten().len()), (Some(typed.as_str()), Some("01-doc"), 0), "{typed:?}");
+        let desk = opened(&[("01-doc.md", &now)], vec![raw("a", "# Older\n", &typed)]);
+        assert_eq!((body(&desk), desk.state.orphaned_draft()), (Some(typed.as_str()), Some(PLACE_CHANGED)), "{typed:?}");
+    }
+    for (base, typed) in [
+        (DOC.to_owned(), format!("{DOC}\n\n")),
+        (crlf(DOC), format!("{DOC}\r\n")),
+        (crlf(DOC), "# One".into()),
+        (format!("{}\n", crlf(DOC)), format!("{DOC}\r\n")),
+    ] {
+        let mut desk = Desk::with(&[("01-doc.md", &base)]);
+        desk.act(|state, tx| store::open_raw_chapter(state, tx, Some("01-doc")));
+        edit(&mut desk, EditEvent::Body(typed.clone()));
+        edit(&mut desk, EditEvent::Save);
+        let now = desk.fake.on_disk("01-doc.md").unwrap();
+        let desk = opened(&[("01-doc.md", &now)], vec![raw("a", &base, &typed)]);
+        assert_eq!((desk.state.editing.is_none(), desk.fake.forgotten().len()), (true, 1), "{typed:?} over {base:?}");
+    }
+}
+
+#[test]
 fn a_first_card_goes_back_to_an_empty_folder_and_beside_other_chapters() {
     let mut desk = opened(&[], vec![first_card("a")]);
     assert_eq!((body(&desk), desk.state.orphaned_draft()), (Some("Begin here."), None));

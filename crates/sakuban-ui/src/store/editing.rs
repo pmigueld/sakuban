@@ -1,5 +1,5 @@
 use rune::{TextEdit, Tx};
-use sakuban_core::{Eol, NEW_SECTION_TITLE, parse_heading_line, section_source, split_ref, text::is_blank};
+use sakuban_core::{Chapter, Eol, NEW_SECTION_TITLE, parse_heading_line, section_source, split_ref, text::is_blank};
 
 use super::chapters::{write_chapter, write_new_file};
 use super::edit_queue::{Change, Outcome};
@@ -274,6 +274,11 @@ pub fn save_section_source(
     ask_edit(state, tx, key, edit, |state, tx, outcome| then(state, tx, saved(outcome, CHANGED_MEANWHILE)));
 }
 
+pub(crate) fn raw_content(chapter: &Chapter, typed: &str) -> String {
+    let whole = chapter.eol == Eol::CrLf && chapter.content.matches('\n').count() == chapter.content.matches("\r\n").count();
+    if whole { typed.replace("\r\n", "\n").replace('\n', "\r\n") } else { typed.into() }
+}
+
 fn save_raw_chapter(
     state: &mut AppState,
     tx: &mut Tx,
@@ -282,9 +287,8 @@ fn save_raw_chapter(
     content: String,
     then: impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static,
 ) {
-    let edit = move |chapter: &sakuban_core::Chapter| {
-        let whole = chapter.eol == Eol::CrLf && chapter.content.matches('\n').count() == chapter.content.matches("\r\n").count();
-        let content = if whole { content.replace("\r\n", "\n").replace('\n', "\r\n") } else { content.clone() };
+    let edit = move |chapter: &Chapter| {
+        let content = raw_content(chapter, &content);
         if chapter.hash == base_hash || *chapter.content == *content { Change::write(content) } else { Change::Stale }
     };
     ask_edit(state, tx, key, edit, |state, tx, outcome| then(state, tx, saved(outcome, CHAPTER_CHANGED_MEANWHILE)));

@@ -190,6 +190,58 @@ fn what_the_author_left_uncommitted_in_a_worktree_is_committed_before_it_goes() 
 }
 
 #[test]
+fn a_version_that_only_the_index_has_is_committed_on_its_own_before_the_files() {
+    let (bench, runs, run) = after("echo work > work.txt; echo again > again.txt");
+    let place = tree(&run);
+    let stage = |path: &str, staged: &str, back: Option<&str>| {
+        write(&place.join(path), staged);
+        git(place, &["add", path]);
+        back.map_or_else(|| fs::remove_file(place.join(path)).unwrap(), |text| write(&place.join(path), text));
+    };
+    stage("work.txt", "an hour of work\n", Some("work\n"));
+    stage("again.txt", "one more hour\n", Some("something else\n"));
+    stage("gone.txt", "staged and deleted\n", None);
+    let removed = runs.remove_worktree(&run.id).unwrap();
+    assert!(removed.worktree_removed && !place.exists());
+    let was = |path: &str| attempt_git(&bench.root, &["show", &format!("{}^:{path}", branch(&run))]);
+    assert_eq!(["work.txt", "again.txt", "gone.txt"].map(|path| was(path).unwrap()), ["an hour of work", "one more hour", "staged and deleted"]);
+    assert_eq!(["work.txt", "again.txt"].map(|path| held(&bench, &run, path).unwrap()), ["work", "something else"]);
+    assert_eq!(held(&bench, &run, "gone.txt"), None);
+    let Some(Leftovers::Committed { commit }) = removed.leftovers else { panic!("{:?}", removed.leftovers) };
+    assert_eq!(bench.git(&["rev-parse", branch(&run)]), commit);
+    assert!(bench.git(&["log", "-1", "--format=%s", &format!("{commit}^")]).ends_with(", as it was staged"));
+}
+
+#[test]
+fn a_version_the_agent_only_staged_is_in_its_result_too() {
+    let (bench, _runs, run) = after("echo staged > work.txt; git add work.txt; echo later > work.txt");
+    let of = |name: &str| bench.git(&["show", &format!("{}{name}:work.txt", branch(&run))]);
+    assert_eq!([of("^"), of("")], ["staged", "later"]);
+    assert_eq!(run.outcome.unwrap().commits.len(), 2);
+}
+
+#[test]
+fn a_staged_version_that_cannot_be_committed_keeps_the_worktree() {
+    let (bench, runs, run) = after("echo work > work.txt; echo again > again.txt");
+    let place = tree(&run);
+    git(place, &["checkout", "-q", "-b", "side", "HEAD~1"]);
+    write(&place.join("again.txt"), "from the side\n");
+    git(place, &["add", "-A"]);
+    git(place, &["commit", "-q", "-m", "Side"]);
+    git(place, &["checkout", "-q", branch(&run)]);
+    assert_eq!(attempt_git(place, &["merge", "-q", "side"]), None);
+    write(&place.join("work.txt"), "an hour of work\n");
+    git(place, &["add", "work.txt"]);
+    write(&place.join("work.txt"), "work\n");
+    let why = refusal(runs.remove_worktree(&run.id));
+    assert!(why.contains("work.txt") && why.contains("unmerged"), "{why}");
+    assert_eq!(git(place, &["show", ":work.txt"]), "an hour of work");
+    git(place, &["add", "again.txt"]);
+    assert!(runs.remove_worktree(&run.id).unwrap().worktree_removed);
+    assert_eq!(bench.git(&["show", &format!("{}^:work.txt", branch(&run))]), "an hour of work");
+}
+
+#[test]
 fn a_place_that_still_holds_the_only_copy_of_the_work_is_not_removed() {
     let (_bench, places, runs) = places::plain();
     places.fail("collect", "the daemon said no");

@@ -69,6 +69,37 @@ fn what_the_author_did_after_a_crash_is_kept_before_the_check_is_undone() {
 }
 
 #[test]
+fn a_version_that_only_the_index_has_is_kept_before_the_check_is_undone() {
+    for (script, more) in [("true", ""), ("echo x > junk.txt", "being written\n")] {
+        let (bench, id, worktree) = died_during_a_check(script);
+        let result = git(&worktree, &["rev-parse", "HEAD"]);
+        write(&worktree.join("src/app.txt"), "an hour of work\n");
+        write(&worktree.join("gone.txt"), "staged and deleted\n");
+        git(&worktree, &["add", "src/app.txt", "gone.txt"]);
+        fs::remove_file(worktree.join("gone.txt")).unwrap();
+        write(&worktree.join("src/app.txt"), &format!("app\n{more}"));
+        let runs = bench.engine();
+        assert_eq!((git(&worktree, &["rev-parse", "HEAD"]), git(&worktree, &["status", "--porcelain"])), (result.clone(), String::new()));
+        let kept = the_only_one(&bench, &runs, &id);
+        let of = |name: &str| bench.git(&["show", &format!("{kept}{name}:src/app.txt")]);
+        assert_eq!([of("^"), of("")], ["an hour of work".to_owned(), format!("app\n{more}").trim_end().to_owned()]);
+        assert_eq!(bench.git(&["show", &format!("{kept}^:gone.txt")]), "staged and deleted");
+        assert_eq!(bench.git(&["rev-parse", &format!("{kept}~2")]), result);
+        assert!(!told(&runs, &id).contains("Commits were made"));
+    }
+}
+
+#[test]
+fn nothing_is_undone_when_a_staged_version_cannot_be_kept() {
+    let (bench, id, worktree) = died_during_a_check("echo x > junk.txt");
+    let conflict = "git checkout -q -b side HEAD~1; echo side > junk; echo side > src/app.txt; git commit -qam Side; git checkout -q -; echo ours > src/app.txt; git commit -qam Ours; ! git merge -q side";
+    sh(&worktree, conflict);
+    sh(&worktree, "echo an hour of work > work.txt; git add work.txt; echo later > work.txt");
+    assert_nothing_undone(&bench, &id, &worktree, "work.txt");
+    assert_eq!(git(&worktree, &["show", ":work.txt"]), "an hour of work");
+}
+
+#[test]
 fn a_commit_made_while_a_check_runs_is_kept_and_named_in_the_log() {
     for edited in [false, true] {
         let bench = Bench::scripts(json!({ "check": shell(WAIT_FOR_GO) }));

@@ -216,11 +216,23 @@ pub(crate) fn add_all(git: &Git) -> Fallible<()> {
     added.map(drop)
 }
 
+pub(crate) fn only_staged_in(git: &Git) -> Fallible<Vec<String>> {
+    let is_nowhere_else = |how: &str| matches!(how.as_bytes(), [b'A' | b'M' | b'T', b'D' | b'M' | b'T']);
+    Ok(status_of(git, &listed_in(git)?)?.into_iter().filter(|(how, _)| is_nowhere_else(how)).map(|(_, path)| path).collect())
+}
+
+fn commit_staged(git: &Git, message: &str) -> Fallible<()> {
+    let git = git.clone().with_all(commit_identity_env(git.folder())?);
+    git.feed(&[SAKUBAN_COMMIT_CONFIG.as_slice(), &["commit", "--no-verify", "--quiet", "-F", "-"]].concat(), message).map(drop)
+}
+
 fn commit_all(git: &Git, message: &str) -> Fallible<()> {
+    if !only_staged_in(git)?.is_empty() {
+        commit_staged(git, &message.replacen('\n', ", as it was staged\n", 1))?;
+    }
     let added = add_all(git);
     if !git.holds(&["diff", "--cached", "--quiet"])? {
-        let git = git.clone().with_all(commit_identity_env(git.folder())?);
-        git.feed(&[SAKUBAN_COMMIT_CONFIG.as_slice(), &["commit", "--no-verify", "--quiet", "-F", "-"]].concat(), message)?;
+        commit_staged(git, message)?;
     }
     added
 }

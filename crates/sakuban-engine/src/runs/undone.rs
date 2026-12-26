@@ -7,7 +7,9 @@ use sakuban_core::ApiError;
 use super::checkout::folder_in;
 use super::guarded::Git;
 use super::store::plain;
-use super::unsaved::{Listed, OTHERS, add_all, index_of, is_only_here, listed_in, named, repository_at, status_of, submodules_with_work, why_not_taken};
+use super::unsaved::{
+    Listed, OTHERS, add_all, index_of, is_only_here, listed_in, named, only_staged_in, repository_at, status_of, submodules_with_work, why_not_taken,
+};
 use super::work::TempDir;
 use crate::git::commit_identity_env;
 use crate::{Fallible, failed};
@@ -74,7 +76,25 @@ impl Back<'_> {
         Ok(missed)
     }
 
-    fn keep(&self, tree: &str, new: &[String]) -> Fallible<String> {
+    fn commit(&self, tree: &str, parent: &str, what: &str) -> Fallible<String> {
+        if self.git.commit(&format!("{parent}^{{tree}}"))?.as_deref() == Some(tree) {
+            return Ok(parent.to_owned());
+        }
+        let message = format!("Sakuban: {what} the worktree of run {} before its check was undone", self.run);
+        let author = self.git.clone().with_all(commit_identity_env(self.git.folder())?);
+        author.ok(&["commit-tree", "--no-gpg-sign", "-p", parent, "-m", &message, tree])
+    }
+
+    fn staged(&self, aside: &Git) -> Fallible<Option<String>> {
+        let only_staged = only_staged_in(self.git)?;
+        if only_staged.is_empty() {
+            return Ok(None);
+        }
+        let tree = aside.ok(&["write-tree"]);
+        tree.map(Some).map_err(|error| failed(format!("what was staged of {} could not be kept: {error}", named(&only_staged))))
+    }
+
+    fn keep(&self, staged: Option<&str>, tree: &str, new: &[String]) -> Fallible<String> {
         let (git, names) = (self.git, names_for(self.run));
         for path in new.iter().filter(|path| is_only_here(git, path)) {
             let (folder, own) = (folder_in(git.folder(), path)?, repository_at(git, path)?);
@@ -83,13 +103,8 @@ impl Back<'_> {
             let fetch = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--", &folder.to_string_lossy()];
             git.retry(&[&fetch, refs.each_ref().map(String::as_str).as_slice()].concat())?;
         }
-        let commit = if git.commit(&format!("{}^{{tree}}", self.tip))?.as_deref() == Some(tree) {
-            self.tip.to_owned()
-        } else {
-            let message = format!("Sakuban: what was in the worktree of run {} before its check was undone", self.run);
-            let author = git.clone().with_all(commit_identity_env(git.folder())?);
-            author.ok(&["commit-tree", "--no-gpg-sign", "-p", self.tip, "-m", &message, tree])?
-        };
+        let before = staged.map_or_else(|| Ok(self.tip.to_owned()), |staged| self.commit(staged, self.tip, "what was staged in"))?;
+        let commit = self.commit(tree, &before, "what was in")?;
         let name = format!("{names}/{}", short(&commit));
         git.retry(&["update-ref", &name, &commit])?;
         Ok(name)
@@ -130,6 +145,7 @@ impl Back<'_> {
                 Err(error) if error.kind() != ErrorKind::NotFound => return Err(failed(plain(&error))),
                 _ => {}
             }
+            let staged = self.staged(&aside)?;
             aside.ok(&["read-tree", "--reset", self.from])?;
             let trouble = add_all(&aside).err().map(|error| error.to_string());
             let new = self.new_repositories(&aside)?;
@@ -137,12 +153,14 @@ impl Back<'_> {
             if !missed.is_empty() {
                 return Err(failed(format!("{} could not be kept: {}", named(&missed), why_not_taken(self.git, &missed, trouble))));
             }
-            Ok((aside.ok(&["write-tree"])?, new))
+            Ok((staged, aside.ok(&["write-tree"])?, new))
         };
-        let (tree, new) = survey().map_err(|error| nothing_undone(&error.to_string()))?;
+        let (staged, tree, new) = survey().map_err(|error| nothing_undone(&error.to_string()))?;
         let has_commits = !self.git.ok(&["rev-list", "-1", self.tip, "--not", self.from])?.is_empty();
         let is_as_before = self.git.commit(&format!("{}^{{tree}}", self.from))?.as_ref() == Some(&tree);
-        let kept = if is_as_before && !has_commits { None } else { Some(self.keep(&tree, &new).map_err(|error| nothing_undone(&error.to_string()))?) };
+        let is_all_known = is_as_before && staged.is_none() && !has_commits;
+        let keep = || self.keep(staged.as_deref(), &tree, &new).map_err(|error| nothing_undone(&error.to_string()));
+        let kept = if is_all_known { None } else { Some(keep()?) };
         if let Some(name) = &kept {
             tell(name);
         }

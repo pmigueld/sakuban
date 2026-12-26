@@ -1,5 +1,7 @@
 # Toolchains are pinned, Linux ships packages, and a preflight checks the machine
 
+*Replaced by ADR 0036 for the packages, and by ADR 0037 for the test runner. Exact tool versions, a preflight that only reads (`cargo xtask doctor`) and CI that runs natively on Ubuntu and macOS stand, without Bun, mise and distrobox.*
+
 Sakuban now builds on Linux as well as macOS. Linux needed a way to get the same tools on every machine, a way to work on immutable distributions, and a package that installs with the system's own tools. Windows waits until there is a machine to test on. This records the decisions and what was measured to reach them.
 
 **Exact tool versions.** Bun is pinned to 1.5.0 in `package.json` (`packageManager`), and Rust to 1.93.1 in `rust-toolchain.toml`. `mise.toml` pins Bun and `tla-mc` 0.3.0, for anyone who uses mise. It does not pin Rust: rustup owns the Rust pin, reading `rust-toolchain.toml` itself. A Rust version in `mise.toml` would make mise export `RUSTUP_TOOLCHAIN`, which overrides the file and could drift from it. The crate declares `rust-version = "1.90"`, the oldest Rust it is meant to build with, which is separate from the version the project builds with. The pins exist because lockfile compatibility and Rust minimum versions drifted between machines. Bun 1.3.10 could not read the committed `bun.lock` and rewrote it, so a fresh install changed a tracked file.

@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { serve } from './serve.mjs';
 
 const [folder = 'target/web', wanted = 'chromium,firefox,webkit'] = process.argv.slice(2);
 const playwright = createRequire(join(resolve(process.env.PLAYWRIGHT_HOME ?? '.'), 'package.json'))('playwright');
-const work = await mkdtemp(join(tmpdir(), "sakuban-editor-"));
+const wasm = await readFile(join(folder, 'app_bg.wasm'));
+console.log('app_bg.wasm bytes', { raw: wasm.length, gzip: gzipSync(wasm, { level: 9 }).length });
+const work = await mkdtemp(join(tmpdir(), 'sakuban-editor-'));
 const site = await serve(resolve(folder));
 
 async function check(engine) {

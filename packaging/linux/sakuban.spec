@@ -11,6 +11,8 @@ AutoReqProv: no
 Requires: glibc >= @GLIBC@
 Requires: vulkan-loader
 Requires: libxkbcommon
+Requires: libxkbcommon-x11
+Requires: libwayland-client
 Requires: fontconfig
 Requires: openssl-libs
 Requires: procps-ng
@@ -18,6 +20,7 @@ Requires: util-linux
 Recommends: mesa-vulkan-drivers
 Recommends: git
 Recommends: xdg-desktop-portal
+Recommends: libX11
 
 %description
 You write one Markdown document, split across as many files as it needs.

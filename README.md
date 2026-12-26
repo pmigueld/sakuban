@@ -33,9 +33,9 @@ Sakuban is a desktop app for macOS and Linux. Windows is not supported yet. Buil
 | System | Install first |
 | --- | --- |
 | macOS 13 or newer | Xcode Command Line Tools: `xcode-select --install` |
-| Debian, Ubuntu | `sudo apt install git procps util-linux build-essential libvulkan1 libxkbcommon0 libfontconfig1 libssl3` |
-| Fedora | `sudo dnf install git procps-ng util-linux gcc vulkan-loader libxkbcommon fontconfig openssl-libs` |
-| Arch | `sudo pacman -S --needed git procps-ng util-linux gcc vulkan-icd-loader libxkbcommon fontconfig openssl` |
+| Debian, Ubuntu | `sudo apt install git procps util-linux build-essential libvulkan1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libfontconfig1 libssl3` |
+| Fedora | `sudo dnf install git procps-ng util-linux gcc vulkan-loader libxkbcommon libxkbcommon-x11 libwayland-client fontconfig openssl-libs` |
+| Arch | `sudo pacman -S --needed git procps-ng util-linux gcc vulkan-icd-loader libxkbcommon libxkbcommon-x11 wayland fontconfig openssl` |
 
 ```sh
 cargo xtask doctor               # read-only: reports what is missing and changes nothing

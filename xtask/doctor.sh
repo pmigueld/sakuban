@@ -103,11 +103,11 @@ if [ "$system" = Linux ]; then
     esac
   }
   case $install in
-    *apt*) names='libvulkan1 libxkbcommon0 libfontconfig1 libssl3' ;;
-    *dnf*) names='vulkan-loader libxkbcommon fontconfig openssl-libs' ;;
-    *) names='vulkan-icd-loader libxkbcommon fontconfig openssl' ;;
+    *apt*) names='libvulkan1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libfontconfig1 libssl3' ;;
+    *dnf*) names='vulkan-loader libxkbcommon libxkbcommon-x11 libwayland-client fontconfig openssl-libs' ;;
+    *) names='vulkan-icd-loader libxkbcommon libxkbcommon-x11 wayland fontconfig openssl' ;;
   esac
-  for file in libvulkan.so.1 libxkbcommon.so.0 libfontconfig.so.1 libssl.so.3; do
+  for file in libvulkan.so.1 libxkbcommon.so.0 libxkbcommon-x11.so.0 libwayland-client.so.0 libfontconfig.so.1 libssl.so.3; do
     library "$file" "${names%% *}"
     names=${names#* }
   done

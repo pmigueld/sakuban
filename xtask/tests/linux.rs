@@ -45,3 +45,35 @@ fn every_installed_file_is_named_by_the_rpm_and_the_licences_are_among_them() {
         assert!(named.iter().any(covers), "{file} is not in the spec");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn whoever_installs_the_app_gets_the_libraries_that_both_kinds_of_display_need() {
+    let repository = Repository::find().unwrap();
+    let line = |file: &str, start: &str| {
+        let text = std::fs::read_to_string(file).unwrap();
+        text.lines()
+            .filter(|line| line.trim_start().starts_with(start))
+            .flat_map(|line| line.split([' ', ',', '`', '\'']))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let (control, spec) = (repository.packaging("linux/control"), repository.packaging("linux/sakuban.spec"));
+    let (readme, doctor) = (repository.root.join("README.md"), repository.root.join("xtask/doctor.sh"));
+    let [control, spec, readme, doctor] = [&control, &spec, &readme, &doctor].map(|path| path.to_str().unwrap());
+    for (file, start, needed) in [
+        (control, "Depends:", ["libwayland-client0", "libxkbcommon-x11-0"]),
+        (readme, "| Debian", ["libwayland-client0", "libxkbcommon-x11-0"]),
+        (doctor, "*apt*) names=", ["libwayland-client0", "libxkbcommon-x11-0"]),
+        (spec, "Requires:", ["libwayland-client", "libxkbcommon-x11"]),
+        (readme, "| Fedora", ["libwayland-client", "libxkbcommon-x11"]),
+        (doctor, "*dnf*) names=", ["libwayland-client", "libxkbcommon-x11"]),
+        (readme, "| Arch", ["wayland", "libxkbcommon-x11"]),
+        (doctor, "*) names=", ["wayland", "libxkbcommon-x11"]),
+    ] {
+        let names = line(file, start);
+        for name in needed {
+            assert!(names.iter().any(|named| named == name), "{file}, {start} does not name {name}");
+        }
+    }
+}

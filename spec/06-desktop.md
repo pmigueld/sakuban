@@ -101,7 +101,7 @@ A text that cannot be saved in these two cases is kept in the author's Sakuban f
 
 ## Building <!-- section:id="desktop-building" status="done" -->
 
-Building needs git, a C compiler and the Rust toolchain that `rust-toolchain.toml` pins, and on Linux the Vulkan loader, xkbcommon, fontconfig and OpenSSL 3. `cargo xtask doctor` reports what is missing and changes nothing.
+Building needs git, a C compiler and the Rust toolchain that `rust-toolchain.toml` pins, and on Linux the Vulkan loader, xkbcommon with its X11 part, the Wayland client library, fontconfig and OpenSSL 3. `cargo xtask doctor` reports what is missing and changes nothing.
 
 | Command | Result |
 | --- | --- |

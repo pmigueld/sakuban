@@ -33,8 +33,8 @@ impl Host {
     }
 
     pub fn close(&self) {
-        self.desk.close();
         self.preferences.flush();
+        self.desk.close();
     }
 }
 

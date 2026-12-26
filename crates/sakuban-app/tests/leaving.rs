@@ -15,7 +15,7 @@ use sakuban_ui::state::Phase;
 use sakuban_ui::store::{EditEvent, edit, has_unsaved_text, start_editing};
 use sakuban_ui::{AppState, Backend, Capabilities, DraftCopy, HostRequest, Inbox, Opening, Ticket, WINDOW_SIZE};
 
-use super::support::{Folder, Gate, PATIENCE, Titles};
+use super::support::{Folder, Gate, PATIENCE, Titles, looking_every};
 
 const GOALS: &str = "01-intro#goals";
 const CHAPTER: &str = "# Intro\n\n## Goals\n\nBe useful.\n";
@@ -95,7 +95,7 @@ impl Window {
         let chapter = temp.path.join("project/spec/01-intro.md");
         let (inbox, home) = (Inbox::default(), temp.folder("home"));
         let projects = SlowToOpen { engines: Engines { home: home.clone() }, gate };
-        let desk = Arc::new(Desk::new(projects, Arc::new(Titles::default()), inbox.clone(), &home, Duration::from_secs(5)));
+        let desk = Arc::new(Desk::new(projects, Arc::new(Titles::default()), inbox.clone(), &home, looking_every(Duration::from_secs(5))));
         let (holds, late) = (Arc::new(Mutex::new(false)), Late::default());
         let backend = Slow { desk: desk.clone(), holds: holds.clone(), late: late.clone() };
         let rt = saves_before_quitting(sakuban_ui::app(Rc::new(backend), inbox)).headless_runtime(WINDOW_SIZE, Env::default());

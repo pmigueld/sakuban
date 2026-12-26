@@ -129,7 +129,7 @@ fn refusal(args: &[&str], detail: &str, code: i32) -> ApiError {
     ApiError::Failed(format!("git {} failed: {detail}", command_of(args)))
 }
 
-fn answer(args: &[&str], done: &GitOutput) -> Fallible<String> {
+pub(crate) fn answer(args: &[&str], done: &GitOutput) -> Fallible<String> {
     if !done.success() {
         let detail = if done.stderr.is_empty() { done.text() } else { done.stderr.clone() };
         return Err(refusal(args, &detail, done.code));

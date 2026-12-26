@@ -6,7 +6,7 @@ mod history;
 mod leaving;
 mod legacy;
 mod opening;
-mod pictures;
+pub mod pictures;
 mod polling;
 mod proposals;
 mod queue;

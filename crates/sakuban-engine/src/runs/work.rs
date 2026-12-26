@@ -9,13 +9,14 @@ use super::desk::Link;
 use super::diffs::{diff_files, resolve_commit};
 use super::store::plain;
 use crate::git::{
-    GitOptions, RepoInfo, RepoPaths, SAKUBAN_COMMIT_CONFIG, commit_identity_env, git, git_ok, git_ok_with, git_retry, head_tree_and_branch, read_blobs,
+    GitOptions, RepoInfo, RepoPaths, SAKUBAN_COMMIT_CONFIG, answer, commit_identity_env, git, git_ok, git_ok_with, git_retry, head_tree_and_branch, read_blobs,
     repository_paths, spec_repo_path, with_repo_lock,
 };
 use crate::places::leftovers_message;
 use crate::{Fallible, failed};
 
 const NOTHING: GitOptions<'static> = GitOptions { input: None, env: &[] };
+const NOT_AN_OPTION: i32 = 129;
 const STATUS: [&str; 4] = ["status", "--porcelain=v1", "-z", "--untracked-files=all"];
 const UNDONE_SHOWN: usize = 5;
 
@@ -247,11 +248,15 @@ pub(crate) fn drop_worktree(repo: Option<&RepoPaths>, path: &Path) -> Fallible<(
 }
 
 pub(crate) fn checked_out_at(repo: &RepoPaths, branch: &str) -> Fallible<Vec<PathBuf>> {
-    let listing = git_ok(&repo.toplevel, &["worktree", "list", "--porcelain", "-z"])?;
+    let ended = git(&repo.toplevel, &["worktree", "list", "--porcelain", "-z"], &NOTHING)?;
+    let (listing, end) = match ended.code {
+        NOT_AN_OPTION => (git_ok(&repo.toplevel, &["worktree", "list", "--porcelain"])?, '\n'),
+        _ => (answer(&["worktree"], &ended)?, '\0'),
+    };
     let wanted = format!("branch refs/heads/{branch}");
     let mut path = "";
     let mut found = Vec::new();
-    for token in listing.split('\0') {
+    for token in listing.split(end) {
         if let Some(at) = token.strip_prefix("worktree ") {
             path = at;
         } else if token == wanted {

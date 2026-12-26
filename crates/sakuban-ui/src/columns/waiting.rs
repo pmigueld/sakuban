@@ -37,6 +37,8 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>, look: &'static Look) -> El 
             .color(look.color.desk_ink)
             .wrap()
             .align(rune::Align::Center)
+            .min_w(0.0)
+            .shrink()
             .max_w(352.0)
             .px(24.0)
     };
@@ -52,11 +54,11 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>, look: &'static Look) -> El 
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(col().w_full().min_h_frac(1.0).justify_center().py(32.0).children(inside));
     col()
-        .key("columns")
+        .key("waiting")
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
         .fill(look.color.desk)
         .child(row().h(36.0))
-        .child(row().key("waiting").w_full().grow(1.0).min_h(0.0).justify_center().child(column))
+        .child(row().w_full().grow(1.0).min_h(0.0).justify_center().child(column))
 }

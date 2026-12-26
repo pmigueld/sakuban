@@ -66,7 +66,9 @@ const SCENES: &[Scene] = &[
         writing(state, "\n\nMore.");
         store::edit(state, &mut Tx::default(), EditEvent::Escape);
     }),
-    ("opening", |state| open(state, &[("01-notes.md", "Only a *few* words.\n"), ("02-later.md", ""), ("03-one.md", "Before it.\n\n# One\n\nWords.\n\n## Two\n\nMore.\n")])),
+    ("opening", |state| {
+        open(state, &[("01-notes.md", "Only a *few* words.\n"), ("02-later.md", ""), ("03-one.md", "Before it.\n\n# One\n\nWords.\n\n## Two\n\nMore.\n")])
+    }),
     ("waiting", |state| open(state, &[])),
     ("waiting-reading", |state| {
         open(state, &[]);

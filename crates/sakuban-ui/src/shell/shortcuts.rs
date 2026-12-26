@@ -235,7 +235,7 @@ fn step(state: &mut AppState, tx: &mut Tx, page: NavDirection, column: MoveDirec
     follow_with_focus(state, tx);
 }
 
-fn follow_with_focus(state: &AppState, tx: &mut Tx) {
+pub(super) fn follow_with_focus(state: &AppState, tx: &mut Tx) {
     match state.layout {
         Layout::Columns => columns::focus_selected(state, tx),
         Layout::Page => document::focus_selected(state, tx),
@@ -402,7 +402,7 @@ pub static SHORTCUTS: &[Shortcut] = &[
         combos: &[plain(&[Press::Char('r')])],
         edits: false,
         everywhere: false,
-        when: on_section,
+        when: |s| s.capabilities.agents && on_section(s),
         act: |state, tx| store::open_margin(state, tx, Some(MarginTab::Runs)),
     },
     Shortcut {

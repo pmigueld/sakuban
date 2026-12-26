@@ -80,6 +80,7 @@ fn lists_the_chapters_first_then_what_matches_and_goes_there() {
     let state = &window.app.state;
     assert_eq!((state.overlay, state.selected.as_deref()), (None, Some("02-interface#margin")));
     assert!(state.scroll_nonce > before);
+    assert!(window.focused().ends_with("02-interface#margin"));
 }
 
 #[test]

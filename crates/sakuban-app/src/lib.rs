@@ -3,6 +3,7 @@
 pub mod args;
 pub mod desk;
 pub mod files;
+mod folders;
 pub mod host;
 pub mod leaving;
 pub mod links;

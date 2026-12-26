@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use rune::Tx;
 use sakuban_core::{ApiError, SectionStatus};
 use sakuban_ui::store::{self, EditEvent};
-use sakuban_ui::{AppState, HostRequest, Inbound};
+use sakuban_ui::{AppState, HostReply, HostRequest, Inbound};
 
 use crate::support::*;
 
@@ -116,19 +116,105 @@ fn no_other_folder_is_opened_while_the_text_cannot_be_saved() {
     assert_eq!((session.refusal(), session.draft().body.as_str()), (Some("The disk is full"), "Typed just now."));
 }
 
+const WAITS: &str = "other is ready, but the text being edited could not be saved. Save it or discard it, and other opens. The editor says why.";
+
+fn write(desk: &mut Desk, text: &str) {
+    desk.act(|state, tx| store::start_editing(state, tx, "01-doc#one"));
+    desk.act(|state, tx| store::edit(state, tx, EditEvent::Body(text.into())));
+}
+
+fn shown(desk: &Desk) -> Option<&str> {
+    desk.state.host.open.as_deref()
+}
+
 #[test]
-fn a_folder_that_opens_all_the_same_never_gets_the_text_and_the_author_is_told() {
+fn what_is_typed_while_another_folder_opens_is_saved_in_its_own_folder_first() {
+    let mut desk = Desk::with(&[("01-doc.md", DOC)]);
+    let here = desk.fake.opening();
+    ask(&mut desk, HostRequest::OpenRecent("/other".into()));
+    assert_eq!(desk.fake.hosted(), [HostRequest::OpenRecent("/other".into())]);
+    write(&mut desk, "Typed while it opened.");
+    desk.fake.hold_writes();
+    desk.open_folder("/other");
+    assert_eq!((shown(&desk), desk.fake.held().len()), (Some("/ws"), 1));
+    assert!(desk.fake.openings().iter().all(|opening| *opening == here));
+    desk.fake.stop_holding();
+    desk.settle();
+    assert_eq!((shown(&desk), desk.state.editing.is_none()), (Some("/other"), true));
+    assert!(desk.fake.on_disk("01-doc.md").unwrap().contains("Typed while it opened."));
+    assert_eq!((desk.fake.openings().last(), desk.said().len()), (Some(&desk.fake.opening()), 0));
+}
+
+#[test]
+fn a_folder_that_is_ready_waits_until_the_text_that_cannot_be_saved_is_saved_or_discarded() {
+    let ends: [(EditEvent, bool); 2] = [(EditEvent::Save, true), (EditEvent::Discard, false)];
+    for (end, saved) in ends {
+        let mut desk = typing();
+        desk.fake.fail_next_write("The disk is full");
+        desk.open_folder("/other");
+        assert_eq!((shown(&desk), desk.said()), (Some("/ws"), vec![WAITS]));
+        let session = desk.state.editing.as_ref().unwrap();
+        assert_eq!((session.refusal(), session.draft().body.as_str()), (Some("The disk is full"), "Typed just now."));
+        desk.act(|state, tx| store::edit(state, tx, EditEvent::Body("Typed just now, and more.".into())));
+        assert_eq!((shown(&desk), desk.fake.writes().len()), (Some("/ws"), 1));
+        desk.act(|state, tx| store::edit(state, tx, end.clone()));
+        if desk.state.editing.is_some() {
+            desk.act(|state, tx| store::edit(state, tx, end));
+        }
+        assert_eq!(shown(&desk), Some("/other"));
+        assert_eq!(desk.fake.on_disk("01-doc.md").unwrap().contains("Typed just now, and more."), saved);
+    }
+}
+
+#[test]
+fn text_typed_while_the_last_change_is_written_goes_before_the_folder_that_is_ready() {
+    let mut desk = Desk::with(&[("01-doc.md", DOC)]);
+    desk.fake.hold_writes();
+    desk.act(|state, tx| store::set_status(state, tx, "01-doc#one", Some(SectionStatus::Ready)));
+    desk.open_folder("/other");
+    assert_eq!(shown(&desk), Some("/ws"));
+    write(&mut desk, "Typed at the last moment.");
+    desk.fake.stop_holding();
+    desk.settle();
+    assert_eq!(shown(&desk), Some("/other"));
+    let on_disk = desk.fake.on_disk("01-doc.md").unwrap();
+    assert!(on_disk.contains("Typed at the last moment.") && on_disk.contains("status=\"ready\""));
+}
+
+#[test]
+fn another_folder_asked_for_meanwhile_is_not_forgotten() {
+    let mut desk = typing();
+    desk.fake.hold_writes();
+    desk.open_folder("/other");
+    ask(&mut desk, HostRequest::OpenRecent("/third".into()));
+    assert_eq!((shown(&desk), desk.fake.hosted().len()), (Some("/ws"), 0));
+    desk.fake.stop_holding();
+    desk.settle();
+    assert_eq!((shown(&desk), desk.fake.hosted()), (Some("/other"), vec![HostRequest::OpenRecent("/third".into())]));
+}
+
+#[test]
+fn a_folder_that_is_ready_is_let_go_when_the_host_stays_where_the_author_is() {
+    let mut desk = typing();
+    let here = desk.fake.opening();
+    desk.fake.fail_next_write("The disk is full");
+    desk.open_folder("/other");
+    desk.fake.host_says(HostReply { open: Some("/ws".into()), opening: here, ..HostReply::default() });
+    desk.settle();
+    desk.act(|state, tx| store::edit(state, tx, EditEvent::Save));
+    assert_eq!((shown(&desk), desk.state.host.opening), (Some("/ws"), here));
+}
+
+#[test]
+fn text_its_own_folder_no_longer_takes_stays_in_the_editor_and_reaches_no_other_folder() {
     let mut desk = typing();
     desk.fake.hold_writes();
     desk.act(|state, tx| store::edit(state, tx, EditEvent::Save));
-    let before = desk.fake.sent().len();
-    desk.fake.remove_unseen("01-doc.md");
-    desk.fake.change_unseen("01-doc.md", "# Other");
+    let here = desk.fake.opening();
     desk.open_folder("/other");
     desk.fake.release_with(0, Err(ApiError::Refused("Another folder is open.".into())));
     desk.settle();
-    assert_eq!(desk.said(), ["Another folder opened before the last change to ws was saved. Look at it there again."]);
-    assert_eq!((desk.content("01-doc").as_str(), desk.state.editing.is_none()), ("# Other", true));
-    assert!(desk.fake.openings()[before..].iter().all(|opening| *opening == desk.fake.opening()));
-    assert_eq!(desk.fake.writes().len(), 1);
+    assert_eq!((shown(&desk), desk.said()), (Some("/ws"), vec![WAITS]));
+    assert_eq!(desk.state.editing.as_ref().unwrap().draft().body, "Typed just now.");
+    assert!(desk.fake.openings().iter().all(|opening| *opening == here) && desk.fake.writes().len() == 1);
 }

@@ -8,13 +8,14 @@ use std::time::Duration;
 use rune::{Env, QuitReason, QuitResponse, Runtime};
 use sakuban_app::desk::Desk;
 use sakuban_app::leaving::{save_at_once, saves_before_quitting};
-use sakuban_app::project::Engines;
+use sakuban_app::project::{Engines, Opened, Projects};
 use sakuban_core::Request;
+use sakuban_engine::EventSink;
 use sakuban_ui::state::Phase;
 use sakuban_ui::store::{EditEvent, edit, has_unsaved_text, start_editing};
 use sakuban_ui::{AppState, Backend, Capabilities, HostRequest, Inbox, Opening, Ticket, WINDOW_SIZE};
 
-use super::support::{Folder, PATIENCE, Titles};
+use super::support::{Folder, Gate, PATIENCE, Titles};
 
 const GOALS: &str = "01-intro#goals";
 
@@ -59,11 +60,34 @@ struct Window {
     chapter: PathBuf,
 }
 
+struct SlowToOpen {
+    engines: Engines,
+    gate: Arc<Gate>,
+}
+
+impl Projects for SlowToOpen {
+    fn root_of(&self, folder: &Path) -> PathBuf {
+        self.engines.root_of(folder)
+    }
+
+    fn open(&self, root: &Path, events: EventSink) -> Result<Opened, String> {
+        if root.ends_with("slow") {
+            self.gate.pass();
+        }
+        self.engines.open(root, events)
+    }
+}
+
 impl Window {
     fn over(temp: &Folder) -> Self {
+        Self::waiting_at(temp, Arc::default())
+    }
+
+    fn waiting_at(temp: &Folder, gate: Arc<Gate>) -> Self {
         let chapter = temp.write("project/spec/01-intro.md", "# Intro\n\n## Goals\n\nBe useful.\n");
         let (inbox, home) = (Inbox::default(), temp.folder("home"));
-        let desk = Arc::new(Desk::new(Engines { home: home.clone() }, Arc::new(Titles::default()), inbox.clone(), &home, Duration::from_secs(5)));
+        let projects = SlowToOpen { engines: Engines { home: home.clone() }, gate };
+        let desk = Arc::new(Desk::new(projects, Arc::new(Titles::default()), inbox.clone(), &home, Duration::from_secs(5)));
         let (holds, late) = (Arc::new(Mutex::new(false)), Late::default());
         let backend = Slow { desk: desk.clone(), holds: holds.clone(), late: late.clone() };
         let rt = saves_before_quitting(sakuban_ui::app(Rc::new(backend), inbox)).headless_runtime(WINDOW_SIZE, Env::default());
@@ -159,6 +183,22 @@ fn a_folder_dropped_on_the_window_opens_after_the_text_is_saved() {
     window.rt.drop_files(vec![other.clone()], at);
     window.until("the other folder", |state| state.host.open.as_deref() == other.to_str());
     assert!(window.text().contains("Be kind."));
+}
+
+#[test]
+fn text_typed_while_another_folder_opens_is_saved_in_the_folder_it_was_typed_in() {
+    let temp = Folder::new();
+    let gate = Arc::new(Gate::default());
+    let mut window = Window::waiting_at(&temp, gate.clone());
+    let slow = temp.folder("slow");
+    window.rt.drop_files(vec![slow.clone()], Some((500.0, 300.0)));
+    window.until("the other folder to be asked for", |_| gate.is_reached());
+    window.type_text("Be kind.");
+    gate.open();
+    window.until("the other folder", |state| state.host.open.as_deref() == slow.to_str());
+    assert!(window.text().contains("Be kind."));
+    window.until("the other folder to be read", |state| state.phase == Phase::Ready);
+    assert!(window.rt.state.notices.is_empty(), "{:?}", window.rt.state.notices);
 }
 
 #[test]

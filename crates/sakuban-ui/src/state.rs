@@ -15,6 +15,7 @@ use crate::store::edit_session::{EditSession, Editing};
 use crate::store::files::{ChapterMove, Renames};
 use crate::store::glance::Glance;
 use crate::store::history::EditHistory;
+use crate::store::opening::Leaving;
 use crate::store::pictures::{Pictures, follow_pictures, picture_arrived};
 use crate::store::session::Session;
 use crate::{columns, compare, contents, document, incoming, kit, margin, shell, store, theme};
@@ -183,7 +184,7 @@ pub struct AppState {
     pub(crate) settling: Vec<Then<bool>>,
     pub(crate) moving: Vec<ChapterMove>,
     pub(crate) renamed: Vec<Renames>,
-    pub(crate) leaving: Option<HostRequest>,
+    pub(crate) leaving: Leaving,
     pub(crate) pictures: Pictures,
     waiting: BTreeMap<Ticket, Waiting>,
     next_ticket: u64,
@@ -275,7 +276,7 @@ impl AppState {
             settling: Vec::new(),
             moving: Vec::new(),
             renamed: Vec::new(),
-            leaving: None,
+            leaving: Leaving::default(),
             pictures: Pictures::default(),
             waiting: BTreeMap::new(),
             next_ticket: 0,

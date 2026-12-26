@@ -9,10 +9,11 @@ use sakuban_core::{ApiError, ApiResult, Reply, Request, RunsAvailability, RunsBl
 use sakuban_engine::EventSink;
 use sakuban_ui::{HostReply, Inbound, Inbox, Opening, RecentFolder, Ticket};
 
+use crate::folders::{Current, Folders, Found};
 use crate::held;
-use crate::project::{Opened, Project, Projects};
+use crate::project::{Opened, Projects};
 use crate::recent::{Recents, name_of};
-use crate::workers::{Lane, Workers};
+use crate::workers::Lane;
 
 const ANOTHER: &str = "Another folder was opened in the meantime.";
 const NO_ANSWER: &str = "Sakuban left this unanswered. Try it again.";
@@ -22,23 +23,6 @@ pub trait Window: Send + Sync {
     fn show(&self, name: Option<&str>, recent: &[RecentFolder]);
 }
 
-#[derive(Clone)]
-struct Current {
-    opening: Opening,
-    root: PathBuf,
-    name: String,
-    project: Arc<dyn Project>,
-    workers: Arc<Workers>,
-    standing_by: Arc<AtomicBool>,
-}
-
-impl Current {
-    fn close(&self) {
-        self.workers.close();
-        self.project.close();
-    }
-}
-
 enum Wanted {
     Last(PathBuf),
     Named(PathBuf),
@@ -46,7 +30,7 @@ enum Wanted {
 
 #[derive(Default)]
 struct State {
-    current: Option<Current>,
+    folders: Folders,
     openings: u64,
     wanted: Option<Wanted>,
     named: bool,
@@ -106,12 +90,15 @@ impl Shared {
         self.changed.wait(state).unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn announce(&self, change: impl FnOnce(&mut HostReply)) {
+    fn show_what_is_open(&self) -> Vec<RecentFolder> {
         let recent = self.recents.offered();
-        let current = held(&self.state).current.clone();
-        self.window.show(current.as_ref().map(|current| current.name.as_str()), &recent);
-        let opening = current.map(|current| current.opening).unwrap_or_default();
-        let mut reply = HostReply { opening, recent, ..HostReply::default() };
+        let name = held(&self.state).folders.shown().map(|shown| shown.name.clone());
+        self.window.show(name.as_deref(), &recent);
+        recent
+    }
+
+    fn announce(&self, change: impl FnOnce(&mut HostReply)) {
+        let mut reply = HostReply { recent: self.show_what_is_open(), ..HostReply::default() };
         change(&mut reply);
         self.inbox.push(Inbound::Host(reply));
     }
@@ -162,9 +149,10 @@ impl Shared {
         let root = self.projects.root_of(&chosen);
         let opening = {
             let mut state = held(&self.state);
-            if let Some(current) = state.current.clone().filter(|current| current.root == root) {
+            if let Some(Found { folder, left }) = state.folders.already_open(&root) {
+                self.let_go(&mut state, left);
                 drop(state);
-                self.opened(&current, &chosen);
+                self.opened(&folder, &chosen);
                 return Ok(());
             }
             while state.leaving.contains(&root) {
@@ -182,11 +170,8 @@ impl Shared {
             current.close();
             return Ok(());
         }
-        if let Some(left) = state.current.replace(current.clone()) {
-            state.leaving.push(left.root.clone());
-            let shared = Arc::clone(self);
-            thread::spawn(move || shared.leave(&left));
-        }
+        let left = state.folders.opened(current.clone());
+        self.let_go(&mut state, left);
         drop(state);
         self.opened(&current, &chosen);
         Ok(())
@@ -196,6 +181,7 @@ impl Shared {
         self.recents.remember(&current.root, chosen);
         self.announce(|reply| {
             reply.open = Some(current.root.to_string_lossy().into_owned());
+            reply.opening = current.opening;
             if current.root != chosen {
                 reply.notice = Some(format!("Opened {}: the folder you chose, {}, is its specification folder.", current.name, name_of(chosen)));
             }
@@ -203,10 +189,28 @@ impl Shared {
         self.inbox.push(Inbound::Connected(true));
     }
 
-    fn leave(&self, left: &Current) {
-        left.close();
-        held(&self.state).leaving.retain(|root| *root != left.root);
-        self.changed.notify_all();
+    fn let_go(self: &Arc<Self>, state: &mut State, left: Option<Current>) {
+        let Some(left) = left else { return };
+        state.leaving.push(left.root.clone());
+        let shared = Arc::clone(self);
+        thread::spawn(move || {
+            left.close();
+            held(&shared.state).leaving.retain(|root| *root != left.root);
+            shared.changed.notify_all();
+        });
+    }
+
+    fn answering(self: &Arc<Self>, opening: Opening) -> Option<Current> {
+        let mut state = held(&self.state);
+        let Found { folder, left } = state.folders.answering(opening)?;
+        let moved_on = left.is_some();
+        self.let_go(&mut state, left);
+        drop(state);
+        if moved_on {
+            self.changed.notify_all();
+            self.show_what_is_open();
+        }
+        Some(folder)
     }
 
     fn take_over_when_free(self: &Arc<Self>, current: &Current) {
@@ -227,7 +231,7 @@ impl Shared {
                 state = held(&self.state);
                 continue;
             }
-            let standing = state.current.clone().filter(|current| current.standing_by.load(Ordering::Relaxed));
+            let standing = state.folders.shown().filter(|shown| shown.standing_by.load(Ordering::Relaxed)).cloned();
             let Some(standing) = standing else {
                 state = self.wait(state);
                 continue;
@@ -303,8 +307,7 @@ impl Desk {
 
     pub fn send(&self, opening: Opening, ticket: Ticket, request: Request) {
         let answer = Answer { inbox: self.shared.inbox.clone(), ticket, given: false };
-        let current = held(&self.shared.state).current.clone().filter(|current| current.opening == opening);
-        match current {
+        match self.shared.answering(opening) {
             Some(current) => {
                 self.shared.ask(&current, request, move |result| answer.give(result));
             }
@@ -313,15 +316,13 @@ impl Desk {
     }
 
     pub fn close(&self) {
-        let current = {
+        let open = {
             let mut state = held(&self.shared.state);
             state.closing = true;
-            state.current.take()
+            std::mem::take(&mut state.folders).all()
         };
         self.shared.changed.notify_all();
-        if let Some(current) = current {
-            current.close();
-        }
+        open.iter().for_each(Current::close);
         if let Some(opener) = held(&self.opener).take() {
             let _ = opener.join();
         }

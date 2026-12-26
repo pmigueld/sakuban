@@ -10,7 +10,7 @@ pub mod history;
 pub mod isolation;
 pub mod legacy;
 mod notices;
-mod opening;
+pub(crate) mod opening;
 pub(crate) mod pictures;
 pub mod preferences;
 mod proposals;

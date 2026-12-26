@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rune::Waker;
 use sakuban_core::{ApiResult, Request, ServerEvent};
 
+use crate::store::KeptDraft;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Ticket(pub u64);
 
@@ -74,6 +76,7 @@ pub struct HostReply {
     pub recent: Option<Vec<RecentFolder>>,
     pub problem: Option<String>,
     pub notice: Option<String>,
+    pub drafts: Vec<KeptDraft>,
 }
 
 impl HostReply {
@@ -109,6 +112,8 @@ pub trait Backend {
     fn fetch_picture(&self, _url: &str) -> bool {
         false
     }
+
+    fn forget_draft(&self, _opening: Opening, _id: &str) {}
 }
 
 #[derive(Clone, Default)]

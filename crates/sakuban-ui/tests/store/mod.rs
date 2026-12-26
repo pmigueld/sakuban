@@ -3,6 +3,7 @@ mod edit_session;
 mod editing;
 mod format;
 mod history;
+mod kept_draft;
 mod leaving;
 mod legacy;
 mod opening;

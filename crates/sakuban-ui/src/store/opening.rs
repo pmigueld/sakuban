@@ -4,6 +4,7 @@ use rune::Tx;
 
 use super::edit_session::has_unsaved_text;
 use super::editing::settle_editing;
+use super::kept_draft::take_in;
 use super::notices::notify;
 use super::sync::open_session;
 use crate::backend::{HostReply, HostRequest};
@@ -101,14 +102,15 @@ fn save_and_enter(state: &mut AppState, tx: &mut Tx, ready: Ready) {
 }
 
 fn enter(state: &mut AppState, tx: &mut Tx, ready: Ready) {
-    let Ready { folder: HostReply { open, opening, problem, notice, .. }, next } = ready;
+    let Ready { folder: HostReply { open, opening, problem, notice, drafts, .. }, next } = ready;
     if state.host.open.is_some() {
         state.leave_workspace();
     }
     if let Some(text) = notice {
         notify(state, tx, NoticeKind::Info, text);
     }
-    state.host = HostReply { open, opening, problem, notice: None, recent: std::mem::take(&mut state.host.recent) };
+    take_in(state, tx, drafts);
+    state.host = HostReply { open, opening, problem, recent: std::mem::take(&mut state.host.recent), ..HostReply::default() };
     open_session(state, tx);
     if let Some(request) = next {
         state.backend.host(request);

@@ -68,6 +68,10 @@ impl Backend for Desktop {
         self.0.preferences.get(key)
     }
 
+    fn forget_draft(&self, opening: Opening, id: &str) {
+        self.0.desk.forget_draft(opening, id);
+    }
+
     fn fetch_picture(&self, url: &str) -> bool {
         if !pictures::may_fetch(url) {
             return false;

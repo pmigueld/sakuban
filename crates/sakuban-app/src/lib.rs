@@ -2,6 +2,7 @@
 
 pub mod args;
 pub mod desk;
+pub mod drafts;
 pub mod files;
 mod folders;
 pub mod host;

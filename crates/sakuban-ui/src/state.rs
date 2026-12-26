@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -10,6 +10,7 @@ use sakuban_core::{
 };
 
 use crate::backend::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Opening, Ticket};
+use crate::store::KeptDraft;
 use crate::store::edit_queue::EditQueue;
 use crate::store::edit_session::{EditSession, Editing};
 use crate::store::files::{ChapterMove, Renames};
@@ -185,6 +186,7 @@ pub struct AppState {
     pub(crate) moving: Vec<ChapterMove>,
     pub(crate) renamed: Vec<Renames>,
     pub(crate) leaving: Leaving,
+    pub(crate) kept: VecDeque<KeptDraft>,
     pub(crate) pictures: Pictures,
     waiting: BTreeMap<Ticket, Waiting>,
     next_ticket: u64,
@@ -277,6 +279,7 @@ impl AppState {
             moving: Vec::new(),
             renamed: Vec::new(),
             leaving: Leaving::default(),
+            kept: VecDeque::new(),
             pictures: Pictures::default(),
             waiting: BTreeMap::new(),
             next_ticket: 0,
@@ -322,6 +325,7 @@ impl AppState {
         changed |= store::expire_notices(self, now, tx);
         changed |= follow_pictures(self, now);
         store::leave_when_saved(self, tx);
+        changed |= store::offer_kept_draft(self, tx);
         for follow in
             [kit::follow, theme::follow, shell::follow, contents::follow, columns::follow, document::follow, margin::follow, compare::follow, incoming::follow]
         {
@@ -388,17 +392,21 @@ impl AppState {
     }
 
     pub fn editing_ref(&self) -> Option<&str> {
-        match self.editing.as_ref().map(EditSession::what) {
+        match self.edited_in_place() {
             Some(Editing::Section { reference }) => Some(reference),
             _ => None,
         }
     }
 
     pub fn raw_chapter_key(&self) -> Option<&str> {
-        match self.editing.as_ref().map(EditSession::what) {
+        match self.edited_in_place() {
             Some(Editing::Chapter { key, .. }) => Some(key),
             _ => None,
         }
+    }
+
+    fn edited_in_place(&self) -> Option<&Editing> {
+        self.editing.as_ref().filter(|session| !session.kept().is_apart()).map(EditSession::what)
     }
 }
 

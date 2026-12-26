@@ -49,6 +49,11 @@ impl Folders {
         }
     }
 
+    pub fn root_of(&self, opening: Opening) -> Option<PathBuf> {
+        let next = if let Self::MovingOn { next, .. } = self { Some(next) } else { None };
+        self.shown().into_iter().chain(next).find(|folder| folder.opening == opening).map(|folder| folder.root.clone())
+    }
+
     pub fn opened(&mut self, next: Current) -> Option<Current> {
         let (now, left) = match take(self) {
             Self::Nothing => (Self::Shown(next), None),

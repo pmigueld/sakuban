@@ -7,8 +7,10 @@ use std::time::{Duration, Instant};
 
 use sakuban_core::{ApiError, ApiResult, Reply, Request, RunsAvailability, RunsBlocker, ServerEvent};
 use sakuban_engine::EventSink;
+use sakuban_ui::store::UnsavedDraft;
 use sakuban_ui::{HostReply, Inbound, Inbox, Opening, RecentFolder, Ticket};
 
+use crate::drafts::Drafts;
 use crate::folders::{Current, Folders, Found};
 use crate::held;
 use crate::project::{Opened, Projects};
@@ -42,6 +44,7 @@ struct Shared {
     projects: Box<dyn Projects>,
     window: Arc<dyn Window>,
     recents: Recents,
+    drafts: Drafts,
     inbox: Inbox,
     look_again: Duration,
     state: Mutex<State>,
@@ -182,6 +185,7 @@ impl Shared {
         self.announce(|reply| {
             reply.open = Some(current.root.to_string_lossy().into_owned());
             reply.opening = current.opening;
+            reply.drafts = self.drafts.of(&current.root);
             if current.root != chosen {
                 reply.notice = Some(format!("Opened {}: the folder you chose, {}, is its specification folder.", current.name, name_of(chosen)));
             }
@@ -253,6 +257,7 @@ impl Desk {
             projects: Box::new(projects),
             window,
             recents: Recents::new(home),
+            drafts: Drafts::new(home),
             inbox,
             look_again,
             state: Mutex::default(),
@@ -312,6 +317,19 @@ impl Desk {
                 self.shared.ask(&current, request, move |result| answer.give(result));
             }
             None => answer.give(Err(ApiError::Refused(ANOTHER.into()))),
+        }
+    }
+
+    pub fn keep_draft(&self, opening: Opening, unsaved: &UnsavedDraft, replaces: Option<&str>) {
+        let root = held(&self.shared.state).folders.root_of(opening);
+        if let Some(Err(error)) = root.map(|root| self.shared.drafts.keep(&root, unsaved, replaces)) {
+            eprintln!("[sakuban] the text being written could not be kept: {error}");
+        }
+    }
+
+    pub fn forget_draft(&self, opening: Opening, id: &str) {
+        if let Some(root) = held(&self.shared.state).folders.root_of(opening) {
+            self.shared.drafts.forget(&root, id);
         }
     }
 

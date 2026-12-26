@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rune::{Env, QuitReason, QuitResponse, Runtime};
 use sakuban_app::desk::Desk;
-use sakuban_app::leaving::{save_at_once, saves_before_quitting};
+use sakuban_app::leaving::{Saved, leave_at_once, saves_before_quitting};
 use sakuban_app::project::{Engines, Opened, Projects};
 use sakuban_core::Request;
 use sakuban_engine::EventSink;
@@ -18,6 +18,7 @@ use sakuban_ui::{AppState, Backend, Capabilities, HostRequest, Inbox, Opening, T
 use super::support::{Folder, Gate, PATIENCE, Titles};
 
 const GOALS: &str = "01-intro#goals";
+const CHAPTER: &str = "# Intro\n\n## Goals\n\nBe useful.\n";
 
 type Late = Rc<RefCell<Vec<(Opening, Ticket, Request)>>>;
 
@@ -48,6 +49,10 @@ impl Backend for Slow {
 
     fn preference(&self, _: &str) -> Option<String> {
         None
+    }
+
+    fn forget_draft(&self, opening: Opening, id: &str) {
+        self.desk.forget_draft(opening, id);
     }
 }
 
@@ -84,7 +89,12 @@ impl Window {
     }
 
     fn waiting_at(temp: &Folder, gate: Arc<Gate>) -> Self {
-        let chapter = temp.write("project/spec/01-intro.md", "# Intro\n\n## Goals\n\nBe useful.\n");
+        temp.write("project/spec/01-intro.md", CHAPTER);
+        Self::again(temp, gate)
+    }
+
+    fn again(temp: &Folder, gate: Arc<Gate>) -> Self {
+        let chapter = temp.path.join("project/spec/01-intro.md");
         let (inbox, home) = (Inbox::default(), temp.folder("home"));
         let projects = SlowToOpen { engines: Engines { home: home.clone() }, gate };
         let desk = Arc::new(Desk::new(projects, Arc::new(Titles::default()), inbox.clone(), &home, Duration::from_secs(5)));
@@ -116,6 +126,14 @@ impl Window {
         self.until("the editor", |state| state.editing.is_some());
         edit(&mut self.rt.state, &mut tx, EditEvent::Body(text.into()));
         assert!(has_unsaved_text(&self.rt.state));
+    }
+
+    fn leave_at_once(&mut self) -> Saved {
+        leave_at_once(&mut self.rt.state, &mut rune::Tx::default(), &self.desk, PATIENCE)
+    }
+
+    fn body(&self) -> Option<&str> {
+        self.rt.state.editing.as_ref().map(|session| session.draft().body.as_str())
     }
 
     fn text(&self) -> String {
@@ -206,6 +224,53 @@ fn everything_is_written_at_once_when_the_computer_shuts_down() {
     let temp = Folder::new();
     let mut window = Window::over(&temp);
     window.type_text("Be kind.");
-    assert!(save_at_once(&mut window.rt.state, &mut rune::Tx::default(), PATIENCE));
-    assert!(window.text().contains("Be kind."));
+    assert_eq!(window.leave_at_once(), Saved::Everything);
+    assert!(window.text().contains("Be kind.") && copies(&temp).is_empty());
+}
+
+fn copies(temp: &Folder) -> Vec<PathBuf> {
+    let workspaces = fs::read_dir(temp.path.join("home/state")).into_iter().flatten().flatten();
+    workspaces.flat_map(|workspace| fs::read_dir(workspace.path().join("drafts")).into_iter().flatten().flatten()).map(|copy| copy.path()).collect()
+}
+
+fn stopped_with(temp: &Folder, text: &str) {
+    let mut window = Window::over(temp);
+    window.type_text(text);
+    fs::remove_dir_all(home_of(&window.chapter)).unwrap();
+    fs::write(home_of(&window.chapter), "in the way").unwrap();
+    assert_eq!(window.leave_at_once(), Saved::NotTheText);
+    drop(window);
+    fs::remove_file(temp.path.join("project/spec")).unwrap();
+}
+
+#[test]
+fn text_that_cannot_be_saved_when_the_computer_shuts_down_is_there_the_next_time() {
+    let temp = Folder::new();
+    stopped_with(&temp, "Be kind.");
+    assert_eq!(copies(&temp).len(), 1);
+    temp.write("project/spec/01-intro.md", CHAPTER);
+    let mut window = Window::again(&temp, Arc::default());
+    window.until("the text to come back", |state| state.editing.is_some());
+    assert_eq!((window.body(), copies(&temp).len()), (Some("Be kind."), 1));
+    edit(&mut window.rt.state, &mut rune::Tx::default(), EditEvent::Save);
+    window.until("the text to be saved", |state| state.editing.is_none());
+    assert!(window.text().contains("Be kind.") && copies(&temp).is_empty());
+}
+
+#[test]
+fn text_kept_from_the_last_time_goes_when_it_is_discarded_and_stays_when_sakuban_stops_again() {
+    let temp = Folder::new();
+    stopped_with(&temp, "Be kind.");
+    temp.write("project/spec/01-intro.md", "# Intro\n");
+    let mut window = Window::again(&temp, Arc::default());
+    window.until("the text to come back", |state| state.editing.is_some());
+    edit(&mut window.rt.state, &mut rune::Tx::default(), EditEvent::Body("Be kind, always.".into()));
+    assert_eq!((window.leave_at_once(), copies(&temp).len()), (Saved::NotTheText, 1));
+    drop(window);
+
+    let mut window = Window::again(&temp, Arc::default());
+    window.until("the text to come back", |state| state.editing.is_some());
+    assert_eq!((window.body(), window.text().as_str()), (Some("Be kind, always."), "# Intro\n"));
+    edit(&mut window.rt.state, &mut rune::Tx::default(), EditEvent::Close);
+    assert!(window.rt.state.editing.is_none() && copies(&temp).is_empty());
 }

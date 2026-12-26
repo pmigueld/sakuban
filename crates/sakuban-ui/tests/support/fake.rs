@@ -24,6 +24,7 @@ struct Disk {
     open: Option<(Opening, String)>,
     pictures: Vec<String>,
     refuses_pictures: bool,
+    forgotten: Vec<(Opening, String)>,
     hosted: Vec<HostRequest>,
     address: Option<String>,
     shown_addresses: Vec<Option<String>>,
@@ -85,6 +86,10 @@ impl Backend for Fake {
         disk.pictures.push(url.into());
         !disk.refuses_pictures
     }
+
+    fn forget_draft(&self, opening: Opening, id: &str) {
+        self.disk.borrow_mut().forgotten.push((opening, id.into()));
+    }
 }
 
 impl Fake {
@@ -112,6 +117,7 @@ impl Fake {
             open: None,
             pictures: Vec::new(),
             refuses_pictures: false,
+            forgotten: Vec::new(),
             hosted: Vec::new(),
             address: None,
             shown_addresses: Vec::new(),
@@ -180,6 +186,10 @@ impl Fake {
                 _ => None,
             })
             .collect()
+    }
+
+    pub fn forgotten(&self) -> Vec<(Opening, String)> {
+        self.disk.borrow().forgotten.clone()
     }
 
     pub fn hosted(&self) -> Vec<HostRequest> {

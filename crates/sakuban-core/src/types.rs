@@ -334,7 +334,7 @@ pub struct RunUsage {
 }
 
 pub fn whole_count(value: f64) -> Option<u64> {
-    (value >= 0.0).then(|| value.round() as u64)
+    (0.0..u64::MAX as f64).contains(&value).then(|| value.round() as u64)
 }
 
 fn count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {

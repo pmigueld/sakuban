@@ -112,12 +112,14 @@ impl Link {
 pub(crate) struct Landing {
     link: Link,
     flight: Flight,
-    id: String,
+    id: Option<String>,
 }
 
 impl Drop for Landing {
     fn drop(&mut self) {
-        let _ = self.link.desk.send(Message::Landed(self.flight, std::mem::take(&mut self.id)));
+        if let Some(id) = self.id.take() {
+            let _ = self.link.desk.send(Message::Landed(self.flight, id));
+        }
     }
 }
 
@@ -332,7 +334,13 @@ impl Desk {
 
     pub fn take_off(&mut self, flight: Flight, id: &str) -> Landing {
         self.in_flight.entry((flight, id.to_owned())).or_default();
-        Landing { link: self.link.clone(), flight, id: id.to_owned() }
+        Landing { link: self.link.clone(), flight, id: Some(id.to_owned()) }
+    }
+
+    pub fn land(&mut self, mut landing: Landing) {
+        if let Some(id) = landing.id.take() {
+            self.in_flight.remove(&(landing.flight, id));
+        }
     }
 
     pub fn is_under_way(&self, flight: Flight, id: &str) -> bool {

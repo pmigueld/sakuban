@@ -41,13 +41,11 @@ impl AgentAdapter for Custom {
         let model = model.unwrap_or_default();
         let prompt_file = input.prompt_file.to_string_lossy();
         let mut argv: Vec<String> = template.iter().map(|part| part.replace("{model}", &model).replace("{promptFile}", &prompt_file)).collect();
+        argv.extend(spec.config.extra_args.iter().flatten().cloned());
         let mut display = argv.clone();
         if spec.prompt == PromptMode::Arg {
             argv.push(input.prompt.clone());
             display.push(PROMPT_PLACEHOLDER.into());
-        }
-        for line in [&mut argv, &mut display] {
-            line.extend(spec.config.extra_args.iter().flatten().cloned());
         }
         Ok(LaunchPlan { argv, display, stdin: spec.prompt == PromptMode::Stdin })
     }

@@ -137,4 +137,10 @@ mod tests {
         let places = ["\"9\"", "\"10\"", "\"z\"", "\"a\"", "\"01\""].map(|name| again.find(name).unwrap());
         assert!(places.is_sorted(), "{again}");
     }
+
+    #[test]
+    fn a_count_no_number_can_hold_is_unknown() {
+        let counts = [1.4, 1e19, 1e20, 1e300, f64::INFINITY, f64::NAN, -1.0].map(crate::whole_count);
+        assert_eq!(counts, [Some(1), Some(10_000_000_000_000_000_000), None, None, None, None, None]);
+    }
 }

@@ -53,13 +53,13 @@ pub fn start(link: &Link, id: &str, kind: ScriptKind, config: ScriptConfig, cwd:
         let told = describe_script(kind.label(), &result);
         let passed = result.passed;
         let error = if passed { None } else { Some(result.error.clone().unwrap_or_else(|| told.clone())) };
-        let run = id.clone();
+        let run = id;
         let _ = link.look(move |desk| {
             desk.record_script(&run, kind, result);
             desk.status(&run, told, !passed);
+            desk.land(landing);
+            desk.advance(&run, Event::ScriptDone { passed, error });
         });
-        drop(landing);
-        link.tell(&id, Event::ScriptDone { passed, error });
     })
 }
 

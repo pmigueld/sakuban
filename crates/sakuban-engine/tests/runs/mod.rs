@@ -1,3 +1,4 @@
+mod at_once;
 mod bench;
 mod commands;
 mod continuing;

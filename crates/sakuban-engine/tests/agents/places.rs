@@ -76,11 +76,12 @@ struct Playing<'a> {
     run: &'a Run,
     scenario: &'a Value,
     told: RefCell<Vec<String>>,
+    landed: RefCell<Option<String>>,
 }
 
 impl Playing<'_> {
     fn take(&self, step: &Value, isolation: &RunIsolation) -> Value {
-        let Self { ctx, repo, run, scenario, told } = self;
+        let Self { ctx, repo, run, scenario, told, landed } = self;
         let nothing = |()| Value::Null;
         if let Some(prefix) = step["prepare"].as_str() {
             return answer(RealPlaces.prepare(ctx, repo, run, isolation, Path::new("/opt/pi"), prefix), launched);
@@ -92,7 +93,10 @@ impl Playing<'_> {
                 answer(RealPlaces.make(ctx, repo, run, mode, program, &|text| told.borrow_mut().push(text.into())), |made| json!(made))
             }
             "collect" => answer(
-                RealPlaces.collect(ctx, repo, run, isolation),
+                {
+                    let collected = RealPlaces.collect(ctx, repo, run, isolation, landed.borrow().as_deref());
+                    collected.inspect(|collected| *landed.borrow_mut() = Some(collected.head.clone()))
+                },
                 |collected| json!({ "head": collected.head, "committed": collected.committed, "warning": collected.warning }),
             ),
             "exists" => json!({ "value": RealPlaces.exists(ctx, isolation) }),
@@ -126,8 +130,11 @@ fn a_scenario() {
         set_rules(here, &scenario["rules"]);
         let ctx = Context::open(&here.join("workspace"), Some(&here.join("home")), Arc::new(|_| {})).unwrap();
         let repo = repository_paths(&ctx.root).unwrap().unwrap();
-        let run: Run = serde_json::from_value(scenario["run"].clone()).unwrap();
-        let playing = Playing { ctx: &ctx, repo: &repo, run: &run, scenario, told: RefCell::default() };
+        let mut run: Run = serde_json::from_value(scenario["run"].clone()).unwrap();
+        if scenario["basedOnMain"] == true {
+            run.base_commit = Some(shell(here, "git -C workspace rev-parse main").trim().to_owned());
+        }
+        let playing = Playing { ctx: &ctx, repo: &repo, run: &run, scenario, told: RefCell::default(), landed: RefCell::default() };
         let mut isolation = match scenario["mode"].as_str() {
             Some("sandbox") => RunIsolation::Sandbox { sandbox: RUN.into() },
             _ => RunIsolation::Container { volume: RUN.into(), image: "node:24-bookworm".into() },
@@ -208,19 +215,34 @@ fn link_tools(golden: &Value, here: &Path) {
     }
 }
 
-fn play(golden: &Value, scenario: &Value) -> Vec<String> {
+fn said(golden: &Value, scenario: &Value) -> Value {
     let folder = Folder::new();
     let here = folder.path().to_string_lossy().into_owned();
     link_tools(golden, folder.path());
-    let mut given = replaced(scenario, "<here>", &here);
-    for part in ["setup", "end", "docker", "sbx"] {
-        given[part] = golden[part].clone();
-    }
+    let mut given = golden.clone();
+    given.as_object_mut().unwrap().extend(replaced(scenario, "<here>", &here).as_object().unwrap().clone());
+    given.as_object_mut().unwrap().remove("scenarios");
     let new = in_a_process_of_its_own("places::a_scenario", folder.path(), &given, &environment(folder.path()));
     let state = new["folder"].as_str().unwrap().to_owned();
-    let new: Value = serde_json::from_str(&any_bundle(&replaced(&replaced(&new, &state, "<state>"), &here, "<here>").to_string())).unwrap();
+    serde_json::from_str(&any_bundle(&replaced(&replaced(&new, &state, "<state>"), &here, "<here>").to_string())).unwrap()
+}
+
+const NOT_ANSWERED: [&str; 3] =
+    ["the volume cannot be asked after", "the volume cannot be asked after and nothing is said", "the daemon is silent about the container"];
+
+fn asks_whose(call: &Value) -> bool {
+    list(call).iter().any(|arg| arg.as_str().unwrap().contains("Labels"))
+}
+
+fn play(golden: &Value, scenario: &Value) -> Vec<String> {
+    let mut new = said(golden, scenario);
+    new["calls"].as_array_mut().unwrap().retain(|call| !asks_whose(call));
     let steps = list(&scenario["steps"]);
-    let (new, old, mut wrong) = (with_steps(&new, steps), as_told_now(&with_steps(&scenario["said"], steps)), Vec::new());
+    let (new, mut old, mut wrong) = (with_steps(&new, steps), as_told_now(&with_steps(&scenario["said"], steps)), Vec::new());
+    if NOT_ANSWERED.contains(&scenario["name"].as_str().unwrap()) {
+        let calls = old["calls"].as_array_mut().unwrap();
+        calls.truncate(calls.len() - 3);
+    }
     for part in ["answers", "calls"] {
         let (new, old) = (list(&new[part]), list(&old[part]));
         compare(&format!("{} {part}", scenario["name"]), &mut wrong, &json!(new.len()), &json!(old.len()));
@@ -252,6 +274,187 @@ fn places_make_the_same_calls_in_the_same_order_and_give_the_same_answers() {
     none_wrong(&wrong.into_inner().unwrap(), scenarios.len());
 }
 
+const WORK: &str = "cd docker/volumes/*/repo && echo made > made.txt && mkdir kept && echo made > kept/in.txt && git add -A && git -c user.name=Agent -c user.email=agent@example.com commit -q -m made";
+
+fn container_run(steps: Value, more: Value) -> Value {
+    let golden = read("agents-places.json");
+    let mut scenario = golden["scenarios"][0].clone();
+    scenario["steps"] = steps;
+    for (key, value) in more.as_object().unwrap() {
+        match value {
+            Value::Object(fields) => scenario[key].as_object_mut().unwrap().extend(fields.clone()),
+            value => scenario[key] = value.clone(),
+        }
+    }
+    said(&golden, &scenario)
+}
+
+struct Mismatch {
+    what: &'static str,
+    done: &'static str,
+    refused: &'static str,
+    kept: (&'static str, &'static str),
+    undone: &'static str,
+}
+
+const MISMATCHES: [Mismatch; 13] = [
+    Mismatch {
+        what: "the worktree is on another branch",
+        done: "cd tree && git checkout -q -b mine && echo mine >> packages/app/a.txt",
+        refused: "the run’s worktree is on the branch mine and not on sakuban/intro-1",
+        kept: ("git -C tree log -1 --format=%s mine; cat tree/packages/app/a.txt", "Initial\napp\nmine\n"),
+        undone: "cd tree && git checkout -q packages/app/a.txt && git checkout -q sakuban/intro-1",
+    },
+    Mismatch {
+        what: "the worktree is on no branch",
+        done: "cd tree && git checkout -q --detach && echo mine > mine.txt && git add mine.txt && git commit -q -m mine",
+        refused: "the run’s worktree is on no branch and not on sakuban/intro-1",
+        kept: ("git -C tree log -1 --format=%s", "mine\n"),
+        undone: "git -C tree checkout -q sakuban/intro-1",
+    },
+    Mismatch {
+        what: "a file was edited",
+        done: "echo mine >> tree/packages/app/a.txt",
+        refused: "files were changed in the run’s worktree: packages/app/a.txt",
+        kept: ("cat tree/packages/app/a.txt", "app\nmine\n"),
+        undone: "git -C tree checkout -q packages/app/a.txt",
+    },
+    Mismatch {
+        what: "a new file was staged",
+        done: "echo mine > tree/mine.txt && git -C tree add mine.txt",
+        refused: "files were changed in the run’s worktree: mine.txt",
+        kept: ("cat tree/mine.txt", "mine\n"),
+        undone: "git -C tree reset -q",
+    },
+    Mismatch {
+        what: "a new file is where the work has one",
+        done: "echo mine > tree/made.txt",
+        refused: "files in the run’s worktree are in the way of the work: made.txt",
+        kept: ("cat tree/made.txt", "mine\n"),
+        undone: "rm tree/made.txt",
+    },
+    Mismatch {
+        what: "an ignored file is where the work has one",
+        done: "echo made.txt >> workspace/.git/info/exclude && echo mine > tree/made.txt",
+        refused: "files in the run’s worktree are in the way of the work: made.txt",
+        kept: ("cat tree/made.txt", "mine\n"),
+        undone: "rm tree/made.txt",
+    },
+    Mismatch {
+        what: "a folder is where the work has a file",
+        done: "mkdir tree/made.txt && echo mine > tree/made.txt/mine",
+        refused: "files in the run’s worktree are in the way of the work: made.txt/mine",
+        kept: ("cat tree/made.txt/mine", "mine\n"),
+        undone: "rm -r tree/made.txt",
+    },
+    Mismatch {
+        what: "a file is where the work has a folder",
+        done: "echo mine > tree/kept",
+        refused: "files in the run’s worktree are in the way of the work: kept",
+        kept: ("cat tree/kept", "mine\n"),
+        undone: "rm tree/kept",
+    },
+    Mismatch {
+        what: "the branch has a commit of the author",
+        done: "cd tree && echo mine > mine.txt && git add mine.txt && git commit -q -m mine",
+        refused: "the branch sakuban/intro-1 has commits that did not come from the run",
+        kept: ("git -C workspace log -1 --format=%s sakuban/intro-1", "mine\n"),
+        undone: "git -C tree reset -q --hard HEAD~1",
+    },
+    Mismatch {
+        what: "the folder is a repository of its own",
+        done: "rm -rf tree && git init -q -b sakuban/intro-1 tree && cd tree && echo mine > mine.txt && git add -A && git -c user.name=A -c user.email=a@b.c commit -q -m own",
+        refused: "tree is not a worktree of this repository",
+        kept: ("git -C tree log -1 --format=%s; cat tree/mine.txt", "own\nmine\n"),
+        undone: "rm -rf tree && git -C workspace worktree prune && git -C workspace worktree add -q ../tree sakuban/intro-1",
+    },
+    Mismatch {
+        what: "the worktree is gone and the branch is checked out",
+        done: "cd workspace && git worktree remove --force ../tree && git checkout -q sakuban/intro-1",
+        refused: "the branch sakuban/intro-1 is checked out at <here>/workspace",
+        kept: ("git -C workspace status --porcelain; git -C workspace log -1 --format=%s", "Initial\n"),
+        undone: "git -C workspace checkout -q main",
+    },
+    Mismatch {
+        what: "the worktree is gone and the branch has a commit of the author",
+        done: "cd tree && echo mine > mine.txt && git add mine.txt && git commit -q -m mine && git -C ../workspace worktree remove --force ../tree",
+        refused: "the branch sakuban/intro-1 has commits that did not come from the run",
+        kept: ("git -C workspace log -1 --format=%s sakuban/intro-1", "mine\n"),
+        undone: "git -C workspace branch -q -f sakuban/intro-1 main",
+    },
+    Mismatch {
+        what: "the worktree was made anew elsewhere",
+        done: "cd workspace && git worktree remove --force ../tree && git worktree add -q ../again sakuban/intro-1",
+        refused: "the branch sakuban/intro-1 is checked out at <here>/again",
+        kept: ("git -C again status --porcelain; git -C again log -1 --format=%s", "Initial\n"),
+        undone: "git -C workspace worktree remove --force ../again",
+    },
+];
+
+#[test]
+fn work_is_put_only_where_nothing_is_lost_and_stays_in_its_place_until_then() {
+    let wrong = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for mismatches in MISMATCHES.chunks(MISMATCHES.len().div_ceil(4)) {
+            let wrong = &wrong;
+            scope.spawn(move || {
+                for Mismatch { what, done, refused, kept: (look, kept), undone } in mismatches {
+                    let look = format!("{{ {look}; }} > seen");
+                    let steps = json!(["make", { "shell": WORK }, { "shell": done }, "collect", { "shell": look }, { "shell": undone }, "collect"]);
+                    let new = container_run(steps, json!({ "end": "cat seen; git -C workspace log -1 --format=%s sakuban/intro-1" }));
+                    let error = new["answers"][1]["error"].as_str().unwrap_or("nothing was refused");
+                    let (end, landed) = (new["end"].as_str().unwrap(), &new["answers"][2]);
+                    if !error.contains(refused) || end != format!("{kept}made\n") || landed["value"]["head"].is_null() {
+                        wrong.lock().unwrap().push(format!("{what}\n  {error}\n  {end:?}\n  {landed}"));
+                    }
+                }
+            });
+        }
+    });
+    none_wrong(&wrong.into_inner().unwrap(), MISMATCHES.len());
+}
+
+#[test]
+fn work_that_was_brought_out_before_may_be_written_anew_by_the_agent() {
+    let anew = "cd docker/volumes/*/repo && git -c user.name=Agent -c user.email=agent@example.com commit -q --amend -m anew";
+    let steps = json!(["make", { "shell": WORK }, "collect", { "shell": anew }, { "shell": "echo mine > tree/mine.txt" }, "collect"]);
+    let new = container_run(steps, json!({ "end": "git -C workspace log --format=%s sakuban/intro-1; cat tree/mine.txt" }));
+    assert_eq!((new["answers"][2]["error"].as_str(), new["end"].as_str()), (None, Some("anew\nInitial\nmine\n")));
+}
+
+#[test]
+fn work_is_put_on_its_branch_when_the_worktree_or_the_branch_is_gone() {
+    for gone in ["rm -rf tree", "cd workspace && git worktree remove --force ../tree && git branch -q -D sakuban/intro-1"] {
+        let steps = json!(["make", { "shell": WORK }, { "shell": gone }, "collect"]);
+        let new = container_run(steps, json!({ "end": "git -C workspace log --format=%s sakuban/intro-1" }));
+        assert_eq!((new["answers"][1]["error"].as_str(), new["end"].as_str()), (None, Some("made\nInitial\n")), "{gone}");
+    }
+}
+
+#[test]
+fn files_a_filter_of_the_author_changes_are_not_taken_for_edits() {
+    let filtered = "cd workspace && git config filter.loud.clean 'sed s/LOUD/low/' && git config filter.loud.smudge 'sed s/low/LOUD/' \
+        && echo '*.bin filter=loud' > .gitattributes && echo low > a.bin && git add -A && git commit -q -m filtered \
+        && git worktree remove --force ../tree && git branch -q -f sakuban/intro-1 main && git worktree add -q ../tree sakuban/intro-1";
+    let more = "cd docker/volumes/*/repo && echo more > more.txt";
+    let steps = json!(["make", { "shell": "cat tree/a.bin > seen" }, { "shell": WORK }, "collect", { "shell": more }, "collect"]);
+    let new = container_run(steps, json!({ "shell": filtered, "basedOnMain": true, "end": "cat seen; git -C workspace log --format=%s sakuban/intro-1" }));
+    let end = "LOUD\nSakuban: work Pi left uncommitted\nmade\nfiltered\nInitial\n";
+    assert_eq!((new["answers"][1]["error"].as_str(), new["answers"][2]["error"].as_str(), new["end"].as_str()), (None, None, Some(end)));
+}
+
+#[test]
+fn a_volume_or_container_that_is_not_labelled_as_one_of_a_run_is_left_alone() {
+    for (kind, label) in [("volumes", "20260102-030405678-zzzzzz"), ("volumes", ""), ("containers", "somebody"), ("containers", "")] {
+        let file = format!("docker/{kind}/{RUN}.label");
+        let steps = json!(["make", { "prepare": "" }, { "shell": format!("cat {file} > label; echo {label} > {file}") }, "remove", { "shell": format!("[ -d docker/{kind}/{RUN} ] && cat label > {file}") }, "remove", "exists"]);
+        let new = container_run(steps, json!({ "end": "true" }));
+        let (error, last) = (new["answers"][2]["error"].as_str().unwrap_or("nothing was refused"), &new["answers"].as_array().unwrap()[3..]);
+        assert!(error.contains(&format!("the {} {RUN} is not marked as one of this run", kind.trim_end_matches('s'))), "{kind} {label}: {error}");
+        assert_eq!(last, [json!({ "value": null }), json!({ "value": false })], "{kind} {label}");
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn most_memory() -> i64 {
     let status = fs::read_to_string("/proc/self/status").unwrap();
@@ -280,7 +483,7 @@ fn a_large_branch() {
         let run: Run = serde_json::from_value(scenario["run"].clone()).unwrap();
         let made = RealPlaces.make(&ctx, &repo, &run, IsolationMode::Container, "pi", &|_| {}).unwrap();
         let head = shell(here, "git -C tree rev-parse HEAD; git -C tree reset -q --hard HEAD~1");
-        let collected = RealPlaces.collect(&ctx, &repo, &run, &made).unwrap();
+        let collected = RealPlaces.collect(&ctx, &repo, &run, &made, None).unwrap();
         json!({ "same": head.trim() == collected.head, "memory": most_memory() })
     });
 }

@@ -76,7 +76,7 @@ pub(super) fn prepare(ctx: &Context, name: &str, below: &str) -> Fallible<PlaceL
     })
 }
 
-fn bring_out(ctx: &Context, repo: &RepoPaths, run: &Run, sbx: &Path, name: &str) -> Fallible<PlaceCollected> {
+fn bring_out(ctx: &Context, repo: &RepoPaths, run: &Run, sbx: &Path, name: &str, landed: Option<&str>) -> Fallible<PlaceCollected> {
     let (identity, message) = (identity(&repo.toplevel)?, leftovers_message(run));
     let identity: Vec<&str> = identity.iter().map(String::as_str).collect();
     let commit = [["exec", "-i"].as_slice(), &identity, &[name, "--", "sh", "-c", COMMIT_INSIDE]].concat();
@@ -84,7 +84,7 @@ fn bring_out(ctx: &Context, repo: &RepoPaths, run: &Run, sbx: &Path, name: &str)
     let folder = staging_folder(ctx, name);
     let fetch = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", &format!("sandbox-{name}"), &format!("+HEAD:{RESULT}")];
     git_ok(&folder, &[NO_HOOKS.as_slice(), &fetch].concat())?;
-    let head = land_result(repo, run, Landing::Ref { repo: &folder, name: RESULT })?;
+    let head = land_result(repo, run, Landing::Ref { repo: &folder, name: RESULT }, landed)?;
     Ok(PlaceCollected { head, committed: committed(&said), warning: None })
 }
 
@@ -94,11 +94,11 @@ fn still_running(sbx: &Path, name: &str) -> Fallible<Option<String>> {
     Ok((!stopped.success()).then(|| said.unwrap_or_else(|| format!("the sandbox tool exited {}", stopped.code))))
 }
 
-pub(super) fn collect(ctx: &Context, repo: &RepoPaths, run: &Run, name: &str) -> Fallible<PlaceCollected> {
+pub(super) fn collect(ctx: &Context, repo: &RepoPaths, run: &Run, name: &str, landed: Option<&str>) -> Fallible<PlaceCollected> {
     let sbx = sbx_for(ctx)?;
     stop(ctx, name)?;
     start(&sbx, name)?;
-    let collected = bring_out(ctx, repo, run, &sbx, name);
+    let collected = bring_out(ctx, repo, run, &sbx, name, landed);
     let remaining = still_running(&sbx, name).unwrap_or_else(|error| Some(error.to_string()));
     match (collected, remaining) {
         (Ok(collected), None) => Ok(collected),

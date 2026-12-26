@@ -6,12 +6,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sakuban_core::{ApiError, Run, RunEvent};
+use sakuban_core::{ApiError, Run, RunEvent, RunIsolation};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::clock;
+use crate::agents::without_credentials;
+use crate::places::place_name;
 use crate::{Fallible, failed};
 
 const ALPHABET: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
@@ -85,6 +87,14 @@ pub fn record_problem(run: &Run, worktree_dir: &Path) -> Option<&'static str> {
         if !is_run_id(name) || worktree_dir.join(name).to_str() != Some(path) || made_for.is_some_and(|own| own != name) {
             return Some("worktreePath");
         }
+        made_for = Some(name);
+    }
+    let place = run.isolation.as_ref().map(|isolation| match isolation {
+        RunIsolation::Container { volume, .. } => volume,
+        RunIsolation::Sandbox { sandbox } => sandbox,
+    });
+    if place.is_some_and(|place| made_for.is_none_or(|own| place_name(own).ok().as_ref() != Some(place))) {
+        return Some("isolation");
     }
     None
 }
@@ -129,7 +139,7 @@ pub fn read_record(text: &str, id: &str, worktree_dir: &Path) -> Reading {
         Ok(run) if run.id != id => Reading::NotThisRecord,
         Ok(run) => match record_problem(&run, worktree_dir) {
             Some(problem) => Reading::Foreign(problem),
-            None => Reading::Good(Box::new(run)),
+            None => Reading::Good(Box::new(Run { command: without_credentials(&run.command), ..run })),
         },
         Err(_) => match decode::<Value>(text) {
             Ok(value) if value.get("id").and_then(Value::as_str) == Some(id) => Reading::Foreign("shape"),

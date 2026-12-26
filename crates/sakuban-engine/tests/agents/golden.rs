@@ -96,7 +96,7 @@ pub fn as_kept(key: &str, old: &Value) -> Value {
         }
         ("costUsd", _) => json!(number(old)),
         ("inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "reasoningTokens" | "turns", _) => {
-            json!(number(old).filter(|count| *count >= 0.0).map(|count| count.round() as u64))
+            json!(number(old).filter(|count| (0.0..u64::MAX as f64).contains(count)).map(|count| count.round() as u64))
         }
         _ => old.clone(),
     }

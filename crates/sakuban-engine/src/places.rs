@@ -60,7 +60,7 @@ pub struct PlaceCollected {
 pub trait Places: Send + Sync {
     fn make(&self, ctx: &Context, repo: &RepoPaths, run: &Run, mode: IsolationMode, agent_program: &str, say: &dyn Fn(&str)) -> Fallible<RunIsolation>;
     fn prepare(&self, ctx: &Context, repo: &RepoPaths, run: &Run, isolation: &RunIsolation, executable: &Path, prefix: &str) -> Fallible<PlaceLaunch>;
-    fn collect(&self, ctx: &Context, repo: &RepoPaths, run: &Run, isolation: &RunIsolation) -> Fallible<PlaceCollected>;
+    fn collect(&self, ctx: &Context, repo: &RepoPaths, run: &Run, isolation: &RunIsolation, landed: Option<&str>) -> Fallible<PlaceCollected>;
     fn exists(&self, ctx: &Context, isolation: &RunIsolation) -> bool;
     fn remove(&self, ctx: &Context, isolation: &RunIsolation) -> Fallible<()>;
     fn stop(&self, ctx: &Context, isolation: &RunIsolation) -> Fallible<()>;
@@ -86,10 +86,10 @@ impl Places for RealPlaces {
         }
     }
 
-    fn collect(&self, ctx: &Context, repo: &RepoPaths, run: &Run, isolation: &RunIsolation) -> Fallible<PlaceCollected> {
+    fn collect(&self, ctx: &Context, repo: &RepoPaths, run: &Run, isolation: &RunIsolation, landed: Option<&str>) -> Fallible<PlaceCollected> {
         match Stored::checked(isolation)? {
-            Stored::Container { name, image } => container::collect(ctx, repo, run, name, image),
-            Stored::Sandbox { name } => sandbox::collect(ctx, repo, run, name),
+            Stored::Container { name, image } => container::collect(ctx, repo, run, [name, image], landed),
+            Stored::Sandbox { name } => sandbox::collect(ctx, repo, run, name, landed),
         }
     }
 

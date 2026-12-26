@@ -121,3 +121,18 @@ fn a_huge_or_deeply_nested_line_is_shown_cut_and_not_read_as_an_event() {
         assert!(events[0].text.ends_with("\n… (2900008 more characters)"), "{kind:?}");
     }
 }
+
+#[test]
+fn a_sum_no_number_can_hold_is_unknown_and_stays_so() {
+    let mut parser = create_parser(ParserKind::Opencode);
+    let step = |amount: &str| format!(r#"{{"type":"step_finish","part":{{"cost":{amount},"tokens":{{"input":{amount},"output":1}}}}}}"#);
+    parser.feed(&step("1e308"));
+    let one = parser.usage().counts;
+    assert_eq!((one.cost_usd, one.input_tokens, one.output_tokens), (Some(1e308), None, Some(1)));
+    for amount in ["1e308", "1"] {
+        parser.feed(&step(amount));
+        let counts = parser.usage().counts;
+        assert_eq!((counts.cost_usd, counts.input_tokens), (None, None));
+    }
+    assert_eq!(parser.usage().counts.output_tokens, Some(3));
+}

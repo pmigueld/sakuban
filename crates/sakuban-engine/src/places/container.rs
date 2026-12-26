@@ -175,6 +175,9 @@ fn start(docker: &Path, repo: &RepoPaths, run: &Run, name: &str, image: &str) ->
     }
     remove();
     if holds? == "missing" {
+        if let Some(why) = why_not_own(docker, "volume", name)? {
+            return Err(failed(why));
+        }
         tried(docker, &["volume", "rm", "--force", name]);
         return Err(failed(VOLUME_EMPTY));
     }
@@ -200,7 +203,8 @@ pub(super) fn prepare(ctx: &Context, repo: &RepoPaths, run: &Run, place: [&str; 
     })
 }
 
-pub(super) fn collect(ctx: &Context, repo: &RepoPaths, run: &Run, name: &str, image: &str) -> Fallible<PlaceCollected> {
+pub(super) fn collect(ctx: &Context, repo: &RepoPaths, run: &Run, place: [&str; 2], landed: Option<&str>) -> Fallible<PlaceCollected> {
+    let [name, image] = place;
     let docker = docker_for(ctx)?;
     stop(ctx, name)?;
     if !volume_exists(&docker, name)? {
@@ -216,27 +220,42 @@ pub(super) fn collect(ctx: &Context, repo: &RepoPaths, run: &Run, name: &str, im
     let bundle = ["git", image, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "bundle", "create", "-", "HEAD"];
     let bundle = call(&docker, &[inside.as_slice(), &bundle].concat()).writing(new_private_file(&file)?).timeout(minutes(10));
     ran_well(bundle, "Bundling the run’s work")?;
-    let head = land_result(repo, run, Landing::Bundle(&file))?;
+    let head = land_result(repo, run, Landing::Bundle(&file), landed)?;
     Ok(PlaceCollected { head, committed: committed(&said), warning: None })
 }
 
 enum There {
-    Yes,
+    Yes(String),
     No,
     Unknown(String),
 }
 
 fn there(docker: &Path, kind: &str, name: &str) -> Fallible<There> {
-    let format = if kind == "container" { "{{.Id}}" } else { "{{.Name}}" };
+    inspected(docker, kind, if kind == "container" { "{{.Id}}" } else { "{{.Name}}" }, name)
+}
+
+fn inspected(docker: &Path, kind: &str, format: &str, name: &str) -> Fallible<There> {
     let inspected = ran(call(docker, &[kind, "inspect", "--format", format, name]).timeout(seconds(30)))?;
     if inspected.success() {
-        return Ok(There::Yes);
+        return Ok(There::Yes(inspected.stdout));
     }
     if mentions(&inspected.stderr, &["no such container", "no such volume", "no such object"]) {
         return Ok(There::No);
     }
     let said = Some(inspected.said_last()).filter(|said| !said.is_empty()).unwrap_or_else(|| format!("exit {}", inspected.code));
     Ok(There::Unknown(format!("the Docker daemon did not answer ({said})")))
+}
+
+fn why_not_own(docker: &Path, kind: &str, name: &str) -> Fallible<Option<String>> {
+    let format = if kind == "container" { r#"{{index .Config.Labels "sakuban.run"}}"# } else { r#"{{index .Labels "sakuban.run"}}"# };
+    Ok(match inspected(docker, kind, format, name)? {
+        There::No => None,
+        There::Unknown(why) => Some(why),
+        There::Yes(said) => {
+            let own = place_name(trim(&said)).is_ok_and(|marked| kind == "container" || marked == name);
+            (!own).then(|| format!("the {kind} {name} is not marked as one of this run, so it is left alone"))
+        }
+    })
 }
 
 pub(super) fn exists(ctx: &Context, name: &str) -> bool {
@@ -249,7 +268,7 @@ pub(super) fn stop(ctx: &Context, name: &str) -> Fallible<()> {
     let remaining = match there(&docker, "container", name)? {
         There::No => return Ok(()),
         There::Unknown(why) => why,
-        There::Yes => match removed.said_last().as_str() {
+        There::Yes(_) => match removed.said_last().as_str() {
             "" => format!("the container {name} is still there"),
             said => format!("the container {name} is still there: {said}"),
         },
@@ -260,13 +279,17 @@ pub(super) fn stop(ctx: &Context, name: &str) -> Fallible<()> {
 pub(super) fn remove(ctx: &Context, name: &str) -> Fallible<()> {
     let docker = docker_program(ctx)
         .ok_or_else(|| failed("Docker is not available, so the run’s container and volume could not be removed. Start Docker and try again."))?;
-    tried(&docker, &["rm", "--force", name]);
-    tried(&docker, &["volume", "rm", "--force", name]);
+    for (kind, remove) in [("container", ["rm", "--force", name].as_slice()), ("volume", &["volume", "rm", "--force", name])] {
+        if let Some(why) = why_not_own(&docker, kind, name)? {
+            return Err(failed(format!("The run’s container could not be removed: {why}")));
+        }
+        tried(&docker, remove);
+    }
     remove_folder(&ctx.state_dir.join(format!("{name}.pi")))?;
     for kind in ["container", "volume"] {
         let remaining = match there(&docker, kind, name)? {
             There::No => continue,
-            There::Yes => format!("the {kind} {name} is still there"),
+            There::Yes(_) => format!("the {kind} {name} is still there"),
             There::Unknown(why) => why,
         };
         return Err(failed(format!("The run’s container could not be removed: {remaining}")));

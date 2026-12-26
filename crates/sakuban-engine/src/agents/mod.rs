@@ -1,5 +1,6 @@
 mod claude;
 mod codex;
+mod credentials;
 mod custom;
 mod detect;
 mod opencode;
@@ -18,6 +19,7 @@ use crate::context::{AgentConfig, Context, ParserKind, PromptMode};
 use crate::parsers::AgentParser;
 use crate::parsers::js::is_word;
 
+pub use credentials::without_credentials;
 pub(crate) use detect::private_folder;
 pub use detect::{find_executable, get_agent, list_agents};
 pub(crate) use remembered::Remembered;

@@ -102,11 +102,10 @@ fn write(state: &mut AppState, tx: &mut Tx, key: String) {
 fn answered(state: &mut AppState, tx: &mut Tx, key: &str, result: ApiResult) {
     let Some(job) = state.edits.writing(key) else { return };
     let Some(sent) = &job.sent else { return };
-    let (chapter, heading, overtaken) = (sent.chapter.clone(), sent.heading, sent.overtaken);
+    let (chapter, after, heading, overtaken) = (sent.chapter.clone(), sent.content.clone(), sent.heading, sent.overtaken);
     match result {
         Ok(Reply::File(file)) => {
             let recording = job.recording.take();
-            let after = file.content.to_string();
             if !overtaken {
                 apply_files(state, tx, vec![file], &[]);
             }

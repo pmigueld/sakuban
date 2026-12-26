@@ -9,9 +9,11 @@ use super::editing::edit;
 use super::notices::notify;
 use crate::state::{AppState, NoticeKind};
 
-const ORPHANED_FIRST_CARD: &str = "A chapter appeared in the folder while you were writing the first one, so what you typed was not saved.";
-const ORPHANED_CHAPTER: &str = "The chapter you were editing is no longer in the folder, so what you typed was not saved.";
-const ORPHANED_SECTION: &str = "The section you were editing is no longer in the file, so what you typed was not saved.";
+const LATE_FIRST_CARD: &str = "A chapter appeared in the folder while you were writing the first one. What you wrote is still in the editor: copy it, save it as another chapter, or discard it.";
+const CHAPTER_GONE: &str =
+    "The chapter you were editing is no longer in the folder. What you wrote is still in the editor: copy it, save it as a chapter again, or discard it.";
+const SECTION_GONE: &str =
+    "The section you were editing is no longer in the file. What you wrote is still in the editor: copy it, save it as a new chapter, or discard it.";
 
 pub(crate) type Renames = BTreeMap<String, String>;
 
@@ -36,8 +38,11 @@ pub(crate) fn apply_files_renamed(state: &mut AppState, tx: &mut Tx, changed: Ve
         dirty = true;
     }
     if dirty {
+        let known = state.orphaned_draft().is_some();
         rebuild(state, &renames);
-        close_orphaned_editing(state, tx);
+        if !known {
+            tell_of_orphan(state, tx);
+        }
     }
 }
 
@@ -57,21 +62,25 @@ fn rebuild(state: &mut AppState, renames: &Renames) {
     state.spec = spec;
 }
 
-pub(crate) fn close_orphaned_editing(state: &mut AppState, tx: &mut Tx) {
-    let Some(session) = &state.editing else { return };
-    if session.is_saving() {
-        return;
+impl AppState {
+    pub fn orphaned_draft(&self) -> Option<&'static str> {
+        let (orphaned, explanation) = match self.editing.as_ref()?.what() {
+            Editing::FirstCard => (!self.spec.chapters.is_empty(), LATE_FIRST_CARD),
+            Editing::Chapter { key, .. } => (self.spec.chapter(key).is_none(), CHAPTER_GONE),
+            Editing::Section { reference } => (self.spec.section(reference).is_none(), SECTION_GONE),
+        };
+        orphaned.then_some(explanation)
     }
-    let (orphaned, explanation) = match session.what() {
-        Editing::FirstCard => (!state.spec.chapters.is_empty(), ORPHANED_FIRST_CARD),
-        Editing::Chapter { key, .. } => (state.spec.chapter(key).is_none(), ORPHANED_CHAPTER),
-        Editing::Section { reference } => (state.spec.section(reference).is_none(), ORPHANED_SECTION),
-    };
-    if !orphaned {
+}
+
+pub(crate) fn tell_of_orphan(state: &mut AppState, tx: &mut Tx) {
+    let (Some(explanation), Some(session)) = (state.orphaned_draft(), &state.editing) else { return };
+    if session.is_saving() {
         return;
     }
     if session.has_unsaved_text() {
         notify(state, tx, NoticeKind::Error, explanation);
+    } else {
+        edit(state, tx, EditEvent::Close);
     }
-    edit(state, tx, EditEvent::Close);
 }

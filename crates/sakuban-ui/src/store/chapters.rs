@@ -41,6 +41,10 @@ pub(crate) fn write_chapter(
     }
     let path = suggest_chapter_path(state, &title);
     let content = content.unwrap_or_else(|| new_chapter_content(&title));
+    write_new_file(state, path, content, then);
+}
+
+pub(crate) fn write_new_file(state: &mut AppState, path: String, content: String, then: impl FnOnce(&mut AppState, &mut Tx, SaveOutcome) + 'static) {
     let request = Request::WriteFile { path: path.clone(), content, base_hash: None };
     state.call(request, move |state, tx, result| {
         let outcome = match result {

@@ -209,27 +209,128 @@ fn settling_saves_and_closes_and_says_whether_the_editor_is_closed() {
     assert!(!settles(&mut desk) && desk.state.editing_ref() == Some(RUNS));
 }
 
+const WITHOUT_RUNS: &str = "# Engine <!-- section:id=\"engine\" -->\n\nIntro.\n\n## Agents <!-- section:id=\"agents\" -->\n\nCLIs.";
+const SECTION_GONE: &str =
+    "The section you were editing is no longer in the file. What you wrote is still in the editor: copy it, save it as a new chapter, or discard it.";
+const CHAPTER_GONE: &str =
+    "The chapter you were editing is no longer in the folder. What you wrote is still in the editor: copy it, save it as a chapter again, or discard it.";
+const FIRST_CARD_LATE: &str = "A chapter appeared in the folder while you were writing the first one. What you wrote is still in the editor: copy it, save it as another chapter, or discard it.";
+
+type Loss = fn(&mut Desk);
+
+const LOSSES: [(Loss, bool); 6] = [
+    (|desk| desk.fake.remove("01-engine.md"), true),
+    (|desk| desk.act(|state, tx| store::delete_chapter(state, tx, "01-engine")), true),
+    (
+        |desk| {
+            desk.fake.remove_unseen("01-engine.md");
+            send(desk, EditEvent::Save);
+        },
+        true,
+    ),
+    (|desk| desk.fake.change("01-engine.md", WITHOUT_RUNS), false),
+    (|desk| desk.act(|state, tx| store::remove_section(state, tx, RUNS)), false),
+    (
+        |desk| {
+            desk.fake.change_unseen("01-engine.md", WITHOUT_RUNS);
+            send(desk, EditEvent::Save);
+        },
+        false,
+    ),
+];
+
+fn still_there(desk: &Desk, text: &str) {
+    assert_eq!((draft(desk).1, desk.state.draft.body.text.as_str()), (text, text));
+}
+
 #[test]
-fn an_editor_whose_section_or_chapter_goes_is_closed_and_the_loss_is_said() {
-    const SECTION: &str = "The section you were editing is no longer in the file, so what you typed was not saved.";
-    const CHAPTER: &str = "The chapter you were editing is no longer in the folder, so what you typed was not saved.";
+fn what_was_typed_stays_when_its_section_or_chapter_goes_until_the_author_discards_it() {
+    for (lose, whole_chapter) in LOSSES {
+        for raw in [false, true] {
+            if raw && !whole_chapter {
+                continue;
+            }
+            let mut desk = desk();
+            let text = if raw { RAW } else { "Text for a section about to go." };
+            if raw {
+                desk.act(|state, tx| store::open_raw_chapter(state, tx, Some("01-engine")))
+            } else {
+                start(&mut desk, RUNS)
+            }
+            write(&mut desk, text);
+            lose(&mut desk);
+            desk.settle();
+            still_there(&desk, text);
+            assert_eq!(desk.said(), [if raw { CHAPTER_GONE } else { SECTION_GONE }]);
+
+            let before = desk.fake.writes().len();
+            for (go, _) in WAYS {
+                go(&mut desk);
+                still_there(&desk, text);
+            }
+            desk.fake.change("02-other.md", "# Else\n\nChanged.");
+            desk.settle();
+            write(&mut desk, &format!("{text} More."));
+            send(&mut desk, EditEvent::Save);
+            still_there(&desk, &format!("{text} More."));
+            assert!(refusal(&desk).is_some());
+            assert_eq!((desk.fake.writes().len(), desk.said().len()), (before, 1));
+            send(&mut desk, EditEvent::Escape);
+            send(&mut desk, EditEvent::Escape);
+            assert!(desk.state.editing.is_none());
+        }
+    }
+}
+
+#[test]
+fn a_draft_that_lost_its_place_can_be_saved_as_a_chapter() {
+    for raw in [false, true] {
+        let mut desk = desk();
+        if raw {
+            desk.act(|state, tx| store::open_raw_chapter(state, tx, Some("01-engine")))
+        } else {
+            start(&mut desk, RUNS)
+        }
+        let text = if raw { RAW } else { "A run has a branch." };
+        write(&mut desk, text);
+        desk.act(store::save_as_chapter);
+        assert!(desk.state.editing.is_some() && desk.fake.writes().is_empty(), "a draft that has its place was saved elsewhere");
+        desk.fake.remove("01-engine.md");
+        desk.settle();
+        desk.fake.fail_next_write("The disk is full");
+        desk.act(store::save_as_chapter);
+        still_there(&desk, text);
+        assert_eq!(refusal(&desk), Some("The disk is full"));
+        desk.act(store::save_as_chapter);
+        assert!(desk.state.editing.is_none());
+        let (path, text, first) =
+            if raw { ("01-engine.md", RAW.to_owned(), "01-engine#engine") } else { ("03-runs.md", format!("# Runs\n\n{text}\n"), "03-runs#runs") };
+        assert_eq!((desk.fake.on_disk(path), desk.state.selected.as_deref()), (Some(text), Some(first)));
+    }
+}
+
+#[test]
+fn an_editor_nothing_was_typed_in_closes_quietly_when_its_text_goes() {
+    for (lose, _) in LOSSES {
+        let mut desk = desk();
+        start(&mut desk, RUNS);
+        lose(&mut desk);
+        desk.settle();
+        assert!(desk.state.editing.is_none() && desk.said().is_empty());
+    }
+}
+
+#[test]
+fn text_whose_chapter_comes_back_is_saved_where_it_belongs() {
     let mut desk = desk();
     start(&mut desk, RUNS);
-    write(&mut desk, "Text for a section about to go.");
-    desk.act(|state, tx| store::remove_section(state, tx, RUNS));
-    assert_eq!((desk.state.editing.is_none(), desk.said()), (true, vec![SECTION]));
-
-    let mut desk = self::desk();
-    desk.act(|state, tx| store::open_raw_chapter(state, tx, Some("01-engine")));
-    write(&mut desk, RAW);
-    desk.act(|state, tx| store::delete_chapter(state, tx, "01-engine"));
-    assert_eq!((desk.state.editing.is_none(), desk.said()), (true, vec![CHAPTER]));
-
-    let mut desk = self::desk();
-    start(&mut desk, RUNS);
+    write(&mut desk, "Kept through it all.");
     desk.fake.remove("01-engine.md");
     desk.settle();
-    assert!(desk.state.editing.is_none() && desk.said().is_empty());
+    desk.fake.change("01-engine.md", ENGINE);
+    desk.settle();
+    send(&mut desk, EditEvent::Save);
+    assert!(desk.state.editing.is_none() && desk.fake.on_disk("01-engine.md").unwrap().contains("Kept through it all."));
 }
 
 #[test]
@@ -269,13 +370,20 @@ fn the_first_card_becomes_the_first_chapter() {
 }
 
 #[test]
-fn the_first_card_gives_way_to_a_chapter_that_appears_and_says_so() {
+fn a_first_card_overtaken_by_a_chapter_is_kept_and_saved_as_another_one() {
     let mut desk = Desk::with(&[]);
     desk.act(store::open_first_card);
     name(&mut desk, "Bookmark shelf");
     desk.act(|state, tx| store::create_chapter(state, tx, "Written elsewhere", None, |_, _, made| assert!(made)));
-    assert_eq!((desk.state.editing.is_none(), desk.state.selected.as_deref()), (true, Some("00-written-elsewhere#written-elsewhere")));
-    assert_eq!(desk.said(), ["A chapter appeared in the folder while you were writing the first one, so what you typed was not saved."]);
+    assert_eq!((draft(&desk).0, desk.said()), ("Bookmark shelf", vec![FIRST_CARD_LATE]));
+    send(&mut desk, EditEvent::Save);
+    assert_eq!(desk.fake.on_disk("01-bookmark-shelf.md").as_deref(), Some("# Bookmark shelf\n"));
+    assert!(desk.state.editing.is_none());
+
+    let mut desk = Desk::with(&[]);
+    desk.act(store::open_first_card);
+    desk.act(|state, tx| store::create_chapter(state, tx, "Written elsewhere", None, |_, _, made| assert!(made)));
+    assert!(desk.state.editing.is_none() && desk.said().is_empty());
 }
 
 #[test]

@@ -1,3 +1,4 @@
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -6,12 +7,13 @@ use sakuban_core::Leftovers;
 use super::checkout::folder_in;
 use super::guarded::Git;
 use super::store::plain;
-use super::work::TempDir;
+use super::work::{TempDir, real};
 use crate::git::{SAKUBAN_COMMIT_CONFIG, commit_identity_env};
 use crate::{Fallible, failed};
 
 const CHANGED: [&str; 5] = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"];
 pub(crate) const OTHERS: [&str; 4] = ["ls-files", "--others", "--exclude-standard", "-z"];
+const ARRIVALS: [&str; 6] = ["checkout: ", "clone: ", "reset: ", "branch: ", "fetch", "initial pull"];
 const LINK: &str = "160000 ";
 const NAMED: usize = 5;
 const KEPT_NAMES: usize = 50;
@@ -48,10 +50,6 @@ pub(crate) fn named(files: &[String]) -> String {
     }
 }
 
-pub(crate) fn repositories_in(git: &Git) -> Fallible<Vec<String>> {
-    listed_in(git).map(|listed| listed.repositories)
-}
-
 fn is_folder(place: &Path) -> bool {
     place.symlink_metadata().is_ok_and(|info| info.is_dir())
 }
@@ -66,13 +64,16 @@ pub(crate) struct Listed {
     pub repositories: Vec<String>,
     pub former: Vec<String>,
     pub hidden: Vec<String>,
+    pub around_files: Vec<String>,
 }
 
 pub(crate) fn listed_in(git: &Git) -> Fallible<Listed> {
     let mut found = Listed::default();
     let listed = git.ok(&["ls-files", "--stage", "-v", "-z"])?;
+    let mut folders = BTreeSet::new();
     for (about, path) in listed.split('\0').filter_map(|entry| entry.split_once('\t')) {
         let place = git.folder().join(path);
+        folders.extend(Path::new(path).ancestors().skip(1).filter_map(Path::to_str).filter(|folder| !folder.is_empty()));
         let is_link = about.get(2..).is_some_and(|about| about.starts_with(LINK));
         let is_hidden = about.starts_with(|tag: char| tag == 'S' || tag.is_ascii_lowercase());
         if is_link && is_repository(git.folder(), path) {
@@ -83,6 +84,7 @@ pub(crate) fn listed_in(git: &Git) -> Fallible<Listed> {
             found.hidden.push(path.to_owned());
         }
     }
+    found.around_files = folders.into_iter().filter(|folder| is_repository(git.folder(), folder)).map(str::to_owned).collect();
     Ok(found)
 }
 
@@ -123,9 +125,51 @@ pub(crate) fn repository_at(git: &Git, path: &str) -> Fallible<Git> {
     Git::of_an_agent(&folder_in(git.folder(), path)?)
 }
 
-fn is_saved(repository: &Git) -> Fallible<bool> {
-    let only_here = repository.ok(&["rev-list", "-1", "--all", "--not", "--remotes"])?;
-    Ok(only_here.is_empty() && unsaved_in(repository)?.is_empty())
+fn is_arrival(how: &str) -> bool {
+    let is_fast_forward = how.starts_with("merge ") || how.starts_with("pull");
+    ARRIVALS.iter().any(|arrival| how.starts_with(arrival)) || (is_fast_forward && how.ends_with(": Fast-forward"))
+}
+
+fn has_commits_made_here(git: &Git) -> Fallible<bool> {
+    let unpushed = git.ok(&["rev-list", "--all", "--not", "--remotes"])?;
+    if unpushed.is_empty() {
+        return Ok(false);
+    }
+    let moves = git.ok(&["log", "--walk-reflogs", "--all", "--format=%H %gD %gs"])?;
+    let moves = moves.lines().filter_map(|line| line.split_once(' ').and_then(|(commit, rest)| rest.split_once(' ').map(|(name, how)| (commit, name, how))));
+    let moves = moves.collect::<Vec<_>>();
+    let is_stashed = moves.iter().any(|(_, name, _)| name.starts_with("refs/stash@"));
+    let made = moves.iter().filter(|(_, _, how)| !is_arrival(how)).map(|(commit, ..)| *commit).collect::<HashSet<_>>();
+    Ok(moves.is_empty() || is_stashed || unpushed.lines().any(|commit| made.contains(commit)))
+}
+
+fn has_commits_only_here(outer: &Git, own: &Git) -> Fallible<bool> {
+    let common = real(&own.folder().join(own.ok(&["rev-parse", "--git-common-dir"])?));
+    let goes_too = [own.folder().to_path_buf(), modules_of(outer)?].iter().any(|folder| common.starts_with(real(folder)));
+    if goes_too { has_commits_made_here(own) } else { Ok(!own.ok(&["rev-list", "-1", "HEAD", "--not", "--glob=refs/*"])?.is_empty()) }
+}
+
+fn modules_of(git: &Git) -> Fallible<PathBuf> {
+    Ok(PathBuf::from(git.ok(&["rev-parse", "--absolute-git-dir"])?).join("modules"))
+}
+
+fn stored_below(folder: &Path, name: &str, found: &mut Vec<(String, PathBuf)>) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten().filter(|entry| is_folder(&entry.path())) {
+        let (path, name) = (entry.path(), format!("{name}{}", entry.file_name().to_string_lossy()));
+        if path.join("HEAD").exists() && path.join("objects").exists() {
+            stored_below(&path.join("modules"), &format!("{name}/"), found);
+            found.push((name, path));
+        } else {
+            stored_below(&path, &format!("{name}/"), found);
+        }
+    }
+}
+
+pub(crate) fn submodules_with_work(git: &Git) -> Fallible<Vec<String>> {
+    let mut stored = Vec::new();
+    stored_below(&modules_of(git)?, "", &mut stored);
+    let has_work = |folder: &Path| Git::stored_by_an_agent(folder).and_then(|own| has_commits_made_here(&own)).unwrap_or(true);
+    Ok(stored.into_iter().filter(|(_, folder)| has_work(folder)).map(|(name, _)| name).collect())
 }
 
 pub(crate) fn changed_in(git: &Git) -> Fallible<Vec<String>> {
@@ -137,13 +181,21 @@ pub(crate) fn changed_in(git: &Git) -> Fallible<Vec<String>> {
 }
 
 pub(crate) fn unsaved_in(git: &Git) -> Fallible<Vec<String>> {
+    let listed = listed_in(git)?;
+    let has_work = |path: &String| repository_at(git, path).and_then(|own| has_commits_only_here(git, &own)).unwrap_or(true);
+    let inside = listed.repositories.into_iter().filter(|path| is_only_here(git, path)).chain(listed.around_files.into_iter().filter(has_work));
     let mut files = changed_in(git)?;
-    files.extend(repositories_in(git)?.into_iter().filter(|path| !files.contains(path)).filter(|path| is_only_here(git, path)).collect::<Vec<_>>());
+    for path in inside.chain(submodules_with_work(git)?) {
+        if !files.contains(&path) {
+            files.push(path);
+        }
+    }
     Ok(files)
 }
 
-pub(crate) fn is_only_here(git: &Git, repository: &str) -> bool {
-    !repository_at(git, repository).and_then(|repository| is_saved(&repository)).unwrap_or(false)
+pub(crate) fn is_only_here(git: &Git, path: &str) -> bool {
+    let is_saved = |own: Git| Ok(!has_commits_only_here(git, &own)? && unsaved_in(&own)?.is_empty());
+    !repository_at(git, path).and_then(is_saved).unwrap_or(false)
 }
 
 pub(crate) fn add_all(git: &Git) -> Fallible<()> {
@@ -186,7 +238,10 @@ pub(crate) fn why_not_taken(git: &Git, files: &[String], said: Option<String>) -
     let is_below = |path: &String, folder: &String| path.strip_prefix(folder.as_str()).is_some_and(|rest| rest.starts_with('/'));
     let mut submodules = submodules_of(git).unwrap_or_default();
     submodules.retain(|folder| !is_repository(git.folder(), folder) && files.iter().any(|path| is_below(path, folder)));
-    let has_others = files.iter().any(|path| !is_repository(git.folder(), path) && !submodules.iter().any(|folder| is_below(path, folder)));
+    let mut stored = submodules_with_work(git).unwrap_or_default();
+    stored.retain(|name| files.contains(name) && !is_repository(git.folder(), name));
+    let is_told = |path: &String| is_repository(git.folder(), path) || stored.contains(path) || submodules.iter().any(|folder| is_below(path, folder));
+    let has_others = !files.iter().all(is_told);
     let first_line = said.as_deref().and_then(|said| said.lines().next()).map(|line| line.trim_end_matches('.').to_owned());
     let others = has_others.then(|| first_line.unwrap_or_else(|| "they were changed again meanwhile".into()));
     let reasons = [
@@ -196,6 +251,11 @@ pub(crate) fn why_not_taken(git: &Git, files: &[String], said: Option<String>) -
             &submodules,
             "is a submodule that is not checked out, so its folder cannot hold files of this repository",
             "are submodules that are not checked out, so their folders cannot hold files of this repository",
+        ),
+        the_ones(
+            &stored,
+            "is a submodule with commits that are on no remote, and `git submodule update --init` checks it out again",
+            "are submodules with commits that are on no remote, and `git submodule update --init` checks them out again",
         ),
     ];
     reasons.into_iter().flatten().collect::<Vec<_>>().join("; ")

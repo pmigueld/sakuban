@@ -6,14 +6,14 @@ use sakuban_core::Run;
 use sakuban_core::text::{compare_utf16, trim};
 
 use super::branch_of;
-use crate::git::{GitOptions, RepoPaths, git, git_ok, repo_info_uncached, with_repo_lock};
+use crate::git::{GitOptions, GitOutput, RepoPaths, git, git_ok, repo_info_uncached, with_repo_lock};
 use crate::runs::{Git, checked_out_at};
 use crate::{Fallible, failed};
 
 pub(super) const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
 const QUIET: [&str; 4] = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 const SHOWN: usize = 5;
-const DRIVER_SETTINGS: &str = r"^filter\..*\.(smudge|clean|process|required)$";
+pub(crate) const DRIVERS: [&str; 5] = ["config", "--includes", "-z", "--get-regexp", r"^filter\..*\.(smudge|clean|process|required)$"];
 
 #[derive(Clone, Copy)]
 pub enum Landing<'a> {
@@ -27,7 +27,10 @@ fn driver_name(key: &str) -> Option<&str> {
 }
 
 pub fn checkout_guards(cwd: &Path) -> Fallible<Vec<String>> {
-    let listed = git(cwd, &["config", "--includes", "-z", "--get-regexp", DRIVER_SETTINGS], &GitOptions::default())?;
+    guards_against(&git(cwd, &DRIVERS, &GitOptions::default())?)
+}
+
+pub(crate) fn guards_against(listed: &GitOutput) -> Fallible<Vec<String>> {
     let (said, none_set) = (listed.text(), listed.code == 1 && listed.stdout.is_empty());
     if !listed.success() && !none_set {
         let detail = trim(&listed.stderr);

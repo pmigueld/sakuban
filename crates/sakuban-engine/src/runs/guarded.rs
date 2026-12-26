@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::Fallible;
 use crate::git::{GitOptions, GitOutput, git, git_ok_with, git_retry};
-use crate::places::checkout_guards;
+use crate::places::{DRIVERS, guards_against};
 
 const ALWAYS: [&str; 8] = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", "-c", "diff.submodule=short"];
 const LOOKS_INTO_OTHERS: [&str; 4] = ["status", "diff", "diff-files", "diff-index"];
@@ -26,8 +26,15 @@ impl Git {
 
     pub fn of_an_agent(folder: &Path) -> Fallible<Self> {
         let above = folder.parent().unwrap_or(folder).to_string_lossy();
-        let git = Self::of_nobody_yet(folder).with("GIT_WORK_TREE", folder.to_string_lossy()).with("GIT_CEILING_DIRECTORIES", above);
-        Ok(Self { guards: checkout_guards(folder)?, ..git })
+        Self::of_nobody_yet(folder).with("GIT_WORK_TREE", folder.to_string_lossy()).with("GIT_CEILING_DIRECTORIES", above).without_drivers()
+    }
+
+    pub fn stored_by_an_agent(folder: &Path) -> Fallible<Self> {
+        Self::of_nobody_yet(folder).with("GIT_WORK_TREE", folder.to_string_lossy()).with("GIT_DIR", folder.to_string_lossy()).without_drivers()
+    }
+
+    fn without_drivers(self) -> Fallible<Self> {
+        Ok(Self { guards: guards_against(&self.run(&DRIVERS)?)?, ..self })
     }
 
     pub fn in_worktree(folder: &Path, registered: &Path) -> Self {

@@ -7,7 +7,7 @@ use sakuban_core::ApiError;
 use super::checkout::folder_in;
 use super::guarded::Git;
 use super::store::plain;
-use super::unsaved::{Listed, OTHERS, add_all, index_of, is_only_here, listed_in, named, repository_at, status_of, why_not_taken};
+use super::unsaved::{Listed, OTHERS, add_all, index_of, is_only_here, listed_in, named, repository_at, status_of, submodules_with_work, why_not_taken};
 use super::work::TempDir;
 use crate::git::commit_identity_env;
 use crate::{Fallible, failed};
@@ -57,7 +57,7 @@ impl Back<'_> {
     fn is_all_in_commits(&self, path: &str) -> Fallible<bool> {
         let own = repository_at(self.git, path)?;
         let is_plain = own.ok(&WHOLE)?.is_empty() && own.commit("refs/stash")?.is_none();
-        Ok(is_plain && listed_in(&own)? == Listed::default())
+        Ok(is_plain && listed_in(&own)? == Listed::default() && submodules_with_work(&own)?.is_empty())
     }
 
     fn missed(&self, aside: &Git, new: &[String]) -> Fallible<Vec<String>> {

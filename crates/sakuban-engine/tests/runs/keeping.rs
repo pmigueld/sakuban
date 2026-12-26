@@ -203,3 +203,66 @@ fn a_place_that_still_holds_the_only_copy_of_the_work_is_not_removed() {
     assert!(runs.remove_worktree(&run.id).unwrap().worktree_removed);
     assert_eq!(places.calls("remove"), [places::place_of(&run)]);
 }
+
+const UPDATE: &str = "git -c protocol.file.allow=always submodule --quiet update --init";
+const COMMIT: &str = "git add -A; git -c user.name=C -c user.email=c@example.com commit -q -m mine";
+
+#[test]
+fn what_came_from_a_remote_is_never_the_only_copy() {
+    for library in [
+        UPDATE.to_owned(),
+        format!("{UPDATE} --depth 1"),
+        format!("{UPDATE}; git submodule --quiet deinit -f --all"),
+        format!("{UPDATE} --depth 1; rm -rf lib"),
+    ] {
+        let (_bench, runs, run) = beside_a_library(&format!("{library}; echo work > work.txt"));
+        assert_eq!(run.leftovers, None, "{library}");
+        if library.ends_with("--depth 1") {
+            git(tree(&run), &["submodule", "--quiet", "deinit", "-f", "--all"]);
+        }
+        assert!(runs.remove_worktree(&run.id).unwrap().worktree_removed, "{library}");
+        assert!(!tree(&run).exists());
+        runs.delete_run(&run.id).unwrap();
+    }
+    let up = "mkdir ../../../log/up; (cd ../../../log/up; git init -q; git config user.name U; git config user.email u@example.com; git commit -q --allow-empty -m one; \
+              git checkout -q --detach; git commit -q --allow-empty -m release; git tag v1; git checkout -q -); git clone -q ../../../log/up reference 2>/dev/null";
+    for then in ["true", "git -C reference checkout -q v1", "git -C reference checkout -q -b mine v1", "git -C reference reset -q --hard v1"] {
+        let (_bench, runs, run) = after(&format!("{up}; {then}; echo work > work.txt"));
+        assert_eq!(run.leftovers, None, "{then}");
+        assert!(runs.remove_worktree(&run.id).unwrap().worktree_removed, "{then}");
+    }
+}
+
+#[test]
+fn what_was_committed_in_a_repository_inside_holds_the_removal_up_wherever_it_is() {
+    let clone = "git init -q --bare ../../../log/there.git; git clone -q ../../../log/there.git own 2>/dev/null; cd own; echo x > x.txt";
+    for how in [
+        format!("{clone}; {COMMIT}; git push -q origin HEAD; git checkout -q --detach; echo y > y.txt; {COMMIT}; git tag v2; git checkout -q -"),
+        format!("{clone}; {COMMIT}; git push -q origin HEAD; echo y > x.txt; git -c user.name=C -c user.email=c@example.com stash -q"),
+        format!("mkdir own; cd own; git init -q; git config core.logAllRefUpdates false; echo x > x.txt; {COMMIT}"),
+        format!("mkdir -p own; echo x > own/x.txt; {COMMIT}; cd own; git init -q; {COMMIT}"),
+        format!("git worktree add -q --detach own; cd own; echo x > x.txt; {COMMIT}"),
+    ] {
+        let (_bench, runs, run) = after(&how);
+        assert!(left(&run).0.contains(&"own") && left(&run).1.contains("repository of its own"), "{how}: {:?}", run.leftovers);
+        assert!(refusal(runs.remove_worktree(&run.id)).contains("own"), "{how}");
+        assert!(tree(&run).join("own/.git").exists());
+    }
+    let (_bench, runs, run) = beside_a_library(&format!("{UPDATE}; (cd lib; echo mine > lib.txt; {COMMIT}); git submodule --quiet deinit -f --all"));
+    let (files, why) = left(&run);
+    assert!(files == ["lib"] && why.contains("submodule") && why.contains("on no remote"), "{files:?} {why}");
+    let told = refusal(runs.remove_worktree(&run.id));
+    assert!(told.contains("lib") && told.contains("git submodule update --init"), "{told}");
+}
+
+#[test]
+fn a_worktree_of_the_same_repository_inside_goes_when_its_branch_has_everything() {
+    let (bench, runs, run) =
+        after(&format!("git worktree add -q .helper -b helper; (cd .helper; echo x > x.txt; {COMMIT}); echo .helper >> .gitignore; git init -q src"));
+    assert_eq!(run.leftovers, None);
+    assert!(runs.remove_worktree(&run.id).unwrap().worktree_removed);
+    assert_eq!(bench.git(&["show", "helper:x.txt"]), "x");
+    let (_bench, runs, run) = after("git worktree add -q helper -b helper");
+    assert_eq!(run.leftovers, None);
+    assert!(runs.remove_worktree(&run.id).unwrap().worktree_removed);
+}

@@ -8,7 +8,7 @@ use super::guarded::Git;
 use super::origin::Origin;
 use super::store::plain;
 use super::undone::{Back, Undone};
-use super::unsaved::{Kept, Left, named, repositories_in, save, unsaved_in};
+use super::unsaved::{Kept, Left, named, save, unsaved_in};
 use super::work::{checked_out_at, real};
 use crate::git::{RepoPaths, answer, git_is_missing, with_repo_lock};
 use crate::{Fallible, failed};
@@ -264,10 +264,7 @@ impl<'a> Checkout<'a> {
             }
             (There::Own(seen), Some(repo)) => {
                 self.require_removable(&seen.head)?;
-                let own = self.git_of(&seen);
-                self.require_saved(&own, loss)?;
-                let is_gits_to_refuse = loss == Loss::Refused && repositories_in(&own)?.is_empty();
-                let remove = remove.into_iter().filter(|arg| !(is_gits_to_refuse && *arg == "--force")).collect::<Vec<_>>();
+                self.require_saved(&self.git_of(&seen), loss)?;
                 match author(repo).run(&remove)? {
                     done if done.success() || seen.registered.exists() => answer(&remove, &done).map(drop),
                     _ => self.remove_folder(),

@@ -18,6 +18,7 @@ use crate::isolation::forget_isolation_readiness;
 use crate::{Fallible, failed};
 
 pub use hosts::{deny_rules, host_of, remote_hosts};
+pub(crate) use landing::{DRIVERS, guards_against};
 pub use landing::{Landing, checkout_guards, land_result};
 
 const COMMIT_INSIDE: &str = r#"set -e

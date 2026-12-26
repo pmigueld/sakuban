@@ -22,7 +22,7 @@ pub enum Job {
     Look,
     Open(Option<Folder>),
     Import(Opening, Read),
-    Export,
+    Export(Opening),
 }
 
 pub struct Page {
@@ -31,6 +31,7 @@ pub struct Page {
     pub unsaved: Cell<bool>,
     pub folders: RefCell<Vec<Folder>>,
     pub opening: Cell<Opening>,
+    pub displayed: Cell<Opening>,
     standing: RefCell<HostReply>,
     document: RefCell<Option<String>>,
     unfinished: RefCell<Unfinished>,
@@ -47,6 +48,7 @@ impl Page {
             unsaved: Cell::new(false),
             folders: RefCell::default(),
             opening: Cell::default(),
+            displayed: Cell::default(),
             standing: RefCell::default(),
             document: RefCell::default(),
             unfinished: RefCell::default(),

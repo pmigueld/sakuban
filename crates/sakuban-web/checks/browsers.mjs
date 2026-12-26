@@ -138,6 +138,26 @@ const fill = (page, name, files) =>
     [name, files]
   );
 
+async function showsOneWhileAnotherIsOpen(context) {
+  const tab = await Tab.open(context, withAPickedFolder);
+  await tab.opened();
+  await fill(tab.page, 'one', { 'a.md': 'same' });
+  await fill(tab.page, 'two', { 'a.md': 'same' });
+  const pick = async (name) => {
+    const before = await tab.page.evaluate((name) => {
+      localStorage.setItem('picked', name);
+      return localStorage.getItem('sakuban_open_document');
+    }, name);
+    await tab.click('chooseFolder');
+    await tab.page.waitForFunction((before) => localStorage.getItem('sakuban_open_document') !== before, before);
+  };
+  await pick('one');
+  assert.equal((await tab.opened()).open, 'one');
+  const base = (await tab.files())['a.md'].hash;
+  await pick('two');
+  return { tab, base };
+}
+
 async function keepsADocument(context, prepare, where) {
   const tab = await Tab.open(context, prepare);
   const host = await tab.opened();
@@ -171,6 +191,48 @@ async function keepsADocument(context, prepare, where) {
 }
 
 const checks = {
+  async 'text of one folder is never recovered into another'({ context, engine }) {
+    if (engine !== 'chromium') return 'only Chromium has a folder chooser';
+    const { tab, base } = await showsOneWhileAnotherIsOpen(context);
+    const notes = await tab.page.evaluate((asked) => {
+      window.sakubanProbe(asked);
+      window.dispatchEvent(new PageTransitionEvent('pagehide'));
+      return Object.entries(localStorage).filter(([key]) => key.startsWith('sakuban_unfinished'));
+    }, JSON.stringify({ op: 'write', path: 'a.md', content: 'text of one', base }));
+    assert.deepEqual(notes, []);
+    const answer = await tab.until((message) => message.error, 'the refusal');
+    assert.equal(answer.error, 'refused');
+    await tab.load(() => tab.page.reload());
+    assert.equal((await tab.opened()).open, 'two');
+    assert.equal((await tab.files())['a.md'].content, 'same');
+    return tab;
+  },
+
+  async 'files and exports belong to the document on screen'({ context, engine }) {
+    if (engine !== 'chromium') return 'only Chromium has a folder chooser';
+    const { tab } = await showsOneWhileAnotherIsOpen(context);
+    const downloads = [];
+    tab.page.on('download', (download) => downloads.push(download.suggestedFilename()));
+    await tab.page.evaluate(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['dropped on one'], 'dropped.md', { type: 'text/markdown' }));
+      document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
+    });
+    const chooser = tab.page.waitForEvent('filechooser');
+    await tab.click('import');
+    await (await chooser).setFiles({ name: 'chosen.md', mimeType: 'text/markdown', buffer: Buffer.from('chosen on one') });
+    await tab.click('export');
+    for (const what of ['drop', 'import', 'export']) {
+      const said = await tab.until((message) => message.host && !message.host.open, `the answer to the ${what}`);
+      assert.match(said.host.problem ?? '', /Another document was opened/, what);
+    }
+    assert.deepEqual(Object.keys(await tab.files()), ['a.md']);
+    assert.deepEqual(downloads, []);
+    await tab.click('export');
+    await tab.page.waitForEvent('download');
+    return tab;
+  },
+
   async 'import on the welcome page uses the browser document'({ context, engine }) {
     if (engine !== 'chromium') return 'only Chromium has a folder chooser';
     const tab = await Tab.open(context, withAPickedFolder);

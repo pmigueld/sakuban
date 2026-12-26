@@ -368,7 +368,7 @@ fn a_drag_over_the_words_of_a_card_takes_the_words_and_leaves_the_cards_alone() 
     assert_eq!(window.chosen(), Some("01-one#beta"));
     assert!(super::canvas::near(window.across(), across));
     assert_eq!(*window.gesture(), sakuban_ui::columns::gesture::Gesture::Idle);
-    window.press_with(Key::Command('c'), rune::Mods { cmd: true, logo: true, ..rune::Mods::NONE });
+    window.press_with(Key::Command('c'), rune::Mods { cmd: true, ..rune::Mods::NONE });
     assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("Body of gamma."));
 
     let [x, y, _, height] = words(&window);

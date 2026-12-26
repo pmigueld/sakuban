@@ -372,6 +372,9 @@ impl Worker {
             _ if opening != self.page.opening.get() => (Err(ApiError::Refused(texts::ANOTHER_IS_OPEN.into())), None),
             Some(desk) => {
                 let answer = desk.answer(request).await;
+                if let Some(error) = desk.refresh_error.take() {
+                    self.page.trouble(format!("Saved, but could not refresh the chapter. {}", error.text()));
+                }
                 (answer.result, answer.event)
             }
             None => (Err(ApiError::Failed(texts::NOTHING_IS_OPEN.into())), None),
@@ -416,7 +419,7 @@ impl Worker {
     async fn open(&mut self, folder: Option<Folder>) {
         let opened = match &folder {
             Some(folder) => desk_over(folder).await,
-            None => Ok(Desk::new(Kept::in_this_browser(self.database.as_ref()).await, in_this_browser())),
+            None => Kept::in_this_browser(self.database.as_ref()).await.map(|storage| Desk::new(storage, in_this_browser())),
         };
         let mut desk = match opened {
             Ok(desk) => desk,
@@ -479,7 +482,17 @@ impl Worker {
             folders.retain(|known| known.id != folder.id);
             folders.insert(0, folder.clone());
             let kept = folders.len().min(RECENT_FOLDERS);
-            folders.split_off(kept)
+            let mut forgotten = folders.split_off(kept);
+            let drafts: Vec<_> = self.page.notes().iter().flat_map(|(_, data)| crate::leaving::from_store(data)).collect();
+            forgotten.retain(|folder| {
+                if drafts.iter().any(|draft| draft.document == folder.id) {
+                    folders.push(folder.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            forgotten
         };
         if let Some(database) = &self.database {
             database.keep_folder(&folder).await.ok();
@@ -490,7 +503,7 @@ impl Worker {
     }
 
     fn recent(&self) -> Vec<sakuban_ui::RecentFolder> {
-        let mut names: Vec<_> = self.page.folders.borrow().iter().map(|folder| (folder.id.clone(), folder.handle.name())).collect();
+        let mut names: Vec<_> = self.page.folders.borrow().iter().take(RECENT_FOLDERS).map(|folder| (folder.id.clone(), folder.handle.name())).collect();
         names.push((THIS_BROWSER.into(), texts::IN_THIS_BROWSER.into()));
         named_apart(names)
     }

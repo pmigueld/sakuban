@@ -34,6 +34,7 @@ pub struct Desk<S> {
     place: Place,
     cache: BTreeMap<String, Cached>,
     known: BTreeMap<String, String>,
+    pub refresh_error: Option<StorageError>,
 }
 
 #[derive(Debug)]
@@ -80,7 +81,7 @@ impl From<StorageError> for ApiError {
 
 impl<S: Storage> Desk<S> {
     pub fn new(storage: S, place: Place) -> Self {
-        Self { storage, place, cache: BTreeMap::new(), known: BTreeMap::new() }
+        Self { storage, place, cache: BTreeMap::new(), known: BTreeMap::new(), refresh_error: None }
     }
 
     pub fn carry_on(&mut self, before: Self) {
@@ -190,7 +191,14 @@ impl<S: Storage> Desk<S> {
             Err(StorageError::Changed) => return Err(ApiError::Conflict { file: self.read(&path).await? }),
             Err(error) => return Err(error.into()),
         }
-        self.read(&path).await?.ok_or_else(|| ApiError::Failed("The chapter could not be read back after writing".into()))
+        match self.read(&path).await {
+            Ok(Some(file)) => Ok(file),
+            result => {
+                self.cache.remove(&path);
+                self.refresh_error = Some(result.err().unwrap_or(StorageError::Gone));
+                Ok(SpecFile { path, content: Arc::from(content), hash: hash_text(content), mtime_ms: self.storage.now_ms() })
+            }
+        }
     }
 
     async fn rename(&mut self, from: &str, to: &str) -> ApiResult {
@@ -212,8 +220,7 @@ impl<S: Storage> Desk<S> {
                 match self.write(&path, &content, Some(&chapter.hash)).await {
                     Ok(written) if path == file.path => file = written,
                     Ok(written) => rewritten.push(written),
-                    Err(ApiError::Conflict { .. }) => skipped.push(path),
-                    Err(error) => return Err(error),
+                    Err(_) => skipped.push(path),
                 }
             }
         }

@@ -44,7 +44,7 @@ fn listed(paths: &str) -> impl Iterator<Item = &str> {
     paths.split('\0').filter(|path| !path.is_empty())
 }
 
-fn nothing_undone(why: &str) -> ApiError {
+pub(crate) fn nothing_undone(why: &str) -> ApiError {
     ApiError::Refused(format!("{}, so nothing was undone", why.lines().next().unwrap_or_default().trim_end_matches('.')))
 }
 

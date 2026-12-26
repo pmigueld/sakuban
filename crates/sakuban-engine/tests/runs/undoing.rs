@@ -97,6 +97,29 @@ fn what_the_author_saves_once_the_rest_is_kept_stays_and_is_not_called_undone() 
 }
 
 #[test]
+fn a_branch_that_moved_in_another_checkout_is_not_moved_back() {
+    let commit = "echo theirs > theirs.txt; git add -A; git commit -q -m Theirs";
+    let gone = format!("{commit}; git checkout -q --detach");
+    for (there, why) in [(commit, Some("is checked out in")), (gone.as_str(), Some("was moved to")), ("true", None)] {
+        let bench = Bench::scripts(json!({ "check": shell(&format!("echo x > junk.txt; {WAIT_FOR_GO}")) }));
+        let runs = bench.engine();
+        let run = runs.whole("ok");
+        wait_until("the check to run", || bench.log.join("ready").exists());
+        let (other, branch) = (bench.home.join("elsewhere"), run.branch.as_ref().unwrap());
+        bench.git(&["worktree", "add", "-q", "--force", other.to_str().unwrap(), branch]);
+        sh(&other, there);
+        let (at, is_dirty) = (bench.git(&["rev-parse", branch]), || git(&other, &["status", "--porcelain"]));
+        bench.allow("go");
+        let error = runs.settled(&run.id).check.unwrap().error;
+        assert_eq!((bench.git(&["rev-parse", branch]), is_dirty()), (at, String::new()), "{there}: {error:?}");
+        assert_eq!(tree(&run).join("junk.txt").exists(), why.is_some(), "{there}: {error:?}");
+        assert_eq!(error.is_some(), why.is_some(), "{error:?}");
+        assert!(why.is_none_or(|why| error.is_some_and(|error| error.contains(why) && error.contains("nothing was undone"))));
+        assert_eq!(set_aside(&bench).len(), usize::from(why.is_none()));
+    }
+}
+
+#[test]
 fn a_version_that_only_the_index_has_is_kept_before_the_check_is_undone() {
     for (script, more) in [("true", ""), ("echo x > junk.txt", "being written\n")] {
         let (bench, id, worktree) = died_during_a_check(script);

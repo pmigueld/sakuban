@@ -7,7 +7,7 @@ use sakuban_core::ApiError;
 use super::guarded::Git;
 use super::origin::Origin;
 use super::store::plain;
-use super::undone::{Back, Undone};
+use super::undone::{Back, Undone, nothing_undone};
 use super::unsaved::{Kept, Left, named, save, unsaved_in};
 use super::work::{checked_out_at, real};
 use crate::git::{RepoPaths, answer, git_is_missing, with_repo_lock};
@@ -304,23 +304,22 @@ impl<'a> Checkout<'a> {
         Err(mismatch(format!("the branch {} does not hold the commit the run ended with", self.origin.branch)))
     }
 
-    fn require_moved_only_here(&self, git: &Git, repo: &RepoPaths, from: &str) -> Fallible<()> {
-        self.require_not_elsewhere(repo)?;
-        let Some(tip) = self.tip(repo)?.filter(|tip| tip != from) else { return Ok(()) };
+    fn require_moved_only_here(&self, git: &Git, from: &str, tip: &str) -> Fallible<()> {
+        self.repo.map_or_else(|| Err(mismatch("the repository is missing")), |repo| self.require_not_elsewhere(repo))?;
         let been = git.run(&["log", "--walk-reflogs", "--format=%H", "HEAD"])?.text();
-        if been.lines().any(|commit| commit == tip) {
+        if tip == from || been.lines().any(|commit| commit == tip) {
             return Ok(());
         }
-        let short = tip.get(..8).unwrap_or(&tip);
-        Err(mismatch(format!("the branch {} was moved to {short} from somewhere else, so nothing was undone", self.origin.branch)))
+        let short = tip.get(..8).unwrap_or(tip);
+        Err(mismatch(format!("the branch {} was moved to {short} from somewhere else", self.origin.branch)))
     }
 
-    fn require_undoable(&self, git: &Git, head: &Head, from: &str) -> Fallible<()> {
-        let name = format!("{LOCAL}{}", self.origin.branch);
-        match (self.repo, &head.branch, &head.commit) {
-            (_, Some(branch), _) if *branch == self.origin.branch => Ok(()),
-            (Some(repo), None, Some(commit)) if git.holds(&["merge-base", "--is-ancestor", commit, &name])? => self.require_moved_only_here(git, repo, from),
-            _ => Err(mismatch(format!("{}, so nothing was undone there", self.astray(head)))),
+    fn require_undoable(&self, git: &Git, head: &Head, from: &str, tip: &str) -> Fallible<()> {
+        match (&head.branch, &head.commit) {
+            (Some(branch), _) if *branch == self.origin.branch && tip == from => Ok(()),
+            (Some(branch), _) if *branch == self.origin.branch => self.require_moved_only_here(git, from, tip),
+            (None, Some(commit)) if git.holds(&["merge-base", "--is-ancestor", commit, tip])? => self.require_moved_only_here(git, from, tip),
+            _ => Err(mismatch(self.astray(head))),
         }
     }
 
@@ -328,8 +327,10 @@ impl<'a> Checkout<'a> {
         self.under_lock(|| {
             let There::Own(seen) = self.look()? else { return Ok(Undone::default()) };
             let (git, head, branch) = (self.git_of(&seen), &seen.head, &self.origin.branch);
-            self.require_undoable(&git, head, from)?;
-            let tip = git.ok(&["rev-parse", "--verify", &format!("{LOCAL}{branch}^{{commit}}")])?;
+            let Some(tip) = git.commit(&format!("{LOCAL}{branch}^{{commit}}"))? else {
+                return Err(nothing_undone(&format!("the branch {branch} is not there any more")));
+            };
+            self.require_undoable(&git, head, from, &tip).map_err(|error| nothing_undone(&error.to_string()))?;
             let detached_at = head.commit.as_deref().filter(|_| head.branch.is_none());
             Back { git: &git, run, branch, from, tip: &tip }.put_back(detached_at, tell)
         })

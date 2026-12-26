@@ -6,4 +6,5 @@ mod page;
 mod raw;
 mod reveal;
 mod rows;
+mod speed;
 mod view;

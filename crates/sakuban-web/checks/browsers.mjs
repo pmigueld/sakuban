@@ -191,6 +191,22 @@ async function keepsADocument(context, prepare, where) {
 }
 
 const checks = {
+  async 'review reading mode blocks imports'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    await tab.probe('keep', { key:'sakuban_read_only', value:'true' });
+    await tab.page.evaluate(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['draft'], 'x.md'));
+      document.body.dispatchEvent(new DragEvent('drop', { dataTransfer:data, bubbles:true, cancelable:true }));
+    });
+    assert.match((await tab.said()).problem ?? '', /reading mode/i);
+    await tab.probe('import');
+    assert.match((await tab.said()).problem ?? '', /reading mode/i);
+    assert.deepEqual(await tab.files(), {});
+    return tab;
+  },
+
   async 'review private store unavailable'({ context }) {
     const tab = await Tab.open(context);
     await tab.opened();

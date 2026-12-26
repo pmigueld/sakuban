@@ -29,6 +29,7 @@ use js::{Permitted, Picker, Turn, has, object, settle, was_cancelled, window};
 use kept::Kept;
 use page::{Job, Page, THIS_BROWSER, listen, store, stored};
 
+const READING: &str = "Turn off reading mode to import files.";
 const LOOK_EVERY_MS: i32 = 4000;
 const TURN: &str = "sakuban";
 const RECENT_FOLDERS: usize = 8;
@@ -92,6 +93,7 @@ impl Backend for Browser {
             HostRequest::OpenRecent(id) => open_recent(&self.page, &id),
             HostRequest::OpenFolder(_) => self.page.trouble(texts::NO_FOLDERS_HERE),
             HostRequest::OpenLink(url) => open_link(&self.page, &url),
+            HostRequest::ImportFiles if self.page.read_only.get() => self.page.trouble(READING),
             HostRequest::ImportFiles => {
                 let page = Rc::clone(&self.page);
                 let opening = page.displayed.get();
@@ -101,7 +103,12 @@ impl Backend for Browser {
                 });
             }
             HostRequest::ExportFiles => self.page.jobs.push(Job::Export(self.page.displayed.get())),
-            HostRequest::StorePreference { key, value } => store(&key, &value),
+            HostRequest::StorePreference { key, value } => {
+                if key == sakuban_ui::store::preferences::READ_ONLY {
+                    self.page.read_only.set(value == "true");
+                }
+                store(&key, &value);
+            }
         }
     }
 
@@ -130,6 +137,7 @@ pub fn start() {
     sakuban_ui::app(backend, inbox)
         .on_quit(save_before_leaving)
         .on_frame_drawn(move |runtime| {
+            browser.page.read_only.set(runtime.state.read_only);
             browser.hold_unsaved_text(has_unsaved_text(&runtime.state));
             show_as_drawn();
         })
@@ -307,6 +315,9 @@ fn take_dropped_files(page: &Rc<Page>, event: web_sys::Event) {
     }
     event.prevent_default();
     event.stop_immediate_propagation();
+    if page.read_only.get() {
+        return page.trouble(READING);
+    }
     if let Some(target) = event.target() {
         let options = DragEventInit::new();
         options.set_bubbles(true);
@@ -512,11 +523,14 @@ impl Worker {
         if opening != self.page.opening.get() {
             return self.page.trouble(texts::ANOTHER_IS_OPEN);
         }
+        if self.page.read_only.get() {
+            return self.page.trouble(READING);
+        }
         if self.desk.is_none() && !read.imports.is_empty() {
             self.open(None).await;
         }
         let Some(desk) = &mut self.desk else { return self.page.trouble(texts::NOTHING_IS_OPEN) };
-        let (mut outcome, event) = desk.take_in(read.imports).await;
+        let (mut outcome, event) = desk.take_in_when(read.imports, || !self.page.read_only.get()).await;
         outcome.refused.extend(read.refused);
         self.publish(event);
         let (notice, problem) = texts::imported(&outcome);

@@ -135,9 +135,13 @@ impl<S: Storage> Desk<S> {
     }
 
     pub async fn take_in(&mut self, imports: Vec<Import>) -> (Imported, Option<ServerEvent>) {
+        self.take_in_when(imports, || true).await
+    }
+
+    pub(crate) async fn take_in_when(&mut self, imports: Vec<Import>, allowed: impl Fn() -> bool) -> (Imported, Option<ServerEvent>) {
         let mut outcome = Imported::default();
         for import in imports {
-            match self.take_in_one(&import).await {
+            match self.take_in_one(&import, &allowed).await {
                 Ok(Arrival::New(path)) => outcome.added.push(path),
                 Ok(Arrival::Renamed(path)) => outcome.renamed.push((import.name, path)),
                 Ok(Arrival::AlreadyHere) => outcome.already_here.push(import.name),
@@ -285,7 +289,7 @@ impl<S: Storage> Desk<S> {
         (!changed.is_empty() || !removed.is_empty()).then_some(ServerEvent::Files { changed, removed, git: None, runs: None })
     }
 
-    async fn take_in_one(&mut self, import: &Import) -> Result<Arrival, ApiError> {
+    async fn take_in_one(&mut self, import: &Import, allowed: &impl Fn() -> bool) -> Result<Arrival, ApiError> {
         let path = safe_spec_path(&import.name)?;
         let content = std::str::from_utf8(&import.bytes).map_err(|_| ApiError::Invalid("it is not text in UTF-8".into()))?;
         let mut candidate = path.clone();
@@ -297,7 +301,10 @@ impl<S: Storage> Desk<S> {
             number += 1;
             candidate = beside(&path, &number.to_string());
         }
-        self.write(&candidate, content, None).await?;
+        if !allowed() {
+            return Err(ApiError::Refused("Turn off reading mode to import files.".into()));
+        }
+        self.storage.write(&candidate, content, None).await?;
         Ok(if candidate == path { Arrival::New(path) } else { Arrival::Renamed(candidate) })
     }
 
@@ -308,7 +315,7 @@ impl<S: Storage> Desk<S> {
             Err(ApiError::Conflict { file: Some(present) }) if *present.content == *leftover.content => Ok(None),
             Err(ApiError::Conflict { .. }) => {
                 let import = Import { name: beside(&path, "unsaved"), bytes: leftover.content.clone().into_bytes() };
-                Ok(match self.take_in_one(&import).await? {
+                Ok(match self.take_in_one(&import, &|| true).await? {
                     Arrival::New(copy) | Arrival::Renamed(copy) => Some(PutBack::KeptAs { path, copy }),
                     Arrival::AlreadyHere => None,
                 })

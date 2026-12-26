@@ -1,9 +1,10 @@
 use std::path::Path;
 
-use sakuban_core::Leftovers;
+use sakuban_core::{ApiError, Leftovers};
 
 use super::checkout::folder_in;
 use super::diffs::resolve_commit;
+use super::work::{Checked, TempDir};
 use crate::Fallible;
 use crate::git::{GitOptions, SAKUBAN_COMMIT_CONFIG, commit_identity_env, git, git_ok, git_ok_with, git_retry};
 
@@ -50,9 +51,16 @@ pub(crate) fn borrowed(env: &[(String, String)]) -> Vec<(&str, Option<&str>)> {
 }
 
 pub(crate) fn repositories_in(folder: &Path) -> Fallible<Vec<String>> {
-    let listed = git_ok(folder, &["ls-files", "--stage", "-z"])?;
-    let links = listed.split('\0').filter(|entry| entry.starts_with(LINK)).filter_map(|entry| entry.split_once('\t'));
-    Ok(links.map(|(_, path)| path.to_owned()).filter(|path| is_repository(folder, path)).collect())
+    repositories_of(folder, &NOTHING)
+}
+
+fn repositories_of(folder: &Path, index: &GitOptions<'_>) -> Fallible<Vec<String>> {
+    let listed = git_ok_with(folder, &["ls-files", "--stage", "-z"], index)?;
+    Ok(links_in(&listed).filter(|path| is_repository(folder, path)).map(str::to_owned).collect())
+}
+
+fn links_in(listed: &str) -> impl Iterator<Item = &str> {
+    listed.split('\0').filter(|entry| entry.starts_with(LINK)).filter_map(|entry| entry.split_once('\t')).map(|(_, path)| path)
 }
 
 fn is_repository(folder: &Path, path: &str) -> bool {
@@ -67,13 +75,13 @@ fn is_saved(repository: &Path) -> Fallible<bool> {
 pub(crate) fn unsaved_in(worktree: &Path) -> Fallible<Vec<String>> {
     let changed = git_ok(worktree, &CHANGED)?;
     let mut files = changed.split('\0').filter_map(|entry| entry.get(3..)).map(str::to_owned).collect::<Vec<_>>();
-    for path in repositories_in(worktree)? {
-        let saved = folder_in(worktree, &path).and_then(|repository| is_saved(&repository));
-        if !files.contains(&path) && !saved.unwrap_or(false) {
-            files.push(path);
-        }
-    }
+    let own = repositories_in(worktree)?.into_iter().filter(|path| !files.contains(path) && is_only_here(worktree, path)).collect::<Vec<_>>();
+    files.extend(own);
     Ok(files)
+}
+
+fn is_only_here(worktree: &Path, repository: &str) -> bool {
+    !folder_in(worktree, repository).and_then(|repository| is_saved(&repository)).unwrap_or(false)
 }
 
 fn commit_all(worktree: &Path, message: &str) -> Fallible<()> {
@@ -115,4 +123,31 @@ pub(crate) fn save(worktree: &Path, message: &str) -> Fallible<Kept> {
     let files = unsaved_in(worktree)?;
     let left = (!files.is_empty()).then(|| Left { why: why_not_taken(worktree, &files, trouble), files });
     Ok(Kept { commit: head()?.filter(|after| before.as_ref() != Some(after)), left, elsewhere: None })
+}
+
+pub(crate) fn as_a_commit(worktree: &Path, own_index: &Path, (from, tip): (&str, &str), message: &str, checked: Checked) -> Fallible<String> {
+    let folder = TempDir::new("aside")?;
+    let index = folder.file("index");
+    let env = [("GIT_INDEX_FILE", Some(index.as_str()))];
+    let aside = GitOptions { input: None, env: &env };
+    if std::fs::copy(own_index, &index).is_err() {
+        git_ok_with(worktree, &["read-tree", tip], &aside)?;
+    }
+    let trouble = git_ok_with(worktree, &["add", "-A", "--ignore-errors"], &aside).err().map(|error| error.to_string());
+    let others = git_ok_with(worktree, &["ls-files", "--others", "--exclude-standard", "-z"], &aside)?;
+    let mut missed = others.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+    if checked == Checked::ToItsEnd {
+        missed.retain(|path| !is_repository(worktree, path));
+    } else {
+        let before = git_ok(worktree, &["ls-tree", "-r", "-z", from])?;
+        let stays = |path: &String| links_in(&before).any(|before| before == path);
+        missed.extend(repositories_of(worktree, &aside)?.into_iter().filter(|path| !stays(path) && is_only_here(worktree, path)));
+    }
+    if !missed.is_empty() {
+        let why = why_not_taken(worktree, &missed, trouble);
+        return Err(ApiError::Refused(format!("{} could not be kept, so nothing was undone: {why}", named(&missed))));
+    }
+    let tree = git_ok_with(worktree, &["write-tree"], &aside)?;
+    let identity = commit_identity_env(worktree)?;
+    git_ok_with(worktree, &["commit-tree", "--no-gpg-sign", "-p", tip, "-m", message, &tree], &GitOptions { input: None, env: &borrowed(&identity) })
 }

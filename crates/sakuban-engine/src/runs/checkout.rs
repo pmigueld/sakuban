@@ -7,8 +7,8 @@ use sakuban_core::ApiError;
 use super::diffs::resolve_commit;
 use super::origin::Origin;
 use super::store::plain;
-use super::unsaved::{Kept, Left, named, repositories_in, save, unsaved_in};
-use super::work::{checked_out_at, real};
+use super::unsaved::{Kept, Left, as_a_commit, named, repositories_in, save, unsaved_in};
+use super::work::{Checked, checked_out_at, real};
 use crate::git::{GitOptions, RepoPaths, answer, git, git_is_missing, git_ok, git_retry, with_repo_lock};
 use crate::{Fallible, failed};
 
@@ -33,6 +33,11 @@ struct Seen {
     common: PathBuf,
     registered: PathBuf,
     head: Head,
+}
+
+pub(crate) struct Aside {
+    pub name: String,
+    pub has_commits: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,12 +304,30 @@ impl<'a> Checkout<'a> {
         git_ok(path, &["symbolic-ref", "HEAD", &name]).map(drop)
     }
 
-    pub fn undo(&self, from: &str) -> Fallible<()> {
+    fn set_aside(&self, run: &str, registered: &Path, from: &str, checked: Checked) -> Fallible<Option<Aside>> {
+        let path = self.path();
+        let tip = git_ok(path, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+        let is_clean = git_ok(path, &["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty();
+        let has_commits = !git_ok(path, &["rev-list", "-1", &tip, "--not", from])?.is_empty();
+        if is_clean && !has_commits {
+            return Ok(None);
+        }
+        let message = format!("Sakuban: what was in the worktree of run {run} before its check was undone");
+        let commit = as_a_commit(path, &registered.join("index"), (from, &tip), &message, checked)?;
+        let name = format!("refs/sakuban/undone/{run}/{}", commit.get(..12).unwrap_or(&commit));
+        git_retry(path, &["update-ref", &name, &commit], &NOTHING)?;
+        Ok(Some(Aside { name, has_commits }))
+    }
+
+    pub fn undo(&self, run: &str, from: &str, checked: Checked, tell: impl FnOnce(Aside)) -> Fallible<()> {
         let path = self.path();
         self.under_lock(|| {
-            let There::Own(Seen { head, .. }) = self.look()? else { return Ok(()) };
+            let There::Own(Seen { head, registered, .. }) = self.look()? else { return Ok(()) };
             if head.branch.as_ref() != Some(&self.origin.branch) {
                 self.put_head_back(&head, from)?;
+            }
+            if let Some(aside) = self.set_aside(run, &registered, from, checked)? {
+                tell(aside);
             }
             git_retry(path, &["reset", "--hard", "--quiet", from], &NOTHING)?;
             git_retry(path, &["clean", "-d", "--force", "--force", "--quiet"], &NOTHING)?;

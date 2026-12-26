@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use sakuban_core::{Run, RunCommit, RunOutcome, ScriptResult, SpecFile, hash_text};
 
-use super::checkout::Checkout;
+use super::checkout::{Aside, Checkout};
 use super::clock;
 use super::desk::Link;
 use super::diffs::{diff_files, resolve_commit};
@@ -184,19 +184,20 @@ pub(crate) fn measure(link: &Link, run: &Run, summary: Option<String>) -> Fallib
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Checked {
-    AsNoted,
+    ToItsEnd,
+    CutShort,
     ByAnEarlierVersion,
 }
 
 fn undo(link: &Link, run: &Run, checked: Checked) -> Fallible<()> {
     let origin = match own(link, run) {
-        Err(_) if checked == Checked::AsNoted => return Ok(()),
+        Err(_) if checked != Checked::ByAnEarlierVersion => return Ok(()),
         origin => origin?,
     };
     let from = match (&origin.stage, checked) {
         (Stage::Checking { from }, _) => Some(from),
         (_, Checked::ByAnEarlierVersion) => origin.result.as_ref(),
-        (_, Checked::AsNoted) => None,
+        (_, Checked::ToItsEnd | Checked::CutShort) => None,
     };
     let Some(from) = from else { return Ok(()) };
     let repo = repository_paths(&link.ctx().root)?;
@@ -204,7 +205,16 @@ fn undo(link: &Link, run: &Run, checked: Checked) -> Fallible<()> {
     if checked == Checked::ByAnEarlierVersion {
         checkout.require_on_the_way(from)?;
     }
-    let undone = checkout.undo(from);
+    let undone = checkout.undo(&run.id, from, checked, |Aside { name, has_commits }| {
+        if has_commits {
+            link.say_error(
+                &run.id,
+                format!("Commits were made on the run’s branch since its check began. They are not part of its result, and are kept as {name}"),
+            );
+        } else {
+            link.say(&run.id, format!("What changed in the worktree since the check began was undone, and is kept as {name}"));
+        }
+    });
     let id = run.id.clone();
     link.ask(move |desk| desk.store.note(&id, |origin| origin.stage = Stage::Begun))?;
     undone

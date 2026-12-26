@@ -435,6 +435,11 @@ impl SpecWatcher {
         self.shared.ask(Mode::Open)
     }
 
+    #[doc(hidden)]
+    pub fn after_removal(&self, path: &str) {
+        held(&self.shared.book).known.insert(path.to_owned(), String::new());
+    }
+
     pub fn flush(&self) -> Fallible<WorkspaceContents> {
         self.shared.ask(Mode::Flush)
     }

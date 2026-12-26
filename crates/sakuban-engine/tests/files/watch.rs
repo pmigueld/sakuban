@@ -683,3 +683,12 @@ fn the_child_whose_git_cannot_be_run() {
     program(&Path::new(home).join("bin/git"), &format!("#!/bin/sh\nexec '{git}' \"$@\"\n"));
     wait_for("git to be asked again", || events.lock().unwrap().iter().any(|event| matches!(event, ServerEvent::Git { git: Some(_), .. })).then_some(()));
 }
+
+#[test]
+fn review_even_identical_recreation_supersedes_delete() {
+    let ws = Workspace::new();
+    let watcher = opened(&ws);
+    watcher.after_removal("01-intro.md");
+    watcher.flush().unwrap();
+    assert_eq!(files_event(&ws.take_events()), (vec!["01-intro.md"], vec![]));
+}

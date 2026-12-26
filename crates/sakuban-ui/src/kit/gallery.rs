@@ -36,7 +36,6 @@ pub(super) struct Gallery {
     role: String,
     on: bool,
     ticked: bool,
-    ratio: f32,
     searching: bool,
     sheet: bool,
     answer: &'static str,
@@ -65,7 +64,6 @@ impl Default for Gallery {
             role: "viewer".into(),
             on: false,
             ticked: true,
-            ratio: 0.36,
             searching: false,
             sheet: false,
             answer: "Nothing chosen yet",
@@ -135,7 +133,7 @@ pub(super) fn view(state: &AppState, look: &'static Look, gallery: &Gallery) -> 
         Page::Forms => forms(state, look, gallery),
         Page::Overlays => overlays(state, look, gallery),
         Page::Facts => facts(state, look),
-        Page::Structure => structure(state, look, gallery),
+        Page::Structure => structure(state, look),
         Page::Prose => prose(look, Prose::Card),
         Page::Document => prose(look, Prose::Document),
     };
@@ -445,7 +443,7 @@ fn copy_line(state: &AppState, look: &'static Look) -> El {
     ))
 }
 
-fn structure(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
+fn structure(state: &AppState, look: &'static Look) -> El {
     let line = |at: usize| text(format!("Line {at}")).font(look.text.ui).py(4.0).key(format!("line-{at}"));
     let side = col().w_full().h_full().padding(12.0).gap(8.0).children([
         collapsible(look, state, "outline", "Outline", true, vec![icon_button(look, "outline-add", &icons::PLUS, "Add a chapter").small().el()], || {
@@ -455,15 +453,13 @@ fn structure(state: &AppState, look: &'static Look, gallery: &Gallery) -> El {
         collapsible(look, state, "archive", "Archive", false, Vec::new(), || value(look, "Nothing is archived")),
     ]);
     let scrolled = scroll_area(look, "lines", col().w_full().px(12.0).children((1..=60).map(line)));
-    let split = Split { key: "halves", label: "Width of the outline", ratio: gallery.ratio, least: (160.0, 240.0) };
     page(vec![
         specimen(look, "Card", vec![card(look).padding(14.0).gap(6.0).child(text("A card").font(look.text.card_title)).child(value(look, "On the page"))]),
-        el().w_full().h(420.0).border(1.0, look.color.rule).child(kit_split(look, split, side, scrolled)),
+        el().w_full()
+            .h(420.0)
+            .border(1.0, look.color.rule)
+            .child(row().w_full().h_full().child(side.w_frac(0.36)).child(el().h_full().w_frac(0.64).child(scrolled))),
     ])
-}
-
-fn kit_split(look: &'static Look, halves: Split, first: El, second: El) -> El {
-    split(look, halves, first, second, |state, ratio, _| state.kit_ui.gallery().ratio = ratio)
 }
 
 const SAMPLE: &str = "\

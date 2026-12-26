@@ -7,6 +7,7 @@ pub mod doctor;
 pub mod host;
 pub mod linux;
 pub mod macos;
+pub mod notices;
 pub mod run;
 pub mod verify;
 pub mod web;

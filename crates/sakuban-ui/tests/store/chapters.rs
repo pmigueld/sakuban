@@ -20,6 +20,9 @@ fn a_new_chapter_takes_the_next_number_in_the_width_the_others_have() {
     assert_eq!(suggested(&[("00-a.md", "# A"), ("09-b.md", "# B")], "Ünder way!"), format!("10-{}.md", slugify("Ünder way!")));
     assert_eq!(suggested(&[("007-a.md", "# A"), ("more/99-b.md", "# B")], "Next"), "008-next.md");
     assert_eq!(suggested(&[("notes.md", "# Notes")], "Next"), "next.md");
+    assert_eq!(suggested(&[("18446744073709551615-a.md", "# A")], "Next"), "18446744073709551616-next.md");
+    assert_eq!(suggested(&[("99999999999999999999999-a.md", "# A"), ("7-b.md", "# B")], "Next"), "100000000000000000000000-next.md");
+    assert_eq!(suggested(&[("099-a.md", "# A"), ("9-b.md", "# B")], "Next"), "100-next.md");
 }
 
 #[test]

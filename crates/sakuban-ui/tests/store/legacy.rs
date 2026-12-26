@@ -96,3 +96,19 @@ fn a_document_is_offered_until_it_was_imported_or_dismissed() {
     assert_eq!(pending_legacy(&fake.with_preference(LEGACY_HANDLED_KEY, "yes")), None);
     assert_eq!(pending_legacy(&Fake::browser(&[])), None);
 }
+
+#[test]
+fn cards_are_read_from_a_list_too_and_in_the_order_a_browser_gives_them() {
+    let ids = |cards: &str| -> Vec<String> {
+        let document = parse_legacy(Some(&format!("{{\"cards\":{cards}}}"))).expect("a document with cards");
+        document.cards.into_iter().map(|card| card.id).collect()
+    };
+    let card = |id: &str| format!(r#"{{"id":"{id}","title":"{id}","body":"text"}}"#);
+    let list = |given: &[&str]| format!("[{}]", given.iter().map(|id| card(id)).collect::<Vec<_>>().join(","));
+    let keyed = |given: &[(&str, &str)]| format!("{{{}}}", given.iter().map(|(key, id)| format!("\"{key}\":{}", card(id))).collect::<Vec<_>>().join(","));
+    assert_eq!(ids(&list(&["1"])), ["1"]);
+    assert_eq!(ids(&list(&["b", "10", "a", "2"])), ["2", "10", "b", "a"]);
+    assert_eq!(ids(&keyed(&[("b", "b"), ("10", "10"), ("a", "a"), ("2", "2")])), ["2", "10", "b", "a"]);
+    assert_eq!(ids(&keyed(&[("z", "z"), ("5", "five"), ("1", "one")])), ["one", "five", "z"]);
+    assert_eq!(ids(&list(&["01", "4294967295", "4294967294", "-1", "0"])), ["0", "4294967294", "01", "4294967295", "-1"]);
+}

@@ -12,8 +12,8 @@ use sakuban_core::{
 use crate::backend::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Opening, Ticket};
 use crate::store::edit_queue::EditQueue;
 use crate::store::edit_session::{EditSession, Editing};
-use crate::store::glance::Glance;
 use crate::store::files::{ChapterMove, Renames};
+use crate::store::glance::Glance;
 use crate::store::history::EditHistory;
 use crate::store::pictures::{Pictures, follow_pictures, picture_arrived};
 use crate::store::session::Session;
@@ -363,41 +363,27 @@ impl AppState {
     }
 
     pub(crate) fn leave_workspace(&mut self) {
-        self.waiting.clear();
-        self.settling.clear();
-        self.moving.clear();
-        self.renamed.clear();
-        self.leaving = None;
-        self.pictures = Pictures::default();
-        self.edits = EditQueue::default();
-        self.history.clear();
-        self.editing = None;
-        self.draft = DraftFields::default();
-        self.info = None;
-        self.files.clear();
-        self.spec = Arc::default();
-        self.backlinks = Arc::default();
-        self.git = None;
-        self.runs.clear();
-        self.live_events.clear();
-        self.incoming = None;
-        self.incoming_decisions = Arc::default();
-        self.view = View::Document;
-        self.selected = None;
-        self.viewed = None;
-        self.open_run = None;
-        self.compare_ids.clear();
-        self.overlay = None;
-        self.kit_ui = kit::State::default();
-        self.contents_ui = contents::State::default();
-        self.columns_ui = columns::State::default();
-        self.document_ui = document::State::default();
-        self.margin_ui = margin::State::default();
-        self.compare_ui = compare::State::default();
-        self.incoming_ui = incoming::State::default();
-        if self.capabilities.agents {
-            self.run_record = RunRecord::Pending;
-        }
+        let empty = Self::new(self.backend.clone(), self.inbox.clone());
+        let left = std::mem::replace(self, empty);
+        self.waker = left.waker;
+        self.connected = left.connected;
+        self.host = left.host;
+        self.layout = left.layout;
+        self.read_only = left.read_only;
+        self.contents_open = left.contents_open;
+        self.margin_open = left.margin_open;
+        self.theme = left.theme;
+        self.shell_ui = left.shell_ui;
+        self.notices = left.notices;
+        self.session = left.session;
+        self.addressed = left.addressed;
+        self.view_answered = left.view_answered;
+        self.runs_read = left.runs_read;
+        self.scroll_nonce = left.scroll_nonce;
+        self.next_notice = left.next_notice;
+        self.next_edit = left.next_edit;
+        self.next_ticket = left.next_ticket;
+        self.attempts = left.attempts;
     }
 
     pub fn editing_ref(&self) -> Option<&str> {

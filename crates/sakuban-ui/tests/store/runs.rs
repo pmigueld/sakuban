@@ -86,6 +86,9 @@ fn a_stopped_run_can_be_resumed_only_when_everything_it_needs_is_still_there() {
         Run { end_reason: Some(RunEndReason::SpawnFailed), ..stopped() },
         Run { started_at: None, ..stopped() },
         Run { session_id: None, ..stopped() },
+        Run { session_id: Some(String::new()), ..stopped() },
+        Run { started_at: Some(String::new()), ..stopped() },
+        Run { worktree_path: Some(String::new()), ..stopped() },
         Run { session_saved: Some(false), ..stopped() },
         Run { worktree_path: None, ..stopped() },
         Run { worktree_removed: true, ..stopped() },
@@ -192,4 +195,15 @@ fn a_run_is_stale_once_the_text_it_was_given_changed_and_orphaned_without_its_se
     desk.fake.change("01-engine.md", DOC);
     desk.settle();
     assert_eq!(desk.state.staleness(&mine), Staleness::Current);
+}
+
+#[test]
+fn a_total_too_large_to_count_harms_nothing() {
+    let huge = |cost: f64| {
+        let counts = TokenCounts { input_tokens: Some(u64::MAX), cost_usd: Some(cost), ..TokenCounts::default() };
+        Run { usage: RunUsage { counts, ..RunUsage::default() }, ..run("r") }
+    };
+    let total = sum_tokens(&all([huge(1e308), huge(1e308)]));
+    assert_eq!((total.input_tokens, total.cost_usd), (Some(u64::MAX), None));
+    assert_eq!(sum_tokens(&all([huge(f64::INFINITY)])).cost_usd, None);
 }

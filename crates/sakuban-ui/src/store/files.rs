@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use rune::Tx;
@@ -59,10 +59,10 @@ pub(crate) fn is_one_file(state: &mut AppState, tx: &mut Tx, key: &str) -> bool 
 pub(crate) fn apply_files(state: &mut AppState, tx: &mut Tx, changed: Vec<SpecFile>, removed: &[String]) {
     let mut renames = Renames::new();
     let before = state.files.len();
-    state.files.retain(|file| !removed.contains(&file.path));
+    let gone: HashSet<&str> = removed.iter().map(String::as_str).collect();
+    state.files.retain(|file| !gone.contains(file.path.as_str()));
     let mut dirty = state.files.len() != before;
-    for file in changed {
-        let known = state.files.iter().position(|known| known.path == file.path);
+    for (file, known) in with_places(&state.files, changed) {
         if known.is_some_and(|at| state.files[at].hash == file.hash) {
             continue;
         }
@@ -84,6 +84,18 @@ pub(crate) fn apply_files(state: &mut AppState, tx: &mut Tx, changed: Vec<SpecFi
             tell_of_orphan(state, tx);
         }
     }
+}
+
+fn with_places(files: &[SpecFile], changed: Vec<SpecFile>) -> Vec<(SpecFile, Option<usize>)> {
+    let mut places: HashMap<String, Option<usize>> = changed.iter().map(|file| (file.path.clone(), None)).collect();
+    for (at, file) in files.iter().enumerate() {
+        if let Some(place) = places.get_mut(&file.path) {
+            *place = Some(at);
+        }
+    }
+    let mut latest: Vec<_> = changed.into_iter().rev().filter_map(|file| places.remove(&file.path).map(|place| (file, place))).collect();
+    latest.reverse();
+    latest
 }
 
 fn rebuild(state: &mut AppState, renames: &Renames) {

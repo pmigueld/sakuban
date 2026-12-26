@@ -1,5 +1,7 @@
+use std::time::Instant;
+
 use sakuban_core::*;
-use sakuban_ui::state::{AgentDiscovery, Phase, RunRecord};
+use sakuban_ui::state::{AgentDiscovery, Layout, MarginTab, Phase, RunRecord};
 use sakuban_ui::store;
 use sakuban_ui::{HostReply, Inbound, Opening, RecentFolder};
 
@@ -353,4 +355,58 @@ fn news_from_a_folder_that_is_no_longer_open_changes_nothing() {
     desk.settle();
     assert_eq!(desk.state.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["01-engine.md", "09-second.md"]);
     assert_eq!(desk.fake.openings().last(), Some(&second));
+}
+
+#[test]
+fn another_folder_starts_with_nothing_of_the_last_one_but_the_preferences() {
+    let mut desk = Desk::over(Fake::desktop(&[("01-engine.md", ENGINE)]).with_runs(vec![run("r1")]).with_agents(vec![agent("claude", "Claude Code")]));
+    assert!(matches!(desk.state.agents, AgentDiscovery::Ready(_)));
+    desk.act(|state, tx| {
+        store::set_scope(state, tx, RunScope::Chain);
+        store::toggle_context_highlight(state, tx);
+        store::set_margin_tab(state, tx, MarginTab::Links);
+        store::set_layout(state, tx, Layout::Page);
+        store::set_read_only(state, tx, true);
+        store::toggle_contents(state, tx);
+    });
+    let (contents, margin) = (desk.state.contents_open, desk.state.margin_open);
+    desk.state.runs_available = RunsAvailability { available: true, ..RunsAvailability::default() };
+    desk.fake.hold(|_| true);
+    desk.open_folder("/elsewhere");
+    let state = &desk.state;
+    assert_eq!((&state.agents, &state.run_record, state.runs.len()), (&AgentDiscovery::Loading, &RunRecord::Pending, 0));
+    assert_eq!((state.scope, state.context_highlight, state.margin_tab), (RunScope::Slice, false, MarginTab::default()));
+    assert_eq!((&state.runs_available, state.run_mode), (&RunsAvailability::default(), RunMode::default()));
+    assert_eq!((state.layout, state.read_only, state.contents_open, state.margin_open), (Layout::Page, true, contents, margin));
+    desk.fake.plan(|request| *request == Request::Agents, Err(ApiError::Failed("No answer".into())));
+    desk.fake.stop_holding();
+    desk.settle();
+    assert_eq!(desk.state.agents, AgentDiscovery::Failed("No answer".into()));
+}
+
+fn seconds_to_read(count: usize) -> f64 {
+    let files: Vec<SpecFile> = (0..count).map(|at| file(&format!("chapters/of/a/large/specification/{at:06}.md"), "# A")).collect();
+    let runs: Vec<Run> = (0..count).map(|at| run(&format!("20261114-061502123-{at:06}"))).collect();
+    let fake = Fake::desktop(&[]).with_runs(runs);
+    files.iter().for_each(|file| fake.change_unseen(&file.path, &file.content));
+    let mut desk = Desk::over(fake);
+    assert_eq!((desk.state.files.len(), desk.state.runs.len()), (count, count));
+    let start = Instant::now();
+    desk.act(store::load_workspace);
+    desk.fake.push(ServerEvent::Files { changed: files, removed: vec![], git: None, runs: None });
+    desk.settle();
+    start.elapsed().as_secs_f64()
+}
+
+#[test]
+fn reading_a_folder_takes_time_in_step_with_its_size() {
+    let (mut small, mut large) = (f64::INFINITY, f64::INFINITY);
+    for round in 1..=12 {
+        small = small.min(seconds_to_read(1500));
+        large = large.min(seconds_to_read(6000));
+        if round >= 3 && large < small * 9.0 {
+            return;
+        }
+    }
+    panic!("four times the files and runs took {:.1} times as long ({small:.3} s, {large:.3} s)", large / small);
 }

@@ -23,8 +23,18 @@ pub fn suggest_chapter_path(state: &AppState, title: &str) -> String {
         return format!("{slug}.md");
     }
     let width = numbers.iter().map(|number| number.len()).max().unwrap_or(2);
-    let next = numbers.iter().map(|number| number.parse::<u64>().unwrap_or(u64::MAX - 1)).max().map_or(0, |last| last + 1);
-    format!("{next:0width$}-{slug}.md")
+    let largest = numbers.iter().map(|number| number.trim_start_matches('0')).max_by_key(|number| (number.len(), *number));
+    let next = largest.map_or_else(|| "0".into(), one_more);
+    format!("{next:0>width$}-{slug}.md")
+}
+
+fn one_more(number: &str) -> String {
+    let kept = number.trim_end_matches('9');
+    let zeros = "0".repeat(number.len() - kept.len());
+    match kept.char_indices().next_back().and_then(|(at, last)| Some((&kept[..at], last.to_digit(10)? + 1))) {
+        Some((before, last)) => format!("{before}{last}{zeros}"),
+        None => format!("1{zeros}"),
+    }
 }
 
 pub(crate) fn write_chapter(
@@ -100,10 +110,8 @@ pub fn dismiss_legacy(state: &mut AppState, tx: &mut Tx) {
 pub fn rename_chapter(state: &mut AppState, tx: &mut Tx, key: &str, new_path: &str) {
     let (key, target) = (key.to_owned(), trim(new_path).to_owned());
     settle_editing(state, tx, move |state, tx, closed| {
-        if closed && !target.is_empty() {
-            if is_one_file(state, tx, &key) {
-                rename_settled(state, &key, target);
-            }
+        if closed && !target.is_empty() && is_one_file(state, tx, &key) {
+            rename_settled(state, &key, target);
         }
     });
 }

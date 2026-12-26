@@ -97,13 +97,17 @@ pub fn check_state(run: &Run) -> CheckState {
     }
 }
 
+fn is_given(value: &Option<String>) -> bool {
+    value.as_ref().is_some_and(|value| !value.is_empty())
+}
+
 pub fn can_resume(run: &Run, runs: &[Arc<Run>], stale: Staleness) -> bool {
     matches!(run.status, RunStatus::Failed | RunStatus::Cancelled)
         && !matches!(run.end_reason, Some(RunEndReason::SetupFailed | RunEndReason::SpawnFailed))
-        && run.started_at.is_some()
-        && run.session_id.is_some()
+        && is_given(&run.started_at)
+        && is_given(&run.session_id)
         && run.session_saved != Some(false)
-        && run.worktree_path.is_some()
+        && is_given(&run.worktree_path)
         && !run.worktree_removed
         && !runs.iter().any(|other| other.parent_run_id.as_ref() == Some(&run.id))
         && stale == Staleness::Current
@@ -131,17 +135,14 @@ pub fn group_runs_by_ref(runs: &[Arc<Run>]) -> BTreeMap<String, Vec<Arc<Run>>> {
 }
 
 pub fn sum_tokens(runs: &[Arc<Run>]) -> TokenCounts {
-    fn sum<T: std::iter::Sum>(runs: &[Arc<Run>], count: impl Fn(&TokenCounts) -> Option<T>) -> Option<T> {
-        let mut known = runs.iter().filter_map(|run| count(&run.usage.counts)).peekable();
-        known.peek().is_some().then(|| known.sum())
-    }
+    let count = |count: fn(&TokenCounts) -> Option<u64>| runs.iter().filter_map(|run| count(&run.usage.counts)).reduce(u64::saturating_add);
     TokenCounts {
-        input_tokens: sum(runs, |counts| counts.input_tokens),
-        output_tokens: sum(runs, |counts| counts.output_tokens),
-        cache_read_tokens: sum(runs, |counts| counts.cache_read_tokens),
-        cache_write_tokens: sum(runs, |counts| counts.cache_write_tokens),
-        reasoning_tokens: sum(runs, |counts| counts.reasoning_tokens),
-        cost_usd: sum(runs, |counts| counts.cost_usd),
+        input_tokens: count(|counts| counts.input_tokens),
+        output_tokens: count(|counts| counts.output_tokens),
+        cache_read_tokens: count(|counts| counts.cache_read_tokens),
+        cache_write_tokens: count(|counts| counts.cache_write_tokens),
+        reasoning_tokens: count(|counts| counts.reasoning_tokens),
+        cost_usd: runs.iter().filter_map(|run| run.usage.counts.cost_usd).reduce(|a, b| a + b).filter(|cost| cost.is_finite()),
     }
 }
 

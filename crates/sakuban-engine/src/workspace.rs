@@ -318,13 +318,16 @@ pub fn write_spec_file_observed(ctx: &Context, path: &str, content: &str, base_h
         at(&dest.target)(e)
     })?;
     step(SaveStep::ReadHeld);
-    if let Some(text) = &seen {
-        queue_outside(ctx, &path, current.as_ref(), &Outside { text: Some(text.clone()) }, None);
+    let displaced = replaced.then(|| folder.read(&temp));
+    if let Some(text) = seen
+        && displaced.as_ref().and_then(|r| r.as_ref().ok()) != Some(&text)
+    {
+        queue_outside(ctx, &path, current.as_ref(), &Outside { text: Some(text) }, None);
     }
-    if replaced {
-        match folder.read(&temp) {
+    if let Some(result) = displaced {
+        match result {
             Ok(text) => {
-                if seen.as_ref() == Some(&text) || queue_outside(ctx, &path, current.as_ref(), &Outside { text: Some(text) }, Some(folder.join(&temp))) {
+                if queue_outside(ctx, &path, current.as_ref(), &Outside { text: Some(text) }, Some(folder.join(&temp))) {
                     let _ = folder.remove(&temp);
                 }
             }
@@ -426,10 +429,10 @@ pub fn delete_spec_file_observed(ctx: &Context, path: &str, base_hash: &str, ste
         Ok(text) => text,
         Err(error) => return Err(put_back(&folder, &aside, &name, &error)),
     };
-    if let Some(text) = text.filter(|text| differs(text, Some(&current))) {
-        if !queue_outside(ctx, &path, Some(&current), &Outside { text: Some(text) }, Some(folder.join(&aside))) {
-            return Ok(());
-        }
+    if let Some(text) = text.filter(|text| differs(text, Some(&current)))
+        && !queue_outside(ctx, &path, Some(&current), &Outside { text: Some(text) }, Some(folder.join(&aside)))
+    {
+        return Ok(());
     }
     if let Err(error) = folder.remove(&aside) {
         eprintln!("[sakuban] {} could not be removed: {error}", folder.join(&aside).display());

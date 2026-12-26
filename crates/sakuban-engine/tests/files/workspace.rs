@@ -685,3 +685,13 @@ fn review_parents_cannot_redirect_a_save_or_rename() {
         assert_eq!(names_in(&outside), ["a.md"]);
     }
 }
+
+#[test]
+fn failed_queue_and_rescue_keep_the_displaced_replacement() {
+    let ws = Workspace::new();
+    write(&ws.ctx.state_dir, "blocked");
+    save_amid(&ws, &[(SaveStep::Look, Outside::Replace, "# Outside\n")]).unwrap();
+    let events = ws.take_events();
+    let [ServerEvent::IncomingLost { rescued_path: Some(file), .. }] = events.as_slice() else { panic!("{events:?}") };
+    assert_eq!(fs::read_to_string(file).unwrap(), "# Outside\n");
+}

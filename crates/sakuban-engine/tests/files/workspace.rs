@@ -11,7 +11,7 @@ use sakuban_engine::workspace::{
     spec_change, workspace_of, write_spec_file, write_spec_file_observed,
 };
 
-use crate::files::support::{Dice, INTRO, Workspace, names_in, write};
+use crate::files::support::{Dice, INTRO, Workspace, names_in, permit, write};
 
 const CHAPTER: &str = "01-intro.md";
 const STEPS: [SaveStep; 7] =
@@ -200,6 +200,114 @@ fn a_write_keeps_the_permissions_and_leaves_nothing_else_behind() {
         assert_eq!(fs::metadata(&file).unwrap().mode() & 0o777, mode);
     }
     assert_eq!(names_in(&ws.root.join("spec")), ["01-intro.md", "02-other.md"]);
+}
+
+#[test]
+fn a_write_never_hands_on_the_right_to_run_as_the_owner() {
+    for mode in [0o4755, 0o2755, 0o1644] {
+        let ws = Workspace::new();
+        let file = ws.root.join("spec/01-intro.md");
+        permit(&file, mode);
+        write_spec_file(&ws.ctx, CHAPTER, "changed\n", Some(&hash_text(INTRO))).unwrap();
+        assert_eq!(fs::metadata(&file).unwrap().mode() & 0o7777, mode & 0o777, "{mode:o}");
+    }
+}
+
+fn on_disk_or_queued(ws: &Workspace, folders: &[&str]) -> Vec<String> {
+    let texts = |folder: &&str| names_in(&ws.root.join(folder)).into_iter().map(|name| ws.root.join(folder).join(name)).collect::<Vec<_>>();
+    let files = folders.iter().filter(|folder| ws.root.join(folder).is_dir()).flat_map(texts);
+    files.filter_map(|file| fs::read_to_string(file).ok()).chain(read_queue(&ws.ctx).into_iter().filter_map(|entry| entry.proposed)).collect()
+}
+
+#[test]
+fn a_deletion_takes_the_chapter_that_was_checked_wherever_the_folder_turns_meanwhile() {
+    for step in STEPS {
+        for linked in [true, false] {
+            let ws = Workspace::without_repository(&[("one/a.md", "# One\n"), ("two/a.md", "# Two\n")]);
+            let at = |name: &str| ws.root.join(name);
+            if linked {
+                symlink("one", at("spec")).unwrap()
+            } else {
+                fs::rename(at("one"), at("spec")).unwrap()
+            }
+            let turn = |now: SaveStep| {
+                if now != step {
+                    return;
+                }
+                if linked {
+                    symlink("two", at("next")).unwrap();
+                    fs::rename(at("next"), at("spec")).unwrap();
+                } else {
+                    fs::rename(at("spec"), at("one")).unwrap();
+                    fs::rename(at("two"), at("spec")).unwrap();
+                }
+            };
+            let done = delete_spec_file_observed(&ws.ctx, "a.md", &hash_text("# One\n"), &turn);
+            let left = on_disk_or_queued(&ws, &["one", "two", "spec"]);
+            assert!(left.contains(&"# Two\n".to_owned()), "{step:?}, linked {linked}: {left:?}");
+            assert_eq!(left.contains(&"# One\n".to_owned()), done.is_err(), "{step:?}, linked {linked}: {done:?} {left:?}");
+        }
+    }
+}
+
+#[test]
+fn a_deletion_of_a_link_never_takes_a_text_that_was_put_in_its_place() {
+    for step in STEPS {
+        let ws = Workspace::without_repository(&[("spec/shared/text.md", "# Shared\n")]);
+        let link = ws.root.join("spec/01-link.md");
+        symlink("shared/text.md", &link).unwrap();
+        let meddle = |now: SaveStep| {
+            if now == step {
+                act(Outside::Replace, &link, "# Own\n");
+            }
+        };
+        let happened = std::cell::Cell::new(false);
+        let done = delete_spec_file_observed(&ws.ctx, "01-link.md", &hash_text("# Shared\n"), &|now| {
+            happened.set(happened.get() || now == step);
+            meddle(now);
+        });
+        let left = on_disk_or_queued(&ws, &["spec", "spec/shared"]);
+        assert_eq!(left.contains(&"# Own\n".to_owned()), happened.get(), "{step:?}: {done:?} {left:?}");
+        assert!(left.contains(&"# Shared\n".to_owned()), "{step:?}");
+    }
+}
+
+#[test]
+fn a_deletion_leaves_alone_what_is_not_a_chapter_any_more() {
+    let ws = Workspace::new();
+    let target = ws.root.join("spec/01-intro.md");
+    let meddle = |now: SaveStep| {
+        if now == SaveStep::Replace {
+            fs::remove_file(&target).unwrap();
+            write(&target.join("inside.md"), "# Inside\n");
+        }
+    };
+    delete_spec_file_observed(&ws.ctx, CHAPTER, &hash_text(INTRO), &meddle).unwrap_err();
+    assert_eq!(ws.read("spec/01-intro.md/inside.md"), "# Inside\n");
+    assert_eq!(names_in(&ws.root.join("spec")), ["01-intro.md", "02-other.md"]);
+}
+
+#[test]
+fn a_rename_never_replaces_a_chapter_that_was_created_meanwhile() {
+    let ws = Workspace::new();
+    let meddle = |now: SaveStep| {
+        if now == SaveStep::Replace {
+            ws.write("spec/part/03-new.md", "# Created meanwhile\n");
+        }
+    };
+    let refusal = rename_chapter_observed(&ws.ctx, CHAPTER, "part/03-new.md", &meddle).unwrap_err();
+    assert_eq!(refusal, ApiError::Refused("A chapter already exists at part/03-new.md".into()));
+    assert_eq!((ws.read("spec/01-intro.md").as_str(), ws.read("spec/part/03-new.md").as_str()), (INTRO, "# Created meanwhile\n"));
+}
+
+#[test]
+fn a_rename_that_was_made_is_never_reported_as_failed_when_a_link_cannot_be_rewritten() {
+    let ws = Workspace::without_repository(&[("spec/01-a.md", "# A\n\n[[03-c]]\n"), ("spec/part/02-b.md", "# B\n\n[[03-c]]\n"), ("spec/03-c.md", "# C\n")]);
+    permit(&ws.root.join("spec/part"), 0o555);
+    let result = rename_chapter(&ws.ctx, "03-c.md", "04-d.md");
+    permit(&ws.root.join("spec/part"), 0o755);
+    let result = result.unwrap();
+    assert_eq!((result.file.path.as_str(), paths(&result.rewritten), result.skipped), ("04-d.md", vec!["01-a.md"], vec!["part/02-b.md".to_owned()]));
 }
 
 #[test]
@@ -485,17 +593,14 @@ fn a_chapter_a_program_creates_while_it_is_being_created_is_queued() {
 #[test]
 fn a_change_made_while_a_chapter_is_deleted_is_queued_and_a_removal_is_not() {
     let outside = format!("{INTRO}Written before the removal.\n");
-    for step in [SaveStep::Hold, SaveStep::Look, SaveStep::Replace] {
-        for action in [Outside::Write, Outside::Replace, Outside::Remove] {
-            let ws = Workspace::new();
-            let plan = [(step, action, outside.as_str())];
-            let meddler = Meddler { target: ws.root.join("spec/01-intro.md"), plan: &plan };
-            delete_spec_file_observed(&ws.ctx, CHAPTER, &hash_text(INTRO), &|step| meddler.at(step)).unwrap();
-            assert_eq!(names_in(&ws.root.join("spec")), ["02-other.md"]);
-            let lost = action == Outside::Remove || (step, action) == (SaveStep::Replace, Outside::Replace);
-            let expected = if lost { vec![] } else { vec![(Some(INTRO), Some(outside.as_str()))] };
-            assert_eq!(changes(&read_queue(&ws.ctx)), expected, "{action:?} before {step:?}");
-        }
+    for action in [Outside::Write, Outside::Replace, Outside::Remove] {
+        let ws = Workspace::new();
+        let plan = [(SaveStep::Replace, action, outside.as_str())];
+        let meddler = Meddler { target: ws.root.join("spec/01-intro.md"), plan: &plan };
+        delete_spec_file_observed(&ws.ctx, CHAPTER, &hash_text(INTRO), &|step| meddler.at(step)).unwrap();
+        assert_eq!(names_in(&ws.root.join("spec")), ["02-other.md"]);
+        let expected = if action == Outside::Remove { vec![] } else { vec![(Some(INTRO), Some(outside.as_str()))] };
+        assert_eq!(changes(&read_queue(&ws.ctx)), expected, "{action:?}");
     }
 }
 

@@ -5,6 +5,7 @@ pub mod git;
 pub mod history;
 pub mod incoming;
 pub mod isolation;
+mod moves;
 pub mod parsers;
 pub mod places;
 pub mod process;

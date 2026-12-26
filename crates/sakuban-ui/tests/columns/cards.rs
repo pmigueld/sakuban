@@ -328,3 +328,24 @@ fn an_empty_specification_that_is_only_read_says_so() {
     assert_eq!(note.as_deref(), Some("Nothing is written here yet. Leave reading mode to write the first card."));
     assert!(window.element("first-card").is_none());
 }
+
+#[test]
+fn a_picture_in_a_card_shows_as_soon_as_it_has_arrived() {
+    let url = "https://example.com/shelf.png";
+    let source = format!("# One\n\n![A shelf]({url})\n\n## Two\n\nWords.\n");
+    let mut window = open(&[("01-one.md", &source)]);
+    window.choose("01-one#two");
+    assert_eq!(window.fake.pictures(), [url]);
+    let before = window.card("01-one#one")[3];
+    let shown = window.app.elements().iter().filter(|element| element.role == "image").count();
+    window.fake.inbox.push(sakuban_ui::Inbound::Picture { url: url.into(), result: Ok(crate::store::pictures::PNG.into()) });
+    for _ in 0..400 {
+        window.app.frame(super::canvas::FRAME);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        if window.card("01-one#one")[3] != before {
+            break;
+        }
+    }
+    window.still();
+    assert_ne!((window.card("01-one#one")[3], window.app.elements().iter().filter(|element| element.role == "image").count()), (before, shown));
+}

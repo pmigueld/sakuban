@@ -95,12 +95,12 @@ fn go_to(state: &mut AppState, reference: &str, tx: &mut Tx) {
     store::select(state, tx, Some(reference), true);
 }
 
-fn prose(look: &'static Look, scene: &Scene, chapter_key: &str, source: &str, ink: Color, italic: bool) -> Option<El> {
+fn prose(state: &AppState, look: &'static Look, scene: &Scene, chapter_key: &str, source: &str, ink: Color, italic: bool) -> Option<El> {
     let spec = scene.spec.clone();
     let chapter_key = chapter_key.to_owned();
     let body = kit::markdown(look, "body", source, Prose::Card).ink(ink);
     let body = if italic { body.italic() } else { body };
-    let body = body.links(move |target| Linked::in_spec(&spec, &chapter_key, target)).on_link(go_to);
+    let body = body.links(move |target| Linked::in_spec(&spec, &chapter_key, target)).on_link(go_to).pictures(state.pictures());
     (!source.trim().is_empty()).then(|| col().w_full().min_w(0.0).pl(20.0).pr(16.8).child(body.el()))
 }
 
@@ -248,7 +248,7 @@ fn card(state: &AppState, shown: &Shown, section: &Section, light: CardLight, en
     let frame = frame
         .child(head(state, shown, section, skin.ink, badge))
         .children(own_keys.then(|| keys(look)))
-        .children(prose(look, &shown.scene, &section.chapter_key, &section.body, skin.ink, false).map(|body| body.pt(4.8)));
+        .children(prose(state, look, &shown.scene, &section.chapter_key, &section.body, skin.ink, false).map(|body| body.pt(4.8)));
     let frame = if own_keys && !dragging {
         frame
             .child(add(look, "above", "Add a section above", "Add a section above (Cmd/Ctrl + Shift + Enter)", Side::Top, move |state, tx| {
@@ -270,7 +270,7 @@ fn section_card(state: &AppState, shown: &Shown, reference: &str, ends: (bool, b
     let badge = state.run_badges().get(reference).copied().unwrap_or(RunBadge { count: 0, active: false });
     let mark = mark(state, reference);
     let build = || card(state, shown, section, light, ends, badge, mark);
-    if light == CardLight::Selected || state.editing_ref() == Some(reference) || state.incoming.is_some() {
+    if light == CardLight::Selected || state.editing_ref() == Some(reference) || state.incoming.is_some() || section.body.contains("![") {
         return build();
     }
     let dragging = state.columns_ui.gesture.dragged().is_some();
@@ -283,7 +283,7 @@ fn preamble(state: &AppState, shown: &Shown, chapter_key: &str, last: bool) -> E
     let Some(chapter) = shown.scene.spec.chapter(chapter_key) else { return col() };
     let skin = skin(look, shown.scene.preamble_light(chapter_key));
     let card = frame(look, "preamble".into(), &skin, true, last).pt(11.2).cursor(Cursor::Default);
-    let card = card.children(prose(look, &shown.scene, chapter_key, &chapter.preamble, skin.ink, true));
+    let card = card.children(prose(state, look, &shown.scene, chapter_key, &chapter.preamble, skin.ink, true));
     if state.read_only {
         return card.on_press(|_: &mut AppState, tx: &mut Tx| tx.live_only());
     }

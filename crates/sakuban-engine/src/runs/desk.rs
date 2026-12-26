@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use sakuban_core::{
-    ApiError, Run, RunEndReason, RunEvent, RunEventKind, RunIsolation, RunOutcome, RunStatus, RunUsage, RunsAvailability, RunsBlocker, ScriptResult,
+    ApiError, Run, RunEndReason, RunEnding, RunEvent, RunEventKind, RunIsolation, RunOutcome, RunStatus, RunUsage, RunsAvailability, RunsBlocker, ScriptResult,
     ServerEvent,
 };
 
@@ -713,8 +713,15 @@ impl Desk {
         let Some(run) = self.store.get_mut(id).filter(|run| run.is_active()) else { return };
         run.status = RunStatus::Failed;
         run.end_reason = Some(RunEndReason::Interrupted);
-        run.error = Some(message);
         run.finished_at = Some(clock::now());
+        let place = run.isolation.as_ref().filter(|_| run.started_at.is_some()).map(follow::mode_of);
+        if let Some(place) = place {
+            let error = Some(format!("{}. Its work may still be in its {place}; bring it out again to have it here.", message.trim_end_matches('.')));
+            run.agent_ending = Some(RunEnding { status: RunStatus::Failed, end_reason: run.end_reason, error: Some(message), resets_at: None, summary: None });
+            (run.end_reason, run.error) = (Some(RunEndReason::BringOutFailed), error);
+        } else {
+            run.error = Some(message);
+        }
         self.keep_or_complain(id);
     }
 

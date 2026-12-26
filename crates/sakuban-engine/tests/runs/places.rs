@@ -14,7 +14,7 @@ use sakuban_engine::watch::Asking;
 use serde_json::{Value, json};
 
 use super::bench::{Bench, Runs, paths_of, read_json, refusal, shell, target, wait, wait_until};
-use crate::files::support::{attempt_git, commit_all, git, write};
+use crate::files::support::{attempt_git, commit_all, git, permit, write};
 
 #[derive(Default)]
 struct Inside {
@@ -441,6 +441,30 @@ fn a_place_is_followed_again_and_kept_when_its_agent_outlived_the_program() {
     assert_eq!(fresh.done(&run.id).status, RunStatus::Succeeded);
     assert_eq!((places.calls("collect"), places.calls("remove")), (vec![run.id.clone()], vec![]));
     wait("its process to be forgotten", || fresh.proc(&run.id).is_none().then_some(()));
+}
+
+#[test]
+fn the_work_of_a_run_that_could_not_be_picked_up_stays_in_its_place_until_it_is_brought_out() {
+    let (bench, places, runs) = plain();
+    let run = runs.many(&[target("claude", Some("wait"))]).remove(0);
+    bench.wait_told(&run.id, "ready");
+    runs.close();
+    bench.allow("go");
+    wait("the agent to end", || run.worktree_path.as_ref().filter(|tree| Path::new(tree).join("work.txt").exists()));
+    bench.rewrite(&run.id, json!({ "status": "queued" }));
+    let records = bench.root.join(".sakuban/runs");
+    permit(&records, 0o500);
+    let fresh = bench.engine_in(places.clone());
+    let lost = fresh.now(&run.id);
+    permit(&records, 0o700);
+    assert_eq!((lost.status, lost.end_reason), (RunStatus::Failed, Some(RunEndReason::BringOutFailed)));
+    let why = lost.error.unwrap();
+    assert!(why.contains("could not be picked up") && why.contains("still be in its sandbox"), "{why}");
+    assert!(refusal(fresh.remove_worktree(&run.id)).contains("could not be brought out"));
+    assert!(places.calls("remove").is_empty());
+    let restored = fresh.bring_out_again(&run.id).unwrap();
+    assert_eq!((restored.status, restored.end_reason), (RunStatus::Failed, Some(RunEndReason::Interrupted)));
+    assert!(fresh.remove_worktree(&run.id).unwrap().worktree_removed);
 }
 
 #[test]

@@ -21,7 +21,7 @@ Sakuban is the next step after that directory. The files stay. They gain a readi
 Chat harnesses such as T3 Code and Cindy are good at what Sakuban deliberately is not: the back and forth of a thread, steering an agent while it works, reaching the machine from a phone. Sakuban does not try to be one. It keeps the specification and starts runs that can be compared.
 
 - Any agent can be handed exactly the slice it should read, with the same compiler a run uses: `sakuban context`, see [[02-context]].
-- Agents run from the [[06-desktop|desktop app]]. A copy of Sakuban opened in a browser shows the document and the record of runs, and starts nothing, see [[05-server#run-mode|Running agents or only reading]].
+- Agents run from the [[06-desktop|desktop app]]. Sakuban in a browser is an editor for the document alone: it shows no runs and starts nothing, see [[05-server#run-mode|Running agents or only editing]].
 
 A thread outside Sakuban is not a run, and nothing typed into it becomes part of the specification by itself, see [[#author-owns]].
 

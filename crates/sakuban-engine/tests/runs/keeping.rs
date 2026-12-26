@@ -322,6 +322,7 @@ fn what_was_committed_in_a_repository_inside_holds_the_removal_up_wherever_it_is
         format!("{clone}; {COMMIT}; git push -q origin HEAD; echo y > x.txt; git -c user.name=C -c user.email=c@example.com stash -q"),
         format!("mkdir own; cd own; git init -q; git config core.logAllRefUpdates false; echo x > x.txt; {COMMIT}"),
         format!("mkdir -p own; echo x > own/x.txt; {COMMIT}; cd own; git init -q; {COMMIT}"),
+        format!("mkdir -p own; echo x > own/x.txt; {COMMIT}; cd own; git init -q; echo y > x.txt; {COMMIT}; echo x > x.txt; {COMMIT}"),
         format!("git worktree add -q --detach own; cd own; echo x > x.txt; {COMMIT}"),
     ] {
         let (_bench, runs, run) = after(&how);

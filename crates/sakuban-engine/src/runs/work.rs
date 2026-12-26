@@ -216,7 +216,7 @@ fn undo(link: &Link, run: &Run, checked: Checked) -> Fallible<()> {
     if !left.is_empty() {
         let (left, were) = (named(&left), if left.len() == 1 { "was" } else { "were" });
         let told = format!(
-            "{left} {were} left in the worktree: ignored by rules that are undone now, or a repository of its own. A continuation commits what is there, so move it away first if it is not part of the work"
+            "{left} {were} left in the worktree: new since then, ignored by rules that are undone now, or a repository of its own. A continuation commits what is there, so move it away first if it is not part of the work"
         );
         link.say_error(&run.id, told);
     }

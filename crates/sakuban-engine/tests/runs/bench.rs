@@ -118,9 +118,17 @@ impl Bench {
     }
 
     pub fn context(&self) -> (Context, Arc<Mutex<Vec<ServerEvent>>>) {
+        self.context_told(|_| {})
+    }
+
+    fn context_told(&self, tell: impl Fn(&ServerEvent) + Send + Sync + 'static) -> (Context, Arc<Mutex<Vec<ServerEvent>>>) {
         let events = Arc::<Mutex<Vec<ServerEvent>>>::default();
         let sink = events.clone();
-        (Context::open(&self.root, Some(&self.home), Arc::new(move |event| sink.lock().unwrap().push(event))).unwrap(), events)
+        let hear = move |event| {
+            tell(&event);
+            sink.lock().unwrap().push(event);
+        };
+        (Context::open(&self.root, Some(&self.home), Arc::new(hear)).unwrap(), events)
     }
 
     pub fn options() -> RunOptions {
@@ -133,6 +141,11 @@ impl Bench {
 
     pub fn engine_in(&self, places: Arc<dyn Places>) -> Runs {
         self.engine_with(RunOptions { places, ..Self::options() })
+    }
+
+    pub fn engine_telling(&self, tell: impl Fn(&ServerEvent) + Send + Sync + 'static) -> Runs {
+        let (ctx, events) = self.context_told(tell);
+        Runs { engine: RunEngine::open(ctx.clone(), Self::options()).unwrap(), ctx, events }
     }
 
     pub fn engine_with(&self, options: RunOptions) -> Runs {

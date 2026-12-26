@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sakuban_core::{Run, RunEventKind};
+use sakuban_core::{Run, RunEventKind, ServerEvent};
 use serde_json::json;
 
 use super::bench::{Bench, Host, Runs, read_json, shell, target, wait, wait_until};
@@ -65,6 +65,34 @@ fn what_the_author_did_after_a_crash_is_kept_before_the_check_is_undone() {
         assert_eq!(set_aside(&bench).len(), 2);
         runs.delete_run(&id).unwrap();
         assert_eq!(set_aside(&bench), [other]);
+    }
+}
+
+#[test]
+fn what_the_author_saves_once_the_rest_is_kept_stays_and_is_not_called_undone() {
+    for saved_again in [true, false] {
+        let bench = Bench::scripts(json!({ "check": shell("echo checked > src/app.txt; echo x > junk.txt") }));
+        let runs = bench.engine_telling(move |event| {
+            if let ServerEvent::Run(run) = event
+                && run.undone.is_some()
+                && !tree(run).join("note.txt").exists()
+            {
+                write(&tree(run).join("note.txt"), "made just now\n");
+                if saved_again {
+                    write(&tree(run).join("src/app.txt"), "saved just now\n");
+                }
+            }
+        });
+        let run = runs.settled(&runs.one("ok").id);
+        let (kept, file) = (the_only_one(&bench, &runs, &run.id), tree(&run).join("src/app.txt"));
+        assert_eq!(bench.git(&["show", &format!("{kept}:src/app.txt")]), "checked");
+        assert_eq!(fs::read_to_string(tree(&run).join("note.txt")).unwrap(), "made just now\n");
+        let (text, junk, was_undone) = if saved_again { ("saved just now\n", true, false) } else { ("app\n", false, true) };
+        assert_eq!(fs::read_to_string(file).unwrap(), text);
+        let log = told(&runs, &run.id);
+        assert_eq!((tree(&run).join("junk.txt").exists(), log.contains("was undone, and is kept as")), (junk, was_undone), "{log}");
+        assert!(log.contains(if saved_again { "src/app.txt" } else { "note.txt was left" }), "{log}");
+        assert_eq!(run.check.unwrap().error.is_some_and(|error| error.contains("could not be undone") && error.contains(&kept)), saved_again);
     }
 }
 

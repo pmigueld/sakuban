@@ -273,7 +273,7 @@ fn what_was_typed_stays_when_its_section_or_chapter_goes_until_the_author_discar
             write(&mut desk, &format!("{text} More."));
             send(&mut desk, EditEvent::Save);
             still_there(&desk, &format!("{text} More."));
-            assert!(refusal(&desk).is_some());
+            assert_eq!(refusal(&desk), Some(if raw { CHAPTER_GONE } else { SECTION_GONE }));
             assert_eq!((desk.fake.writes().len(), desk.said().len()), (before, 1));
             send(&mut desk, EditEvent::Escape);
             send(&mut desk, EditEvent::Escape);

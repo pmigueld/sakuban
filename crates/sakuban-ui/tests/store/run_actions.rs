@@ -217,3 +217,17 @@ fn a_run_of_a_section_that_went_meanwhile_is_not_started_and_the_author_is_told(
     assert!(refs.is_empty());
     assert_eq!(desk.said(), ["That section is no longer in the file, so no run was started."]);
 }
+
+#[test]
+fn a_run_of_a_section_that_goes_while_its_marker_is_written_is_not_started() {
+    let mut desk = desk();
+    desk.fake.hold_writes();
+    desk.act(|state, tx| store::start_runs(state, tx, RUNS, RunScope::Slice, vec![target()], |_, _, started| assert!(!started)));
+    let marked = desk.fake.writes()[0].1.clone();
+    desk.fake.change("01-engine.md", "# Engine");
+    desk.settle();
+    desk.fake.release_with(0, Ok(Reply::File(file("01-engine.md", &marked))));
+    desk.settle();
+    assert!(started(&desk).is_empty());
+    assert_eq!(desk.said(), ["That section is no longer in the file, so no run was started."]);
+}

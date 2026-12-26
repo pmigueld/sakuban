@@ -14,7 +14,7 @@ use sakuban_engine::incoming::{IncomingDraft, enqueue_incoming, incoming_folder}
 use sakuban_engine::watch::{Asking, RunsCheck, SpecWatcher, watch_spec};
 use sakuban_engine::workspace::{list_spec_files, rename_chapter, write_spec_file};
 
-use crate::files::support::{Dice, INTRO, OTHER, Workspace, found_git, git, program, rerun, wait_for, write};
+use crate::files::support::{Dice, INTRO, OTHER, Workspace, commit_all, found_git, git, permit, program, rerun, start_repository, wait_for, write};
 
 const SETTLED: Duration = Duration::from_millis(400);
 
@@ -138,6 +138,85 @@ fn what_git_does_outside_is_noticed_once_each_without_being_asked() {
 
     fs::rename(&git_dir, &aside).unwrap();
     assert_eq!(git_event(&noticed(&ws, &watcher)), Some(RunsBlocker::NoRepository));
+}
+
+#[test]
+fn a_repository_made_nearer_than_the_one_around_it_is_noticed_and_so_is_its_end() {
+    let ws = Workspace::without_repository(&[("part/spec/01-a.md", "# A\n")]);
+    start_repository(&ws.root);
+    commit_all(&ws.root, "Around");
+    let (part, events) = (ws.root.join("part"), Arc::<Mutex<Vec<ServerEvent>>>::default());
+    let sink = events.clone();
+    let ctx = Context::open(&part, Some(&ws.home), Arc::new(move |event| sink.lock().unwrap().push(event))).unwrap();
+    let watcher = watch_spec(&ctx, runs()).unwrap();
+    let around = watcher.open().unwrap().state;
+    assert!(around.runs.available && around.git.unwrap().dirty_spec_files.is_empty());
+    still(&watcher);
+
+    let last = |wanted: Option<RunsBlocker>| {
+        wait_for("the other repository", || match events.lock().unwrap().last() {
+            Some(ServerEvent::Git { runs: Some(runs), .. }) => (runs.blocker == wanted).then_some(()),
+            _ => None,
+        });
+    };
+    git(&part, &["init", "-q", "-b", "inner", "--template="]);
+    last(Some(RunsBlocker::NoCommits));
+    git(&part, &["config", "user.name", "T"]);
+    git(&part, &["config", "user.email", "t@example.com"]);
+    commit_all(&part, "Inside");
+    last(None);
+    fs::rename(part.join(".git"), ws.home.join("inner")).unwrap();
+    wait_for("the repository around", || {
+        let state = watcher.shown()?;
+        (state.git?.branch.as_deref() == Some("main")).then_some(())
+    });
+
+    still(&watcher);
+    watcher.tick().unwrap();
+    fs::create_dir(part.join(".git")).unwrap();
+    still(&watcher);
+    fs::remove_dir(part.join(".git")).unwrap();
+    fs::rename(ws.home.join("inner"), part.join(".git")).unwrap();
+    wait_for("the inner repository again", || (watcher.shown()?.git?.branch.as_deref() == Some("inner")).then_some(()));
+}
+
+#[test]
+fn a_repository_made_slowly_is_noticed_once_it_is_whole() {
+    let ws = Workspace::without_repository(&[("part/spec/01-a.md", "# A\n"), ("free/spec/01-a.md", "# A\n")]);
+    start_repository(&ws.root.join("part"));
+    commit_all(&ws.root.join("part"), "Inside");
+    for around in [false, true] {
+        let part = ws.root.join("part");
+        if around {
+            start_repository(&ws.root);
+            git(&ws.root, &["commit", "-q", "--allow-empty", "-m", "Around"]);
+        }
+        fs::rename(part.join(".git"), ws.home.join("whole")).unwrap();
+        let ctx = Context::open(&part, Some(&ws.home), Arc::new(|_| {})).unwrap();
+        let watcher = watch_spec(&ctx, runs()).unwrap();
+        assert_eq!(watcher.open().unwrap().state.git.is_some(), around);
+        fs::create_dir(part.join(".git")).unwrap();
+        still(&watcher);
+        for name in ["objects", "refs", "config", "index", "HEAD"] {
+            fs::rename(ws.home.join("whole").join(name), part.join(".git").join(name)).unwrap();
+            still(&watcher);
+        }
+        let clean = |state: sakuban_core::RepositoryState| state.git.is_some_and(|git| git.dirty_spec_files.is_empty() && git.head.is_some());
+        wait_for("the whole repository", || watcher.shown().is_some_and(clean).then_some(()));
+        fs::remove_dir_all(ws.home.join("whole")).unwrap();
+    }
+}
+
+#[test]
+fn a_refresh_that_failed_is_tried_again_without_being_asked() {
+    let ws = Workspace::new();
+    let watcher = opened(&ws);
+    let other = ws.root.join("spec/02-other.md");
+    permit(&other, 0o000);
+    write_spec_file(&ws.ctx, "01-intro.md", "# Mine\n", Some(&hash_text(INTRO))).unwrap();
+    watcher.flush().unwrap_err();
+    permit(&other, 0o644);
+    until(&ws, "the chapter that was saved", |event| matches!(event, ServerEvent::Files { changed, .. } if paths(changed) == ["01-intro.md"]));
 }
 
 #[test]

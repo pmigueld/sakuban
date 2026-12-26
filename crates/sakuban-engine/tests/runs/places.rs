@@ -281,7 +281,7 @@ fn an_agent_is_not_started_in_a_place_that_was_ready_only_after_closing_began() 
     places.wait_called("prepare", 1);
     thread::scope(|scope| {
         let closing = scope.spawn(|| runs.close());
-        wait_until("the program to stop answering for its runs", || refusal_or_error(&runs, &run.id));
+        wait_until("the program to stop answering for its runs", || has_begun_to_close(&runs, &run.id));
         assert!(!closing.is_finished());
         places.release("prepare");
     });
@@ -290,8 +290,8 @@ fn an_agent_is_not_started_in_a_place_that_was_ready_only_after_closing_began() 
     assert_eq!(read_json(&bench.record(&run.id)).unwrap()["status"], "queued");
 }
 
-fn refusal_or_error(runs: &Runs, id: &str) -> bool {
-    runs.cancel(id).is_err()
+fn has_begun_to_close(runs: &Runs, id: &str) -> bool {
+    runs.bring_out_again(id).is_err_and(|error| ["is stopping", "has closed"].iter().any(|said| error.to_string().contains(said)))
 }
 
 #[test]
@@ -302,7 +302,7 @@ fn closing_waits_for_work_being_brought_out() {
     places.wait_called("collect", 1);
     thread::scope(|scope| {
         let closing = scope.spawn(|| runs.close());
-        wait_until("the program to stop answering for its runs", || refusal_or_error(&runs, &run.id));
+        wait_until("the program to stop answering for its runs", || has_begun_to_close(&runs, &run.id));
         assert!(!closing.is_finished() && runs.ctx.data_dir.join("server.lock").exists());
         places.release("collect");
     });

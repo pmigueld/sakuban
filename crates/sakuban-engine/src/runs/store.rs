@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use super::clock;
 use super::files;
-use super::origin::{Marked, Origin, made_for};
+use super::origin::{Marked, Origin};
 use crate::agents::without_credentials;
 use crate::moves::passing_name;
 use crate::places::place_name;
@@ -399,13 +399,13 @@ impl RunStore {
                 self.ignored += 1;
                 continue;
             };
-            let unchanged = |kept: &Kept| stamp.is_some() && kept.stamp == stamp && kept.marked == marked && !self.is_claimed(&kept.run, &marked);
+            let unchanged = |kept: &Kept| stamp.is_some() && kept.stamp == stamp && kept.marked == marked;
             if let Some(kept) = previous.remove(id).filter(unchanged) {
                 self.runs.insert(id.to_owned(), kept);
                 continue;
             }
             let run = match read_text(&file).map_or(Reading::NotThisRecord, |text| read_record(&text, id, &self.worktree_dir)) {
-                Reading::Good(run) => marked.settle(*run).ok().filter(|run| !self.is_claimed(run, &marked)),
+                Reading::Good(run) => marked.settle(*run).ok(),
                 Reading::Foreign(_) => None,
                 Reading::NotThisRecord => continue,
             };
@@ -418,11 +418,6 @@ impl RunStore {
 
     fn marked(&self, id: &str) -> Option<Marked> {
         Marked::read(&fs::read_to_string(self.marker(id)).ok()?)
-    }
-
-    fn is_claimed(&self, run: &Run, marked: &Marked) -> bool {
-        let maker = made_for(run);
-        *marked == Marked::Earlier && maker != run.id && matches!(self.marked(maker), Some(Marked::Kept(_)))
     }
 
     pub fn is_earlier(&self, id: &str) -> bool {

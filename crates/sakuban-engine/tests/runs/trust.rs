@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use sakuban_core::{ApiError, DiffScope, Run, RunEndReason, RunStatus};
 use sakuban_engine::git::{repository_paths, with_repo_lock};
+use sakuban_engine::runs::processes::exists;
 use serde_json::{Value, json};
 
 use super::bench::{Bench, Host, Runs, paths_of, read_json, refusal, shell, target, wait, wait_until};
@@ -542,5 +543,48 @@ fn a_record_of_an_earlier_version_cannot_claim_what_a_newer_one_made() {
     bench.as_an_earlier_version_left(&runs, &one.id);
     bench.rewrite(&one.id, json!({ "parentRunId": other.id, "branch": other.branch, "worktreePath": other.worktree_path, "isolation": other.isolation }));
     let fresh = bench.engine_in(places.clone());
-    assert_eq!(fresh.list().unwrap().iter().map(|run| &run.id).collect::<Vec<_>>(), [&other.id]);
+    assert_eq!(fresh.list().unwrap().len(), 2);
+    let told = refusal(fresh.remove_worktree(&one.id));
+    assert!(told.contains(&other.id), "{told}");
+    assert!(places.calls("remove").is_empty() && tree(&other).join("work.txt").exists());
+    assert!(fresh.remove_worktree(&other.id).unwrap().worktree_removed);
+    assert_eq!(places.calls("remove"), [places::place_of(&other)]);
+}
+
+fn continued_by_the_old_program() -> (Bench, Runs, Run, Run, u32) {
+    let bench = Bench::new();
+    let runs = bench.engine();
+    let first = runs.many(&[target("claude", Some("wait"))]).remove(0);
+    bench.wait_told(&first.id, "ready");
+    bench.allow(&format!("{}.go", first.id));
+    let first = runs.done(&first.id);
+    bench.edit("spec/01-intro.md", "Build a feature.", "Build a feature that also logs.");
+    let next = runs.continue_run(&first.id).unwrap();
+    bench.wait_told(&next.id, "ready");
+    let pid = runs.pid(&next.id);
+    runs.close();
+    bench.as_an_earlier_version_left(&runs, &next.id);
+    (bench, runs, first, next, pid)
+}
+
+#[test]
+fn a_run_the_old_program_continued_is_followed_and_keeps_its_worktree() {
+    let (bench, _old, first, next, pid) = continued_by_the_old_program();
+    let runs = bench.engine();
+    let now = runs.now(&next.id);
+    assert_eq!((now.status, &now.parent_run_id), (RunStatus::Running, &Some(first.id.clone())));
+    write(&tree(&first).join("by-the-second.txt"), "uncommitted\n");
+    let told = refusal(runs.remove_worktree(&first.id));
+    assert!(told.contains("continuation") && exists(pid) && tree(&first).exists(), "{told}");
+    assert!(refusal(runs.continue_run(&first.id)).contains(&next.id));
+
+    bench.allow(&format!("{}.go", next.id));
+    let end = runs.done(&next.id);
+    assert_eq!(end.status, RunStatus::Succeeded);
+    assert!(paths_of(&end.outcome.unwrap().files).contains(&"by-the-second.txt"));
+    assert!(refusal(runs.remove_worktree(&next.id)).contains(&first.id));
+    runs.delete_run(&next.id).unwrap();
+    assert!(tree(&first).exists());
+    runs.delete_run(&first.id).unwrap();
+    assert!(!tree(&first).exists() && bench.git(&["branch", "--list", "sakuban/*"]).is_empty());
 }

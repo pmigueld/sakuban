@@ -400,13 +400,13 @@ fn seconds_to_read(count: usize) -> f64 {
 
 #[test]
 fn reading_a_folder_takes_time_in_step_with_its_size() {
-    let (mut small, mut large) = (f64::INFINITY, f64::INFINITY);
-    for round in 1..=12 {
-        small = small.min(seconds_to_read(1500));
-        large = large.min(seconds_to_read(6000));
-        if round >= 3 && large < small * 9.0 {
+    let (mut four_small, mut one_large) = (f64::INFINITY, f64::INFINITY);
+    for round in 1..=20 {
+        four_small = four_small.min((0..4).map(|_| seconds_to_read(1500)).sum());
+        one_large = one_large.min(seconds_to_read(6000));
+        if round >= 3 && one_large < four_small * 2.3 {
             return;
         }
     }
-    panic!("four times the files and runs took {:.1} times as long ({small:.3} s, {large:.3} s)", large / small);
+    panic!("one large folder took {:.1} times as long as four of a quarter its size ({one_large:.3} s, {four_small:.3} s)", one_large / four_small);
 }

@@ -43,7 +43,7 @@ cargo run -- /path/to/project    # the app in a window, on that project
 cargo run -- .                   # on this repository's own spec/
 ```
 
-The project needs a `spec/` folder of markdown files; Sakuban offers to create the first chapter if there is none. Started without a folder, the app opens the project that was open last. Another project is opened with File → Open Folder, or by dropping its folder on the window.
+The project needs a `spec/` folder of markdown files; Sakuban offers to create the first chapter if there is none. Started without a folder, the app opens the project that was open last. Another project is opened with File → Open Folder, by dropping its folder on the window, or by naming it in a second start. On Linux there is a File menu only where the desktop shows a global menu, as KDE Plasma can.
 
 It has been run on macOS on Apple silicon and on Ubuntu 22.04 on arm64. No x86_64 build has been run, and the package names for Fedora and Arch have not been tried.
 

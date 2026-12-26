@@ -218,8 +218,8 @@ impl EditSession {
         }
     }
 
-    pub(crate) fn discard_recovery(&mut self, backend: &dyn crate::Backend, opening: crate::Opening) {
-        for path in self.recovery_paths.drain(..) {
+    pub(crate) fn retire_saves(&self, backend: &dyn crate::Backend, opening: crate::Opening) {
+        for path in self.recovery_paths.iter().cloned() {
             backend.host(crate::HostRequest::DiscardDraft { opening, draft: crate::DraftCopy::OfSave { path } });
         }
     }

@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use rune::Tx;
 use sakuban_core::{ApiError, SectionStatus};
-use sakuban_ui::store::{self, EditEvent};
-use sakuban_ui::{AppState, HostReply, HostRequest, Inbound};
+use sakuban_ui::store::{self, Destination, EditEvent};
+use sakuban_ui::{AppState, DraftCopy, HostReply, HostRequest, Inbound};
 
 use crate::support::*;
 
@@ -217,4 +217,62 @@ fn text_its_own_folder_no_longer_takes_stays_in_the_editor_and_reaches_no_other_
     assert_eq!((shown(&desk), desk.said()), (Some("/ws"), vec![WAITS]));
     assert_eq!(desk.state.editing.as_ref().unwrap().draft().body, "Typed just now.");
     assert!(desk.fake.openings().iter().all(|opening| *opening == here) && desk.fake.writes().len() == 1);
+}
+
+#[test]
+fn every_close_of_an_editor_retires_the_saves_that_failed_in_it() {
+    let retired = |desk: &Desk| {
+        let of_save = |request| match request {
+            HostRequest::DiscardDraft { opening, draft: DraftCopy::OfSave { path } } if opening == desk.fake.opening() => Some(path),
+            _ => None,
+        };
+        desk.fake.hosted().into_iter().filter_map(of_save).collect::<Vec<_>>()
+    };
+    let open: [fn(&mut AppState, &mut Tx); 2] =
+        [|state, tx| store::start_editing(state, tx, "01-doc#one"), |state, tx| store::open_raw_chapter(state, tx, Some("01-doc"))];
+    let closes = [
+        (false, vec![EditEvent::Escape]),
+        (false, vec![EditEvent::Discard]),
+        (false, vec![EditEvent::Save]),
+        (false, vec![EditEvent::Leave(Destination::Rest)]),
+        (false, vec![EditEvent::Close]),
+        (true, vec![EditEvent::Escape, EditEvent::Escape]),
+        (true, vec![EditEvent::Escape, EditEvent::Discard]),
+        (true, vec![EditEvent::Close]),
+    ];
+    for open in open {
+        for (changed, close) in &closes {
+            let mut desk = Desk::over(Fake::browser(&[("01-doc.md", DOC)]));
+            desk.act(open);
+            let before = desk.state.editing.as_ref().unwrap().draft().body.clone();
+            desk.fake.fail_next_write("The disk is full");
+            desk.act(|state, tx| store::edit(state, tx, EditEvent::Body(format!("{before} More."))));
+            desk.act(|state, tx| store::edit(state, tx, EditEvent::Save));
+            assert!(desk.state.editing.as_ref().unwrap().refusal().is_some());
+            if !changed {
+                desk.act(|state, tx| store::edit(state, tx, EditEvent::Body(before)));
+            }
+            assert_eq!(retired(&desk), Vec::<String>::new());
+            for event in close.clone() {
+                desk.act(|state, tx| store::edit(state, tx, event));
+            }
+            assert_eq!((desk.state.editing.is_none(), retired(&desk)), (true, vec!["01-doc.md".to_owned()]), "{close:?}");
+            assert_eq!(desk.fake.on_disk("01-doc.md").as_deref(), Some(DOC));
+        }
+    }
+}
+
+#[test]
+fn text_saved_as_another_chapter_retires_the_save_that_failed_where_it_was() {
+    let mut desk = Desk::over(Fake::browser(&[("01-doc.md", DOC)]));
+    desk.act(|state, tx| store::start_editing(state, tx, "01-doc#one"));
+    desk.act(|state, tx| store::edit(state, tx, EditEvent::Body("Typed just now.".into())));
+    desk.fake.fail_next_write("The disk is full");
+    desk.act(|state, tx| store::edit(state, tx, EditEvent::Save));
+    desk.fake.change("01-doc.md", "# Two\n");
+    desk.settle();
+    desk.act(store::save_as_chapter);
+    assert!(desk.state.editing.is_none());
+    let of_save = |path: &str| HostRequest::DiscardDraft { opening: desk.fake.opening(), draft: DraftCopy::OfSave { path: path.into() } };
+    assert!(desk.fake.hosted().contains(&of_save("01-doc.md")), "{:?}", desk.fake.hosted());
 }

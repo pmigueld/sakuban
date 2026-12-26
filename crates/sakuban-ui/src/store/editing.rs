@@ -92,9 +92,6 @@ pub(crate) fn show_editor(state: &mut AppState, tx: &mut Tx, session: EditSessio
 pub fn edit(state: &mut AppState, tx: &mut Tx, event: EditEvent) {
     let Some(session) = &mut state.editing else { return };
     let before = session.phase().clone();
-    if session.asks_to_discard() && matches!(event, EditEvent::Escape | EditEvent::Discard) {
-        session.discard_recovery(state.backend.as_ref(), state.host.opening);
-    }
     let effects = session.on(event);
     state.attempts = session.seq();
     let now = session.phase().clone();
@@ -114,8 +111,11 @@ pub fn edit(state: &mut AppState, tx: &mut Tx, event: EditEvent) {
                 });
             }
             EditEffect::Ended => {
-                if let Some(id) = state.editing.take().as_ref().and_then(|ended| ended.kept().id()) {
-                    forget(state, id);
+                if let Some(ended) = state.editing.take() {
+                    ended.retire_saves(state.backend.as_ref(), state.host.opening);
+                    if let Some(id) = ended.kept().id() {
+                        forget(state, id);
+                    }
                 }
                 state.draft = DraftFields::default();
             }

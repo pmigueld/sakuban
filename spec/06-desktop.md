@@ -97,7 +97,7 @@ On macOS, closing the window leaves the app running. On Linux it quits the app.
 - The system ends the session. The app saves at once and waits at most three seconds.
 - A program asks it to stop, with `SIGTERM`, `SIGINT` or `SIGHUP`, as a terminal does when it is closed. The app saves at once in the same way and then ends. The same signal a second time ends it without waiting.
 
-A text that cannot be saved is lost in these two cases, as is any unsaved text when the app is killed or the machine stops.
+A text that cannot be saved in these two cases is kept in the author's Sakuban folder, `~/.sakuban/state/<workspace>/drafts/`, where only the author can read it. The next time that workspace opens it is in the editor again, for the author to save or to discard. If its section or chapter has changed in the meantime, it is shown above the document instead and can be saved as a new chapter. The copy goes once the text is saved or discarded. Unsaved text is lost only when the app is killed or the machine stops.
 
 ## Building <!-- section:id="desktop-building" status="done" -->
 
@@ -114,9 +114,9 @@ The macOS app needs macOS 13. A Linux package needs at least the glibc it was bu
 
 ## Releasing <!-- section:id="desktop-releasing" status="draft" -->
 
-A tag `v` followed by the version of the workspace starts `.github/workflows/release.yml`. It builds the packages for macOS and Linux, each for arm64 and x86_64, and an archive of the web editor, on clean machines, and puts them with their checksums in a draft release. A person looks at the draft and publishes it. Still to be done before the app is handed to other people:
+A tag `v` followed by the version of the workspace starts `.github/workflows/release.yml`. It builds the packages for macOS and Linux, each for arm64 and x86_64, and an archive of the web editor, on clean machines. Only when every one of these files is there does it put them with their checksums in a draft release, which then holds those files and no others. A person looks at the draft and publishes it. A release that is published is not changed any more. Still to be done before the app is handed to other people:
 
-- **Signing.** The workflow signs the macOS app with a Developer ID and has Apple notarise it when the secrets for that are set in the repository. Without them the app is signed only for the machine that runs it, and macOS warns whoever downloads it. The Linux packages are not signed.
+- **Signing.** The workflow signs the macOS app with a Developer ID and has Apple notarise it when the secrets for that are set in the repository. It does this apart from the build, in a job that runs nothing that was built. Without the secrets the names of the macOS files end in `-unsigned`, and the notes of the release say that macOS will not open the app until the reader allows it. With only some of the secrets the release fails. The Linux packages are not signed.
 - **Systems it has run on.** The app has been run on macOS on arm64 and on Ubuntu 22.04 on arm64. The x86_64 packages have never been run, and neither has the app on another Linux distribution.
 - **Windows.** It is not supported, and nothing is packaged for it.
 - **Updates.** Nothing checks for or installs a new version. Updates should be signed, and refused when the signature does not match.

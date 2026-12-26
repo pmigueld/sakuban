@@ -61,7 +61,7 @@ docker build -t sakuban-linux:22.04 packaging/linux
 docker run --rm -v "$PWD":/work sakuban-linux:22.04 cargo xtask bundle
 ```
 
-An app built this way is not signed for distribution: on macOS it is signed ad hoc, which is enough for the machine it was built on. How the app is put together, and how a release is made, is in [`spec/06-desktop.md`](spec/06-desktop.md).
+An app built this way is not signed for distribution: on macOS it is signed ad hoc, which is enough for the machine it was built on, and the names of the `.zip` and the `.dmg` end in `-unsigned`. How the app is put together, and how a release is made, is in [`spec/06-desktop.md`](spec/06-desktop.md).
 
 ### In a browser
 

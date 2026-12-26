@@ -122,6 +122,7 @@ Configuration is split by whether it can run a command.
 | `~/.sakuban/state/<workspace>/<id>.script.json` | The setup or check command running in a run's worktree | No |
 | `~/.sakuban/state/<workspace>/<id>.pi/` | The empty folder Pi starts in for a container run | No |
 | `~/.sakuban/state/<workspace>/<id>.stage/` | The copy of a sandbox run's branch that its sandbox is made from | No |
+| `~/.sakuban/state/<workspace>/drafts/<id>.json` | Text that could not be saved when the desktop app had to stop | No |
 | `~/.sakuban/state/<workspace>/incoming/<id>.json` | A change a program queued for the author's review | No |
 | `~/.sakuban/state/<workspace>/incoming-decisions.json` | The author's decisions on queued changes | No |
 | `~/.sakuban/state/<workspace>/incoming-lost-<id>.md` | A program's text that could not be queued | No |

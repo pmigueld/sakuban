@@ -63,6 +63,19 @@ jobs:
       - run: cargo xtask check
 
       - if: runner.os == 'Linux'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Edit, save and reload in three browsers
+        if: runner.os == 'Linux'
+        env:
+          PLAYWRIGHT_HOME: ${{ runner.temp }}/playwright
+        run: |
+          npm install --prefix "$PLAYWRIGHT_HOME" --no-save --ignore-scripts playwright@1.66.1
+          "$PLAYWRIGHT_HOME/node_modules/.bin/playwright" install --with-deps chromium firefox webkit
+          node crates/sakuban-web/checks/editor.mjs dist/web
+
+      - if: runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
           name: web

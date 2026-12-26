@@ -114,6 +114,26 @@ fn closing_does_not_wait_out_the_grace_period_of_what_is_gone_already() {
 }
 
 #[test]
+fn what_outlived_an_agent_that_ended_meanwhile_is_stopped_before_its_process_is_forgotten() {
+    for is_recorded_as_ended in [false, true] {
+        let grace = Duration::from_millis(300);
+        let (bench, runs, run, helper) = with_a_helper("", grace);
+        let leader = runs.pid(&run.id);
+        runs.close();
+        bench.allow("go");
+        wait_until("the agent to end", || !exists(leader));
+        assert!(exists(helper) && runs.proc_file(&run.id).exists());
+        if is_recorded_as_ended {
+            bench.rewrite(&run.id, json!({ "status": "succeeded", "endReason": "completed" }));
+        }
+        let fresh = bench.engine_with(RunOptions { grace, ..Bench::options() });
+        assert_eq!(fresh.done(&run.id).status, RunStatus::Succeeded);
+        assert!(!exists(helper), "{is_recorded_as_ended}");
+        wait_until("its process to be forgotten", || !fresh.proc_file(&run.id).exists());
+    }
+}
+
+#[test]
 fn an_agent_whose_process_cannot_be_put_on_record_is_not_started() {
     let bench = Bench::parallel(1);
     let runs = bench.engine();

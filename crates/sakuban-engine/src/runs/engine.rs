@@ -21,7 +21,7 @@ use super::lock::{self, Claim, LockFile};
 use super::origin::{Origin, Proof, made_for};
 use super::output::replay_lines;
 use super::processes::{self, Process};
-use super::store::{RunText, ScriptKind, new_run_id};
+use super::store::{ProcInfo, RunText, ScriptKind, new_run_id};
 use super::undone;
 use super::unsaved::Kept;
 use super::work::{self, Checked, TempDir, Uncommitted};
@@ -539,20 +539,20 @@ impl RunEngine {
         self.settle_scripts(&run)?;
         let id = run.id.clone();
         let proc = self.link.look(move |desk| desk.store.read_proc(&id))?;
-        if !run.is_active() {
-            return match proc {
-                Some(proc) if processes::alive(proc.pid, proc.start_time.as_deref()) => self.follow_again(&run.id, Some(proc)),
-                Some(_) => self.link.ask(move |desk| desk.store.remove_proc(&run.id)),
-                None => Ok(()),
-            };
+        let process = proc.as_ref().and_then(|proc| Process::started_as(proc.pid, proc.start_time.as_deref()));
+        if let (Some(proc), None) = (&proc, &process) {
+            self.stop_left_behind(proc.pid, proc.start_time.as_deref());
+        }
+        if !run.is_active() && process.is_none() {
+            return if proc.is_some() { self.link.ask(move |desk| desk.store.remove_proc(&run.id)) } else { Ok(()) };
         }
         if run.status == RunStatus::Queued && proc.is_none() {
             return follow::record_unstarted(&self.link, &run.id, &Unstarted::interrupted(NEVER_BEGUN));
         }
-        self.follow_again(&run.id, proc)
+        self.follow_again(&run.id, proc, process)
     }
 
-    fn follow_again(&self, id: &str, proc: Option<super::store::ProcInfo>) -> Fallible<()> {
+    fn follow_again(&self, id: &str, proc: Option<ProcInfo>, process: Option<Process>) -> Fallible<()> {
         let (run_id, spawned_at) = (id.to_owned(), proc.as_ref().map(|proc| proc.spawned_at.clone()));
         let (run, paths) = self.link.ask(move |desk| {
             if let Some(run) = desk.store.get_mut(&run_id).filter(|run| run.status != RunStatus::Running) {
@@ -569,7 +569,6 @@ impl RunEngine {
             Some(proc) => (proc.stdout_offset, proc.stderr_offset),
             None => (seen, std::fs::symlink_metadata(&paths.stderr).map_or(0, |info| info.len())),
         };
-        let process = proc.as_ref().and_then(|proc| Process::started_as(proc.pid, proc.start_time.as_deref()));
         let collected = follow::follow_again(&self.link, Recovered { run, proc, process, parser, paths, offsets })?;
         if let Some(collected) = collected {
             let _ = collected.recv();

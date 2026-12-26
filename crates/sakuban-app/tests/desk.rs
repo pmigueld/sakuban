@@ -1,11 +1,13 @@
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use sakuban_core::{ApiError, Reply, Request, RunsAvailability, RunsBlocker, ServerEvent};
 use sakuban_ui::{Inbound, Opening, Ticket};
 
-use super::support::{Bench, Gate, Made, wait_until, write};
+use super::support::{Bench, Gate, Made, PATIENCE, wait_until, write};
+use sakuban_app::desk::Waits;
 
 fn blocked() -> ServerEvent {
     let runs = RunsAvailability { available: false, reason: None, blocker: Some(RunsBlocker::OtherServer) };
@@ -171,7 +173,7 @@ fn a_folder_opens_again_only_after_it_has_closed() {
     bench.desk.send(second, Ticket(1), Request::Workspace);
     assert_eq!(bench.answer(Ticket(1)), Ok(Reply::Done));
     bench.desk.open(a.clone());
-    std::thread::sleep(Duration::from_millis(30));
+    thread::sleep(Duration::from_millis(30));
     assert_eq!(bench.made.logged(), ["a opened", "b opened", "b workspace"]);
     gate.open();
     assert_eq!(bench.host().opening, Opening(3));
@@ -246,15 +248,15 @@ fn runs_are_taken_over_once_the_other_sakuban_is_gone() {
     bench.open(&a);
     let sink = bench.made.sinks.lock().unwrap()[0].clone();
     sink(blocked());
-    std::thread::sleep(Duration::from_millis(60));
+    thread::sleep(Duration::from_millis(60));
     assert_eq!(bench.made.logged(), ["a opened"]);
     bench.made.free.store(true, Ordering::Relaxed);
     let made = bench.made.clone();
     wait_until("the runs to be asked for", || made.logged().contains(&"a workspace".into()).then_some(()));
     sink(ServerEvent::Git { git: None, runs: Some(RunsAvailability { available: true, reason: None, blocker: None }) });
-    std::thread::sleep(Duration::from_millis(40));
+    thread::sleep(Duration::from_millis(40));
     let asked = made.logged().len();
-    std::thread::sleep(Duration::from_millis(60));
+    thread::sleep(Duration::from_millis(60));
     assert_eq!(made.logged().len(), asked);
 }
 
@@ -280,4 +282,98 @@ fn closing_closes_what_is_open() {
     assert!(["a last", "a closed", "b closed"].iter().all(|line| logged.contains(&(*line).into())), "{logged:?}");
     bench.desk.send(Opening(2), Ticket(9), Request::Runs);
     assert!(matches!(bench.answer(Ticket(9)), Err(ApiError::Refused(_))));
+}
+
+fn slow_to(what: &str) -> (Made, Arc<Gate>) {
+    let gate = Arc::new(Gate::default());
+    let slow = gate.clone();
+    let made = match what {
+        "open" => Made {
+            opening: Arc::new(move |_| {
+                slow.pass();
+                Ok(())
+            }),
+            ..Made::default()
+        },
+        _ => Made { closing: Arc::new(move |_| slow.pass()), ..Made::default() },
+    };
+    (made, gate)
+}
+
+#[test]
+fn everyone_who_closes_waits_until_the_folder_has_closed() {
+    for what in ["open", "close"] {
+        let (made, gate) = slow_to(what);
+        let mut bench = Bench::new(made);
+        let a = bench.temp.folder("a");
+        if what == "open" {
+            bench.desk.open(a);
+        } else {
+            bench.open(&a);
+        }
+        let (desk, made) = (&bench.desk, &bench.made);
+        let (tell, told) = mpsc::channel();
+        let close = |tell: mpsc::Sender<Vec<String>>| {
+            desk.close();
+            tell.send(made.logged()).unwrap();
+        };
+        thread::scope(|scope| {
+            if what == "open" {
+                wait_until("the folder to be opening", || gate.is_reached().then_some(()));
+            }
+            let first = tell.clone();
+            scope.spawn(move || close(first));
+            wait_until("the folder to be closing", || gate.is_reached().then_some(()));
+            thread::sleep(Duration::from_millis(30));
+            for _ in 0..2 {
+                let another = tell.clone();
+                scope.spawn(move || close(another));
+            }
+            let early = told.recv_timeout(Duration::from_millis(100));
+            gate.open();
+            assert!(early.is_err(), "a close came back while the folder was slow to {what}: {early:?}");
+            for _ in 0..3 {
+                assert_eq!(told.recv_timeout(PATIENCE).unwrap(), ["a opened", "a closed"], "slow to {what}");
+            }
+        });
+    }
+}
+
+#[test]
+fn closing_ends_once_although_a_folder_never_answers() {
+    for what in ["open", "close"] {
+        let (made, gate) = slow_to(what);
+        let closing = Duration::from_secs(1);
+        let mut bench = Bench::waiting(made, Waits { look_again: Duration::from_secs(5), closing });
+        let a = bench.temp.folder("a");
+        if what == "open" {
+            bench.desk.open(a);
+            wait_until("the folder to be opening", || gate.is_reached().then_some(()));
+        } else {
+            bench.open(&a);
+        }
+        let clock = Instant::now();
+        thread::scope(|scope| {
+            scope.spawn(|| bench.desk.close());
+            thread::sleep(Duration::from_millis(700));
+            bench.desk.close();
+        });
+        let both = clock.elapsed();
+        bench.desk.close();
+        let again = clock.elapsed() - both;
+        gate.open();
+        assert!(both >= closing && both < closing + Duration::from_millis(600), "slow to {what}: {both:?}");
+        assert!(again < Duration::from_millis(500), "slow to {what}: {again:?}");
+    }
+}
+
+#[test]
+fn a_folder_that_breaks_while_it_closes_has_closed() {
+    let made = Made { closing: Arc::new(|_| std::panic::resume_unwind(Box::new("broken"))), ..Made::default() };
+    let mut bench = Bench::new(made);
+    let a = bench.temp.folder("a");
+    bench.open(&a);
+    let clock = Instant::now();
+    bench.desk.close();
+    assert!(clock.elapsed() < PATIENCE / 2);
 }

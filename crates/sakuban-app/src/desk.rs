@@ -1,8 +1,9 @@
 use std::fs;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use sakuban_core::{ApiError, ApiResult, Reply, Request, RunsAvailability, RunsBlocker, ServerEvent};
@@ -25,6 +26,28 @@ pub trait Window: Send + Sync {
     fn show(&self, name: Option<&str>, recent: &[RecentFolder]);
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Waits {
+    pub look_again: Duration,
+    pub closing: Duration,
+}
+
+#[derive(Default)]
+enum Door {
+    #[default]
+    Open,
+    Closing {
+        until: Instant,
+    },
+}
+
+#[derive(Default)]
+enum Opener {
+    #[default]
+    Following,
+    Done,
+}
+
 enum Wanted {
     Last(PathBuf),
     Named(PathBuf),
@@ -37,7 +60,18 @@ struct State {
     wanted: Option<Wanted>,
     named: bool,
     leaving: Vec<PathBuf>,
-    closing: bool,
+    opener: Opener,
+    door: Door,
+}
+
+impl State {
+    fn is_closing(&self) -> bool {
+        matches!(self.door, Door::Closing { .. })
+    }
+
+    fn has_closed(&self) -> bool {
+        self.leaving.is_empty() && matches!(self.opener, Opener::Done)
+    }
 }
 
 struct Shared {
@@ -46,14 +80,13 @@ struct Shared {
     recents: Recents,
     drafts: Drafts,
     inbox: Inbox,
-    look_again: Duration,
+    waits: Waits,
     state: Mutex<State>,
     changed: Condvar,
 }
 
 pub struct Desk {
     shared: Arc<Shared>,
-    opener: Mutex<Option<JoinHandle<()>>>,
 }
 
 struct Answer {
@@ -158,8 +191,11 @@ impl Shared {
                 self.opened(&folder, &chosen);
                 return Ok(());
             }
-            while state.leaving.contains(&root) {
+            while state.leaving.contains(&root) && !state.is_closing() {
                 state = self.wait(state);
+            }
+            if state.is_closing() {
+                return Ok(());
             }
             state.openings += 1;
             Opening(state.openings)
@@ -168,9 +204,8 @@ impl Shared {
         let Opened { project, root, name } = self.projects.open(&root, self.sink(opening, Arc::clone(&standing_by)))?;
         let current = Current { opening, root, name, project, workers: Arc::default(), standing_by };
         let mut state = held(&self.state);
-        if state.closing {
-            drop(state);
-            current.close();
+        if state.is_closing() {
+            self.let_go(&mut state, Some(current));
             return Ok(());
         }
         let left = state.folders.opened(current.clone());
@@ -195,11 +230,11 @@ impl Shared {
 
     fn let_go(self: &Arc<Self>, state: &mut State, left: Option<Current>) {
         let Some(left) = left else { return };
-        state.leaving.push(left.root.clone());
-        let shared = Arc::clone(self);
+        let (shared, root) = (Arc::clone(self), left.root.clone());
+        state.leaving.push(root.clone());
         thread::spawn(move || {
-            left.close();
-            held(&shared.state).leaving.retain(|root| *root != left.root);
+            let _ = catch_unwind(AssertUnwindSafe(move || left.close()));
+            held(&shared.state).leaving.retain(|leaving| *leaving != root);
             shared.changed.notify_all();
         });
     }
@@ -226,7 +261,7 @@ impl Shared {
     fn follow(self: &Arc<Self>) {
         let mut state = held(&self.state);
         loop {
-            if state.closing {
+            if state.is_closing() {
                 return;
             }
             if let Some(Wanted::Last(path) | Wanted::Named(path)) = state.wanted.take() {
@@ -240,7 +275,7 @@ impl Shared {
                 state = self.wait(state);
                 continue;
             };
-            let (waited, looked) = self.changed.wait_timeout(state, self.look_again).unwrap_or_else(PoisonError::into_inner);
+            let (waited, looked) = self.changed.wait_timeout(state, self.waits.look_again).unwrap_or_else(PoisonError::into_inner);
             state = waited;
             if looked.timed_out() {
                 drop(state);
@@ -252,22 +287,24 @@ impl Shared {
 }
 
 impl Desk {
-    pub fn new(projects: impl Projects + 'static, window: Arc<dyn Window>, inbox: Inbox, home: &Path, look_again: Duration) -> Self {
+    pub fn new(projects: impl Projects + 'static, window: Arc<dyn Window>, inbox: Inbox, home: &Path, waits: Waits) -> Self {
         let shared = Arc::new(Shared {
             projects: Box::new(projects),
             window,
             recents: Recents::new(home),
             drafts: Drafts::new(home),
             inbox,
-            look_again,
+            waits,
             state: Mutex::default(),
             changed: Condvar::new(),
         });
-        let opener = {
-            let shared = Arc::clone(&shared);
-            thread::spawn(move || shared.follow())
-        };
-        Self { shared, opener: Mutex::new(Some(opener)) }
+        let opener = Arc::clone(&shared);
+        thread::spawn(move || {
+            let _ = catch_unwind(AssertUnwindSafe(|| opener.follow()));
+            held(&opener.state).opener = Opener::Done;
+            opener.changed.notify_all();
+        });
+        Self { shared }
     }
 
     pub fn open(&self, path: PathBuf) {
@@ -334,20 +371,19 @@ impl Desk {
     }
 
     pub fn close(&self) {
-        let open = {
-            let mut state = held(&self.shared.state);
-            state.closing = true;
-            std::mem::take(&mut state.folders).all()
+        let shared = &self.shared;
+        let mut state = held(&shared.state);
+        let until = match state.door {
+            Door::Closing { until } => until,
+            Door::Open => Instant::now() + shared.waits.closing,
         };
-        self.shared.changed.notify_all();
-        open.iter().for_each(Current::close);
-        if let Some(opener) = held(&self.opener).take() {
-            let _ = opener.join();
+        state.door = Door::Closing { until };
+        for open in std::mem::take(&mut state.folders).all() {
+            shared.let_go(&mut state, Some(open));
         }
-        let mut state = held(&self.shared.state);
-        while !state.leaving.is_empty() {
-            state = self.shared.wait(state);
-        }
+        shared.changed.notify_all();
+        let left = until.saturating_duration_since(Instant::now());
+        drop(shared.changed.wait_timeout_while(state, left, |state| !state.has_closed()).unwrap_or_else(PoisonError::into_inner));
     }
 }
 

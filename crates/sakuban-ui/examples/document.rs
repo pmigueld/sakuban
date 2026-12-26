@@ -58,7 +58,9 @@ fn raw(state: &mut AppState, hash: Option<&str>) {
     }
 }
 
-const SCENES: &[(&str, fn(&mut AppState))] = &[
+type Scene = (&'static str, fn(&mut AppState));
+
+const SCENES: &[Scene] = &[
     ("page", |state| on(state, SELECTED)),
     ("top", |state| open(state, &FILES)),
     ("reading", |state| {

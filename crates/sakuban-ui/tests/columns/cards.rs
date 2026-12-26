@@ -227,7 +227,7 @@ fn more_actions_opens_the_menu_of_the_section() {
 
 #[test]
 fn a_card_shows_its_status_and_its_runs_and_the_runs_open_beside_it() {
-    let source = "# Engine\n\nHow.\n\n## Runs\n<!-- section:id=\"runs\" status=\"done\" -->\n\nA run.\n\n## Agents\n\nWho.\n";
+    let source = "# Engine\n\nHow.\n\n## Runs <!-- section:id=\"runs\" status=\"done\" -->\n\nA run.\n\n## Agents\n\nWho.\n";
     let fake = Fake::desktop(&[("01-engine.md", source)]).with_runs(vec![run("one"), finished_run("two")]);
     let mut window = open_over(fake, WINDOW_SIZE);
     window.choose("01-engine#agents");
@@ -327,4 +327,54 @@ fn an_empty_specification_that_is_only_read_says_so() {
     let note = window.element("waiting-note").and_then(|note| note.text);
     assert_eq!(note.as_deref(), Some("Nothing is written here yet. Leave reading mode to write the first card."));
     assert!(window.element("first-card").is_none());
+}
+
+#[test]
+fn a_picture_in_a_card_shows_as_soon_as_it_has_arrived() {
+    let url = "https://example.com/shelf.png";
+    let source = format!("# One\n\n![A shelf]({url})\n\n## Two\n\nWords.\n");
+    let mut window = open(&[("01-one.md", &source)]);
+    window.choose("01-one#two");
+    assert_eq!(window.fake.pictures(), [url]);
+    let before = window.card("01-one#one")[3];
+    let shown = window.app.elements().iter().filter(|element| element.role == "image").count();
+    window.fake.inbox.push(sakuban_ui::Inbound::Picture { url: url.into(), result: Ok(crate::store::pictures::PNG.into()) });
+    for _ in 0..400 {
+        window.app.frame(super::canvas::FRAME);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        if window.card("01-one#one")[3] != before {
+            break;
+        }
+    }
+    window.still();
+    assert_ne!((window.card("01-one#one")[3], window.app.elements().iter().filter(|element| element.role == "image").count()), (before, shown));
+}
+
+#[test]
+fn a_drag_over_the_words_of_a_card_takes_the_words_and_leaves_the_cards_alone() {
+    let mut window = open(&chapters());
+    window.choose("01-one#beta");
+    let clipboard = rune::clipboard::memory();
+    window.app.use_clipboard(&clipboard);
+    let words = |window: &Window| window.app.elements().into_iter().find(|element| element.text.as_deref() == Some("Body of gamma.")).unwrap().rect;
+    let [x, y, _, height] = words(&window);
+    let (across, middle) = (window.across(), y + height / 2.0);
+    window.down((x + 0.5, middle));
+    for step in 1..=12_u8 {
+        window.drift((x + 0.5 + 12.0 * f32::from(step), middle));
+    }
+    window.up((x + 144.0, middle));
+    assert_eq!(window.app.selected_text().as_deref(), Some("Body of gamma."));
+    assert_eq!(window.chosen(), Some("01-one#beta"));
+    assert!(super::canvas::near(window.across(), across));
+    assert_eq!(*window.gesture(), sakuban_ui::columns::gesture::Gesture::Idle);
+    window.press_with(Key::Command('c'), rune::Mods { cmd: true, ..rune::Mods::NONE });
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("Body of gamma."));
+
+    let [x, y, _, height] = words(&window);
+    window.hit((x + 20.0, y + height / 2.0));
+    assert_eq!(window.chosen(), Some("01-one#gamma"));
+    let [x, y, _, height] = words(&window);
+    window.hit_twice((x + 20.0, y + height / 2.0));
+    assert_eq!(window.edits(), Some("01-one#gamma"));
 }

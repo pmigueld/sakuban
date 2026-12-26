@@ -263,7 +263,7 @@ fn a_repository_whose_commits_hold_all_of_it_is_kept_by_them() {
         let holding = bench.git(&["for-each-ref", "--format=%(refname)", "--contains", &head]);
         assert!(holding.lines().count() >= 2 && holding.lines().all(|name| name.starts_with(&format!("refs/sakuban/undone/{id}/"))), "{holding}");
         let kept = runs.now(&id).undone.unwrap();
-        assert_eq!(bench.git(&["ls-tree", "--object-only", &kept, "own"]), head);
+        assert_eq!(bench.git(&["rev-parse", &format!("{kept}:own")]), head);
         assert_eq!(git(&worktree, &["show-ref", "--verify", "--hash", &kept]).len(), 40);
         runs.delete_run(&id).unwrap();
         assert_eq!(set_aside(&bench), Vec::<String>::new());

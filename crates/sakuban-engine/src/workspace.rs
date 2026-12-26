@@ -197,13 +197,26 @@ impl Pinned {
                 replace(&held).map(|()| held)
             }
             Disk::Renames => {
-                let (mut held, bytes, mut file) = self.copy(step)?;
+                let (held, bytes, mut file) = self.copy(step)?;
                 replace(&held)?;
                 let mut now = Vec::new();
-                let read = file.rewind().and_then(|()| file.read_to_end(&mut now));
-                held.newer = read.ok().filter(|_| now != bytes).map(|_| decoded(now));
-                Ok(held)
+                match file.rewind().and_then(|()| file.read_to_end(&mut now)) {
+                    Ok(_) if now == bytes => Ok(held),
+                    Ok(_) => Ok(self.hold_newer(held, now)),
+                    Err(error) => Ok(Held { newer: Some(Err(error)), ..held }),
+                }
             }
+        }
+    }
+
+    fn hold_newer(&self, held: Held, now: Vec<u8>) -> Held {
+        let newer = Held::unread();
+        match self.folder.create(&newer.name).and_then(|mut file| file.write_all(&now).inspect_err(|_| self.let_go(&newer.name))) {
+            Ok(()) => {
+                self.let_go(&held.name);
+                newer
+            }
+            Err(_) => Held { newer: Some(Ok(decoded(now))), ..held },
         }
     }
 
@@ -225,7 +238,7 @@ const COPIES: usize = 5;
 
 struct Held {
     name: OsString,
-    newer: Option<String>,
+    newer: Option<io::Result<String>>,
 }
 
 impl Held {
@@ -410,8 +423,9 @@ pub fn write_spec_file_on(ctx: &Context, disk: Disk, path: &str, content: &str, 
 
 fn settle_displaced(ctx: &Context, path: &str, current: Option<&SpecFile>, chapter: &Pinned, kept: Option<Held>, seen: Option<String>) {
     let (kept, newer) = kept.map(|held| (held.name, held.newer)).unzip();
-    let last = kept.as_deref().map(|name| newer.flatten().map_or_else(|| chapter.folder.read(name), Ok)).transpose();
-    let place = kept.as_deref().map(|name| chapter.folder.join(name));
+    let is_older = matches!(newer, Some(Some(Ok(_))));
+    let last = kept.as_deref().map(|name| newer.flatten().unwrap_or_else(|| chapter.folder.read(name))).transpose();
+    let place = kept.as_deref().filter(|_| !is_older).map(|name| chapter.folder.join(name));
     if let Some(text) = seen.filter(|text| last.as_ref().ok().and_then(Option::as_ref) != Some(text)) {
         queue_outside(ctx, path, current, &Outside { text: Some(text) }, None);
     }

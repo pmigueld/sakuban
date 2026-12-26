@@ -681,6 +681,20 @@ fn a_save_stands_when_the_queue_cannot_take_the_outside_text_which_is_kept_besid
 }
 
 #[test]
+fn a_text_written_into_the_copied_chapter_is_kept_beside_it_when_it_can_be_put_nowhere_else() {
+    let ws = Workspace::new();
+    write(&incoming_folder(&ws.ctx), "not a folder");
+    permit(&ws.ctx.state_dir, 0o500);
+    let saved = save_on(Disk::Renames, &ws, &[(SaveStep::Copied, Outside::Write, "# Outside\n")]);
+    permit(&ws.ctx.state_dir, 0o700);
+    saved.unwrap();
+    let events = ws.take_events();
+    let [ServerEvent::IncomingLost { rescued_path: Some(rescued), .. }] = events.as_slice() else { panic!("{events:?}") };
+    assert_eq!(fs::read_to_string(rescued).unwrap(), "# Outside\n");
+    assert_eq!(names_in(&ws.root.join("spec")).iter().filter(|name| name.starts_with('.')).count(), 1);
+}
+
+#[test]
 fn a_removal_that_cannot_be_queued_is_reported_without_a_file() {
     let ws = Workspace::new();
     write(&incoming_folder(&ws.ctx), "not a folder");

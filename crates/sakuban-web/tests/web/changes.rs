@@ -162,3 +162,14 @@ fn committed_rename_survives_readback_failure_and_still_updates_links() {
     assert_eq!(&*rewritten[0].content, "[[b]]");
     assert!(skipped.is_empty());
 }
+
+#[test]
+fn a_chapter_removed_by_another_program_right_after_its_rename_is_told_as_removed() {
+    let mut bench = Bench::new(&[("a.md", "chapter")]);
+    bench.ask(Request::Workspace);
+    bench.storage.vanish_once_read("b.md");
+    let answer = bench.ask(Request::RenameFile { from: "a.md".into(), to: "b.md".into() });
+    assert!(matches!(&answer.result, Ok(sakuban_core::Reply::Renamed { file, .. }) if file.path == "b.md"));
+    let Some(sakuban_core::ServerEvent::Files { changed, removed, .. }) = answer.event else { panic!("expected an event") };
+    assert_eq!((changed.len(), removed), (0, vec!["a.md".to_owned(), "b.md".to_owned()]));
+}

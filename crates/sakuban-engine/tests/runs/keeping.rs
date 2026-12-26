@@ -32,6 +32,28 @@ fn after(script: &str) -> (Bench, Runs, Run) {
     (bench, runs, run)
 }
 
+fn beside_a_library(script: &str) -> (Bench, Runs, Run) {
+    let bench = Bench::with(json!({ "agents": { "mine": { "label": "Mine", "command": shell(script), "prompt": "stdin", "parser": "text" } } }), json!({}));
+    let lib = bench.home.join("lib-origin");
+    fs::create_dir_all(&lib).unwrap();
+    git(&lib, &["init", "-q"]);
+    git(&lib, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    for text in ["one\n", "two\n", "three\n"] {
+        write(&lib.join("lib.txt"), text);
+        git(&lib, &["add", "-A"]);
+        git(&lib, &["commit", "-q", "-m", "lib"]);
+    }
+    let url = format!("file://{}", lib.display());
+    bench.git(&["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", &url, "lib"]);
+    git(&bench.root.join("lib"), &["checkout", "-q", "HEAD~1"]);
+    bench.git(&["add", "-A"]);
+    bench.git(&["commit", "-q", "-m", "A submodule"]);
+    let runs = bench.engine();
+    let run = runs.done(&runs.many(&[target("mine", None)]).remove(0).id);
+    assert_eq!(run.status, RunStatus::Succeeded);
+    (bench, runs, run)
+}
+
 fn left(run: &Run) -> (Vec<&str>, &str) {
     match run.leftovers.as_ref() {
         Some(Leftovers::Uncommitted { files, why, .. }) => (files.iter().map(String::as_str).collect(), why),
@@ -88,6 +110,49 @@ fn a_repository_the_agent_made_in_its_worktree_is_not_removed_with_it() {
         fs::rename(tree(&run).join("app"), bench.home.join("app")).unwrap();
         assert!(runs.remove_worktree(&run.id).unwrap().worktree_removed);
         assert!(!tree(&run).exists());
+    }
+}
+
+#[test]
+fn a_folder_that_was_a_repository_is_taken_in_as_the_files_it_holds() {
+    let app = "mkdir app; cd app; git init -q; echo source > main.txt; git add -A; git -c user.name=C -c user.email=c@example.com commit -q -m app";
+    let (bench, runs, run) = after(app);
+    assert_eq!(left(&run).0, ["app"]);
+    fs::remove_dir_all(tree(&run).join("app/.git")).unwrap();
+    write(&tree(&run).join("app/more.txt"), "by the author\n");
+    let removed = runs.remove_worktree(&run.id).unwrap();
+    assert!(removed.worktree_removed && matches!(removed.leftovers, Some(Leftovers::Committed { .. })));
+    assert_eq!([held(&bench, &run, "app/main.txt"), held(&bench, &run, "app/more.txt")].map(Option::unwrap), ["source", "by the author"]);
+
+    let (_bench, runs, run) = after(&format!("({app}); git add -A 2>/dev/null; git commit -q -m link; rm -rf app/.git; echo more > app/more.txt"));
+    assert_eq!(run.leftovers, None);
+    assert_eq!(paths_of(&run.outcome.as_ref().unwrap().files), ["app/main.txt", "app/more.txt"]);
+    assert!(runs.remove_worktree(&run.id).unwrap().worktree_removed);
+}
+
+#[test]
+fn files_in_the_folder_of_a_submodule_that_is_not_checked_out_are_named_one_by_one() {
+    let (bench, runs, run) = beside_a_library("echo written > lib/new.txt; echo b > lib/b.txt; echo work > work.txt");
+    let (files, why) = left(&run);
+    assert!(files == ["lib/b.txt", "lib/new.txt"] && why.contains("submodule") && why.contains("lib"), "{files:?} {why}");
+    assert_eq!(held(&bench, &run, "work.txt").as_deref(), Some("work"));
+    let told = refusal(runs.remove_worktree(&run.id));
+    assert!(told.contains("lib/new.txt") && told.contains("lib/b.txt") && told.contains("submodule"), "{told}");
+    fs::remove_file(tree(&run).join("lib/b.txt")).unwrap();
+    fs::rename(tree(&run).join("lib/new.txt"), tree(&run).join("new.txt")).unwrap();
+    assert!(runs.remove_worktree(&run.id).unwrap().worktree_removed);
+    assert_eq!(held(&bench, &run, "new.txt").as_deref(), Some("written"));
+}
+
+#[test]
+fn an_edit_that_git_was_told_not_to_look_at_is_committed_too() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        let (bench, runs, run) = after(&format!("git update-index {flag} src/app.txt; echo edited > src/app.txt"));
+        assert_eq!((held(&bench, &run, "src/app.txt").as_deref(), run.leftovers.as_ref()), (Some("edited"), None), "{flag}");
+        git(tree(&run), &["update-index", flag, "src/app.txt"]);
+        write(&tree(&run).join("src/app.txt"), "by the author\n");
+        assert!(runs.remove_worktree(&run.id).unwrap().worktree_removed);
+        assert_eq!(held(&bench, &run, "src/app.txt").as_deref(), Some("by the author"), "{flag}");
     }
 }
 

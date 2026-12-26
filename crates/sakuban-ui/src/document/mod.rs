@@ -39,7 +39,9 @@ const MOST_IN_VIEW: usize = 200;
 
 #[derive(Default)]
 pub struct State {
+    pub mark_builds: std::cell::Cell<usize>,
     rows: Kept,
+    drawing: std::cell::RefCell<Option<Rc<Draw>>>,
     links: Links,
     edited: Option<Editing>,
     reveal: Reveal,
@@ -99,6 +101,7 @@ pub fn follow(state: &mut AppState, now: f64, tx: &mut Tx) -> bool {
 }
 
 fn marks(state: &AppState) -> HashMap<String, Mark> {
+    state.document_ui.mark_builds.set(state.document_ui.mark_builds.get() + 1);
     let mut marks = HashMap::new();
     let Some(selected) = state.selected.as_deref().and_then(|reference| state.spec.section(reference)) else { return marks };
     for step in state.spec.lineage(selected) {
@@ -123,7 +126,22 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let (_, window) = cx.window_size();
     let rows = state.document_ui.rows.of(state);
     let (count, revision) = (rows.rows.len(), rows.revision);
-    let drawn = Draw { look, revision, marks: marks(state), lit: lit(state) };
+    let drawn = {
+        let mut cache = state.document_ui.drawing.borrow_mut();
+        let highlight = state.context_highlight.then_some(state.scope);
+        if let Some(last) = cache.as_ref()
+            && last.revision == revision
+            && last.selected == state.selected
+            && last.highlight == highlight
+            && last.look.id == look.id
+        {
+            last.clone()
+        } else {
+            let next = Rc::new(Draw { look, revision, selected: state.selected.clone(), highlight, marks: marks(state), lit: lit(state) });
+            *cache = Some(next.clone());
+            next
+        }
+    };
     let named = Rc::clone(&rows);
     let list = col()
         .key(ROWS)

@@ -81,6 +81,26 @@ fn typing_and_moving_in_large_documents() {
     }
 }
 #[test]
+fn ten_thousand_children_reuse_marks() {
+    let files = [("01-large.md".to_owned(), chapter(10000, 1))];
+    for layout in [Layout::Page] {
+        let mut w = window(&files, layout);
+        w.act(|s, t| {
+            s.margin_open = false;
+            store::select(s, t, Some("01-large#large"), true);
+            store::start_editing(s, t, "01-large#large")
+        });
+        w.rest();
+        let work = |w: &Window| w.app.state.document_ui.mark_builds.get();
+        let before = work(&w);
+        for _ in 0..3 {
+            w.app.key(KeyEvent::from(Key::Text("x".into())));
+            w.app.frame(FRAME);
+        }
+        assert_eq!(before, work(&w), "{layout:?}");
+    }
+}
+#[test]
 fn highlight_dims_only_unsent_openings() {
     let mut w = window(&[("a.md".into(), "Before\n\n# A".into()), ("b.md".into(), "Outside\n\n# B".into())], Layout::Page);
     w.act(|s, t| {

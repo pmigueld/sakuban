@@ -91,10 +91,40 @@ mod at {
 
     impl Folder {
         pub(crate) fn open(path: PathBuf) -> io::Result<Self> {
-            let handle = File::options().read(true).custom_flags(libc::O_DIRECTORY).open(&path)?;
+            let handle = File::options().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(&path)?;
             Ok(Self { path, handle })
         }
 
+        pub(crate) fn child(&self, part: &OsStr, mode: u32) -> io::Result<Self> {
+            let dir = self.handle.as_raw_fd();
+            let name = name(part)?;
+            let open = || done(unsafe { libc::openat(dir, name.as_ptr(), libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_RDONLY | libc::O_CLOEXEC) });
+            let fd = match open() {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    if let Err(err) = done(unsafe { libc::mkdirat(dir, name.as_ptr(), mode as libc::mode_t) })
+                        && err.kind() != io::ErrorKind::AlreadyExists
+                    {
+                        return Err(err);
+                    }
+                    open()?
+                }
+                other => other?,
+            };
+            Ok(Self { path: self.join(part), handle: unsafe { File::from_raw_fd(fd) } })
+        }
+        pub(crate) fn create(&self, file: &OsStr) -> io::Result<File> {
+            let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC | libc::O_NOFOLLOW;
+            let fd = done(unsafe { libc::openat(self.handle.as_raw_fd(), name(file)?.as_ptr(), flags, 0o666 as libc::c_int) })?;
+            Ok(unsafe { File::from_raw_fd(fd) })
+        }
+        pub(crate) fn private(&self) -> io::Result<()> {
+            use std::os::unix::fs::MetadataExt;
+            let info = self.handle.metadata()?;
+            if info.uid() != unsafe { libc::geteuid() } || info.mode() & 0o022 != 0 {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "The data folder must be owned by you and not writable by other users"));
+            }
+            Ok(())
+        }
         pub(crate) fn kind(&self, of: &OsStr) -> io::Result<Kind> {
             let mut info = std::mem::MaybeUninit::<libc::stat>::uninit();
             done(unsafe { libc::fstatat(self.handle.as_raw_fd(), name(of)?.as_ptr(), info.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) })?;
@@ -134,6 +164,15 @@ impl Folder {
         Ok(Self { path })
     }
 
+    pub(crate) fn child(&self, _: &OsStr, _: u32) -> io::Result<Self> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    pub(crate) fn create(&self, _: &OsStr) -> io::Result<File> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    pub(crate) fn private(&self) -> io::Result<()> {
+        Err(ErrorKind::Unsupported.into())
+    }
     pub(crate) fn kind(&self, of: &OsStr) -> io::Result<Kind> {
         let kind = fs::symlink_metadata(self.path.join(of))?.file_type();
         Ok(if kind.is_file() {

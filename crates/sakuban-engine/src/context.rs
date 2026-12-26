@@ -152,10 +152,17 @@ impl Context {
     }
 
     pub fn ensure_data_dir(&self) -> Fallible<()> {
-        fs::create_dir_all(&self.data_dir).map_err(at(&self.data_dir))?;
-        let ignore = self.data_dir.join(".gitignore");
-        if !ignore.exists() {
-            fs::write(&ignore, "*\n").map_err(at(&ignore))?;
+        use crate::moves::{Folder, Kind};
+        use std::io::Write;
+        let root = Folder::open(fs::canonicalize(&self.root).map_err(at(&self.root))?).map_err(at(&self.root))?;
+        let data = root.child(".sakuban".as_ref(), 0o700).map_err(at(&self.data_dir))?;
+        data.private().map_err(at(&self.data_dir))?;
+        let name = ".gitignore".as_ref();
+        let ignore = data.join(name);
+        match data.create(name) {
+            Ok(mut file) => file.write_all(b"*\n").map_err(at(&ignore))?,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && data.kind(name).is_ok_and(|k| k == Kind::File) => {}
+            Err(e) => return Err(at(&ignore)(e)),
         }
         Ok(())
     }

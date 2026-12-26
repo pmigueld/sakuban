@@ -182,3 +182,13 @@ fn a_context_and_its_clones_publish_to_the_same_place() {
     assert_eq!(ws.events().len(), 2);
     assert!(Arc::ptr_eq(&ws.ctx.events, &clone.events));
 }
+
+#[test]
+fn review_data_directory_cannot_be_a_link() {
+    let ws = Workspace::new();
+    let outside = ws.root.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &ws.ctx.data_dir).unwrap();
+    assert!(ws.ctx.ensure_data_dir().is_err());
+    assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+}

@@ -5,7 +5,7 @@ use sakuban_core::{SpecFile, SpecWorkspace, hash_text};
 use sakuban_ui::document::{self, EditorPlace, draft_editor};
 use sakuban_ui::state::{Layout, Phase, WorkspaceInfo};
 use sakuban_ui::store::{self, EditEvent};
-use sakuban_ui::{AppState, WINDOW_SIZE, kit, theme};
+use sakuban_ui::{AppState, WINDOW_SIZE, kit, shell, theme};
 
 const FILES: [(&str, &str); 7] = [
     ("00-vision.md", include_str!("../../../spec/00-vision.md")),
@@ -58,6 +58,19 @@ fn raw(state: &mut AppState, hash: Option<&str>) {
     }
 }
 
+fn lost(state: &mut AppState, layout: Layout) {
+    writing(state, "\n\nMore.");
+    lose(state, layout);
+}
+
+fn lose(state: &mut AppState, layout: Layout) {
+    let left: Vec<(&str, &str)> = FILES.into_iter().filter(|(path, _)| *path != "02-context.md").collect();
+    open(state, &left);
+    state.layout = layout;
+    state.selected = Some(SELECTED.into());
+    state.scroll_nonce += 1;
+}
+
 type Scene = (&'static str, fn(&mut AppState));
 
 const SCENES: &[Scene] = &[
@@ -90,6 +103,20 @@ const SCENES: &[Scene] = &[
     ("raw", |state| raw(state, None)),
     ("raw-changed", |state| raw(state, Some("another"))),
     ("empty", |state| open(state, &[("01-notes.md", "Only a few words.\n"), ("02-later.md", "")])),
+    ("lost", |state| lost(state, Layout::Page)),
+    ("lost-columns", |state| lost(state, Layout::Columns)),
+    ("lost-raw", |state| {
+        raw(state, None);
+        lose(state, Layout::Page);
+    }),
+    ("lost-refused", |state| {
+        lost(state, Layout::Page);
+        store::edit(state, &mut Tx::default(), EditEvent::Save);
+    }),
+    ("lost-question", |state| {
+        lost(state, Layout::Columns);
+        store::edit(state, &mut Tx::default(), EditEvent::Escape);
+    }),
     (CARD, |state| {
         writing(state, "\n\nMore.");
         state.layout = Layout::Columns;
@@ -99,6 +126,9 @@ const SCENES: &[Scene] = &[
 fn main() {
     let mut spec = AppSpec::new("Sakuban document", WINDOW_SIZE, AppState::for_scene, |state, cx| {
         kit::root(state, cx, |state, cx| {
+            if state.orphaned_draft().is_some() {
+                return shell::view(state, cx);
+            }
             if state.layout == Layout::Page {
                 return document::view(state, cx);
             }

@@ -446,6 +446,9 @@ impl Worker {
         if let Err(error) = desk.look().await {
             return self.refuse(error.text());
         }
+        if folder.is_none() {
+            desk.storage().remember_choice();
+        }
         let document = folder.as_ref().map_or(THIS_BROWSER, |folder| &folder.id);
         match self.desk.take() {
             Some(open) if self.page.is_open(document) => desk.carry_on(open),

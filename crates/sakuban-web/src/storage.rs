@@ -68,11 +68,20 @@ pub(crate) async fn copy_then_remove<S: Storage + ?Sized>(storage: &S, from: &st
     storage.remove(from, expected).await
 }
 
+#[derive(Default, Clone, Copy)]
+enum Readback {
+    #[default]
+    Available,
+    DenyAfterRemoval,
+    DenyNext,
+}
+
 #[derive(Default)]
 struct Shelf {
     files: RefCell<BTreeMap<String, Text>>,
     clock: Cell<f64>,
     reads: Cell<usize>,
+    readback: Cell<Readback>,
     failing: RefCell<Option<StorageError>>,
     between: RefCell<Option<(String, String)>>,
 }
@@ -120,6 +129,9 @@ impl MemoryStorage {
         *self.shelf.failing.borrow_mut() = error;
     }
 
+    pub fn deny_readback_after_removal(&self) {
+        self.shelf.readback.set(Readback::DenyAfterRemoval);
+    }
     pub fn write_in_between(&self, path: &str, content: &str) {
         *self.shelf.between.borrow_mut() = Some((path.to_owned(), content.to_owned()));
     }
@@ -141,6 +153,10 @@ impl Storage for MemoryStorage {
 
     async fn read(&self, path: &str) -> Result<Option<Text>, StorageError> {
         self.working()?;
+        if matches!(self.shelf.readback.get(), Readback::DenyNext) {
+            self.shelf.readback.set(Readback::Available);
+            return Err(StorageError::Denied);
+        }
         self.shelf.reads.set(self.shelf.reads.get() + 1);
         Ok(self.shelf.files.borrow().get(path).cloned())
     }
@@ -167,6 +183,9 @@ impl Storage for MemoryStorage {
             return Err(StorageError::Changed);
         }
         self.take(path);
+        if matches!(self.shelf.readback.get(), Readback::DenyAfterRemoval) {
+            self.shelf.readback.set(Readback::DenyNext);
+        }
         Ok(())
     }
 }

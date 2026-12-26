@@ -66,6 +66,6 @@ fn spent() -> i64 {
         libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr());
         usage.assume_init()
     };
-    let micros = |time: libc::timeval| time.tv_sec * 1_000_000 + i64::from(time.tv_usec);
-    micros(usage.ru_utime) + micros(usage.ru_stime)
+    let seconds = |time: libc::timeval| time.tv_sec as f64 + time.tv_usec as f64 / 1e6;
+    ((seconds(usage.ru_utime) + seconds(usage.ru_stime)) * 1e6) as i64
 }

@@ -249,17 +249,33 @@ impl<'a> Checkout<'a> {
         Err(mismatch(format!("the branch {} does not hold the commit the run ended with", self.origin.branch)))
     }
 
+    fn require_moved_only_here(&self, repo: &RepoPaths, from: &str) -> Fallible<()> {
+        self.require_not_elsewhere(repo)?;
+        let Some(tip) = self.tip(repo)?.filter(|tip| tip != from) else { return Ok(()) };
+        let been = git(self.path(), &["log", "--walk-reflogs", "--format=%H", "HEAD"], &NOTHING)?.text();
+        if been.lines().any(|commit| commit == tip) {
+            return Ok(());
+        }
+        let short = tip.get(..8).unwrap_or(&tip);
+        Err(mismatch(format!("the branch {} was moved to {short} from somewhere else, so nothing was undone", self.origin.branch)))
+    }
+
+    fn put_head_back(&self, head: &Head, from: &str) -> Fallible<()> {
+        let (path, name) = (self.path(), format!("{LOCAL}{}", self.origin.branch));
+        let is_behind = |at: &str| git(path, &["merge-base", "--is-ancestor", at, &name], &NOTHING).map(|done| done.success());
+        match (self.repo, &head.branch, &head.commit) {
+            (Some(repo), None, Some(commit)) if is_behind(commit)? => self.require_moved_only_here(repo, from)?,
+            _ => return Err(mismatch(format!("{}, so nothing was undone there", self.astray(head)))),
+        }
+        git_ok(path, &["symbolic-ref", "HEAD", &name]).map(drop)
+    }
+
     pub fn undo(&self, from: &str) -> Fallible<()> {
         let path = self.path();
         self.under_lock(|| {
             let There::Own(Seen { head, .. }) = self.look()? else { return Ok(()) };
             if head.branch.as_ref() != Some(&self.origin.branch) {
-                let name = format!("{LOCAL}{}", self.origin.branch);
-                let is_behind = |at: &String| git(path, &["merge-base", "--is-ancestor", at, &name], &NOTHING).map(|done| done.success());
-                if head.branch.is_some() || !head.commit.as_ref().map_or(Ok(false), is_behind)? {
-                    return Err(mismatch(format!("{}, so nothing was undone there", self.astray(&head))));
-                }
-                git_ok(path, &["symbolic-ref", "HEAD", &name])?;
+                self.put_head_back(&head, from)?;
             }
             git_retry(path, &["reset", "--hard", "--quiet", from], &NOTHING)?;
             git_retry(path, &["clean", "-d", "--force", "--force", "--quiet"], &NOTHING)?;

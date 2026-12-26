@@ -7,7 +7,7 @@ A run removes worktrees, branches, containers and volumes, resets a worktree aft
 **Checked first** (`runs/checkout.rs`). Right before the act, under the lock of the repository, the folder must be a real one, a worktree of that repository at that path, with that branch checked out. Otherwise nothing happens and the author reads what is there instead.
 
 - Leftovers are committed on the run's own branch only, and an `index.lock` is left where it is. The result is always what is on that branch.
-- A check is undone from the commit in the marker. A `HEAD` that the check detached on the way is put back; another branch is left alone.
+- A check is undone from the commit in the marker. A `HEAD` that the check detached on the way is put back, unless the branch is checked out somewhere else by then or was moved by a commit this worktree never stood at; another branch is left alone.
 - Git removes the worktree. Its refusal is final; only what Git began to delete is deleted to the end.
 - A branch goes only if its tip is known from the run, or another branch, tag or remote has its commits.
 

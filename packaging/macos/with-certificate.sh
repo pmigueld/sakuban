@@ -22,7 +22,7 @@ esac
 umask 077
 work=$(mktemp -d)
 keychain=$work/signing.keychain-db
-password=$(uuidgen)
+password=$(head -c 24 /dev/urandom | base64)
 trap 'security delete-keychain "$keychain" || true; rm -rf "$work"' EXIT
 
 {

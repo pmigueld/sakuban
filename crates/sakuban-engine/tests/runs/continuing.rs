@@ -6,7 +6,7 @@ use sakuban_core::{ApiError, Continuation, ProposalDecision, Run, RunEndReason, 
 use sakuban_engine::Fallible;
 use serde_json::json;
 
-use super::bench::{Bench, Host, Runs, fakes, paths_of, read_json, refusal, target};
+use super::bench::{Bench, Host, Runs, fakes, paths_of, read_json, refusal, shell, target, wait, wait_until};
 use crate::files::support::INTRO;
 
 const SESSION_GONE: &str = "worktree has been removed";
@@ -266,4 +266,53 @@ fn a_run_is_deleted_without_git_but_not_when_git_cannot_be_run_for_another_reaso
     let mut host = Host::finding_programs_in(&broken, &bench);
     assert_eq!(host.ask(&format!("delete {}", run.id)), "deleted");
     assert!(!worktree.exists() && !bench.record(&run.id).exists());
+}
+
+fn deleted_between(bench: &Bench, runs: &Runs, model: &str, last: impl FnOnce()) -> (Run, Run) {
+    let first = claude(runs, model);
+    bench.edit("spec/01-intro.md", "Build a feature.", "Build a feature that also logs.");
+    let middle = runs.done(&wait("the check to end", || runs.continue_run(&first.id).ok()).id);
+    bench.edit("spec/01-intro.md", "also logs", "logs and counts");
+    if runs.ctx.scripts.check.is_some() {
+        runs.settled(&middle.id);
+    }
+    last();
+    let last = wait("the check to end", || runs.continue_run(&middle.id).ok());
+    bench.edit("spec/01-intro.md", "logs and counts", "logs, counts and more");
+    wait("the check to end", || runs.delete_run(&middle.id).ok());
+    (first, last)
+}
+
+#[test]
+fn no_agent_starts_where_a_later_run_is_being_checked_even_if_the_one_between_was_deleted() {
+    let check = "[ ! -e ../../../log/hold ] || { touch ../../../log/ready; while [ ! -e ../../../log/go ]; do sleep 0.01; done; }";
+    let bench = Bench::with(json!({ "scripts": { "check": shell(check) } }), json!({ "maxParallelRuns": 2 }));
+    let runs = bench.engine();
+    let (first, last) = deleted_between(&bench, &runs, "haiku", || bench.allow("hold"));
+    wait_until("the check to run", || bench.log.join("ready").exists());
+    assert_eq!(runs.now(&last.id).status, RunStatus::Succeeded);
+    let why = refusal(runs.continue_run(&first.id));
+    assert!(why.contains(&format!("already continued by run {}", last.id)), "{why}");
+    assert_eq!(runs.list().unwrap().len(), 2);
+    bench.allow("go");
+    runs.settled(&last.id);
+    assert!(refusal(runs.continue_run(&first.id)).contains("already continued"));
+    wait("the check to be let go", || runs.delete_run(&last.id).ok());
+    assert_eq!(runs.done(&runs.continue_run(&first.id).unwrap().id).status, RunStatus::Succeeded);
+}
+
+#[test]
+fn no_agent_starts_where_another_one_works_whatever_their_records_say_of_each_other() {
+    let bench = Bench::parallel(2);
+    let runs = bench.engine();
+    bench.allow("go");
+    let (first, last) = deleted_between(&bench, &runs, "wait", || fs::remove_file(bench.log.join("go")).unwrap());
+    bench.wait_told(&last.id, "ready");
+    runs.close();
+    bench.rewrite(&last.id, json!({ "createdAt": "2020-01-01T00:00:00.000Z" }));
+    let fresh = bench.engine();
+    let why = refusal(fresh.continue_run(&first.id));
+    assert!(why.contains(&format!("run {} is still working in this run’s worktree", last.id)), "{why}");
+    bench.allow("go");
+    assert_eq!(fresh.done(&last.id).status, RunStatus::Succeeded);
 }

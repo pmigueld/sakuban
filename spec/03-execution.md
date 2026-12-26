@@ -134,7 +134,7 @@ A finished run can be continued once the specification has changed since its rev
 
 This is how a run that is nearly right gets finished without starting over, and without a prompt box. The correction is written into the specification, where the next model will read it too.
 
-A run cannot be continued while it or its check is in progress, once it has been continued or resumed already, or after its worktree is removed or is no longer on the run's branch. Nor can it when its agent never started, saved no session or cannot resume one, when the agent is now set to another [[#isolation|isolation]] mode, or when nothing in the run's context has changed. When the run being continued did not finish, the note says so as well, and how it ended.
+A run cannot be continued while it, its check or another run in its worktree is in progress, once it has been continued or resumed already, even if that continuation was deleted and only a later one is left, or after its worktree is removed or is no longer on the run's branch. Nor can it when its agent never started, saved no session or cannot resume one, when the agent is now set to another [[#isolation|isolation]] mode, or when nothing in the run's context has changed. When the run being continued did not finish, the note says so as well, and how it ended.
 
 ## Resuming a run <!-- section:id="resuming" status="done" -->
 

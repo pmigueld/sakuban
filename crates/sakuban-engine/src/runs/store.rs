@@ -440,6 +440,16 @@ impl RunStore {
         self.all().filter(shares).map(|run| run.id.clone()).collect()
     }
 
+    pub fn others_beside(&self, id: &str) -> impl Iterator<Item = &Run> {
+        self.sharing(id).into_iter().filter(move |other| other != id).filter_map(|other| self.get(&other))
+    }
+
+    pub fn continued_by(&self, id: &str) -> Option<&Run> {
+        let own = self.get(id)?;
+        let latest = || self.others_beside(id).filter(|other| other.created_at > own.created_at).max_by(|a, b| a.created_at.cmp(&b.created_at));
+        self.all().find(|other| other.parent_run_id.as_deref() == Some(id)).or_else(latest)
+    }
+
     pub fn note(&mut self, id: &str, change: impl FnOnce(&mut Origin)) -> Fallible<()> {
         let mut origin = self.origin(id).ok_or_else(|| failed("it is not known where this run works"))?;
         change(&mut origin);

@@ -632,9 +632,10 @@ impl RunEngine {
         let run_id = id.to_owned();
         let (from, landing) = self.link.ask(move |desk| {
             let run = desk.store.require(&run_id)?.clone();
-            let child = desk.store.all().find(|other| other.parent_run_id.as_ref() == Some(&run_id)).map(|run| run.id.clone());
             let landing = desk.reserve(Flight::Continuing, &run_id)?;
-            Ok((Parent { in_use: desk.in_use(&run), child, origin: desk.store.origin(&run_id), run }, landing))
+            let child = desk.store.continued_by(&run_id).map(|run| run.id.clone());
+            let beside = desk.store.others_beside(&run_id).find(|other| desk.in_use(other)).map(|run| run.id.clone());
+            Ok((Parent { in_use: desk.in_use(&run), child, beside, origin: desk.store.origin(&run_id), run }, landing))
         })?;
         match next {
             Next::Continue => self.continue_from(&repo, &from, landing),
@@ -655,9 +656,7 @@ impl RunEngine {
         if from.in_use {
             return refused("This run’s check is still running in its worktree. Let it finish, or stop it, first.");
         }
-        if let Some(child) = &from.child {
-            return refused(format!("This run was already continued by run {child}. Continue that one instead."));
-        }
+        from.require_nobody_beside("Continue")?;
         if work::worktree_at(parent).is_none() {
             return refused("This run’s worktree has been removed, so there is nothing to continue.");
         }
@@ -704,9 +703,7 @@ impl RunEngine {
         if never_started(parent) {
             return refused("This run’s agent never started, so there is no session to resume. Start a new run instead.");
         }
-        if let Some(child) = &from.child {
-            return refused(format!("This run was already continued by run {child}. Resume or continue that one instead."));
-        }
+        from.require_nobody_beside("Resume or continue")?;
         if work::worktree_at(parent).is_none() {
             return refused("This run’s worktree has been removed, so there is nothing to resume.");
         }
@@ -1218,7 +1215,18 @@ struct Parent {
     run: Run,
     in_use: bool,
     child: Option<String>,
+    beside: Option<String>,
     origin: Option<Origin>,
+}
+
+impl Parent {
+    fn require_nobody_beside(&self, instead: &str) -> Fallible<()> {
+        match (&self.child, &self.beside) {
+            (Some(child), _) => refused(format!("This run was already continued by run {child}. {instead} that one instead.")),
+            (None, Some(other)) => refused(format!("The run {other} is still working in this run’s worktree. Let it finish, or stop it, first.")),
+            (None, None) => Ok(()),
+        }
+    }
 }
 
 struct Held {

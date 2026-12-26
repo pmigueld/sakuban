@@ -26,7 +26,8 @@ fn offers_the_folder_chooser_and_the_recent_folders_by_id() {
     assert!(!window.shows("start-document") && !window.shows("import-files") && !window.shows("top-bar"));
     window.tap("open-folder");
     window.tap("recent-1");
-    assert_eq!(window.fake.hosted(), [HostRequest::ChooseFolder, HostRequest::OpenRecent("/work/two".into())]);
+    window.press_with(rune::Key::Command('o'), rune::Mods::CMD);
+    assert_eq!(window.fake.hosted(), [HostRequest::ChooseFolder, HostRequest::OpenRecent("/work/two".into()), HostRequest::ChooseFolder]);
     assert_eq!(window.see("recent-0").name, "one");
     assert!(window.tip("/work/one"));
 }

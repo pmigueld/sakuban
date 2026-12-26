@@ -1,4 +1,4 @@
-use rune::Key;
+use rune::{Key, Mods};
 use sakuban_core::{GitState, RunStatus, ServerEvent};
 use sakuban_ui::state::{Layout, MarginTab, Overlay, View};
 use sakuban_ui::theme::{Accent, Mode, Palette};
@@ -219,6 +219,29 @@ fn a_desktop_without_a_menu_bar_opens_folders_from_the_header() {
     window.app.set_has_native_menubar(true);
     window.settle();
     assert!(window.find("files").is_none());
+}
+
+#[test]
+fn without_a_menu_bar_the_window_itself_takes_the_shortcuts_of_one() {
+    let asked = |window: &Window| window.fake.hosted().iter().filter(|request| **request == HostRequest::ChooseFolder).count();
+    let mut window = open();
+    window.press_with(Key::Command('o'), Mods::CMD);
+    assert_eq!(asked(&window), 1);
+    window.press_with(Key::Command('o'), Mods { shift: true, ..Mods::CMD });
+    assert_eq!(asked(&window), 1);
+    window.app.set_has_native_menubar(true);
+    window.settle();
+    window.press_with(Key::Command('o'), Mods::CMD);
+    assert_eq!(asked(&window), 1);
+    assert!(window.app.core_mut().take_quit_consent().is_none());
+    let mut window = open();
+    window.press_with(Key::Function(11), Mods::NONE);
+    assert!(window.app.take_full_screen_request().is_some());
+    window.press_with(Key::Command('q'), Mods::CMD);
+    assert!(window.app.core_mut().take_quit_consent().is_some());
+    let mut web = open_sized(Fake::browser(&files()), (1200.0, 800.0));
+    web.press_with(Key::Command('o'), Mods::CMD);
+    assert_eq!(asked(&web), 0);
 }
 
 #[test]

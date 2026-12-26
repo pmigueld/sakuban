@@ -2,6 +2,7 @@ use rune::{ElementInfo, Key, KeyEvent, Mods, Tx};
 use sakuban_core::{MoveDirection, NavDirection};
 
 use super::switcher;
+use crate::backend::HostRequest;
 use crate::columns;
 use crate::document::{self, SECTION_ACTIONS};
 use crate::state::{AppState, Layout, MarginTab, Overlay, Phase, View};
@@ -191,6 +192,22 @@ fn leaves_the_key(elements: &[ElementInfo], focused: &str, press: Option<Press>)
         .iter()
         .filter(|element| holds(&element.path))
         .all(|element| !ROLES_THAT_KEEP_THEIR_KEYS.contains(&element.role) && !(press == Some(Press::Enter) && ROLES_THAT_TAKE_ENTER.contains(&element.role)))
+}
+
+pub(super) const OPEN_FOLDER: Combo = command(&[Press::Char('o')]);
+const LEAVE: Combo = command(&[Press::Char('q'), Press::Char('w')]);
+
+pub(super) fn in_place_of_a_menu_bar(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if OPEN_FOLDER.matches(event) {
+        store::open_another(state, tx, HostRequest::ChooseFolder);
+    } else if LEAVE.matches(event) {
+        tx.request_quit();
+    } else if event.key == Key::Function(11) && event.mods == Mods::NONE {
+        tx.toggle_full_screen();
+    } else {
+        return false;
+    }
+    true
 }
 
 pub fn on_key_capture(state: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {

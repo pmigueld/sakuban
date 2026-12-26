@@ -174,7 +174,8 @@ fn files(state: &AppState, look: &'static Look) -> El {
     let open = |request: HostRequest| move |state: &mut AppState, tx: &mut Tx| store::open_another(state, tx, request.clone());
     let mut entries: Vec<Entry> = Vec::new();
     if state.capabilities.open_folder {
-        entries.push(item("open", "Open a folder…", open(HostRequest::ChooseFolder)).icon(&icons::FOLDER_OPEN).into());
+        let choose = item("open", "Open a folder…", open(HostRequest::ChooseFolder)).icon(&icons::FOLDER_OPEN);
+        entries.push(if state.capabilities.browser_files { choose } else { choose.shortcut(shortcuts::OPEN_FOLDER.text()) }.into());
     }
     if state.capabilities.browser_files && !state.read_only {
         entries.push(item("import", "Import .md files…", ask(HostRequest::ImportFiles)).icon(&icons::UPLOAD).into());

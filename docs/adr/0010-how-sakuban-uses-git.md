@@ -38,5 +38,5 @@ The after run includes the property tests added with this change, which build re
 
 **Two kinds of commit.**
 
-- Commits that belong to Sakuban, such as what an agent left uncommitted in its worktree, use the author's git identity when one is configured and `Sakuban <sakuban@localhost>` otherwise, are never signed, run no hooks, and carry trailers. A commit the agent was killed in the middle of leaves a stale `index.lock`, which is removed first.
+- Commits that belong to Sakuban, such as what an agent left uncommitted in its worktree, use the author's git identity when one is configured and `Sakuban <sakuban@localhost>` otherwise, are never signed, run no hooks, and carry trailers. An `index.lock` is waited for and then left alone, and the author is told (ADR 0031).
 - A checkpoint is the author's own commit of the specification folder, and only of it. Their identity, hooks and signing settings apply. Untracked chapters are included, and anything else the author has staged stays staged and uncommitted.

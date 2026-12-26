@@ -97,7 +97,7 @@ A run starts from the current commit. If the specification has uncommitted chang
 
 An [[#isolation|isolated]] run has a worktree too, and its result arrives there: the agent works in a copy inside the container or sandbox, and the worktree is brought up to date with the run's branch once the agent ends.
 
-Removing a run's worktree keeps its branch, and removes an isolated run's copy as well. Deleting a run removes the worktree, the copy, the branch and the record.
+Removing a run's worktree keeps its branch, and removes an isolated run's copy as well. Deleting a run removes the worktree, the copy, the branch and the record. Both are refused, with the reason, when the worktree is no longer the one made for the run or has another branch checked out; deleting also when the branch has commits that did not come from the run and are on no other branch.
 
 Runs need a git repository with at least one commit, and are refused while a merge or rebase is in progress. The interface says which of these is the case.
 

@@ -109,7 +109,6 @@ Configuration is split by whether it can run a command.
 | `.sakuban/runs/<id>.compiled.txt` | For a continued or resumed run, the whole compiled context | No |
 | `.sakuban/runs/<id>.stdout.jsonl`, `<id>.stderr.log` | The agent's output, exactly as written | No |
 | `.sakuban/runs/<id>.events.jsonl` | The parsed log | No |
-| `.sakuban/runs/<id>.exit.json` | How the agent's process ended, and when | No |
 | `.sakuban/runs/<id>.setup.log`, `<id>.check.log` | Output of the setup and check commands | No |
 | `.sakuban/server.lock` | Which program manages this workspace's runs | No |
 | `~/.sakuban/config.json` | The author's agent settings | No |
@@ -117,8 +116,9 @@ Configuration is split by whether it can run a command.
 | `~/.sakuban/preferences.json` | The author's choices in the interface, and where the window was | No |
 | `~/.sakuban/desktop.lock` | Held by the running desktop app | No |
 | `~/.sakuban/worktrees/<workspace>/<id>/` | Run worktree | No |
-| `~/.sakuban/state/<workspace>/<id>.run` | Marks a run this machine created | No |
+| `~/.sakuban/state/<workspace>/<id>.run` | Marks a run this machine created, and says which worktree, branch, commits and place are its own | No |
 | `~/.sakuban/state/<workspace>/<id>.proc.json` | The process behind a run in progress | No |
+| `~/.sakuban/state/<workspace>/<id>.exit.json` | How the agent's process ended, and when | No |
 | `~/.sakuban/state/<workspace>/<id>.script.json` | The setup or check command running in a run's worktree | No |
 | `~/.sakuban/state/<workspace>/<id>.pi/` | The empty folder Pi starts in for a container run | No |
 | `~/.sakuban/state/<workspace>/<id>.stage/` | The copy of a sandbox run's branch that its sandbox is made from | No |
@@ -137,7 +137,7 @@ The queue of changes from programs is kept in the author's folder, never inside 
 
 `.sakuban/` is inside the workspace, and a workspace can be somebody else's repository. A run record names a worktree, a branch and commits, and the engine acts on them, so a record that arrived with a repository must never be acted on.
 
-A record is read only if this machine created the run, which Sakuban notes in the author's own folder where a repository cannot write, and only if its worktree and branch are the ones made for that run. Anything else in `.sakuban/runs/` is ignored, and how many there were is reported on the app's standard error. The process id of a run in progress is kept in the author's folder for the same reason.
+A record is read only if this machine created the run, which Sakuban notes in the author's own folder where a repository cannot write, and only if its worktree and branch are the ones noted there for that run. What the engine removes, resets or commits is what the note says, and only when it is still there as noted: a worktree on another branch, or another folder in its place, is left alone and the author is told. Anything else in `.sakuban/runs/` is ignored, and how many there were is reported on the app's standard error. The process id of a run in progress, and how it ended, are kept in the author's folder for the same reason. Files in `.sakuban/runs/` are never opened through a link.
 
 The note is kept per workspace folder. Moving the workspace, or pointing Sakuban at another settings folder, leaves earlier runs unread, so they are not shown; their branches remain in the repository.
 

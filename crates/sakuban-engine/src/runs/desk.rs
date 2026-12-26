@@ -28,6 +28,7 @@ use crate::places::Places;
 use crate::{Fallible, failed};
 
 const KILLED_WAIT: Duration = Duration::from_secs(2);
+const GROUP_POLL: Duration = Duration::from_millis(20);
 const SAVE_EVERY: Duration = Duration::from_secs(1);
 const GONE: &str = "Sakuban has closed this workspace.";
 const UNANSWERED: &str = "Sakuban could not finish this request.";
@@ -176,10 +177,34 @@ struct Agent {
     saved_at: Option<Instant>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Told {
+    ToStop,
+    Killed,
+}
+
 struct Straggler {
     pid: u32,
     leader: Option<Process>,
-    kill_at: Instant,
+    told: Told,
+    until: Instant,
+}
+
+impl Straggler {
+    fn is_gone(&self) -> bool {
+        self.leader.as_ref().is_some_and(Process::was_replaced) || !processes::group_alive(self.pid)
+    }
+
+    fn is_waited_for(&mut self, now: Instant) -> bool {
+        if self.is_gone() || (self.told == Told::Killed && self.until <= now) {
+            return false;
+        }
+        if self.until <= now {
+            processes::ask_group(self.pid, Ask::Kill);
+            (self.told, self.until) = (Told::Killed, now + KILLED_WAIT);
+        }
+        true
+    }
 }
 
 pub(crate) struct Output {
@@ -263,7 +288,7 @@ impl Desk {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.look_at_the_clock();
-            if matches!(self.door, Door::Closing(_)) && self.in_flight.is_empty() && self.lives.is_empty() {
+            if matches!(self.door, Door::Closing(_)) && self.in_flight.is_empty() && self.lives.is_empty() && self.stragglers.is_empty() {
                 break;
             }
         }
@@ -273,10 +298,6 @@ impl Desk {
         }
         drop(inbox);
         self.door = Door::Closing(Vec::new());
-        while let Some(at) = self.stragglers.iter().map(|straggler| straggler.kill_at).max() {
-            thread::sleep(at.saturating_duration_since(Instant::now()));
-            self.look_at_the_clock();
-        }
     }
 
     fn take(&mut self, message: Message) {
@@ -290,7 +311,9 @@ impl Desk {
     }
 
     fn next_wake(&self) -> Option<Instant> {
-        self.lives.values().filter_map(|life| life.kill_at).chain(self.stragglers.iter().map(|straggler| straggler.kill_at)).min()
+        let is_watched = !self.is_open() && !self.stragglers.is_empty();
+        let soon = is_watched.then(|| Instant::now() + GROUP_POLL);
+        self.lives.values().filter_map(|life| life.kill_at).chain(self.stragglers.iter().map(|straggler| straggler.until)).chain(soon).min()
     }
 
     fn look_at_the_clock(&mut self) {
@@ -306,15 +329,7 @@ impl Desk {
                 self.advance(&id, Event::GraceOver);
             }
         }
-        self.stragglers.retain(|straggler| {
-            if straggler.kill_at > now {
-                return true;
-            }
-            if !straggler.leader.as_ref().is_some_and(Process::was_replaced) {
-                processes::ask_group(straggler.pid, Ask::Kill);
-            }
-            false
-        });
+        self.stragglers.retain_mut(|straggler| straggler.is_waited_for(now));
     }
 
     pub const fn is_owner(&self) -> bool {
@@ -624,8 +639,8 @@ impl Desk {
     }
 
     pub fn kill_later(&mut self, pid: u32, leader: Option<Process>) {
-        if let Some(kill_at) = Instant::now().checked_add(self.link.shared.grace) {
-            self.stragglers.push(Straggler { pid, leader, kill_at });
+        if let Some(until) = Instant::now().checked_add(self.link.shared.grace) {
+            self.stragglers.push(Straggler { pid, leader, told: Told::ToStop, until });
         }
     }
 

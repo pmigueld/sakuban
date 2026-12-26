@@ -2,15 +2,15 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use sakuban_core::{RunEndReason, RunStatus};
+use sakuban_core::{Run, RunEndReason, RunStatus};
 use sakuban_engine::runs::engine::{RunOptions, RunStep};
 use sakuban_engine::runs::processes::exists;
 use sakuban_engine::watch::Asking;
 use serde_json::json;
 
-use super::bench::{Bench, Host, fakes, read_json, shell, wait, wait_until};
+use super::bench::{Bench, Host, Runs, fakes, read_json, shell, target, wait, wait_until};
 use crate::files::support::commit_all;
 
 const SLOWLY: &str = "sh -c 'if [ -e ../../../log/slow ]; then touch ../../../log/making; while [ ! -e ../../../log/go ]; do sleep 0.01; done; fi; cat'";
@@ -61,6 +61,56 @@ fn an_agent_that_was_asked_to_stop_is_gone_before_the_workspace_is_let_go_and_th
     assert_eq!(fresh.now(&started[1].id).status, RunStatus::Running);
     bench.allow("go");
     assert_eq!(fresh.done(&started[1].id).status, RunStatus::Succeeded);
+}
+
+const LEADS: &str =
+    "while [ ! -s helper.pid ]; do sleep 0.01; done; touch ../../../log/led; trap 'exit 0' TERM; while [ ! -e ../../../log/go ]; do sleep 0.02; done";
+
+fn with_a_helper(on_the_first_signal: &str, grace: Duration) -> (Bench, Runs, Run, u32) {
+    let helper = format!("sh -c 'trap \"{on_the_first_signal}\" TERM; echo $$ > helper.pid; while [ -f helper.pid ]; do sleep 0.02; done' & {LEADS}");
+    let agent = json!({ "label": "Mine", "command": shell(&helper), "prompt": "stdin", "parser": "text" });
+    let bench = Bench::with(json!({ "agents": { "mine": agent } }), json!({}));
+    let runs = bench.engine_with(RunOptions { grace, ..Bench::options() });
+    let run = runs.many(&[target("mine", None)]).remove(0);
+    wait_until("the agent to run", || bench.log.join("led").exists());
+    let pid = fs::read_to_string(Path::new(run.worktree_path.as_ref().unwrap()).join("helper.pid")).unwrap().trim().parse().unwrap();
+    (bench, runs, run, pid)
+}
+
+#[test]
+fn what_an_agent_left_running_is_gone_before_the_workspace_is_let_go() {
+    for cancelled in [false, true] {
+        let (bench, runs, run, helper) = with_a_helper("", Duration::from_millis(1200));
+        if cancelled {
+            drop(runs.cancel(&run.id))
+        } else {
+            bench.allow("go")
+        }
+        let status = runs.done(&run.id).status;
+        assert_eq!(status, if cancelled { RunStatus::Cancelled } else { RunStatus::Succeeded });
+        assert!(exists(helper));
+        let lock = bench.root.join(".sakuban/server.lock");
+        thread::scope(|scope| {
+            let closing = scope.spawn(|| runs.close());
+            while exists(helper) {
+                let held = lock.exists() && !closing.is_finished();
+                assert!(held || !exists(helper), "{cancelled}");
+                thread::sleep(Duration::from_millis(5));
+            }
+            closing.join().unwrap();
+        });
+        assert!(!lock.exists());
+    }
+}
+
+#[test]
+fn closing_does_not_wait_out_the_grace_period_of_what_is_gone_already() {
+    let (bench, runs, run, helper) = with_a_helper("sleep 0.3; exit", Duration::from_secs(60));
+    bench.allow("go");
+    runs.done(&run.id);
+    let since = Instant::now();
+    runs.close();
+    assert!(!exists(helper) && since.elapsed() < Duration::from_secs(20), "{:?}", since.elapsed());
 }
 
 #[test]

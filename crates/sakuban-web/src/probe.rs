@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use js_sys::Reflect;
 use sakuban_core::{ApiError, Reply, Request, ServerEvent};
-use sakuban_ui::{Backend, HostRequest, Inbound, Inbox, Ticket};
+use sakuban_ui::{Backend, HostRequest, Inbound, Inbox, Opening, Ticket};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
@@ -12,9 +12,10 @@ pub fn start() {
     let inbox = Inbox::default();
     let browser = Browser::open(inbox.clone());
     let tickets = Cell::new(0);
+    let displayed = Cell::new(Opening::default());
     let probe = Closure::<dyn Fn(String) -> String>::new(move |asked: String| {
         let asked: Value = serde_json::from_str(&asked).unwrap_or_default();
-        run(&browser, &inbox, &tickets, &asked).to_string()
+        run(&browser, &inbox, &tickets, &displayed, &asked).to_string()
     });
     if let Some(window) = web_sys::window() {
         Reflect::set(&window, &"sakubanProbe".into(), &probe.into_js_value()).ok();
@@ -22,11 +23,11 @@ pub fn start() {
     show_as_drawn();
 }
 
-fn run(browser: &Browser, inbox: &Inbox, tickets: &Cell<u64>, asked: &Value) -> Value {
+fn run(browser: &Browser, inbox: &Inbox, tickets: &Cell<u64>, displayed: &Cell<Opening>, asked: &Value) -> Value {
     let text = |name: &str| asked[name].as_str().unwrap_or_default().to_owned();
     let send = |request| {
         tickets.set(tickets.get() + 1);
-        browser.send(browser.opening(), Ticket(tickets.get()), request);
+        browser.send(displayed.get(), Ticket(tickets.get()), request);
         json!(tickets.get())
     };
     let host = |request| {
@@ -34,7 +35,18 @@ fn run(browser: &Browser, inbox: &Inbox, tickets: &Cell<u64>, asked: &Value) -> 
         Value::Null
     };
     match asked["op"].as_str().unwrap_or_default() {
-        "messages" => inbox.drain().into_iter().map(message).collect(),
+        "messages" => {
+            let received: Vec<Inbound> = inbox.drain().into_iter().collect();
+            for inbound in &received {
+                if let Inbound::Host(reply) = inbound
+                    && reply.open.is_some()
+                {
+                    displayed.set(reply.opening);
+                    send(Request::Workspace);
+                }
+            }
+            received.into_iter().map(message).collect()
+        }
         "picture" => json!(browser.fetch_picture(&text("url"))),
         "address" => json!(browser.address()),
         "showAddress" => {

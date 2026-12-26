@@ -45,11 +45,6 @@ impl Browser {
         Self { page }
     }
 
-    #[cfg(feature = "probe")]
-    pub fn opening(&self) -> Opening {
-        self.page.opening.get()
-    }
-
     pub fn hold_unsaved_text(&self, unsaved: bool) {
         self.page.unsaved.set(unsaved);
     }
@@ -82,6 +77,11 @@ impl Backend for Browser {
     }
 
     fn send(&self, opening: Opening, ticket: Ticket, request: Request) {
+        self.page.displayed.set(opening);
+        if opening != self.page.opening.get() {
+            let result = Err(ApiError::Refused(texts::ANOTHER_IS_OPEN.into()));
+            return self.page.inbox.push(Inbound::Reply { ticket, result });
+        }
         self.page.begin(ticket, &request);
         self.page.jobs.push(Job::Answer(opening, ticket, request));
     }
@@ -94,13 +94,13 @@ impl Backend for Browser {
             HostRequest::OpenLink(url) => open_link(&self.page, &url),
             HostRequest::ImportFiles => {
                 let page = Rc::clone(&self.page);
-                let opening = page.opening.get();
+                let opening = page.displayed.get();
                 files::choose(move |files| {
                     let page = Rc::clone(&page);
                     spawn_local(async move { page.jobs.push(Job::Import(opening, files::read(files).await)) });
                 });
             }
-            HostRequest::ExportFiles => self.page.jobs.push(Job::Export),
+            HostRequest::ExportFiles => self.page.jobs.push(Job::Export(self.page.displayed.get())),
             HostRequest::StorePreference { key, value } => store(&key, &value),
         }
     }
@@ -315,7 +315,7 @@ fn take_dropped_files(page: &Rc<Page>, event: web_sys::Event) {
         }
     }
     let page = Rc::clone(page);
-    let opening = page.opening.get();
+    let opening = page.displayed.get();
     spawn_local(async move { page.jobs.push(Job::Import(opening, files::read_dropped(dropped).await)) });
 }
 
@@ -363,7 +363,7 @@ impl Worker {
             Job::Look => self.look().await,
             Job::Open(folder) => self.open(folder).await,
             Job::Import(opening, read) => self.import(opening, read).await,
-            Job::Export => self.export().await,
+            Job::Export(opening) => self.export(opening).await,
         }
     }
 
@@ -513,7 +513,10 @@ impl Worker {
         });
     }
 
-    async fn export(&mut self) {
+    async fn export(&mut self, opening: Opening) {
+        if opening != self.page.opening.get() {
+            return self.page.trouble(texts::ANOTHER_IS_OPEN);
+        }
         let Some(desk) = &mut self.desk else { return self.page.trouble(texts::NOTHING_IS_OPEN) };
         let files = match desk.files().await {
             Ok(files) => files,

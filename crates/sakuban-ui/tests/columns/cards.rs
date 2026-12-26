@@ -227,7 +227,7 @@ fn more_actions_opens_the_menu_of_the_section() {
 
 #[test]
 fn a_card_shows_its_status_and_its_runs_and_the_runs_open_beside_it() {
-    let source = "# Engine\n\nHow.\n\n## Runs\n<!-- section:id=\"runs\" status=\"done\" -->\n\nA run.\n\n## Agents\n\nWho.\n";
+    let source = "# Engine\n\nHow.\n\n## Runs <!-- section:id=\"runs\" status=\"done\" -->\n\nA run.\n\n## Agents\n\nWho.\n";
     let fake = Fake::desktop(&[("01-engine.md", source)]).with_runs(vec![run("one"), finished_run("two")]);
     let mut window = open_over(fake, WINDOW_SIZE);
     window.choose("01-engine#agents");

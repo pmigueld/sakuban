@@ -98,3 +98,33 @@ fn the_page_does_not_jump_while_unseen_cards_get_their_real_height() {
         assert!(moved.iter().all(|by| (-1.0..=80.0).contains(by)), "a step of the wheel moved them by {moved:?}");
     }
 }
+
+#[test]
+fn a_far_section_is_found_and_stands_in_line_whichever_side_columns_are_open() {
+    for (contents, margin) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut window = long(300);
+        if contents {
+            window.does(store::toggle_contents);
+        }
+        if margin {
+            window.does(store::toggle_margin);
+        }
+        let references: Vec<String> = window.app.state.spec.sections().map(|section| section.reference.clone()).collect();
+        for at in [290, 4, 151, 299, 0] {
+            window.choose(&references[at]);
+            let depth = window.app.state.spec.section(&references[at]).unwrap().depth;
+            let [left, top, width, height] = window.view_of(depth);
+            let [x, y, card, tall] = window.card(&references[at]);
+            assert!(near(x, left) && near(card, width));
+            let [canvas, _, wide, _] = window.place("columns-canvas");
+            assert!(near(x + card / 2.0, canvas + wide / 2.0), "{} is across at {x}", references[at]);
+            let goal = if tall <= height - 24.0 { top + (height - tall) / 2.0 } else { top + 12.0 };
+            assert!(near(y, goal), "{} is at {y}, not at {goal}", references[at]);
+            for column in 0..depth {
+                let above = window.app.state.spec.ancestors(window.app.state.spec.section(&references[at]).unwrap())[column].reference.clone();
+                let [_, y, _, tall] = window.card(&above);
+                assert!(y < top + height && y + tall > top, "{above} is out of sight");
+            }
+        }
+    }
+}

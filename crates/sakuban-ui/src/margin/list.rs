@@ -1,4 +1,5 @@
 use super::*;
+use crate::incoming;
 use crate::state::RunRecord;
 use sakuban_core::{Continuation, Run, RunMode, RunVerdict, TokenCounts};
 pub(super) fn tokens(l: L, u: &TokenCounts) -> El {
@@ -68,13 +69,14 @@ fn item(l: L, s: &AppState, r: &Run, i: usize, cover: bool) -> El {
 }
 
 pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
-    let mut out = stack().child(if s.run_mode != RunMode::Execute {
+    let start = if s.run_mode != RunMode::Execute {
         boxed(l, note(l, "Agents run from the Sakuban desktop app. This copy shows runs but does not start them."))
     } else if s.read_only {
         boxed(l, note(l, "Reading mode is on, so nothing can be started or changed. Turn it off in the header to run this section."))
     } else {
         launch::body(l, s, x)
-    });
+    };
+    let mut out = stack().children(incoming::incoming_section(s, l, &x.reference)).child(start.key("runs-start"));
     let mut runs = store::section_runs(&s.runs, &x.reference);
     runs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     if let RunRecord::Unread(reason) = &s.run_record {

@@ -1,6 +1,8 @@
 use super::*;
 use rune::{Key, KeyEvent};
-use sakuban_core::{AgentModel, ApiError, IsolationMode, Reply, Request, RunEndReason, RunStatus, RunsAvailability, RunsBlocker};
+use sakuban_core::{
+    AgentModel, ApiError, IncomingEntry, IncomingListing, IsolationMode, Reply, Request, RunEndReason, RunStatus, RunsAvailability, RunsBlocker,
+};
 use sakuban_ui::state::{AgentDiscovery, MarginTab, RunRecord, View};
 
 use crate::support::{agent, script};
@@ -179,4 +181,24 @@ fn agents_already_found_stay_when_a_later_lookup_fails() {
     w.fake.plan(|r| matches!(r, Request::Agents), Ok(Reply::Agents(Vec::new())));
     w.act(store::load_runs_and_agents);
     assert!(says(&w, "No agent is installed on this machine."));
+}
+
+#[test]
+fn changes_queued_from_outside_come_before_the_launcher() {
+    let entry = IncomingEntry {
+        id: "q".into(),
+        path: PATH.into(),
+        base: Some(TEXT.into()),
+        proposed: Some(TEXT.replace("for a week", "for a month")),
+        who: "agent-x".into(),
+        when: "2026-11-14T01:00:00.000Z".into(),
+    };
+    let mut w = opened(Fake::desktop(FILES).with_incoming(IncomingListing { entries: vec![entry], decisions: Default::default() }));
+    assert!(!shows(&w, "queued-section"));
+    w.act(|s, t| store::select(s, t, Some(LOANS), true));
+    assert!(says(&w, "agent-x") && top(&w, "queued-section") < top(&w, "runs-start"));
+    press(&mut w, "proposal-accept-0");
+    assert_eq!(w.fake.on_disk(PATH), Some(TEXT.replace("for a week", "for a month")));
+    w.wait(1.);
+    assert!(!shows(&w, "queued-section"));
 }

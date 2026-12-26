@@ -170,7 +170,7 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
                     card = card.child(note(l, "The section as first written.").px(10.))
                 }
                 card = card.child(if let Some(prev) = all.get(i + 1) {
-                    long::diff(l, &format!("margin-version-{i}-diff"), &prev.source, &a.source)
+                    crate::runs::text_diff(l, &format!("margin-version-{i}-diff"), &prev.source, &a.source)
                 } else {
                     long::mono(l, &format!("margin-version-{i}-text"), a.source.as_str())
                 })

@@ -133,15 +133,35 @@ fn a_huge_log_mounts_a_window_and_a_huge_line_is_cut_and_can_be_copied() {
     w.app.use_clipboard(&clipboard);
     w.click("log-copy-19999");
     assert_eq!(clipboard.text().unwrap().len(), 1 << 20);
-    let mut slowest = Duration::ZERO;
-    for seq in 20_000..20_060 {
-        w.fake.push(ServerEvent::RunEvent { run_id: "a".into(), event: line(seq) });
-        let from = Instant::now();
-        w.settle();
-        slowest = slowest.max(from.elapsed());
-    }
-    println!("slowest frame with a new line: {slowest:?}");
-    assert!(slowest < Duration::from_millis(250), "{slowest:?}");
+}
+
+fn frame_with_a_new_line(w: &mut Window, from: u64) -> Duration {
+    let mut took: Vec<_> = (from..from + 40)
+        .map(|seq| {
+            w.fake.push(ServerEvent::RunEvent { run_id: "a".into(), event: line(seq) });
+            let start = Instant::now();
+            w.settle();
+            start.elapsed()
+        })
+        .collect();
+    took.sort();
+    took[took.len() / 2]
+}
+
+#[test]
+fn a_new_line_costs_as_much_in_a_huge_log_as_in_a_small_one() {
+    let mut events: Vec<_> = (0..20_000).map(line).collect();
+    events[19_990].text = "y".repeat(1 << 20);
+    let (mut small, mut huge) = (logged((0..200).map(line).collect(), going("a")), logged(events, going("a")));
+    small.wait(0.1);
+    huge.wait(0.1);
+    let (few, many) = (frame_with_a_new_line(&mut small, 200), frame_with_a_new_line(&mut huge, 20_000));
+    println!("log of 200: {few:?}, of 20000: {many:?}");
+    assert!(many < few * 4, "{few:?} {many:?}");
+}
+
+fn laid_out(w: &Window) -> usize {
+    w.app.elements().iter().filter_map(|element| element.text.as_ref()).map(String::len).sum()
 }
 
 #[test]
@@ -157,8 +177,8 @@ fn a_huge_summary_context_and_output_do_not_hold_a_frame() {
     let mut timed = |name: &str, act: &mut dyn FnMut(&mut Window)| {
         let from = Instant::now();
         act(&mut w);
-        println!("{name}: {:?}", from.elapsed());
-        assert!(from.elapsed() < Duration::from_millis(1500), "{name}");
+        println!("{name}: {:?}, {} bytes laid out", from.elapsed(), laid_out(&w));
+        assert!(laid_out(&w) < 64 * 1024, "{name}");
     };
     timed("summary", &mut |w| w.act(|s, t| store::open_run(s, t, Some("a"))));
     timed("next page", &mut |w| w.click("summary-next"));

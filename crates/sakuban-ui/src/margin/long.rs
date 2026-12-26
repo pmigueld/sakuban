@@ -45,11 +45,3 @@ pub(super) fn mono(l: L, key: &str, body: impl Into<Rc<str>>) -> El {
         .virtual_rows_version(version);
     col().key(key.to_owned()).w_full().px(13.6).py(12.).radius(l.radius.control).fill(l.color.code_bg).border(1., l.color.rule).child(rows)
 }
-
-pub(super) fn diff(l: L, key: &str, before: &str, after: &str) -> El {
-    col().w_full().px(10.).py(8.).radius(l.radius.control).fill(l.color.code_bg).border(1., l.color.rule).child(rune::memo(
-        key.to_owned(),
-        (l.id, before, after),
-        || crate::runs::text_diff(l, before, after),
-    ))
-}

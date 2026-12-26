@@ -1,7 +1,8 @@
 use super::*;
+use crate::runs::review::{Offered, Phase, Source, proposal_list};
 use crate::runs::{self, DiffOf, FileDiffs};
 use rune::{GrowthSpec, TextStyle};
-use sakuban_core::{DiffScope, FileChange, FileChangeStatus, ProposalFile, Reply, Request, Run, RunEndReason as End, RunMode, RunVerdict};
+use sakuban_core::{DiffScope, FileChange, FileChangeStatus, ProposalFile, Reply, Request, Run, RunEndReason as End, RunMode, RunVerdict, SpecWorkspace};
 use std::sync::Arc;
 use store::{Resource, Shown};
 
@@ -59,7 +60,8 @@ pub(super) struct Detail {
     summary: Vec<usize>,
     context: Resource<String>,
     proposed: Resource<Vec<ProposalFile>>,
-    pub offers: proposals::Offers,
+    offered: Offered,
+    offered_from: Option<(usize, usize, Arc<SpecWorkspace>)>,
     pub log: log::Log,
 }
 
@@ -87,8 +89,10 @@ pub(super) fn follow(s: &mut AppState, t: &mut Tx) -> bool {
         d.work = d.work.on(WorkEvent::Reset);
         d.summary.clear();
         d.log.forget();
-        d.offers.forget();
-        proposals::settle(&mut s.margin_ui.reviews);
+        d.offered = Offered::default();
+        d.offered_from = None;
+        let waits = |phase: &Phase| matches!(phase, Phase::Applying | Phase::Declining);
+        s.incoming_ui.reviews.retain(|(source, ..), phase| *source != Source::Run || waits(phase));
     }
     let Some(r) = s.margin_ui.detail.id.as_ref().and_then(|id| s.runs.iter().find(|r| &r.id == id)).cloned() else { return opened };
     if opened {
@@ -125,18 +129,33 @@ pub(super) fn follow(s: &mut AppState, t: &mut Tx) -> bool {
                     || Request::RunProposals { id: r.id.clone() },
                     |r| if let Reply::Proposals(v) = r { Some(v) } else { None },
                 );
-                asked | proposals::follow(s, &r.id)
+                asked | compare_offers(s)
             }
             _ => false,
         }
 }
 
-pub(super) fn proposed(s: &AppState) -> Option<&[ProposalFile]> {
-    let proposed = &s.margin_ui.detail.proposed;
-    match proposed.shown(proposed.key()) {
-        Shown::Ready(v) | Shown::Refreshing(v) | Shown::Failed { data: Some(v), .. } => Some(v),
-        _ => None,
+fn compare_offers(s: &mut AppState) -> bool {
+    let d = &mut s.margin_ui.detail;
+    let (Shown::Ready(files) | Shown::Refreshing(files) | Shown::Failed { data: Some(files), .. }) = d.proposed.shown(d.proposed.key()) else { return false };
+    let from = (files.as_ptr() as usize, files.len());
+    if d.offered_from.as_ref().is_some_and(|(at, len, spec)| (*at, *len) == from && Arc::ptr_eq(spec, &s.spec)) {
+        return false;
     }
+    d.offered = Offered::of(files.clone(), &s.files);
+    d.offered_from = Some((from.0, from.1, s.spec.clone()));
+    true
+}
+
+fn proposals(l: L, s: &AppState, r: &Run, may: bool) -> El {
+    let d = &s.margin_ui.detail;
+    let failure = match d.proposed.shown(&r.id) {
+        Shown::Loading => return note(l, "Reading what the run proposes…"),
+        Shown::Failed { error, data: None } => return note(l, error).color(l.color.bad),
+        Shown::Failed { error, .. } => Some(note(l, format!("The run’s proposals could not be read again: {error}")).color(l.color.warn)),
+        _ => None,
+    };
+    col().w_full().gap(10.).children(failure).child(proposal_list(l, s, (Source::Run, &r.id), &d.offered, &r.proposal_decisions, may))
 }
 
 fn perform(s: &mut AppState, t: &mut Tx, id: &str, event: WorkEvent) {
@@ -357,7 +376,7 @@ pub(super) fn body(l: L, s: &AppState, r: &Arc<Run>) -> El {
             None => note(l, "The agent left no closing summary."),
         },
         Tab::Changes => changes(l, s, r, may && !busy),
-        Tab::Proposals => proposals::body(l, s, r, d.proposed.shown(&r.id), may).child(kit::separator(l)).child(note(l, "Files the run changed")).child(files(
+        Tab::Proposals => col().w_full().gap(10.).child(proposals(l, s, r, may)).child(kit::separator(l)).child(note(l, "Files the run changed")).child(files(
             l,
             r,
             DiffScope::Spec,

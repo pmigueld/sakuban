@@ -5,12 +5,10 @@ mod launch;
 mod list;
 mod log;
 mod long;
-mod proposals;
 pub use detail::{Work, WorkEvent};
 pub use launch::{Launch, LaunchEvent};
 pub use log::{Line, merge_log};
 pub use long::pieces;
-pub use proposals::{Effect as ReviewEffect, Event as ReviewEvent, Offer, Phase as ReviewPhase, Review, Reviews, Source, refresh as refresh_reviews};
 
 use crate::{
     kit::{self, Size, choice},
@@ -30,7 +28,6 @@ pub struct State {
     history: history::History,
     launcher: launch::Launcher,
     detail: detail::Detail,
-    pub reviews: Reviews,
     now: i64,
 }
 

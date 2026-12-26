@@ -67,11 +67,11 @@ fn a_declined_proposal_leaves_the_text_and_can_be_reconsidered() {
     let mut w = offered(BASE, &theirs());
     w.fake.hold(|r| matches!(r, Request::DecideProposal { .. }));
     press(&mut w, "proposal-decline-0");
-    assert!(says(&w, "Declining…") && is(&w, "proposal-decline-0", "disabled"));
+    assert!(says(&w, "Declining…") && !shows(&w, "proposal-decline-0"));
     w.fake.stop_holding();
     w.settle();
     assert!(!shows(&w, "proposal-0") && disk(&w) == BASE);
-    press(&mut w, "proposal-declined");
+    press(&mut w, "proposals-a-declined-toggle");
     press(&mut w, "proposal-reconsider-0");
     assert!(shows(&w, "proposal-accept-0"));
 }
@@ -92,12 +92,12 @@ fn a_decline_that_cannot_be_saved_stays_and_can_be_tried_again() {
 fn overlapping_parts_are_applied_only_once_each_has_a_choice() {
     let mut w = offered(&mine(), &theirs());
     assert!(says(&w, "Overlapping part 1 of 2") && says(&w, "Mine one.") && says(&w, "Run one.") && says(&w, "Choose what to keep"));
-    assert!(!shows(&w, "proposal-mine-0-0"));
+    assert!(!shows(&w, "proposal-choose-0-mine-0"));
     press(&mut w, "proposal-accept-0");
     assert!(is(&w, "proposal-apply-0", "disabled"));
-    press(&mut w, "proposal-mine-0-0");
+    press(&mut w, "proposal-choose-0-mine-0");
     assert!(is(&w, "proposal-apply-0", "disabled"));
-    press(&mut w, "proposal-both-1-0");
+    press(&mut w, "proposal-choose-1-both-0");
     press(&mut w, "proposal-apply-0");
     assert_eq!(disk(&w), mine().replace("Mine two.", "Mine two.\nRun two."));
     assert_eq!(decision(&w, "runs"), Some(ProposalDecision::Accepted));
@@ -107,7 +107,7 @@ fn overlapping_parts_are_applied_only_once_each_has_a_choice() {
 fn choosing_can_be_left_without_a_trace() {
     let mut w = offered(&mine(), &theirs());
     press(&mut w, "proposal-accept-0");
-    press(&mut w, "proposal-theirs-1-0");
+    press(&mut w, "proposal-choose-1-theirs-0");
     press(&mut w, "proposal-back-0");
     assert!(shows(&w, "proposal-accept-0"));
     assert!(w.fake.writes().is_empty());
@@ -117,7 +117,7 @@ fn choosing_can_be_left_without_a_trace() {
 fn text_that_changes_while_choosing_ends_the_choice() {
     let mut w = offered(&mine(), &theirs());
     press(&mut w, "proposal-accept-0");
-    press(&mut w, "proposal-mine-0-0");
+    press(&mut w, "proposal-choose-0-mine-0");
     w.fake.change(ENGINE, &mine().replace("It ends cleanly.", "It ends, the author adds."));
     w.settle();
     assert!(says(&w, "The text changed while you were deciding, so nothing was applied."));
@@ -130,8 +130,8 @@ fn text_that_changes_while_choosing_ends_the_choice() {
 fn text_that_changes_under_the_write_does_not_leave_the_card_stuck() {
     let mut w = offered(&mine(), &theirs());
     press(&mut w, "proposal-accept-0");
-    press(&mut w, "proposal-mine-0-0");
-    press(&mut w, "proposal-theirs-1-0");
+    press(&mut w, "proposal-choose-0-mine-0");
+    press(&mut w, "proposal-choose-1-theirs-0");
     w.fake.change_unseen(ENGINE, BASE);
     w.fake.plan(|r| matches!(r, Request::WriteFile { .. }), Err(ApiError::Conflict { file: Some(file(ENGINE, BASE)) }));
     press(&mut w, "proposal-apply-0");
@@ -177,7 +177,7 @@ fn reading_mode_shows_both_texts_and_nothing_to_press() {
     let mut w = offered(&mine(), &theirs());
     w.act(|s, _| s.read_only = true);
     assert!(says(&w, "Overlapping part 2 of 2"));
-    for key in ["proposal-accept-0", "proposal-decline-0", "proposal-mine-0-0"] {
+    for key in ["proposal-accept-0", "proposal-decline-0", "proposal-choose-0-mine-0"] {
         assert!(!shows(&w, key), "{key}");
     }
 }

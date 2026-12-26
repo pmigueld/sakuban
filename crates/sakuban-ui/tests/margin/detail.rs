@@ -271,3 +271,17 @@ fn an_answer_for_the_run_shown_before_is_not_shown_under_another() {
     w.settle();
     assert!(says(&w, "From the second"));
 }
+
+#[test]
+fn a_file_opens_on_what_changed_in_it_and_closes_again() {
+    let mut w = holding(vec![ended("a")]);
+    let diff = "diff --git a/lib/main.rs b/lib/main.rs\n--- a/lib/main.rs\n+++ b/lib/main.rs\n@@ -1 +1 @@\n-old line\n+new line\n";
+    w.fake.plan(|r| matches!(r, Request::RunDiff { .. }), Ok(Reply::Diff { diff: diff.into(), files: Vec::new() }));
+    w.act(|s, t| store::open_run(s, t, Some("a")));
+    w.click("detail-tabs-1");
+    press(&mut w, "detail-file-lib%2Fmain.rs");
+    assert!(says(&w, "-old line") && says(&w, "+new line"));
+    press(&mut w, "detail-file-lib%2Fmain.rs");
+    w.wait(1.);
+    assert!(!says(&w, "+new line"));
+}

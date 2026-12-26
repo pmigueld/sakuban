@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use crate::Done;
 use crate::host::Repository;
-use crate::run::{command, megabytes, quiet, step};
+use crate::notices::notices;
+use crate::run::{command, megabytes, quiet, step, write};
 
 pub const WEB: &str = "sakuban-web";
 const BINDGEN: &str = "wasm-bindgen";
@@ -28,6 +29,7 @@ pub fn web(repository: &Repository, args: &[String]) -> Done {
     let (script, folder) = (repository.root.join(script), out.to_string_lossy());
     let mut build = command("bash", &[&script.to_string_lossy(), "--out", &folder], &repository.root);
     step("Building the web editor", build.env("RUNE_CHECKOUT", repository.rune()?))?;
+    write(&out.join("third-party.txt"), notices(repository, WEB)?)?;
     println!("{folder}  {}", megabytes(&out));
     Ok(())
 }

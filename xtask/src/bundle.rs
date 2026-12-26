@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
 use crate::host::Repository;
+use crate::notices::notices;
+use crate::release::name;
 use crate::run::{clear, make_folder, megabytes, program, step};
 use crate::{Done, linux, macos};
 
@@ -80,11 +82,12 @@ pub struct Plan<'a> {
     pub arch: String,
     pub binary: PathBuf,
     pub stage: PathBuf,
+    pub notices: String,
 }
 
 impl Plan<'_> {
     pub fn artefact(&self, system: &str, ending: &str) -> PathBuf {
-        self.repository.dist().join(format!("Sakuban-{}-{system}-{}.{ending}", self.version, self.arch))
+        self.repository.dist().join(format!("{}.{ending}", name(&self.version, system, &self.arch)))
     }
 }
 
@@ -122,7 +125,7 @@ pub fn bundle(repository: &Repository, args: &[String]) -> Done {
     let stage = repository.dist().join(".stage");
     clear(&stage)?;
     make_folder(&stage)?;
-    let plan = Plan { repository, version: repository.version()?, arch, binary, stage };
+    let plan = Plan { repository, version: repository.version()?, arch, binary, stage, notices: notices(repository, "sakuban")? };
     let made = if cfg!(target_os = "macos") { macos::package(&plan, &formats) } else { linux::package(&plan, &formats) };
     clear(&plan.stage)?;
     for path in made? {

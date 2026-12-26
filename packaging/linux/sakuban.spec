@@ -34,3 +34,4 @@ cp -a @TREE@/. %{buildroot}/
 %{_datadir}/metainfo/app.sakuban.desktop.metainfo.xml
 %{_datadir}/icons/hicolor/*/apps/app.sakuban.desktop.*
 %{_datadir}/doc/sakuban/copyright
+%{_datadir}/doc/sakuban/third-party.txt

@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime};
 use sakuban_core::{ApiError, IncomingEntry, ResolvedLink, ServerEvent, SpecFile, SpecWorkspace, hash_text};
 use sakuban_engine::incoming::{WHILE_SAVING, incoming_folder, read_queue};
 use sakuban_engine::workspace::{
-    SaveStep, delete_spec_file, delete_spec_file_observed, list_spec_files, read_spec_file, rename_chapter, rename_chapter_observed, resolve_inside_spec,
-    spec_change, workspace_of, write_spec_file, write_spec_file_observed,
+    Disk, SaveStep, delete_spec_file, delete_spec_file_observed, list_spec_files, read_spec_file, rename_chapter, rename_chapter_observed, resolve_inside_spec,
+    spec_change, workspace_of, write_spec_file, write_spec_file_observed, write_spec_file_on,
 };
 
 use crate::files::support::{Dice, INTRO, Workspace, names_in, permit, write};
@@ -505,9 +505,15 @@ impl Meddler<'_> {
     }
 }
 
+const DISKS: [Disk; 3] = [Disk::Exchanges, Disk::Links, Disk::Renames];
+
 fn save_amid(ws: &Workspace, plan: &[(SaveStep, Outside, &str)]) -> Result<SpecFile, ApiError> {
+    save_on(Disk::Exchanges, ws, plan)
+}
+
+fn save_on(disk: Disk, ws: &Workspace, plan: &[(SaveStep, Outside, &str)]) -> Result<SpecFile, ApiError> {
     let meddler = Meddler { target: ws.root.join("spec/01-intro.md"), plan };
-    write_spec_file_observed(&ws.ctx, CHAPTER, &mine(), Some(&hash_text(INTRO)), &|step| meddler.at(step))
+    write_spec_file_on(&ws.ctx, disk, CHAPTER, &mine(), Some(&hash_text(INTRO)), &|step| meddler.at(step))
 }
 
 fn changes(queue: &[IncomingEntry]) -> Vec<(Option<&str>, Option<&str>)> {
@@ -518,33 +524,56 @@ fn changes(queue: &[IncomingEntry]) -> Vec<(Option<&str>, Option<&str>)> {
 #[test]
 fn a_change_made_by_a_program_at_any_step_of_a_save_is_on_disk_or_in_the_queue() {
     let outside = format!("{INTRO}A program got here.\n");
-    for step in STEPS {
+    for (disk, step) in DISKS.into_iter().flat_map(|disk| STEPS.map(|step| (disk, step))) {
         for action in [Outside::Write, Outside::Replace, Outside::Remove] {
             let ws = Workspace::new();
-            let result = save_amid(&ws, &[(step, action, &outside)]);
-            let (queue, disk) = (read_queue(&ws.ctx), fs::read_to_string(ws.root.join("spec/01-intro.md")).ok());
+            let result = save_on(disk, &ws, &[(step, action, &outside)]);
+            let (queue, text) = (read_queue(&ws.ctx), fs::read_to_string(ws.root.join("spec/01-intro.md")).ok());
             let proposed = (action != Outside::Remove).then_some(outside.as_str());
-            let case = format!("{action:?} before {step:?}");
+            let case = format!("{action:?} before {step:?} where the disk {disk:?}");
             match (step, action) {
                 (SaveStep::Check, _) => {
                     is_conflict(result, proposed);
-                    assert_eq!((disk.as_deref(), changes(&queue)), (proposed, vec![]), "{case}");
+                    assert_eq!((text.as_deref(), changes(&queue)), (proposed, vec![]), "{case}");
                 }
-                (SaveStep::ReadReplacement, _) | (SaveStep::Replace, Outside::Replace | Outside::Remove) => {
-                    assert_eq!((&*result.unwrap().content, disk), (mine().as_str(), Some(mine())), "{case}");
+                (SaveStep::ReadReplacement, _) => {
+                    assert_eq!((&*result.unwrap().content, text), (mine().as_str(), Some(mine())), "{case}");
                     assert_eq!(changes(&queue), [], "{case}");
                 }
                 (SaveStep::ReadHeld, _) => {
-                    assert_eq!((disk.as_deref(), changes(&queue)), (proposed, vec![]), "{case}");
+                    assert_eq!((text.as_deref(), changes(&queue)), (proposed, vec![]), "{case}");
                 }
                 _ => {
-                    assert_eq!((&*result.unwrap().content, disk), (mine().as_str(), Some(mine())), "{case}");
+                    assert_eq!((&*result.unwrap().content, text), (mine().as_str(), Some(mine())), "{case}");
                     assert_eq!(changes(&queue), [(Some(INTRO), proposed)], "{case}");
                 }
             }
             assert!(names_in(&ws.root.join("spec")).iter().all(|name| !name.starts_with('.')), "{case}");
         }
     }
+}
+
+#[test]
+fn a_new_chapter_and_a_rename_never_land_on_a_file_that_came_meanwhile() {
+    for disk in DISKS {
+        let ws = Workspace::new();
+        let target = ws.root.join("spec/03-new.md");
+        let meddle = |step| {
+            if step == SaveStep::Replace {
+                fs::write(&target, "# Theirs\n").unwrap();
+            }
+        };
+        write_spec_file_on(&ws.ctx, disk, "03-new.md", "# Mine\n", None, &meddle).unwrap();
+        assert_eq!((ws.read("spec/03-new.md").as_str(), changes(&read_queue(&ws.ctx))), ("# Mine\n", vec![(None, Some("# Theirs\n"))]), "{disk:?}");
+    }
+}
+
+#[test]
+fn a_rename_that_is_refused_makes_no_folder() {
+    let ws = Workspace::new();
+    assert!(rename_chapter(&ws.ctx, "09-nothing.md", "new/a.md").is_err());
+    assert!(rename_chapter(&ws.ctx, CHAPTER, CHAPTER).is_err());
+    assert!(!ws.root.join("spec/new").exists());
 }
 
 #[test]
@@ -556,11 +585,14 @@ fn a_replacement_removed_before_it_was_read_is_queued_as_a_removal() {
 }
 
 #[test]
-fn only_the_second_of_two_programs_in_flight_can_be_lost() {
+fn both_observed_versions_are_queued_when_the_replacement_changes_again() {
     let ws = Workspace::new();
     save_amid(&ws, &[(SaveStep::Look, Outside::Replace, "# First\n"), (SaveStep::Replace, Outside::Write, "# Second\n")]).unwrap();
     assert_eq!(ws.read("spec/01-intro.md"), mine());
-    assert_eq!(changes(&read_queue(&ws.ctx)), [(Some(INTRO), Some("# First\n"))]);
+    let queue = read_queue(&ws.ctx);
+    let mut versions = changes(&queue);
+    versions.sort();
+    assert_eq!(versions, [(Some(INTRO), Some("# First\n")), (Some(INTRO), Some("# Second\n"))]);
 }
 
 #[test]
@@ -633,4 +665,64 @@ fn a_removal_that_cannot_be_queued_is_reported_without_a_file() {
     save_amid(&ws, &[(SaveStep::Look, Outside::Remove, "")]).unwrap();
     assert!(matches!(ws.take_events().as_slice(), [ServerEvent::IncomingLost { rescued_path: None, .. }]));
     assert_eq!(names_in(&ws.ctx.state_dir), ["incoming"]);
+}
+
+#[test]
+fn review_unreadable_edit_survives_publication() {
+    let ws = Workspace::new();
+    let path = ws.root.join("spec/01-intro.md");
+    write_spec_file_observed(&ws.ctx, CHAPTER, &mine(), Some(&hash_text(INTRO)), &|step| {
+        if step == SaveStep::Look {
+            fs::write(&path, "outside").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap()
+        }
+    })
+    .unwrap();
+    assert_eq!(ws.read("spec/01-intro.md"), mine());
+    if !read_queue(&ws.ctx).is_empty() {
+        assert_eq!(read_queue(&ws.ctx)[0].proposed.as_deref(), Some("outside"));
+        return;
+    }
+    let events = ws.take_events();
+    let [ServerEvent::IncomingLost { rescued_path: Some(file), .. }] = events.as_slice() else { panic!("{events:?}") };
+    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), "outside");
+}
+
+#[test]
+fn review_parents_cannot_redirect_a_save_or_rename() {
+    for rename in [false, true] {
+        let ws = Workspace::new();
+        let dir = ws.root.join("spec/part");
+        let outside = ws.root.join("outside");
+        for p in [&dir, &outside] {
+            fs::create_dir(p).unwrap();
+            fs::write(p.join("a.md"), INTRO).unwrap()
+        }
+        let swap = |step| {
+            if step == if rename { SaveStep::Replace } else { SaveStep::Prepare } {
+                fs::rename(&dir, ws.root.join("spec/old")).unwrap();
+                symlink(&outside, &dir).unwrap()
+            }
+        };
+        if rename {
+            let _ = rename_chapter_observed(&ws.ctx, "part/a.md", "part/b.md", &swap);
+        } else {
+            let _ = write_spec_file_observed(&ws.ctx, "part/a.md", "mine", Some(&hash_text(INTRO)), &swap);
+        }
+        assert_eq!(fs::read_to_string(outside.join("a.md")).unwrap(), INTRO);
+        assert_eq!(names_in(&outside), ["a.md"]);
+    }
+}
+
+#[test]
+fn failed_queue_and_rescue_keep_the_displaced_replacement() {
+    for disk in DISKS {
+        let ws = Workspace::new();
+        write(&ws.ctx.state_dir, "blocked");
+        save_on(disk, &ws, &[(SaveStep::Look, Outside::Replace, "# Outside\n")]).unwrap();
+        let events = ws.take_events();
+        let [ServerEvent::IncomingLost { rescued_path: Some(file), .. }] = events.as_slice() else { panic!("{disk:?} {events:?}") };
+        assert_eq!(fs::read_to_string(file).unwrap(), "# Outside\n");
+    }
 }

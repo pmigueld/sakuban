@@ -67,6 +67,8 @@ pub(super) fn prose(state: &AppState, draw: &Draw, chapter: &str, source: &str) 
 }
 
 pub(super) struct Draw {
+    pub selected: Option<String>,
+    pub highlight: Option<sakuban_core::RunScope>,
     pub look: &'static Look,
     pub revision: u64,
     pub marks: HashMap<String, Mark>,
@@ -177,16 +179,16 @@ fn meta(state: &AppState, look: &'static Look, section: &Section, selected: bool
         .children(section_badge(state, look, &section.reference, EditorPlace::Page))
         .children(status)
         .children(runs);
-    if selected && !state.read_only { meta.child(key_strip(look)).child(buttons(state, look, section)) } else { meta }
+    if selected && !state.read_only { meta.child(key_strip(state.capabilities.agents, look)).child(buttons(state, look, section)) } else { meta }
 }
 
-fn key_strip(look: &'static Look) -> El {
+fn key_strip(agents: bool, look: &'static Look) -> El {
     let named = |id: &str, name: &str| {
         let key = shortcut_key(id);
         let key = if key.len() == 1 { key.to_uppercase() } else { key };
         row().gap(4.0).center_y().child(kit::key_hint(look, &[&key])).child(text(name.to_owned()).font(look.text.tiny).color(look.color.ink_3))
     };
-    row().key("keys").gap(10.4).center_y().a11y_hidden().child(named("edit", "Edit")).child(named("run", "Run")).child(named("more", "More"))
+    row().key("keys").gap(10.4).center_y().a11y_hidden().child(named("edit", "Edit")).children(agents.then(|| named("run", "Run"))).child(named("more", "More"))
 }
 
 fn buttons(state: &AppState, look: &'static Look, section: &Section) -> El {
@@ -195,14 +197,14 @@ fn buttons(state: &AppState, look: &'static Look, section: &Section) -> El {
         kit::icon_button(look, MORE, &icons::ELLIPSIS, "More actions").small().shortcut(shortcut_key("more")).lit(state.popup_open(SECTION_ACTIONS)).el();
     row()
         .gap(1.0)
-        .child(
+        .children(state.capabilities.agents.then(|| {
             kit::icon_button(look, "section-run", &icons::PLAY, "Run this section")
                 .small()
                 .tip("Run this section (R)")
                 .shortcut(shortcut_key("run"))
                 .on_press(move |state, tx| show_runs(state, tx, &ran))
-                .el(),
-        )
+                .el()
+        }))
         .child(
             kit::icon_button(look, "section-edit", &icons::PENCIL, "Edit this section")
                 .small()

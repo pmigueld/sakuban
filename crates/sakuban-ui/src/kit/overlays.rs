@@ -153,6 +153,9 @@ fn entry(look: &Look, state: &AppState, menu: &str, entry: Entry) -> MenuEntry {
 }
 
 pub fn menu(look: &'static Look, state: &AppState, key: &str, trigger: El, align: Align, entries: Vec<Entry>) -> El {
+    menu_returning_to(look, state, key, trigger, align, entries, None)
+}
+pub fn menu_returning_to(look: &'static Look, state: &AppState, key: &str, trigger: El, align: Align, entries: Vec<Entry>, focus: Option<String>) -> El {
     let look = look.on_page();
     let mut layer = Vec::new();
     let [toggled, closed, opened] = [(); 3].map(|()| key.to_owned());
@@ -174,6 +177,9 @@ pub fn menu(look: &'static Look, state: &AppState, key: &str, trigger: El, align
         .check_placement(MenuCheckPlacement::Leading)
         .on_toggle_tx(move |state: &mut AppState, _: &mut Tx| state.toggle_popup(&toggled))
         .on_close_tx(move |state: &mut AppState, _: &mut Tx| state.close_popup(&closed));
+    if let Some(key) = focus {
+        menu = menu.focus_return(key)
+    }
     for item in entries {
         menu = match entry(look, state, key, item) {
             MenuEntry::Item(item) => menu.item(*item),

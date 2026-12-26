@@ -12,7 +12,7 @@ use sakuban_core::{ApiError, ServerEvent, SpecFile, SpecWorkspace, chapter_key_o
 use crate::Fallible;
 use crate::context::{Context, at, has_drive};
 use crate::incoming::{IncomingDraft, WHILE_SAVING, enqueue_incoming, unique_id};
-use crate::moves::{Folder, Kind, passing_name, plain_permissions, read_regular, rename_to_free_name};
+use crate::moves::{Folder, Kind, is_unsupported, passing_name, plain_permissions, read_regular, text_in};
 use crate::runs::clock::now_ms;
 use crate::serial::serial;
 
@@ -120,29 +120,78 @@ pub fn resolve_inside_spec(ctx: &Context, path: &str) -> Fallible<PathBuf> {
     target_inside(ctx, &ctx.spec_path.join(path))
 }
 
-struct Passing(PathBuf);
+impl Pinned {
+    fn for_write(ctx: &Context, path: &str) -> Fallible<Self> {
+        let target = resolve_inside_spec(ctx, path)?;
+        let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else { return Err(refused("path is required")) };
+        let root = fs::canonicalize(&ctx.root).map_err(at(&ctx.root))?;
+        let base = if parent.starts_with(&root) { root } else { real_target(&ctx.spec_path)? };
+        fs::create_dir_all(&base).map_err(at(&base))?;
+        let mut folder = Folder::open(base.clone()).map_err(at(&base))?;
+        for part in parent.strip_prefix(&base).map_err(|_| refused("path resolves outside the specification folder"))? {
+            folder = folder.child(part, 0o777).map_err(at(&folder.join(part)))?;
+        }
+        Ok(Self { folder, name: name.to_owned(), target })
+    }
 
-impl Passing {
-    fn beside(target: &Path, stamp: &str, ending: &str) -> Self {
-        Self(target.with_file_name(passing_name(stamp, ending)))
+    fn current(&self, path: &str) -> Fallible<Option<SpecFile>> {
+        let reader = match self.folder.reader(&self.name) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            opened => opened.map_err(at(&self.target))?,
+        };
+        let mark = FileMark::of(&reader.metadata().map_err(at(&self.target))?);
+        let content = text_in(reader).map_err(at(&self.target))?;
+        Ok(Some(SpecFile { path: path.to_owned(), hash: hash_text(&content), content: content.into(), mtime_ms: mark.modified_ms() }))
+    }
+
+    fn info(&self) -> io::Result<fs::Metadata> {
+        self.folder.reader(&self.name)?.metadata()
+    }
+
+    fn prepare(&self, content: &str) -> io::Result<OsString> {
+        let temp = OsString::from(passing_name("", "sakuban-tmp"));
+        let mut output = self.folder.create(&temp)?;
+        let written = output.write_all(content.as_bytes()).and_then(|()| self.info().map_or(Ok(()), |info| output.set_permissions(plain_permissions(&info))));
+        written.inspect_err(|_| self.let_go(&temp)).map(|()| temp)
+    }
+
+    fn let_go(&self, passing: &OsStr) {
+        if let Err(error) = self.folder.remove(passing) {
+            eprintln!("[sakuban] {} could not be removed: {error}", self.folder.join(passing).display());
+        }
+    }
+
+    fn copy(&self, held: &OsStr) -> io::Result<()> {
+        let mut last = self.folder.reader(&self.name)?;
+        io::copy(&mut last, &mut self.folder.create(held)?).inspect_err(|_| self.let_go(held)).map(drop)
+    }
+
+    fn publish(&self, temp: &OsStr, disk: Disk) -> io::Result<Option<OsString>> {
+        let folder = &self.folder;
+        let held = OsString::from(passing_name("", "sakuban-held"));
+        let replace = || folder.rename(temp, &self.name).inspect_err(|_| self.let_go(&held)).map(|()| Some(held.clone()));
+        let (answer, next) = match disk {
+            Disk::Exchanges => (folder.exchange(temp, &self.name).map(|()| Some(temp.to_owned())), Disk::Links),
+            Disk::Links => (folder.link(&self.name, &held).and_then(|()| replace()), Disk::Renames),
+            Disk::Renames => (self.copy(&held).and_then(|()| replace()), Disk::Renames),
+        };
+        match answer {
+            Err(error) if error.kind() == ErrorKind::NotFound => match folder.move_to(temp, folder, &self.name) {
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => self.publish(temp, disk),
+                moved => moved.map(|()| None),
+            },
+            Err(error) if is_unsupported(&error) && next != disk => self.publish(temp, next),
+            answer => answer,
+        }
     }
 }
 
-impl Drop for Passing {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
-fn write_temp(target: &Path, content: &str) -> Fallible<Passing> {
-    if let Some(folder) = target.parent() {
-        fs::create_dir_all(folder).map_err(at(folder))?;
-    }
-    let permissions = fs::metadata(target).map(|info| plain_permissions(&info)).ok();
-    let temp = Passing::beside(target, &format!("{}-", now_ms()), "sakuban-tmp");
-    let written = fs::File::options().write(true).create_new(true).open(&temp.0).and_then(|mut file| file.write_all(content.as_bytes()));
-    written.and_then(|()| permissions.map_or(Ok(()), |permissions| fs::set_permissions(&temp.0, permissions))).map_err(at(&temp.0))?;
-    Ok(temp)
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Disk {
+    Exchanges,
+    Links,
+    Renames,
 }
 
 #[doc(hidden)]
@@ -160,28 +209,9 @@ pub enum SaveStep {
 #[doc(hidden)]
 pub type StepObserver<'a> = &'a dyn Fn(SaveStep);
 
-enum Hold {
-    Held { link: Passing, inode: u64 },
-    Absent,
-    Unheld,
-}
-
 struct Outside {
     text: Option<String>,
 }
-
-fn hold_chapter(target: &Path) -> Hold {
-    let link = Passing::beside(target, "", "sakuban-held");
-    match fs::hard_link(target, &link.0) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Hold::Absent,
-        Err(_) => Hold::Unheld,
-        Ok(()) => match fs::metadata(&link.0) {
-            Ok(info) => Hold::Held { inode: FileMark::of(&info).inode, link },
-            Err(_) => Hold::Unheld,
-        },
-    }
-}
-
 fn read_text(path: &Path) -> io::Result<Option<String>> {
     match read_regular(path) {
         Ok(text) => Ok(Some(text)),
@@ -194,59 +224,27 @@ fn differs(text: &str, current: Option<&SpecFile>) -> bool {
     current.is_none_or(|current| *current.content != *text)
 }
 
-fn outside_since(hold: &Hold, target: &Path, current: Option<&SpecFile>, step: StepObserver<'_>) -> Fallible<Option<Outside>> {
-    let removed = || current.map(|_| Outside { text: None });
-    let read = || -> Fallible<Option<Outside>> {
-        step(SaveStep::ReadReplacement);
-        Ok(match read_text(target).map_err(at(target))? {
-            Some(text) => Some(Outside { text: Some(text) }),
-            None => removed(),
-        })
-    };
-    if let Hold::Unheld = hold {
-        return Ok(read()?.filter(|outside| outside.text.as_deref().is_none_or(|text| differs(text, current))));
-    }
-    step(SaveStep::Look);
-    match (fs::metadata(target), hold) {
-        (Err(_), _) => Ok(removed()),
-        (Ok(now), Hold::Held { inode, .. }) if FileMark::of(&now).inode == *inode => Ok(None),
-        (Ok(_), _) => read(),
-    }
-}
-
-fn held_outside(hold: &Hold, current: Option<&SpecFile>) -> Option<Outside> {
-    let Hold::Held { link, .. } = hold else { return None };
-    let text = read_text(&link.0).ok().flatten()?;
-    differs(&text, current).then_some(Outside { text: Some(text) })
-}
-
 fn rescue_outside(ctx: &Context, text: &str) -> Option<PathBuf> {
     fs::create_dir_all(&ctx.state_dir).ok()?;
     let file = ctx.state_dir.join(format!("incoming-lost-{}.md", unique_id()));
     fs::write(&file, text).is_ok().then_some(file)
 }
 
-fn queue_outside(ctx: &Context, path: &str, current: Option<&SpecFile>, outside: &Outside) {
+fn queue_outside(ctx: &Context, path: &str, current: Option<&SpecFile>, outside: &Outside, held: Option<PathBuf>) -> bool {
     let base = current.map(|file| &*file.content);
     let proposed = outside.text.as_deref();
     if proposed == base {
-        return;
+        return true;
     }
     if let Err(error) = enqueue_incoming(ctx, IncomingDraft { path, base, proposed, who: WHILE_SAVING, rescue: true }) {
-        let rescued_path = proposed.and_then(|text| rescue_outside(ctx, text)).map(|file| file.to_string_lossy().into_owned());
+        let rescued = proposed.and_then(|text| rescue_outside(ctx, text));
+        let safe = rescued.is_some();
+        let rescued_path = rescued.or(held).map(|file| file.to_string_lossy().into_owned());
         eprintln!("[sakuban] an outside write to {path} could not be queued: {error}");
         ctx.publish(ServerEvent::IncomingLost { path: path.to_owned(), reason: error.to_string(), rescued_path });
+        return safe;
     }
-}
-
-fn replace_chapter(target: &Path, current: Option<&SpecFile>, step: StepObserver<'_>, with: &Passing) -> Fallible<Option<Outside>> {
-    step(SaveStep::Hold);
-    let hold = hold_chapter(target);
-    let seen = outside_since(&hold, target, current, step)?;
-    step(SaveStep::Replace);
-    fs::rename(&with.0, target).map_err(at(target))?;
-    step(SaveStep::ReadHeld);
-    Ok(seen.or_else(|| held_outside(&hold, current)))
+    true
 }
 
 fn read_chapter(ctx: &Context, path: &str) -> Fallible<Option<SpecFile>> {
@@ -331,44 +329,74 @@ pub fn write_spec_file(ctx: &Context, path: &str, content: &str, base_hash: Opti
 
 #[doc(hidden)]
 pub fn write_spec_file_observed(ctx: &Context, path: &str, content: &str, base_hash: Option<&str>, step: StepObserver<'_>) -> Fallible<SpecFile> {
+    write_spec_file_on(ctx, Disk::Exchanges, path, content, base_hash, step)
+}
+
+#[doc(hidden)]
+pub fn write_spec_file_on(ctx: &Context, disk: Disk, path: &str, content: &str, base_hash: Option<&str>, step: StepObserver<'_>) -> Fallible<SpecFile> {
     let path = safe_spec_path(path)?;
-    let target = resolve_inside_spec(ctx, &path)?;
+    let chapter = Pinned::for_write(ctx, &path)?;
     step(SaveStep::Check);
-    let current = read_chapter_at(ctx, &path, &target, Reading::Afresh)?;
+    let current = chapter.current(&path)?;
     if current.as_ref().map(|file| file.hash.as_str()) != base_hash {
         return Err(ApiError::Conflict { file: current });
     }
     step(SaveStep::Prepare);
-    let temp = write_temp(&target, content)?;
-    if let Some(outside) = replace_chapter(&target, current.as_ref(), step, &temp)? {
-        queue_outside(ctx, &path, current.as_ref(), &outside);
-    }
-    Ok(read_back(ctx, &path).unwrap_or_else(|| SpecFile { path, hash: hash_text(content), content: content.into(), mtime_ms: now_ms() as f64 }))
+    let temp = chapter.prepare(content).map_err(at(&chapter.target))?;
+    step(SaveStep::Hold);
+    let inode = || chapter.info().ok().map(|info| FileMark::of(&info).inode);
+    let before = inode();
+    step(SaveStep::Look);
+    let seen = inode().filter(|now| Some(*now) != before).and_then(|_| {
+        step(SaveStep::ReadReplacement);
+        chapter.folder.read(&chapter.name).ok()
+    });
+    step(SaveStep::Replace);
+    let kept = chapter.publish(&temp, disk).inspect_err(|_| chapter.let_go(&temp)).map_err(at(&chapter.target))?;
+    step(SaveStep::ReadHeld);
+    settle_displaced(ctx, &path, current.as_ref(), &chapter, kept, seen);
+    Ok(chapter.current(&path).ok().flatten().unwrap_or_else(|| SpecFile { path, hash: hash_text(content), content: content.into(), mtime_ms: now_ms() as f64 }))
 }
 
-fn read_back(ctx: &Context, path: &str) -> Option<SpecFile> {
-    read_chapter(ctx, path).unwrap_or_else(|error| {
-        eprintln!("[sakuban] {path} could not be read back: {error}");
-        None
-    })
+fn settle_displaced(ctx: &Context, path: &str, current: Option<&SpecFile>, chapter: &Pinned, kept: Option<OsString>, seen: Option<String>) {
+    let last = kept.as_deref().map(|name| chapter.folder.read(name)).transpose();
+    let place = kept.as_deref().map(|name| chapter.folder.join(name));
+    if let Some(text) = seen.filter(|text| last.as_ref().ok().and_then(Option::as_ref) != Some(text)) {
+        queue_outside(ctx, path, current, &Outside { text: Some(text) }, None);
+    }
+    let safe = match last {
+        Ok(None) if current.is_none() => true,
+        Ok(text) => queue_outside(ctx, path, current, &Outside { text }, place),
+        Err(error) => {
+            let rescued_path = place.map(|place| place.to_string_lossy().into_owned());
+            ctx.publish(ServerEvent::IncomingLost { path: path.to_owned(), reason: error.to_string(), rescued_path });
+            false
+        }
+    };
+    if let Some(name) = kept.filter(|_| safe) {
+        chapter.let_go(&name);
+    }
 }
 
 fn rename_spec_file(ctx: &Context, from: &str, to: &str, step: StepObserver<'_>) -> Fallible<SpecFile> {
     if from == to {
         return Err(refused("The new name is the same as the old one"));
     }
-    let (source, target) = (resolve_inside_spec(ctx, from)?, resolve_inside_spec(ctx, to)?);
-    let Some(before) = read_chapter(ctx, from)? else { return Err(ApiError::NotFound(format!("No chapter at {from}"))) };
+    let missing = || ApiError::NotFound(format!("No chapter at {from}"));
+    let source = pin(ctx, from)?.ok_or_else(missing)?;
+    let before = source.current(from)?.ok_or_else(missing)?;
     let occupied = || ApiError::Refused(format!("A chapter already exists at {to}"));
+    resolve_inside_spec(ctx, to)?;
     if read_chapter(ctx, to)?.is_some() {
         return Err(occupied());
     }
-    if let Some(folder) = target.parent() {
-        fs::create_dir_all(folder).map_err(at(folder))?;
-    }
+    let target = Pinned::for_write(ctx, to)?;
     step(SaveStep::Replace);
-    rename_to_free_name(&source, &target).map_err(|error| if error.kind() == ErrorKind::AlreadyExists { occupied() } else { at(&source)(error) })?;
-    Ok(read_back(ctx, to).unwrap_or_else(|| SpecFile { path: to.to_owned(), ..before }))
+    source
+        .folder
+        .move_to(&source.name, &target.folder, &target.name)
+        .map_err(|e| if e.kind() == ErrorKind::AlreadyExists { occupied() } else { at(&source.target)(e) })?;
+    Ok(target.current(to).ok().flatten().unwrap_or_else(|| SpecFile { path: to.to_owned(), ..before }))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -438,8 +466,10 @@ pub fn delete_spec_file_observed(ctx: &Context, path: &str, base_hash: &str, ste
         Ok(text) => text,
         Err(error) => return Err(put_back(&folder, &aside, &name, &error)),
     };
-    if let Some(text) = text.filter(|text| differs(text, Some(&current))) {
-        queue_outside(ctx, &path, Some(&current), &Outside { text: Some(text) });
+    if let Some(text) = text.filter(|text| differs(text, Some(&current)))
+        && !queue_outside(ctx, &path, Some(&current), &Outside { text: Some(text) }, Some(folder.join(&aside)))
+    {
+        return Ok(());
     }
     if let Err(error) = folder.remove(&aside) {
         eprintln!("[sakuban] {} could not be removed: {error}", folder.join(&aside).display());
@@ -476,7 +506,7 @@ fn text_aside(folder: &Folder, aside: &OsStr) -> io::Result<Option<String>> {
 
 fn put_back(folder: &Folder, aside: &OsStr, name: &OsStr, why: &io::Error) -> ApiError {
     let chapter = folder.join(name);
-    match folder.rename_to_free_name(aside, name) {
+    match folder.move_to(aside, folder, name) {
         Ok(()) => at(&chapter)(io::Error::new(why.kind(), format!("{why}, so it was not deleted"))),
         Err(_) => ApiError::Failed(format!("{} was not deleted: {why}. What stood there is kept as {}.", chapter.display(), folder.join(aside).display())),
     }

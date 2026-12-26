@@ -140,3 +140,27 @@ fn a_rename_told_by_an_event_first_keeps_the_selection_and_then_leaves_the_autho
         assert!(desk.said().is_empty());
     }
 }
+
+#[test]
+fn review_late_replies_keep_intervening_file_events() {
+    for moving in [true, false] {
+        let mut desk = Desk::with(&[("a.md", "# A")]);
+        let filter = |r: &Request| matches!(r, Request::RenameFile { .. } | Request::DeleteFile { .. });
+        desk.fake.hold(filter);
+        desk.fake.plan(filter, Ok(if moving { Reply::Renamed { file: file("b.md", "# A"), rewritten: vec![], skipped: vec![] } } else { Reply::Done }));
+        if moving {
+            rename(&mut desk, "a", "b.md");
+            desk.fake.change("b.md", "# New")
+        } else {
+            desk.act(|s, t| store::delete_chapter(s, t, "a"))
+        }
+        desk.fake.change("a.md", "# Recreated");
+        desk.settle();
+        desk.fake.stop_holding();
+        desk.settle();
+        assert_eq!(desk.content("a"), "# Recreated");
+        if moving {
+            assert_eq!(desk.content("b"), "# New")
+        }
+    }
+}

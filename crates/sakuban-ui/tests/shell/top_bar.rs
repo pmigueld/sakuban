@@ -2,7 +2,7 @@ use rune::Key;
 use sakuban_core::{GitState, RunStatus, ServerEvent};
 use sakuban_ui::state::{Layout, MarginTab, Overlay, View};
 use sakuban_ui::theme::{Accent, Mode, Palette};
-use sakuban_ui::{HostRequest, store};
+use sakuban_ui::{HostRequest, RecentFolder, store};
 
 use super::{files, letter, open, open_over, open_sized};
 use crate::support::{Fake, Window, run};
@@ -205,7 +205,20 @@ fn the_browser_has_its_files_in_the_header_and_no_branch_or_runs() {
     assert_eq!(window.names("menu-item"), ["Import .md files…", "Export a copy"]);
     window.tap("files-menu/export");
     assert!(window.fake.hosted().contains(&HostRequest::ExportFiles));
-    assert!(open().find("files").is_none());
+}
+
+#[test]
+fn a_desktop_without_a_menu_bar_opens_folders_from_the_header() {
+    let mut window = open();
+    let recent = |name: &str| RecentFolder { id: name.into(), name: name.into(), path: format!("~/{name}") };
+    window.act(move |state, _| state.host.recent = vec![recent("notes"), recent("atlas")]);
+    window.tap("files");
+    assert_eq!(window.names("menu-item"), ["Open a folder…", "~/notes", "~/atlas"]);
+    window.tap("files-menu/open");
+    assert!(window.fake.hosted().contains(&HostRequest::ChooseFolder));
+    window.app.set_has_native_menubar(true);
+    window.settle();
+    assert!(window.find("files").is_none());
 }
 
 #[test]

@@ -124,23 +124,42 @@ fn start_marked(
     });
 }
 
-fn start_from(state: &mut AppState, request: Request, fallback: &'static str) {
-    attempt(state, request, fallback, a_run, |state, _, run| {
-        if let Some(run) = run {
-            state.open_run = Some(run.id.clone());
-            if !state.runs.iter().any(|known| known.id == run.id) {
-                put_run(state, *run);
+fn start_from(state: &mut AppState, tx: &mut Tx, id: &str, resume: bool) {
+    let id = id.to_owned();
+    let editing = state.editing.is_some();
+    settle_editing(state, tx, move |state, tx, closed| {
+        if !closed {
+            return notify(state, tx, NoticeKind::Error, NOT_SETTLED);
+        }
+        if editing {
+            let Some(parent) = state.runs.iter().find(|r| r.id == id) else { return };
+            let stale = state.staleness(parent);
+            if !matches!((resume, stale), (true, super::Staleness::Current) | (false, super::Staleness::Stale)) {
+                return notify(state, tx, NoticeKind::Info, "The specification changed. Check the run before continuing.");
             }
         }
+        let (request, fallback) = if resume {
+            (Request::ResumeRun { id: id.clone() }, "The run could not be resumed")
+        } else {
+            (Request::ContinueRun { id: id.clone() }, "The run could not be continued")
+        };
+        attempt(state, request, fallback, a_run, move |state, _, run| {
+            if let Some(run) = run {
+                if state.open_run.as_ref() == Some(&id) && state.margin_open && state.margin_tab == MarginTab::Runs && state.view == View::Document {
+                    state.open_run = Some(run.id.clone());
+                }
+                if !state.runs.iter().any(|known| known.id == run.id) {
+                    put_run(state, *run);
+                }
+            }
+        });
     });
 }
-
-pub fn continue_run(state: &mut AppState, _tx: &mut Tx, id: &str) {
-    start_from(state, Request::ContinueRun { id: id.into() }, "The run could not be continued");
+pub fn continue_run(state: &mut AppState, tx: &mut Tx, id: &str) {
+    start_from(state, tx, id, false)
 }
-
-pub fn resume_run(state: &mut AppState, _tx: &mut Tx, id: &str) {
-    start_from(state, Request::ResumeRun { id: id.into() }, "The run could not be resumed");
+pub fn resume_run(state: &mut AppState, tx: &mut Tx, id: &str) {
+    start_from(state, tx, id, true)
 }
 
 pub fn bring_out_again(state: &mut AppState, _tx: &mut Tx, id: &str, then: impl FnOnce(&mut AppState, &mut Tx, bool) + 'static) {

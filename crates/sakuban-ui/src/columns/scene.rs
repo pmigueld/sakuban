@@ -29,7 +29,9 @@ struct Asked {
     highlight: Option<RunScope>,
 }
 
+pub type Goals = Rc<[Option<(Goal, f32)>]>;
 pub struct Scene {
+    pub goals: Goals,
     pub spec: Arc<SpecWorkspace>,
     pub revision: u64,
     pub lanes: Vec<Rc<Lane>>,
@@ -44,6 +46,7 @@ pub struct Work {
     pub trees: usize,
     pub lanes: usize,
     pub cards: usize,
+    pub goals: usize,
 }
 
 #[derive(Default)]
@@ -110,7 +113,8 @@ impl Kept {
         {
             return scene.clone();
         }
-        let scene = Rc::new(Scene {
+        let mut scene = Scene {
+            goals: Rc::default(),
             spec: tree.spec.clone(),
             revision: tree.revision,
             lanes: tree.lanes_with_slot(selected.filter(|_| asked.slot), work),
@@ -118,7 +122,16 @@ impl Kept {
             lights: card_lights(&tree.spec, selected),
             sent: selected.filter(|_| state.context_highlight).and_then(|reference| sent_with(state, reference)),
             targets: alignment_targets(&tree.spec, selected),
-        });
+        };
+        scene.goals = scene
+            .lanes
+            .iter()
+            .map(|lane| {
+                work.goals += 1;
+                scene.goal(lane)
+            })
+            .collect();
+        let scene = Rc::new(scene);
         *kept = Some((asked, scene.clone()));
         scene
     }

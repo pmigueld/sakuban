@@ -85,12 +85,17 @@ impl Engine {
                     if let Err(error) = runs.rename_chapter(&from, &renamed.file.path) {
                         eprintln!("[sakuban] {from} is now {to}, but its runs could not be told: {error}");
                     }
+                    self.watcher.after_removal(&from);
                     Ok(renamed)
                 })?;
                 Reply::Renamed { file, rewritten, skipped }
             }
             Request::DeleteFile { path, base_hash } => {
-                self.changing(|| workspace::delete_spec_file(ctx, &path, &base_hash))?;
+                self.changing(|| {
+                    workspace::delete_spec_file(ctx, &path, &base_hash)?;
+                    self.watcher.after_removal(&path);
+                    Ok(())
+                })?;
                 Reply::Done
             }
             Request::Incoming => Reply::Incoming(incoming::list_incoming(ctx)?),

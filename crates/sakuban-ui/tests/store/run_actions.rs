@@ -100,6 +100,7 @@ fn a_run_told_by_an_event_first_is_listed_once() {
     desk.fake.release(0);
     desk.settle();
     assert_eq!((ids(&desk), desk.state.runs[0].status), (vec!["started-1", "old", "other"], RunStatus::Running));
+    desk.act(|state, tx| store::open_run(state, tx, Some("old")));
     desk.act(|state, tx| store::continue_run(state, tx, "old"));
     desk.fake.push(ServerEvent::Run(Box::new(run("started-2"))));
     desk.fake.stop_holding();
@@ -110,8 +111,10 @@ fn a_run_told_by_an_event_first_is_listed_once() {
 #[test]
 fn a_run_can_be_followed_decided_about_applied_and_removed() {
     let mut desk = desk();
+    desk.act(|state, tx| store::open_run(state, tx, Some("old")));
     desk.act(|state, tx| store::continue_run(state, tx, "old"));
     assert_eq!((ids(&desk)[0], desk.state.open_run.as_deref()), ("started-1", Some("started-1")));
+    desk.act(|state, tx| store::open_run(state, tx, Some("old")));
     desk.act(|state, tx| store::resume_run(state, tx, "old"));
     assert_eq!((desk.state.runs[0].continuation, desk.state.open_run.as_deref()), (Some(Continuation::Resume), Some("started-2")));
     let old = |desk: &Desk| desk.state.runs.iter().find(|run| run.id == "old").cloned().unwrap();

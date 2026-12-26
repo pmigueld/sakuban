@@ -83,6 +83,7 @@ pub(super) fn section_block(state: &AppState, draw: &Draw, section: &Section) ->
     let selected = mark == Some(Mark::Selected);
     let editing = !state.read_only && state.editing_ref() == Some(&section.reference);
     let rail = match mark {
+        _ if editing => rail(c.accent, None).w(3.0).key("rail-editing"),
         Some(Mark::Selected) => rail(c.accent, None).key("rail-selected"),
         Some(Mark::Lineage) => rail(c.accent.alpha(0.42), None).key("rail-lineage"),
         Some(Mark::Within) => rail(c.accent.alpha(0.22), None).key("rail-within"),

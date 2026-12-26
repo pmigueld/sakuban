@@ -121,6 +121,15 @@ impl Page {
         }
     }
 
+    pub fn discard(&self, opening: Opening, path: &str) {
+        if opening == self.opening.get()
+            && let Some(document) = self.document()
+        {
+            self.unfinished.borrow_mut().discard(&document, path);
+            self.note();
+        }
+    }
+
     pub fn finish(&self, ticket: Ticket, result: &ApiResult) {
         self.unfinished.borrow_mut().answered(ticket.0, result, self.leaving.get(), Date::now());
         self.note();

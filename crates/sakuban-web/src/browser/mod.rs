@@ -89,6 +89,7 @@ impl Backend for Browser {
 
     fn host(&self, request: HostRequest) {
         match request {
+            HostRequest::DiscardDraft { opening, path } => self.page.discard(opening, &path),
             HostRequest::ChooseFolder => choose_folder(&self.page),
             HostRequest::OpenRecent(id) => open_recent(&self.page, &id),
             HostRequest::OpenFolder(_) => self.page.trouble(texts::NO_FOLDERS_HERE),

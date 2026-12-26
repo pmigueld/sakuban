@@ -57,6 +57,25 @@ async function check(engine) {
     await page.reload();
     await shown('Original paragraph. Edited paragraph.');
     assert.equal(await page.evaluate(() => 'sakubanProbe' in window), false);
+    await page.evaluate(() => {
+      const transaction = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function (store, mode, ...args) {
+        if (store === "chapters" && mode === "readwrite") throw new DOMException("denied", "NotAllowedError");
+        return transaction.call(this, store, mode, ...args);
+      };
+      FileSystemFileHandle.prototype.createWritable = async () => { throw new DOMException('denied', 'NotAllowedError'); };
+    });
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Text');
+    await page.keyboard.type(' discarded');
+    await page.keyboard.press('Control+Enter');
+    await shown('Not saved');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await shown('Original paragraph. Edited paragraph.');
+    await page.reload();
+    await shown('Original paragraph. Edited paragraph.');
+    assert.ok(!(await page.locator('[data-rune-a11y]').innerText()).includes('discarded'));
     console.log(engine, browser.version(), 'saved and reloaded', timing);
     assert.deepEqual(trouble, []);
   } finally {

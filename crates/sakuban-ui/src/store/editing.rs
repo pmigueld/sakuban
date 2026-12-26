@@ -87,6 +87,9 @@ fn open(state: &mut AppState, tx: &mut Tx, what: Editing, draft: SectionDraft, s
 pub fn edit(state: &mut AppState, tx: &mut Tx, event: EditEvent) {
     let Some(session) = &mut state.editing else { return };
     let before = session.phase().clone();
+    if session.asks_to_discard() && matches!(event, EditEvent::Escape | EditEvent::Discard) {
+        session.discard_recovery(state.backend.as_ref(), state.host.opening);
+    }
     let effects = session.on(event);
     state.attempts = session.seq();
     let now = session.phase().clone();
@@ -96,6 +99,7 @@ pub fn edit(state: &mut AppState, tx: &mut Tx, event: EditEvent) {
     for effect in effects {
         match effect {
             EditEffect::Save { attempt, draft, place } => {
+                EditSession::remember_save(state, &draft, place);
                 let known = state.orphaned_draft().is_some();
                 save(state, tx, draft, place, move |state, tx, outcome| {
                     edit(state, tx, EditEvent::Answered { attempt, outcome });

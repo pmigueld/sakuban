@@ -60,7 +60,7 @@ impl Backend for Desktop {
                 Err(problem) => host.desk.tell(&problem),
             },
             HostRequest::StorePreference { key, value } => host.preferences.keep(&key, &value),
-            HostRequest::ImportFiles | HostRequest::ExportFiles => {}
+            HostRequest::ImportFiles | HostRequest::ExportFiles | HostRequest::DiscardDraft { .. } => {}
         }
     }
 

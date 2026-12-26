@@ -164,3 +164,22 @@ fn review_late_replies_keep_intervening_file_events() {
         }
     }
 }
+
+#[test]
+fn a_new_chapter_that_another_program_changed_or_removed_before_the_answer_is_shown_as_it_is() {
+    for removed in [true, false] {
+        let mut desk = Desk::with(&[("01-a.md", "# A")]);
+        desk.fake.hold_writes();
+        desk.fake.plan(|request| matches!(request, Request::WriteFile { .. }), Ok(Reply::File(file("02-fresh.md", "# Fresh"))));
+        desk.act(|s, t| store::create_chapter(s, t, "Fresh", None, |_, _, _| {}));
+        desk.fake.change("02-fresh.md", "# Theirs");
+        if removed {
+            desk.fake.remove("02-fresh.md");
+        }
+        desk.settle();
+        desk.fake.stop_holding();
+        desk.settle();
+        assert_eq!((desk.content("02-fresh").as_str(), desk.state.files.len()), if removed { ("", 1) } else { ("# Theirs", 2) });
+        assert!(desk.said().is_empty());
+    }
+}

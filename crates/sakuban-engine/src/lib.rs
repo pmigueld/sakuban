@@ -77,7 +77,11 @@ impl Engine {
         Ok(match request {
             Request::Workspace => Reply::Workspace(Box::new(self.workspace()?)),
             Request::WriteFile { path, content, base_hash } => {
-                Reply::File(self.changing(|| workspace::write_spec_file(ctx, &path, &content, base_hash.as_deref()))?)
+                Reply::File(self.changing(|| {
+                    let file = workspace::write_spec_file(ctx, &path, &content, base_hash.as_deref())?;
+                    self.watcher.expect_news_of([file.path.as_str()]);
+                    Ok(file)
+                })?)
             }
             Request::RenameFile { from, to } => {
                 let workspace::RenameResult { file, rewritten, skipped } = self.changing(|| {
@@ -85,7 +89,8 @@ impl Engine {
                     if let Err(error) = runs.rename_chapter(&from, &renamed.file.path) {
                         eprintln!("[sakuban] {from} is now {to}, but its runs could not be told: {error}");
                     }
-                    self.watcher.after_removal(&from);
+                    let written = renamed.rewritten.iter().chain([&renamed.file]).map(|file| file.path.as_str());
+                    self.watcher.expect_news_of(written.chain([from.as_str()]));
                     Ok(renamed)
                 })?;
                 Reply::Renamed { file, rewritten, skipped }
@@ -93,7 +98,7 @@ impl Engine {
             Request::DeleteFile { path, base_hash } => {
                 self.changing(|| {
                     workspace::delete_spec_file(ctx, &path, &base_hash)?;
-                    self.watcher.after_removal(&path);
+                    self.watcher.expect_news_of([path.as_str()]);
                     Ok(())
                 })?;
                 Reply::Done

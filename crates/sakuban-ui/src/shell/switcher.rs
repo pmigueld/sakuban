@@ -62,6 +62,15 @@ pub(super) fn view(state: &AppState, look: &'static Look) -> El {
     palette(look, state, palette_of, |state| &mut state.shell_ui.finder.query, |state, tx| set_open(state, tx, false))
 }
 
+fn focus_selected(state: &AppState, tx: &mut Tx) {
+    let selected = state.selected.as_deref();
+    let in_the_editor = match state.raw_chapter_key() {
+        Some(raw) => selected.and_then(|reference| state.spec.section(reference)).is_some_and(|section| section.chapter_key == raw),
+        None => selected.is_some() && state.editing_ref() == selected,
+    };
+    if in_the_editor { tx.focus_when_shown(state.draft.last.key(), true) } else { super::shortcuts::follow_with_focus(state, tx) }
+}
+
 fn row(hit: &Hit) -> Found {
     let reference = hit.reference.clone();
     let kind = match hit.kind {
@@ -71,15 +80,6 @@ fn row(hit: &Hit) -> Found {
     };
     let key = format!("{kind}:{}", reference.replace('%', "%25").replace('/', "%2F"));
     let place = if hit.kind == Kind::Chapter { "Chapter" } else { &hit.chapter };
-    let row = found(key, hit.title.clone(), move |state, tx| {
-        let reference = reference.clone();
-        store::settle_editing(state, tx, move |state, tx, ok| {
-            if ok && state.spec.section(&reference).is_some() {
-                store::select(state, tx, Some(&reference), true);
-                super::shortcuts::follow_with_focus(state, tx);
-            }
-        });
-    })
-    .tag(place);
+    let row = found(key, hit.title.clone(), move |state, tx| store::go_to_section(state, tx, &reference, |state, tx| focus_selected(state, tx))).tag(place);
     if hit.kind == Kind::Text { row.beneath(hit.context.clone()) } else { row.beneath_mono(hit.context.clone()) }
 }

@@ -527,7 +527,7 @@ impl Follow {
             ending = RunEnding { status: RunStatus::Failed, end_reason: Some(RunEndReason::BringOutFailed), error: Some(why), resets_at: None, summary: None };
         } else {
             if run.isolation.is_some() {
-                settle_parent(&link, &run);
+                settle_the_others(&link, &run);
             }
             match work::measure(&link, &run, summary) {
                 Ok(outcome) => run.outcome = outcome,
@@ -747,15 +747,18 @@ pub(crate) fn restore_ending(link: &Link, run: &Run, ending: RunEnding) -> Falli
     })
 }
 
-fn settle_parent(link: &Link, child: &Run) {
-    let Some(parent) = child.parent_run_id.as_ref().and_then(|parent| link.run(parent).ok().flatten()) else { return };
-    let Some(ending) = parent.agent_ending.clone().filter(|_| parent.end_reason == Some(RunEndReason::BringOutFailed)) else { return };
-    if let Err(error) = restore_ending(link, &parent, ending) {
-        complain(&parent.id, "its own ending could not be put back", &error);
+pub(crate) fn settle_the_others(link: &Link, brought_out: &Run) {
+    let id = brought_out.id.clone();
+    let others = link.look(move |desk| desk.store.others_beside(&id).cloned().collect::<Vec<_>>()).unwrap_or_default();
+    for other in others.into_iter().filter(|other| other.isolation == brought_out.isolation && other.end_reason == Some(RunEndReason::BringOutFailed)) {
+        let Some(ending) = other.agent_ending.clone() else { continue };
+        if let Err(error) = restore_ending(link, &other, ending) {
+            complain(&other.id, "its own ending could not be put back", &error);
+            continue;
+        }
+        link.say(&other.id, format!("Run {} brought out the work kept in its place, so its own ending is back", brought_out.id));
+        let _ = link.look(move |desk| desk.publish(&other.id));
     }
-    link.say(&parent.id, format!("Run {} brought out the work kept in its place, so its own ending is back", child.id));
-    let id = parent.id;
-    let _ = link.look(move |desk| desk.publish(&id));
 }
 
 pub(crate) fn finish_unstarted(link: &Link, id: &str, how: Unstarted, landing: Landing) {

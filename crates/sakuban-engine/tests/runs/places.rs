@@ -366,6 +366,56 @@ fn a_stranded_run_gets_its_ending_back_when_its_continuation_brings_the_work_out
 }
 
 #[test]
+fn work_that_comes_out_settles_every_run_that_left_some_in_the_same_place() {
+    for goes_on in [false, true] {
+        let (bench, places, runs) = plain();
+        places.fail("collect", "the daemon said no");
+        let first = runs.done(&start(&runs).id);
+        bench.edit("spec/01-intro.md", "Goals", "Goals, changed");
+        let second = runs.done(&runs.continue_run(&first.id).unwrap().id);
+        assert_eq!([&first, &second].map(|run| run.end_reason), [Some(RunEndReason::BringOutFailed); 2]);
+        assert!(refusal(runs.remove_worktree(&first.id)).contains("nowhere else"));
+        places.mend("collect");
+        let last = if goes_on {
+            bench.edit("spec/01-intro.md", "changed", "changed twice");
+            runs.done(&runs.continue_run(&second.id).unwrap().id)
+        } else {
+            runs.bring_out_again(&second.id).unwrap()
+        };
+        assert_eq!(last.status, RunStatus::Succeeded);
+        for run in [&first, &second] {
+            let settled = runs.now(&run.id);
+            assert_eq!((settled.status, settled.end_reason, settled.agent_ending), (RunStatus::Succeeded, Some(RunEndReason::Completed), None), "{goes_on}");
+            assert_eq!(paths_of(&settled.outcome.unwrap().files), ["work.txt"]);
+            assert_eq!(runs.says(&run.id, &format!("Run {} brought out", last.id)), run.id != last.id);
+        }
+        assert!(runs.remove_worktree(&first.id).unwrap().worktree_removed);
+        assert_eq!(places.calls("remove"), [place_of(&first)]);
+    }
+}
+
+#[test]
+fn work_is_not_brought_out_from_under_a_later_run_even_if_the_one_between_was_deleted() {
+    let (bench, places, runs) = plain();
+    places.fail("collect", "the daemon said no");
+    let run = runs.many(&[target("claude", Some("wait"))]).remove(0);
+    bench.allow("go");
+    let first = runs.done(&run.id);
+    bench.edit("spec/01-intro.md", "Goals", "Goals, changed");
+    let second = runs.done(&runs.continue_run(&first.id).unwrap().id);
+    fs::remove_file(bench.log.join("go")).unwrap();
+    bench.edit("spec/01-intro.md", "changed", "changed twice");
+    let third = runs.continue_run(&second.id).unwrap();
+    bench.wait_told(&third.id, "ready");
+    runs.delete_run(&second.id).unwrap();
+    let asked = places.calls("collect").len();
+    assert!(refusal(runs.bring_out_again(&first.id)).contains("the continuation holds its place"));
+    assert_eq!(places.calls("collect").len(), asked);
+    bench.allow("go");
+    runs.done(&third.id);
+}
+
+#[test]
 fn a_run_and_its_worktree_stay_when_the_place_cannot_be_removed() {
     let (_bench, places, runs) = plain();
     let run = runs.done(&start(&runs).id);

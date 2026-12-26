@@ -444,9 +444,13 @@ impl RunStore {
         self.sharing(id).into_iter().filter(move |other| other != id).filter_map(|other| self.get(&other))
     }
 
+    pub fn went_on_from(&self, id: &str) -> impl Iterator<Item = &Run> {
+        let made = self.get(id).map(|run| run.created_at.clone());
+        self.others_beside(id).filter(move |other| other.parent_run_id.as_deref() == Some(id) || made.as_ref().is_some_and(|made| other.created_at > *made))
+    }
+
     pub fn continued_by(&self, id: &str) -> Option<&Run> {
-        let own = self.get(id)?;
-        let latest = || self.others_beside(id).filter(|other| other.created_at > own.created_at).max_by(|a, b| a.created_at.cmp(&b.created_at));
+        let latest = || self.went_on_from(id).max_by(|a, b| a.created_at.cmp(&b.created_at));
         self.all().find(|other| other.parent_run_id.as_deref() == Some(id)).or_else(latest)
     }
 

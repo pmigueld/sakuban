@@ -471,8 +471,7 @@ impl RunEngine {
             if run.end_reason != Some(RunEndReason::BringOutFailed) || run.agent_ending.is_none() {
                 return refused("This run’s work is not waiting to be brought out.");
             }
-            let holds = |other: &Run| other.parent_run_id.as_ref() == Some(&run.id) && (other.is_active() || other.started_at.is_some());
-            if desk.store.all().any(holds) {
+            if desk.store.went_on_from(&run_id).any(|other| other.is_active() || other.started_at.is_some()) {
                 return refused("This run was continued, and the continuation holds its place; bring its work out instead.");
             }
             Ok((run, isolation, desk.reserve(Flight::Collecting, &run_id)?))
@@ -507,6 +506,7 @@ impl RunEngine {
         let reason = ending.end_reason.map(|reason| format!(" ({})", reason_name(reason))).unwrap_or_default();
         let told = format!("The run’s own ending is back: {}{reason}", status_name(ending.status));
         follow::restore_ending(&self.link, run, ending)?;
+        follow::settle_the_others(&self.link, run);
         self.link.look(move |desk| {
             desk.status(&id, told, false);
             desk.publish(&id);

@@ -42,7 +42,7 @@ fn desktop(temp: &Folder) -> (Desktop, Arc<Told>, Inbox) {
     let (inbox, told, home) = (Inbox::default(), Arc::new(Told::default()), temp.folder("home"));
     let desk = Desk::new(Made::default(), told.clone(), inbox.clone(), &home, looking_every(Duration::from_secs(5)));
     let host = Host { desk, preferences: Preferences::open(&home), links: Links::default(), screen: told.clone(), web: Arc::new(NoWeb), inbox: inbox.clone() };
-    (Desktop(Arc::new(host)), told, inbox)
+    (Desktop::new(Arc::new(host)), told, inbox)
 }
 
 fn hear<T>(inbox: &Inbox, look: impl Fn(Inbound) -> Option<T>) -> T {
@@ -56,7 +56,7 @@ fn a_chosen_folder_is_offered_and_opens_only_when_asked() {
     desktop.host(HostRequest::ChooseFolder);
     assert_eq!(*told.0.lock().unwrap(), ["choose"]);
     let folder = temp.folder("a");
-    desktop.0.choose(folder.clone());
+    desktop.host.choose(folder.clone());
     let chosen: PathBuf = hear(&inbox, |message| if let Inbound::Chosen(path) = message { Some(path) } else { None });
     assert_eq!(chosen, folder);
     std::thread::sleep(Duration::from_millis(20));
@@ -93,6 +93,6 @@ fn preferences_are_kept() {
     let (desktop, ..) = desktop(&temp);
     desktop.host(HostRequest::StorePreference { key: "a".into(), value: "b".into() });
     assert_eq!(desktop.preference("a").as_deref(), Some("b"));
-    desktop.0.close();
+    desktop.host.close();
     assert_eq!(Preferences::open(&temp.path.join("home")).get("a").as_deref(), Some("b"));
 }

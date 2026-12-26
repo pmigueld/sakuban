@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
@@ -9,6 +10,7 @@ use sakuban_ui::{Backend, Capabilities, DraftCopy, HostRequest, Inbound, Inbox, 
 
 use crate::desk::{Desk, Window};
 use crate::links::Links;
+use crate::pace::Pace;
 use crate::pictures::{self, LONGEST_FETCH};
 use crate::preferences::Preferences;
 
@@ -38,7 +40,16 @@ impl Host {
     }
 }
 
-pub struct Desktop(pub Arc<Host>);
+pub struct Desktop {
+    pub host: Arc<Host>,
+    pace: Cell<Pace>,
+}
+
+impl Desktop {
+    pub fn new(host: Arc<Host>) -> Self {
+        Self { host, pace: Cell::default() }
+    }
+}
 
 impl Backend for Desktop {
     fn capabilities(&self) -> Capabilities {
@@ -46,11 +57,11 @@ impl Backend for Desktop {
     }
 
     fn send(&self, opening: Opening, ticket: Ticket, request: Request) {
-        self.0.desk.send(opening, ticket, request);
+        self.host.desk.send(opening, ticket, request);
     }
 
     fn host(&self, request: HostRequest) {
-        let host = &self.0;
+        let host = &self.host;
         match request {
             HostRequest::ChooseFolder => host.screen.choose_folder(),
             HostRequest::OpenFolder(folder) => host.desk.open(folder),
@@ -66,14 +77,14 @@ impl Backend for Desktop {
     }
 
     fn preference(&self, key: &str) -> Option<String> {
-        self.0.preferences.get(key)
+        self.host.preferences.get(key)
     }
 
     fn fetch_picture(&self, url: &str) -> bool {
         if !pictures::may_fetch(url) {
             return false;
         }
-        let (web, inbox, url) = (Arc::clone(&self.0.web), self.0.inbox.clone(), url.to_owned());
+        let (web, inbox, url) = (Arc::clone(&self.host.web), self.host.inbox.clone(), url.to_owned());
         thread::spawn(move || {
             let result = pictures::fetch(web.as_ref(), &url, PICTURE_BYTES, LONGEST_FETCH);
             if let (true, Err(problem)) = (crate::debugging(), &result) {
@@ -82,5 +93,11 @@ impl Backend for Desktop {
             inbox.push(Inbound::Picture { url, result: result.map_err(|problem| problem.to_string()) });
         });
         true
+    }
+
+    fn turn(&self) {
+        let mut pace = self.pace.get();
+        pace.turn(Instant::now, thread::sleep);
+        self.pace.set(pace);
     }
 }

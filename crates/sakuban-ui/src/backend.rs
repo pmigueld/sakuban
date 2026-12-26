@@ -119,6 +119,8 @@ pub trait Backend {
     fn fetch_picture(&self, _url: &str) -> bool {
         false
     }
+
+    fn turn(&self) {}
 }
 
 #[derive(Clone, Default)]

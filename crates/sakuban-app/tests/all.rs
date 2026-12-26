@@ -6,6 +6,7 @@ mod host;
 mod leaving;
 mod links;
 mod login;
+mod pace;
 mod pictures;
 mod preferences;
 mod recent;

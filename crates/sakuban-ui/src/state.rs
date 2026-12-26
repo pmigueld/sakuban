@@ -321,6 +321,7 @@ impl AppState {
     }
 
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.backend.turn();
         let mut changed = self.receive(tx);
         changed |= store::expire_notices(self, now, tx);
         changed |= follow_pictures(self, now);

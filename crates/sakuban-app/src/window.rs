@@ -218,7 +218,7 @@ pub fn run(folder: Option<PathBuf>) {
     });
     let last_place = host.preferences.get(LAST_WINDOW).as_deref().and_then(place_from);
     let _ = HOST.set(Arc::clone(&host));
-    let mut app = sakuban_ui::app(Rc::new(Desktop(Arc::clone(&host))), inbox);
+    let mut app = sakuban_ui::app(Rc::new(Desktop::new(Arc::clone(&host))), inbox);
     for item in menu::items(false, &host.desk.recent()) {
         app = app.menu_item(item);
     }

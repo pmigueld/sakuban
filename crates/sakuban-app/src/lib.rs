@@ -10,6 +10,7 @@ pub mod leaving;
 pub mod links;
 pub mod login;
 pub mod menu;
+pub mod pace;
 pub mod pictures;
 pub mod preferences;
 pub mod project;

@@ -12,7 +12,7 @@ use sakuban_core::{ApiError, ServerEvent, SpecFile, SpecWorkspace, chapter_key_o
 use crate::Fallible;
 use crate::context::{Context, at, has_drive};
 use crate::incoming::{IncomingDraft, WHILE_SAVING, enqueue_incoming, unique_id};
-use crate::moves::{Folder, Kind, passing_name, plain_permissions, read_regular, rename_to_free_name};
+use crate::moves::{Folder, Kind, passing_name, plain_permissions, read_regular, text_in};
 use crate::runs::clock::now_ms;
 use crate::serial::serial;
 
@@ -120,6 +120,29 @@ pub fn resolve_inside_spec(ctx: &Context, path: &str) -> Fallible<PathBuf> {
     target_inside(ctx, &ctx.spec_path.join(path))
 }
 
+impl Pinned {
+    fn for_write(ctx: &Context, path: &str) -> Fallible<Self> {
+        let target = resolve_inside_spec(ctx, path)?;
+        let parent = target.parent().ok_or_else(|| refused("Missing chapter folder"))?;
+        let mut folder = Folder::open(PathBuf::from("/")).map_err(at(parent))?;
+        for part in parent.components() {
+            if let std::path::Component::Normal(name) = part {
+                folder = folder.child(name, 0o777).map_err(at(parent))?
+            }
+        }
+        let name = target.file_name().ok_or_else(|| refused("Missing chapter name"))?.to_owned();
+        Ok(Self { folder, name, target })
+    }
+    fn current(&self, path: &str) -> Fallible<Option<SpecFile>> {
+        let reader = match self.folder.reader(&self.name) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            result => result.map_err(at(&self.target))?,
+        };
+        let mark = FileMark::of(&reader.metadata().map_err(at(&self.target))?);
+        let content = text_in(reader).map_err(at(&self.target))?;
+        Ok(Some(SpecFile { path: path.to_owned(), hash: hash_text(&content), content: content.into(), mtime_ms: mark.modified_ms() }))
+    }
+}
 struct Passing(PathBuf);
 
 impl Passing {
@@ -357,18 +380,19 @@ fn rename_spec_file(ctx: &Context, from: &str, to: &str, step: StepObserver<'_>)
     if from == to {
         return Err(refused("The new name is the same as the old one"));
     }
-    let (source, target) = (resolve_inside_spec(ctx, from)?, resolve_inside_spec(ctx, to)?);
-    let Some(before) = read_chapter(ctx, from)? else { return Err(ApiError::NotFound(format!("No chapter at {from}"))) };
+    let source = Pinned::for_write(ctx, from)?;
+    let target = Pinned::for_write(ctx, to)?;
+    let before = source.current(from)?.ok_or_else(|| ApiError::NotFound(format!("No chapter at {from}")))?;
     let occupied = || ApiError::Refused(format!("A chapter already exists at {to}"));
-    if read_chapter(ctx, to)?.is_some() {
+    if target.current(to)?.is_some() {
         return Err(occupied());
     }
-    if let Some(folder) = target.parent() {
-        fs::create_dir_all(folder).map_err(at(folder))?;
-    }
     step(SaveStep::Replace);
-    rename_to_free_name(&source, &target).map_err(|error| if error.kind() == ErrorKind::AlreadyExists { occupied() } else { at(&source)(error) })?;
-    Ok(read_back(ctx, to).unwrap_or_else(|| SpecFile { path: to.to_owned(), ..before }))
+    source
+        .folder
+        .move_to(&source.name, &target.folder, &target.name)
+        .map_err(|e| if e.kind() == ErrorKind::AlreadyExists { occupied() } else { at(&source.target)(e) })?;
+    Ok(target.current(to).ok().flatten().unwrap_or_else(|| SpecFile { path: to.to_owned(), ..before }))
 }
 
 #[derive(Clone, Debug, PartialEq)]

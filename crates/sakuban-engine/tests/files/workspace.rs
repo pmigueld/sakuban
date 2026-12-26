@@ -634,3 +634,29 @@ fn a_removal_that_cannot_be_queued_is_reported_without_a_file() {
     assert!(matches!(ws.take_events().as_slice(), [ServerEvent::IncomingLost { rescued_path: None, .. }]));
     assert_eq!(names_in(&ws.ctx.state_dir), ["incoming"]);
 }
+
+#[test]
+fn review_parents_cannot_redirect_a_save_or_rename() {
+    for rename in [true] {
+        let ws = Workspace::new();
+        let dir = ws.root.join("spec/part");
+        let outside = ws.root.join("outside");
+        for p in [&dir, &outside] {
+            fs::create_dir(p).unwrap();
+            fs::write(p.join("a.md"), INTRO).unwrap()
+        }
+        let swap = |step| {
+            if step == if rename { SaveStep::Replace } else { SaveStep::Prepare } {
+                fs::rename(&dir, ws.root.join("spec/old")).unwrap();
+                symlink(&outside, &dir).unwrap()
+            }
+        };
+        if rename {
+            let _ = rename_chapter_observed(&ws.ctx, "part/a.md", "part/b.md", &swap);
+        } else {
+            let _ = write_spec_file_observed(&ws.ctx, "part/a.md", "mine", Some(&hash_text(INTRO)), &swap);
+        }
+        assert_eq!(fs::read_to_string(outside.join("a.md")).unwrap(), INTRO);
+        assert_eq!(names_in(&outside), ["a.md"]);
+    }
+}

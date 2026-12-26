@@ -1,7 +1,8 @@
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 
 use crate::runs::clock::random_bytes;
 
@@ -9,7 +10,7 @@ pub(crate) fn decoded(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
-fn text_in(mut file: File) -> io::Result<String> {
+pub(crate) fn text_in(mut file: File) -> io::Result<String> {
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(ErrorKind::InvalidInput, "not a regular file"));
     }
@@ -127,12 +128,29 @@ mod at {
             })
         }
 
-        pub(crate) fn read(&self, from: &OsStr) -> io::Result<String> {
+        pub(crate) fn reader(&self, from: &OsStr) -> io::Result<File> {
             let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
             let opened = done(unsafe { libc::openat(self.handle.as_raw_fd(), name(from)?.as_ptr(), flags) })?;
-            text_in(unsafe { File::from_raw_fd(opened) })
+            Ok(unsafe { File::from_raw_fd(opened) })
         }
 
+        pub(crate) fn read(&self, from: &OsStr) -> io::Result<String> {
+            text_in(self.reader(from)?)
+        }
+        pub(crate) fn move_to(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
+            super::publication(rename_exclusively((self.handle.as_raw_fd(), &name(from)?), (other.handle.as_raw_fd(), &name(to)?)))
+        }
+        pub(crate) fn exchange(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+            let dir = self.handle.as_raw_fd();
+            let (a, b) = (name(from)?, name(to)?);
+            #[cfg(target_os = "linux")]
+            let result = done(unsafe { libc::renameat2(dir, a.as_ptr(), dir, b.as_ptr(), libc::RENAME_EXCHANGE) });
+            #[cfg(target_os = "macos")]
+            let result = done(unsafe { libc::renameatx_np(dir, a.as_ptr(), dir, b.as_ptr(), libc::RENAME_SWAP) });
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            let result: io::Result<i32> = Err(io::ErrorKind::Unsupported.into());
+            super::publication(result.map(drop))
+        }
         pub(crate) fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
             let folder = self.handle.as_raw_fd();
             done(unsafe { libc::renameat(folder, name(from)?.as_ptr(), folder, name(to)?.as_ptr()) }).map(drop)
@@ -151,6 +169,16 @@ mod at {
 
 #[cfg(not(unix))]
 impl Folder {
+    pub(crate) fn reader(&self, _: &OsStr) -> io::Result<File> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    pub(crate) fn move_to(&self, _: &OsStr, _: &Self, _: &OsStr) -> io::Result<()> {
+        Err(ErrorKind::Unsupported.into())
+    }
+    pub(crate) fn exchange(&self, _: &OsStr, _: &OsStr) -> io::Result<()> {
+        Err(ErrorKind::Unsupported.into())
+    }
+
     pub(crate) fn open(path: PathBuf) -> io::Result<Self> {
         fs::read_dir(&path)?;
         Ok(Self { path })
@@ -202,6 +230,7 @@ fn publication(result: io::Result<()>) -> io::Result<()> {
     })
 }
 
+#[cfg(any(test, not(unix)))]
 pub(crate) fn rename_to_free_name(from: &Path, to: &Path) -> io::Result<()> {
     publication(rename_exclusively(from, to))
 }
@@ -214,7 +243,7 @@ fn is_unsupported(error: &io::Error) -> bool {
     error.kind() == ErrorKind::Unsupported
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 fn rename_exclusively(from: &Path, to: &Path) -> io::Result<()> {
     at::rename_exclusively((libc::AT_FDCWD, &at::name(from.as_os_str())?), (libc::AT_FDCWD, &at::name(to.as_os_str())?))
 }

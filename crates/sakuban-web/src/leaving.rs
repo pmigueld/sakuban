@@ -29,35 +29,43 @@ pub struct Unfinished {
 
 struct Save {
     leftover: Leftover,
-    failed_at: Option<f64>,
+    state: SaveState,
+}
+
+enum SaveState {
+    Pending,
+    Failed(f64),
+    Recover,
 }
 
 impl Unfinished {
     pub fn begin(&mut self, ticket: u64, leftover: Leftover) {
-        self.saves.retain(|_, save| save.failed_at.is_none() || (&save.leftover.document, &save.leftover.path) != (&leftover.document, &leftover.path));
-        self.saves.insert(ticket, Save { leftover, failed_at: None });
+        self.saves.retain(|_, save| {
+            matches!(save.state, SaveState::Pending) || (&save.leftover.document, &save.leftover.path) != (&leftover.document, &leftover.path)
+        });
+        self.saves.insert(ticket, Save { leftover, state: SaveState::Pending });
     }
 
     pub fn answered(&mut self, ticket: u64, result: &ApiResult, leaving: bool, now_ms: f64) {
         match result {
-            Err(ApiError::Failed(_)) => self.fail(ticket, now_ms),
-            Err(_) if leaving => self.fail(ticket, now_ms),
+            Err(_) if leaving => self.fail(ticket, SaveState::Recover),
+            Err(ApiError::Failed(_)) => self.fail(ticket, SaveState::Failed(now_ms)),
             _ => {
                 self.saves.remove(&ticket);
             }
         }
     }
 
-    fn fail(&mut self, ticket: u64, now_ms: f64) {
+    fn fail(&mut self, ticket: u64, state: SaveState) {
         if let Some(save) = self.saves.get_mut(&ticket) {
-            save.failed_at = Some(now_ms);
+            save.state = state;
         }
     }
 
     pub fn at(&self, now_ms: f64) -> Vec<Leftover> {
         self.saves
             .values()
-            .filter(|save| save.failed_at.is_none_or(|failed_at| now_ms - failed_at < BROKEN_BY_LEAVING_MS))
+            .filter(|save| !matches!(save.state, SaveState::Failed(at) if now_ms - at >= BROKEN_BY_LEAVING_MS))
             .map(|save| save.leftover.clone())
             .collect()
     }

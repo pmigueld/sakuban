@@ -1,7 +1,7 @@
 {
   "name": "Sakuban",
   "short_name": "Sakuban",
-  "description": "A living specification that agents build from, as one flowing document.",
+  "description": "Edit a Markdown specification in a local folder or in this browser.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

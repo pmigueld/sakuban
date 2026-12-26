@@ -6,10 +6,11 @@ use sakuban_core::{CardLight, Placement, Section};
 use super::gesture::{Aim, Grip};
 use super::rows::{Lane, Row, RowKind, card_key};
 use super::scene::Scene;
-use super::stand_in::{chapter_incoming, section_badge, shortcut_key, shortcut_keys};
 use super::{choose, moves};
 use crate::document::{EditorPlace, SECTION_ACTIONS, section_menu};
+use crate::incoming::{chapter_incoming, section_badge};
 use crate::kit::{self, Align, Linked, Prose, icons};
+use crate::shell::{shortcut_key, shortcut_keys};
 use crate::state::{AppState, MarginTab};
 use crate::store::{self, RunBadge, plural};
 use crate::theme::{Look, colors::share};
@@ -145,7 +146,7 @@ fn actions(state: &AppState, look: &'static Look, section: &Section) -> El {
 
 fn keys(look: &'static Look) -> El {
     let hint = |id: &str, what: &str| {
-        row().center_y().gap(4.0).child(kit::key_hint(look, &[shortcut_key(id)])).child(text(what).font(look.text.tiny).color(look.color.ink_3))
+        row().center_y().gap(4.0).child(kit::key_hint(look, &[&shortcut_key(id)])).child(text(what).font(look.text.tiny).color(look.color.ink_3))
     };
     row().key("keys").w_full().justify_end().gap(10.4).pr(16.8).a11y_hidden().child(hint("edit", "Edit")).child(hint("run", "Run")).child(hint("more", "More"))
 }
@@ -320,7 +321,7 @@ fn slot(state: &AppState, look: &'static Look, parent: &str) -> El {
         .border_dash(3.0, 3.0)
         .child(text("Add a subsection").font(font).color(c.desk_ink).a11y_hidden())
         .child(row().grow(1.0))
-        .child(kit::key_hint(look, &[shortcut_keys("add-subsection")]).a11y_hidden())
+        .child(kit::key_hint(look, &[&shortcut_keys("add-subsection")]).a11y_hidden())
         .on_press(move |state: &mut AppState, tx: &mut Tx| store::add_section(state, tx, &parent, true));
     if state.columns_ui.gesture.dragged().is_some() { slot.opacity(0.0).inert() } else { slot }
 }

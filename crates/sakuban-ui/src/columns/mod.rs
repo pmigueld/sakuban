@@ -5,7 +5,6 @@ pub mod gesture;
 mod moves;
 pub mod rows;
 mod scene;
-mod stand_in;
 mod waiting;
 
 use std::collections::BTreeMap;

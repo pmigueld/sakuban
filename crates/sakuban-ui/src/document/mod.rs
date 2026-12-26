@@ -6,7 +6,6 @@ mod raw;
 mod reveal;
 mod rows;
 mod section;
-mod stand_in;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -22,6 +21,7 @@ pub use orphan::orphan;
 pub use reveal::{Need, Place, READING_LINE, Reveal, RevealEffect, RevealEvent};
 pub use rows::{DocumentRow, document_rows, section_key};
 
+use crate::incoming;
 use crate::kit::{self, icons};
 use crate::state::{AppState, Layout, View};
 use crate::store::{self, Editing};
@@ -143,7 +143,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
         .fill(look.color.page)
         .box_shadow(Shadow { spread: 1.0, color: look.color.rule, ..Shadow::default() })
         .child(list)
-        .children(stand_in::new_chapters(state, look, EditorPlace::Page));
+        .children(incoming::new_chapters(state, look, EditorPlace::Page));
     let page = col()
         .key(DOCUMENT)
         .w_full()
@@ -215,7 +215,7 @@ fn rule(state: &AppState, look: &'static Look, chapter: &Chapter, first: bool) -
         .pt(if first { 16.0 } else { 72.0 })
         .pb(20.0)
         .child(text(chapter.path.clone()).key("path").font(path).color(c.ink_3).truncate().shrink().help(chapter.path.clone()))
-        .children(stand_in::chapter_incoming(state, look, &chapter.path))
+        .children(incoming::chapter_incoming(state, look, &chapter.path))
         .child(el().grow(1.0).min_w(24.0).h(1.0).fill(c.rule).a11y_hidden())
         .children(toggle)
 }

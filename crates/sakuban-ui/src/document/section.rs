@@ -6,7 +6,7 @@ use sakuban_core::{RunStatus, Section};
 use super::actions::{SECTION_ACTIONS, section_menu};
 use super::editor::{EditorPlace, Ground, editor};
 use super::rows::section_key;
-use super::stand_in::section_badge;
+use crate::incoming::section_badge;
 use crate::kit::{self, Linked, Prose, Status, icons};
 use crate::shell::shortcut_key;
 use crate::state::{AppState, MarginTab};

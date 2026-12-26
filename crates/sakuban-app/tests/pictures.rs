@@ -84,6 +84,28 @@ fn an_address_that_does_not_answer_leaves_time_for_another_try() {
 }
 
 #[test]
+fn the_debug_output_names_the_site_and_never_the_address_of_a_picture() {
+    const PRIVATE: &str = "https://media.example.com:8443/team/plan.png?token=SECRET#SECRET";
+    struct Redirecting(fn(String) -> TransportError);
+    impl Transport for Redirecting {
+        fn get(&self, _: &HttpRequest) -> Result<HttpResponse, TransportError> {
+            Err(self.0(format!("{PRIVATE} led to cdn.example.net/SECRET")))
+        }
+    }
+    for kind in [TransportError::Policy, TransportError::RedirectRefused, TransportError::Tls, TransportError::Network, TransportError::Io] {
+        let line = fetch(&Redirecting(kind), PRIVATE, 7, LONGEST_FETCH).unwrap_err().for_the_log(PRIVATE);
+        assert!(line.starts_with("a picture from media.example.com:8443: "), "{line}");
+        assert!(!["SECRET", "plan", "team", "cdn"].iter().any(|private| line.contains(private)), "{line}");
+    }
+    let missing = fetch(&Site::with(404, b"no"), PRIVATE, 7, LONGEST_FETCH).unwrap_err();
+    assert_eq!(missing.for_the_log(PRIVATE), "a picture from media.example.com:8443: The site answered 404.");
+    for bad in ["https://name:SECRET@example.com/a.png", "SECRET", "data:image/png;base64,SECRET"] {
+        let line = fetch(&Site::with(200, b""), bad, 7, LONGEST_FETCH).unwrap_err().for_the_log(bad);
+        assert!(!line.contains("SECRET") && !line.contains("name"), "{line}");
+    }
+}
+
+#[test]
 fn an_answer_is_not_asked_for_twice() {
     let site = Site::with(404, b"no");
     assert!(fetch(&site, PICTURE, 7, LONGEST_FETCH).is_err());

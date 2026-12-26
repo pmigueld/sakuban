@@ -80,9 +80,9 @@ impl Backend for Desktop {
         thread::spawn(move || {
             let result = pictures::fetch(web.as_ref(), &url, PICTURE_BYTES, LONGEST_FETCH);
             if let (true, Err(problem)) = (crate::debugging(), &result) {
-                eprintln!("[sakuban] {url}: {problem}");
+                eprintln!("[sakuban] {}", problem.for_the_log(&url));
             }
-            inbox.push(Inbound::Picture { url, result });
+            inbox.push(Inbound::Picture { url, result: result.map_err(|problem| problem.to_string()) });
         });
         true
     }

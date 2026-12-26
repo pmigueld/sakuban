@@ -72,7 +72,7 @@ Choosing a project's specification folder opens the project, as in [[05-server#p
 
 If a folder cannot be opened, the app says why, and what was open stays open; with nothing open, the welcome page says it. The ten folders opened last are kept in `desktop.json` in the author's Sakuban folder; folders that no longer exist are not offered, and the File menu can clear the list.
 
-On Linux the menu is offered to the desktop's global menu, which KDE Plasma has. Where the desktop has none, no menu bar is shown, and the header has a Files button instead, with “Open a folder…” and the folders opened recently.
+On Linux the menu is offered to the desktop's global menu, which KDE Plasma has. Where the desktop has none, no menu bar is shown, and the header has a Files button instead, with “Open a folder…” and the folders opened recently. The window itself then takes the menu's shortcuts: Ctrl + O opens a folder, Ctrl + Q or Ctrl + W quits, and F11 turns full screen on and off.
 
 ## Environment <!-- section:id="desktop-environment" status="done" -->
 

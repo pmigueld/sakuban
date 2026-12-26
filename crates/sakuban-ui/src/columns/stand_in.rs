@@ -1,5 +1,4 @@
 use rune::El;
-use sakuban_core::Placement;
 
 use crate::document::EditorPlace;
 use crate::state::AppState;
@@ -18,17 +17,6 @@ pub fn shortcut_keys(id: &str) -> &'static str {
     match id {
         "add-subsection" => "⌘ →",
         _ => "",
-    }
-}
-
-pub fn placement_at(x: f32, y: f32, width: f32, height: f32) -> Placement {
-    let zone = 72.0_f32.min(width * 0.28);
-    if x >= width - zone {
-        Placement::Child
-    } else if y < height / 2.0 {
-        Placement::Before
-    } else {
-        Placement::After
     }
 }
 

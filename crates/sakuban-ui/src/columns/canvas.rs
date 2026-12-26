@@ -1,16 +1,20 @@
+use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::time::Duration;
 
-use rune::{Current, Cursor, Cx, Drag, DragAutoScroll, El, GrowthSpec, PointerButton, ScrollPos, ScrollSource, ScrollSpec, Tx, col, icon, row, text};
+use rune::{
+    Current, Cursor, Cx, Drag, DragAutoScroll, El, GrowthSpec, PointerButton, ScrollPos, ScrollSource, ScrollSpec, Transition, Tx, col, el, icon, row, text,
+};
 use sakuban_core::{DropPreview, Section};
 
-use super::align::{Align, AlignEffect, AlignEvent, Goal, Motion, Sight, Span};
+use super::align::{AlignEffect, AlignEvent, Goal, Motion, Sight, Span};
 use super::card::{self, Shown};
 use super::gesture::{Aim, Gesture, Grip};
+use super::moves;
 use super::rows::Lane;
 use super::scene::Scene;
 use super::stand_in::new_chapters;
-use super::{Lines, moves};
 use crate::document::{EditorPlace, draft_editor};
 use crate::kit::{self, icons};
 use crate::state::AppState;
@@ -33,7 +37,8 @@ pub fn column_width(canvas: f32) -> f32 {
 
 struct Plan {
     version: u64,
-    goal: Option<(Goal, f32)>,
+    goals: Vec<Option<(Goal, f32)>>,
+    left: Option<f32>,
 }
 
 fn version(state: &AppState, scene: &Scene, size: [f32; 2]) -> u64 {
@@ -41,10 +46,6 @@ fn version(state: &AppState, scene: &Scene, size: [f32; 2]) -> u64 {
     let around = (state.contents_open, state.margin_open, size.map(f32::to_bits));
     (scene.revision, &scene.selected, state.editing_ref(), state.scroll_nonce, around, scene.lanes.len()).hash(&mut hasher);
     hasher.finish()
-}
-
-fn motion(line: &Lines) -> Motion {
-    if line.version.is_some() { Motion::Glide } else { Motion::Jump }
 }
 
 fn run(state: &mut AppState, depth: usize, event: AlignEvent, tx: &mut Tx) {
@@ -56,85 +57,80 @@ fn run(state: &mut AppState, depth: usize, event: AlignEvent, tx: &mut Tx) {
             AlignEffect::Land { row, at } => tx.scroll_key_to(row, at),
         }
     }
-}
-
-fn look_at_goal(state: &AppState, depth: usize, expected: f32, tx: &mut Tx) {
-    let Some(line) = state.columns_ui.lines.get(&depth) else { return };
-    let Some(goal) = line.align.waits() else { return };
-    let [first, last] = goal.ends().map(str::to_owned);
-    let column = column_key(depth);
-    let place = move |tx: &mut Tx, key: String, then: Box<dyn FnOnce(&mut AppState, Option<Span>, &mut Tx)>| {
-        tx.read_layout(key, move |state: &mut AppState, rect, tx| {
-            tx.live_only();
-            then(state, rect.map(|[_, y, _, height]| Span { top: y, bottom: y + height }), tx);
-        });
-    };
-    let seen = Rc::new(std::cell::Cell::new([None; 2]));
-    for (at, key) in [column, first].into_iter().enumerate() {
-        let seen = seen.clone();
-        place(
-            tx,
-            key,
-            Box::new(move |_, span, _| {
-                let mut spans = seen.get();
-                spans[at] = span;
-                seen.set(spans);
-            }),
-        );
+    if !line.align.rests() {
+        tx.wake_after(Duration::ZERO);
     }
-    place(
-        tx,
-        last,
-        Box::new(move |state, last, tx| {
-            let [Some(view), first] = seen.get() else { return };
-            let Some(line) = state.columns_ui.lines.get(&depth) else { return };
-            let hidden = line.offset - view.top;
-            let within = |span: Option<Span>| span.map(|span| Span { top: span.top + hidden, bottom: span.bottom + hidden });
-            let sight = Sight { offset: line.offset, max: line.max, height: view.bottom - view.top, first: within(first), last: within(last), expected };
-            run(state, depth, AlignEvent::Seen(sight), tx);
-        }),
-    );
 }
 
-fn column_drawn(state: &mut AppState, depth: usize, pos: ScrollPos, plan: &Plan, tx: &mut Tx) {
+fn look_at_goal(state: &AppState, depth: usize, tx: &mut Tx) {
+    let Some((goal, expected)) = state.columns_ui.lines.get(&depth).and_then(|line| line.align.waits()) else { return };
+    let [first, last] = goal.ends().map(str::to_owned);
+    let seen = Rc::new(Cell::new([None; 2]));
+    for (at, key) in [column_key(depth), first].into_iter().enumerate() {
+        let seen = seen.clone();
+        tx.read_layout(key, move |_: &mut AppState, rect, tx| {
+            tx.live_only();
+            let mut rects = seen.get();
+            rects[at] = rect;
+            seen.set(rects);
+        });
+    }
+    tx.read_layout(last, move |state: &mut AppState, last, tx| {
+        tx.live_only();
+        let [Some([_, top, _, height]), first] = seen.get() else { return };
+        let Some(line) = state.columns_ui.lines.get(&depth) else { return };
+        let hidden = line.offset - top;
+        let span = |rect: Option<[f32; 4]>| rect.map(|[_, y, _, height]| Span { top: y + hidden, bottom: y + height + hidden });
+        let sight = Sight { offset: line.offset, max: line.max, height, first: span(first), last: span(last), expected };
+        run(state, depth, AlignEvent::Seen(sight), tx);
+    });
+}
+
+pub fn settle(state: &AppState, tx: &mut Tx) {
+    for (depth, line) in &state.columns_ui.lines {
+        if !line.align.rests() {
+            look_at_goal(state, *depth, tx);
+        }
+    }
+}
+
+fn column_moved(state: &mut AppState, depth: usize, pos: ScrollPos, tx: &mut Tx) {
     tx.live_only();
     let line = state.columns_ui.lines.entry(depth).or_default();
     line.offset = pos.offset[1];
     line.max = pos.max[1];
-    if line.version != Some(plan.version) {
-        let motion = motion(line);
-        line.version = Some(plan.version);
-        if let Some((goal, _)) = &plan.goal {
-            run(state, depth, AlignEvent::Ask { goal: goal.clone(), motion }, tx);
-        }
-    } else if matches!(pos.source, ScrollSource::Direct | ScrollSource::Momentum) {
+    if matches!(pos.source, ScrollSource::Direct | ScrollSource::Momentum) {
         run(state, depth, AlignEvent::Interrupt, tx);
     }
-    if let Some((_, expected)) = &plan.goal {
-        look_at_goal(state, depth, *expected, tx);
-    }
+    look_at_goal(state, depth, tx);
     moves::aim_again(state, tx);
 }
 
-fn canvas_drawn(state: &mut AppState, pos: ScrollPos, version: u64, selected: Option<usize>, width: f32, count: usize, tx: &mut Tx) {
+fn canvas_moved(state: &mut AppState, pos: ScrollPos, tx: &mut Tx) {
     tx.live_only();
-    eprintln!("canvas {pos:?} version {version} known {:?} selected {selected:?}", state.columns_ui.canvas.version);
+    state.columns_ui.across = pos.offset[0];
+    moves::aim_again(state, tx);
+}
+
+fn bring_into_line(state: &mut AppState, plan: &Plan, tx: &mut Tx) {
+    tx.live_only();
     let ui = &mut state.columns_ui;
-    ui.lines.retain(|depth, _| *depth < count);
-    ui.canvas.offset = pos.offset[0];
-    ui.canvas.max = pos.max[0];
-    if ui.canvas.version != Some(version) {
-        let motion = motion(&ui.canvas);
-        ui.canvas.version = Some(version);
-        if let Some(depth) = selected {
-            let left = (depth as f32 * width).min(pos.max[0]);
-            match motion {
-                Motion::Glide => tx.scroll_to(CANVAS, left, 0.0),
-                Motion::Jump => tx.scroll_to_instant(CANVAS, left, 0.0),
-            }
+    let again = ui.aligned.replace(plan.version);
+    if again == Some(plan.version) {
+        return;
+    }
+    if let Some(left) = plan.left {
+        if again.is_some() { tx.scroll_to(CANVAS, left, 0.0) } else { tx.scroll_to_instant(CANVAS, left, 0.0) }
+    }
+    ui.lines.retain(|depth, _| *depth < plan.goals.len());
+    for (depth, goal) in plan.goals.iter().enumerate() {
+        let known = again.is_some() && state.columns_ui.lines.contains_key(&depth);
+        let motion = if known { Motion::Glide } else { Motion::Jump };
+        if let Some((goal, expected)) = goal.clone() {
+            run(state, depth, AlignEvent::Ask { goal, expected, motion }, tx);
+            look_at_goal(state, depth, tx);
         }
     }
-    moves::aim_again(state, tx);
 }
 
 fn pans(el: El, state: &AppState, depth: Option<usize>, edge: f32) -> El {
@@ -144,14 +140,14 @@ fn pans(el: El, state: &AppState, depth: Option<usize>, edge: f32) -> El {
     el.cursor(if panning { Cursor::Grabbing } else { Cursor::Grab }).scroll_drag_auto_scroll(auto).pointer_buttons([PointerButton::Middle]).on_drag(
         move |state: &mut AppState, drag: &mut Drag, tx: &mut Tx| {
             moves::dragged(state, drag, tx, |ui| Grip::Canvas {
-                left: ui.canvas.offset,
+                left: ui.across,
                 column: depth.map(|depth| (depth, ui.lines.get(&depth).map_or(0.0, |line| line.offset))),
             });
         },
     )
 }
 
-fn column(state: &AppState, shown: Shown, width: f32, padding: f32, plan: Plan) -> El {
+fn column(state: &AppState, shown: Shown, width: f32, padding: f32) -> El {
     let lane = shown.lane.clone();
     let depth = lane.depth;
     let (count, keys, estimates) = (lane.rows.len(), lane.keys_version, lane.estimates_version);
@@ -169,7 +165,7 @@ fn column(state: &AppState, shown: Shown, width: f32, padding: f32, plan: Plan) 
         .w(width)
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_scroll_offset_state(move |state: &mut AppState, pos: ScrollPos, tx: &mut Tx| column_drawn(state, depth, pos, &plan, tx))
+        .on_scroll_offset_state(move |state: &mut AppState, pos: ScrollPos, tx: &mut Tx| column_moved(state, depth, pos, tx))
         .child(col().w_full().py(padding).child(rows));
     pans(column, state, Some(depth), COLUMN_EDGE)
 }
@@ -267,16 +263,27 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>, look: &'static Look) -> El 
     let width = column_width(canvas_width);
     let side = ((canvas_width - width) / 2.0).max(0.0);
     let padding = (window_height * 0.46).round();
-    let version = version(state, &scene, [canvas_width, canvas_height]);
     let editing = state.editing_ref().filter(|_| !state.read_only).and_then(|reference| state.spec.section(reference)).map(|section| section.depth);
     let mut editor = editing.map(|_| draft_editor(state, cx, EditorPlace::Card));
     let columns = scene.lanes.iter().map(|lane| {
         let editor = if editing == Some(lane.depth) { editor.take() } else { None };
         let shown = Shown { look, scene: scene.clone(), lane: lane.clone(), editor };
-        column(state, shown, width, padding, Plan { version, goal: scene.goal(lane) })
+        column(state, shown, width, padding)
     });
     let columns: Vec<El> = columns.collect();
-    let (selected, count) = (scene.selected_depth(), scene.lanes.len());
+    let plan = Plan {
+        version: version(state, &scene, [canvas_width, canvas_height]),
+        goals: scene.lanes.iter().map(|lane| scene.goal(lane)).collect(),
+        left: scene.selected_depth().map(|depth| depth as f32 * width),
+    };
+    let marker = el()
+        .key(format!("line-{:016x}", plan.version))
+        .pin(Some(0.0), Some(0.0), None, None)
+        .size(1.0, 1.0)
+        .inert()
+        .a11y_hidden()
+        .transition(Transition::none())
+        .on_layout_tx(move |state: &mut AppState, _, tx: &mut Tx| bring_into_line(state, &plan, tx));
     let gap = |key: &str| col().key(key).w(side).h_full();
     let canvas = row()
         .key(CANVAS)
@@ -284,7 +291,7 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>, look: &'static Look) -> El 
         .grow(1.0)
         .min_h(0.0)
         .scroll_x()
-        .on_scroll_offset_state(move |state: &mut AppState, pos: ScrollPos, tx: &mut Tx| canvas_drawn(state, pos, version, selected, width, count, tx))
+        .on_scroll_offset_state(move |state: &mut AppState, pos: ScrollPos, tx: &mut Tx| canvas_moved(state, pos, tx))
         .child(row().h_full().child(gap("before")).children(columns).child(gap("after")));
     let frame = col()
         .key("columns")
@@ -294,13 +301,10 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>, look: &'static Look) -> El 
         .fill(look.color.desk)
         .child(trail(look, &scene))
         .child(pans(canvas, state, None, CANVAS_EDGE))
-        .children(new_chapters(state, look, EditorPlace::Card));
+        .children(new_chapters(state, look, EditorPlace::Card))
+        .child(marker);
     match ghost(state, look) {
         Some(ghost) => frame.portal(kit::POPUPS, ghost),
         None => frame,
     }
-}
-
-pub fn is_resting(align: &Align) -> bool {
-    align.waits().is_none()
 }

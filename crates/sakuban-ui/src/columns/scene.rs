@@ -39,15 +39,31 @@ pub struct Scene {
     targets: BTreeMap<usize, Vec<String>>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    pub trees: usize,
+    pub lanes: usize,
+    pub cards: usize,
+}
+
 #[derive(Default)]
-pub struct Kept(RefCell<(Tree, Option<(Asked, Rc<Scene>)>)>);
+struct Shelf {
+    tree: Tree,
+    scene: Option<(Asked, Rc<Scene>)>,
+    work: Work,
+}
+
+#[derive(Default)]
+pub struct Kept(RefCell<Shelf>);
 
 impl Tree {
-    fn follow(&mut self, state: &AppState) {
+    fn follow(&mut self, state: &AppState, work: &mut Work) {
         if self.revision != 0 && self.read_only == state.read_only && Arc::ptr_eq(&self.spec, &state.spec) {
             return;
         }
         let columns = build_columns(&state.spec);
+        work.trees += 1;
+        work.lanes += columns.len();
         *self = Self {
             spec: state.spec.clone(),
             read_only: state.read_only,
@@ -57,7 +73,7 @@ impl Tree {
         };
     }
 
-    fn lanes_with_slot(&self, parent: Option<&str>) -> Vec<Rc<Lane>> {
+    fn lanes_with_slot(&self, parent: Option<&str>, work: &mut Work) -> Vec<Rc<Lane>> {
         let mut lanes = self.lanes.clone();
         let Some(section) = parent.and_then(|parent| self.spec.section(parent)) else { return lanes };
         let depth = section.depth + 1;
@@ -68,6 +84,7 @@ impl Tree {
         if column.groups.is_empty() {
             return lanes;
         }
+        work.lanes += 1;
         let lane = Rc::new(Lane::new(&column, &self.spec, self.read_only));
         match lanes.get_mut(depth) {
             Some(kept) => *kept = lane,
@@ -79,8 +96,8 @@ impl Tree {
 
 impl Kept {
     pub fn scene(&self, state: &AppState) -> Rc<Scene> {
-        let (tree, kept) = &mut *self.0.borrow_mut();
-        tree.follow(state);
+        let Shelf { tree, scene: kept, work } = &mut *self.0.borrow_mut();
+        tree.follow(state, work);
         let selected = state.selected.as_deref().filter(|reference| state.spec.section(reference).is_some());
         let asked = Asked {
             revision: tree.revision,
@@ -96,7 +113,7 @@ impl Kept {
         let scene = Rc::new(Scene {
             spec: tree.spec.clone(),
             revision: tree.revision,
-            lanes: tree.lanes_with_slot(selected.filter(|_| asked.slot)),
+            lanes: tree.lanes_with_slot(selected.filter(|_| asked.slot), work),
             selected: asked.selected.clone(),
             lights: card_lights(&tree.spec, selected),
             sent: selected.filter(|_| state.context_highlight).and_then(|reference| sent_with(state, reference)),
@@ -104,6 +121,14 @@ impl Kept {
         });
         *kept = Some((asked, scene.clone()));
         scene
+    }
+
+    pub fn built_a_card(&self) {
+        self.0.borrow_mut().work.cards += 1;
+    }
+
+    pub fn work(&self) -> Work {
+        self.0.borrow().work
     }
 }
 

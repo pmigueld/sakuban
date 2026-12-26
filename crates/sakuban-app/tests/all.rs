@@ -9,6 +9,7 @@ mod pictures;
 mod preferences;
 mod recent;
 mod running;
+mod signals;
 mod support;
 mod window;
 mod workers;

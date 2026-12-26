@@ -27,6 +27,7 @@ sakuban-engine.workspace = true
 sakuban-ui.workspace = true
 rune = { workspace = true, features = ["default", "native-file-dialog"] }
 rune-update.workspace = true
+libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
 

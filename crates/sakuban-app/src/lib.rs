@@ -13,6 +13,7 @@ pub mod preferences;
 pub mod project;
 pub mod recent;
 pub mod running;
+pub mod signals;
 pub mod window;
 pub mod workers;
 

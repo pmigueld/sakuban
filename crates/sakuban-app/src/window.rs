@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use crate::leaving::{save_at_once, saves_before_quitting};
 use crate::links::Links;
 use crate::preferences::Preferences;
 use crate::project::Engines;
-use crate::{APP_ID, args, menu, pictures, running};
+use crate::{APP_ID, args, menu, pictures, running, signals};
 
 const TITLE: &str = "Sakuban";
 const LAST_WINDOW: &str = "sakuban_window";
@@ -148,6 +148,25 @@ fn on_quit_cleanup(_: &mut AppState, cleanup: QuitCleanup, _: &mut Tx) {
     });
 }
 
+fn stop(app: &AppHandle<AppState>) {
+    let (tell, told) = mpsc::channel();
+    app.update(move |state, tx| {
+        let saved = save_at_once(state, tx, SESSION_END);
+        let _ = tell.send(saved);
+        if saved {
+            tx.quit();
+        }
+    });
+    if told.recv_timeout(SESSION_END + SESSION_END) == Ok(true) {
+        thread::sleep(CLOSING);
+    }
+    if let Some(host) = host() {
+        host.preferences.flush();
+        host.close();
+    }
+    std::process::exit(1);
+}
+
 fn instance_id(home: &Path) -> String {
     match std::env::var_os("SAKUBAN_HOME").filter(|given| !given.is_empty()) {
         Some(_) => format!("{APP_ID}.{}", &sakuban_core::hash_text(&home.to_string_lossy())[..8]),
@@ -217,7 +236,10 @@ pub fn run(folder: Option<PathBuf>) {
     if !cfg!(debug_assertions) {
         app = app.args([]);
     }
-    let woken = app.handle();
+    let (woken, stopped) = (app.handle(), app.handle());
+    if let Err(error) = signals::on_stop(move || stop(&stopped)) {
+        eprintln!("[sakuban] a signal to stop will not wait for unsaved text: {error}");
+    }
     saves_before_quitting(app)
         .chrome(Chrome { full_size_content: false, ..Chrome::DEFAULT })
         .on_placement(on_placement)

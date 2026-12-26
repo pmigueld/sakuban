@@ -1,125 +1,139 @@
-use crate::support::{Fake, Window};
-use sakuban_core::{Request, RunScope};
-use sakuban_ui::{state::MarginTab, store};
+mod detail;
+mod log;
+mod machines;
+mod proposals;
+mod runs;
+mod tabs;
 
-const FILES: &[(&str, &str)] = &[("01-shelf.md", "# Shelf\n\n[[#loans]]\n\n## Loans\n\nBooks.\n")];
+use std::sync::Arc;
+
+use rune::rune_json::Value;
+use sakuban_core::{FileChange, FileChangeStatus, Run, RunMode, RunOutcome, RunScope, RunUsage, compile_context};
+use sakuban_ui::{AppState, store};
+
+use crate::support::{Fake, Window, finished_run, run};
+
+const PATH: &str = "01-shelf.md";
+const SHELF: &str = "01-shelf#shelf";
+const LOANS: &str = "01-shelf#loans";
+const TEXT: &str = "# Shelf\n\nSee [[#loans]] and [[#nowhere]].\n\n## Loans\n\nBooks go out for a week.\n";
+const FILES: &[(&str, &str)] = &[(PATH, TEXT)];
+
+struct Seen {
+    key: String,
+    role: String,
+    name: String,
+    value: String,
+    states: Vec<String>,
+}
+
+fn walk(node: &Value, seen: &mut Vec<Seen>) {
+    let field = |name: &str| node.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let states = node.get("states").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+    seen.push(Seen { key: field("key"), role: field("role"), name: field("name"), value: field("value"), states });
+    for child in node.get("children").and_then(Value::as_array).into_iter().flatten() {
+        walk(child, seen);
+    }
+}
+
+fn seen(w: &Window) -> Vec<Seen> {
+    let mut seen = Vec::new();
+    walk(&w.app.accessibility_json(), &mut seen);
+    seen
+}
+
+fn says(w: &Window, words: &str) -> bool {
+    seen(w).iter().any(|seen| seen.name.contains(words) || seen.value.contains(words))
+}
+
+fn is(w: &Window, key: &str, state: &str) -> bool {
+    let all = seen(w);
+    let found = all.iter().find(|seen| seen.key == key).unwrap_or_else(|| panic!("nothing announced has the key {key}"));
+    found.states.iter().any(|seen| seen == state)
+}
+
+fn shows(w: &Window, key: &str) -> bool {
+    w.app.elements().iter().any(|element| !element.exiting && element.key.as_deref() == Some(key))
+}
+
+fn press(w: &mut Window, key: &str) {
+    w.act(|_, t| t.scroll_into_view(key.to_owned()));
+    w.wait(1.);
+    w.click(key);
+}
+
+fn top(w: &Window, key: &str) -> f32 {
+    w.app.elements().into_iter().find(|element| element.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is not built")).rect[1]
+}
+
 fn opened(fake: Fake) -> Window {
     let mut w = Window::over(fake, (1440., 900.));
     w.act(|s, t| {
-        store::select(s, t, Some("01-shelf#shelf"), true);
-        store::open_margin(s, t, None)
+        store::select(s, t, Some(SHELF), true);
+        store::open_margin(s, t, None);
     });
     w
 }
-#[test]
-fn browser_context_and_links() {
-    let mut w = opened(Fake::browser(FILES));
-    assert_eq!(w.app.state.margin_tab, MarginTab::Context);
-    assert!(w.app.accessibility_json().to_string().contains("About this section"));
-    w.click("margin-scope-1");
-    assert_eq!(w.app.state.scope, RunScope::Chain);
-    w.click("margin-tabs-1");
-    assert_eq!(w.app.state.margin_tab, MarginTab::Links);
-    w.click("margin-out-0");
-    assert_eq!(w.app.state.selected.as_deref(), Some("01-shelf#loans"));
-    w.click("margin-in-0");
-    assert_eq!(w.app.state.selected.as_deref(), Some("01-shelf#shelf"));
-    w.click("margin-close");
-    assert!(!w.app.state.margin_open);
+
+fn change(path: &str) -> FileChange {
+    FileChange { path: path.into(), old_path: None, status: FileChangeStatus::Modified, added: 3, removed: 1, binary: false }
 }
-#[test]
-fn history_reads_section_then_chapter_on_demand() {
-    let mut w = opened(Fake::desktop(FILES));
-    w.act(|s, _| s.git = Some(Default::default()));
-    w.click("margin-tabs-2");
-    assert_eq!(w.fake.count(|r| matches!(r, Request::SectionHistory { .. })), 1);
-    w.click("margin-commits");
-    assert_eq!(w.fake.count(|r| matches!(r, Request::History { .. })), 1);
+
+fn outcome() -> RunOutcome {
+    RunOutcome {
+        summary: Some("Put the shelf up.".into()),
+        commits: Vec::new(),
+        files: vec![change("lib/main.rs"), change("lib/100%.rs")],
+        spec_files: vec![change(PATH)],
+        added: 6,
+        removed: 2,
+        head_commit: Some("abc".into()),
+    }
 }
-#[test]
-fn launch_only_available_models() {
-    let mut w = opened(Fake::desktop(FILES));
-    w.act(|s, _| {
-        s.run_mode = sakuban_core::RunMode::Execute;
-        s.runs_available.available = true;
-        s.agents = sakuban_ui::state::AgentDiscovery::Ready(vec![crate::support::agent("demo", "Demo")]);
-    });
-    w.click("margin-model-0-0");
-    w.click("margin-start");
-    assert_eq!(
-        w.fake.count(|r| matches!(r,Request::StartRuns{targets,expected_revision:Some(_),..} if targets.len()==1&&targets[0].model.as_deref()==Some("fable"))),
-        1
-    );
+
+fn revision(w: &Window) -> String {
+    compile_context(&w.app.state.spec, SHELF, RunScope::Slice, &Default::default()).unwrap().revision
 }
-fn runs() -> Window {
-    let mut w = opened(Fake::desktop(FILES));
-    w.act(|s, _| {
-        s.run_mode = sakuban_core::RunMode::ReadOnly;
-        s.runs = ["a", "b"]
-            .into_iter()
-            .map(|id| {
-                let mut r = crate::support::finished_run(id);
-                r.section_ref = "01-shelf#shelf".into();
-                r.outcome = Some(sakuban_core::RunOutcome {
-                    summary: Some("Finished".into()),
-                    commits: vec![],
-                    files: vec![],
-                    spec_files: vec![sakuban_core::FileChange {
-                        path: "01-shelf.md".into(),
-                        old_path: None,
-                        status: sakuban_core::FileChangeStatus::Modified,
-                        added: 1,
-                        removed: 1,
-                        binary: false,
-                    }],
-                    added: 0,
-                    removed: 0,
-                    head_commit: None,
-                });
-                r.into()
-            })
-            .collect();
-    });
-    w
+
+fn on_shelf(run: Run) -> Run {
+    Run {
+        section_ref: SHELF.into(),
+        section_title: "Shelf".into(),
+        covered_refs: vec![SHELF.into()],
+        started_at: Some("2026-11-15T00:00:00.000Z".into()),
+        ..run
+    }
 }
-#[test]
-fn compare_two() {
-    let mut w = runs();
-    w.click("margin-check-0");
-    w.click("margin-check-1");
-    w.click("margin-compare");
-    assert_eq!(w.app.state.view, sakuban_ui::state::View::Compare);
+
+fn going(id: &str) -> Run {
+    on_shelf(run(id))
 }
-#[test]
-fn inspect_archived_run() {
-    let mut w = runs();
-    w.click("margin-run-0");
-    assert!(w.app.state.open_run.is_some());
-    w.click("detail-tabs-3");
-    assert_eq!(w.fake.count(|r| matches!(r, Request::RunEvents { .. })), 1);
-    w.click("detail-tabs-4");
-    assert_eq!(w.fake.count(|r| matches!(r, Request::RunContext { .. })), 1);
-    w.click("detail-tabs-2");
-    assert_eq!(w.fake.count(|r| matches!(r, Request::RunProposals { .. })), 1);
-    w.click("detail-back");
-    assert!(w.app.state.open_run.is_none());
+
+fn ended(id: &str) -> Run {
+    Run {
+        finished_at: Some("2026-11-15T00:01:00.000Z".into()),
+        branch: Some(format!("sakuban/{id}")),
+        worktree_path: Some(format!("/work/{id}")),
+        base_commit: Some("0193f0b8b8bf".into()),
+        outcome: Some(outcome()),
+        usage: RunUsage { complete: true, ..RunUsage::default() },
+        ..on_shelf(finished_run(id))
+    }
 }
-#[test]
-fn review_section_change() {
-    use sakuban_core::{ProposalFile, Reply, RunMode};
-    let mut w = runs();
+
+fn holding(runs: Vec<Run>) -> Window {
+    let mut w = opened(Fake::desktop(FILES).with_runs(runs));
     w.act(|s, _| s.run_mode = RunMode::Execute);
-    w.fake.plan(
-        |r| matches!(r, Request::RunProposals { .. }),
-        Ok(Reply::Proposals(vec![ProposalFile {
-            path: FILES[0].0.into(),
-            base: Some(FILES[0].1.into()),
-            proposed: Some(FILES[0].1.replace("Books.", "New books.")),
-        }])),
-    );
-    w.click("margin-run-0");
-    w.click("detail-tabs-2");
-    w.click("proposal-accept-0");
-    assert!(w.fake.on_disk(FILES[0].0).unwrap().contains("New books."));
-    assert_eq!(w.fake.count(|r| matches!(r, Request::DecideProposal { .. })), 1);
+    w
+}
+
+fn showing(run: Run) -> Window {
+    let id = run.id.clone();
+    let mut w = holding(vec![run]);
+    w.act(|s, t| store::open_run(s, t, Some(&id)));
+    w
+}
+
+fn edit(w: &mut Window, id: &str, change: impl FnOnce(&mut Run)) {
+    w.act(|s: &mut AppState, _| change(Arc::make_mut(s.runs.iter_mut().find(|run| run.id == id).unwrap())));
 }

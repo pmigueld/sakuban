@@ -83,8 +83,11 @@ pub(super) fn follow(s: &mut AppState, t: &mut Tx) -> bool {
 pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
     let mut out = stack();
     let Some(git) = &s.git else {
-        return out
-            .child(note(l, "This workspace is not a git repository, so there is no history to show. Run git init in it to keep history and to start runs."));
+        return out.child(words(
+            l,
+            "margin-no-git",
+            "This workspace is not a git repository, so there is no history to show. Run `git init` in it to keep history and to start runs.",
+        ));
     };
     let h = &s.margin_ui.history;
     let dirty = &git.dirty_spec_files;
@@ -93,6 +96,7 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
         let more = if dirty.len() > 4 { format!(" and {} more", dirty.len() - 4) } else { String::new() };
         out = out.child(
             kit::card(l)
+                .key("margin-dirty")
                 .padding(12.)
                 .gap(8.)
                 .child(note(
@@ -115,6 +119,7 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
                             kit::button(l, "margin-checkpoint", if busy { "Saving…" } else { "Checkpoint" })
                                 .small()
                                 .primary()
+                                .icon(&kit::icons::GIT_COMMIT_HORIZONTAL)
                                 .tip("Commit the specification folder, and only that folder")
                                 .disabled(busy)
                                 .on_press(save)
@@ -127,11 +132,11 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
     let age = |a: &Commit| store::format_ago(Some(&a.date), s.margin_ui.now);
     let data = match h.versions.shown(&x.reference) {
         Shown::Loading => {
-            out = out.child(note(l, "Reading history…"));
+            out = out.child(note(l, "Reading history…").key("margin-reading"));
             None
         }
         Shown::Failed { error, data } => {
-            out = out.child(note(l, error).color(l.color.bad));
+            out = out.child(note(l, error).color(l.color.bad).key("margin-unread"));
             data
         }
         Shown::Ready(v) | Shown::Refreshing(v) => Some(v),
@@ -165,7 +170,11 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
                 if i + 1 == all.len() {
                     card = card.child(note(l, "The section as first written.").px(10.))
                 }
-                card = card.child(kit::mono_block(l, a.source.clone()))
+                card = card.child(if let Some(prev) = all.get(i + 1) {
+                    crate::runs::text_diff(l, &format!("margin-version-{i}-diff"), &prev.source, &a.source)
+                } else {
+                    long::mono(l, &format!("margin-version-{i}-text"), a.source.as_str())
+                })
             }
             out = out.child(card)
         }
@@ -177,12 +186,13 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
             .small()
             .quiet()
             .on_press(move |s, _| s.margin_ui.history.chapter = (!open).then(|| path.clone()))
-            .el(),
+            .el()
+            .expanded(open),
     );
     if open {
         match h.commits.shown(&c.path) {
             Shown::Loading => out = out.child(note(l, "Reading commits…")),
-            Shown::Failed { data: None, error } => out = out.child(note(l, error).color(l.color.bad)),
+            Shown::Failed { data: None, error } => out = out.child(note(l, error).color(l.color.bad).key("margin-unread")),
             Shown::Ready(v) | Shown::Refreshing(v) | Shown::Failed { data: Some(v), .. } => {
                 if v.is_empty() {
                     out = out.child(note(l, "This chapter has not been committed yet."))

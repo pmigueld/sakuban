@@ -320,8 +320,8 @@ impl Node {
 }
 
 fn read_settings(file: &Path) -> Fallible<Option<String>> {
-    match fs::read(file) {
-        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+    match crate::moves::read_regular(file) {
+        Ok(text) => Ok(Some(text)),
         Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(None),
         Err(error) => Err(ApiError::Failed(format!("{} is not valid JSON: {error}", file.display()))),
     }

@@ -1,11 +1,13 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use sakuban_engine::context::{Context, load_user_config, load_workspace_config, scripts_for, workspace_for};
 
-use super::support::{Dice, Folder, Workspace, quiet};
+use super::support::{Dice, Folder, Workspace, queue, quiet};
 
 const CHAPTER: &str = "# Intro\n";
 
@@ -201,4 +203,19 @@ fn a_group_writable_data_folder_opens() {
     fs::set_permissions(&ws.ctx.data_dir, fs::Permissions::from_mode(0o775)).unwrap();
     ws.ctx.ensure_data_dir().unwrap();
     assert_eq!(ws.read(".sakuban/.gitignore"), "*\n");
+}
+
+#[test]
+fn settings_that_never_answer_do_not_hold_up_a_workspace() {
+    let folder = repository(&[("spec/01-intro.md", CHAPTER)]);
+    queue(&folder.join("sakuban.config.json"));
+    let (root, (told, heard)) = (folder.path().to_path_buf(), mpsc::channel());
+    thread::spawn(move || told.send(load_workspace_config(&root).map(drop).unwrap_err().to_string()));
+    let why = heard.recv_timeout(Duration::from_secs(5)).expect("an answer");
+    assert!(why.contains("sakuban.config.json") && why.contains("not a regular file"), "{why}");
+
+    let shared = Folder::holding(&[("shared.json", &naming("docs"))]);
+    fs::remove_file(folder.join("sakuban.config.json")).unwrap();
+    symlink(shared.join("shared.json"), folder.join("sakuban.config.json")).unwrap();
+    assert_eq!(load_workspace_config(folder.path()).unwrap().spec_dir, "docs");
 }

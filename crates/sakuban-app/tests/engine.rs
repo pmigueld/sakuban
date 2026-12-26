@@ -1,10 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::Duration;
 
 use sakuban_app::desk::Desk;
-use sakuban_app::project::Engines;
+use sakuban_app::project::{Engines, Projects};
 use sakuban_core::{ApiError, Reply, Request, RunsBlocker, WorkspaceSnapshot};
 use sakuban_ui::{Inbound, Inbox, Opening, Ticket};
 
@@ -54,6 +55,23 @@ impl Sakuban {
 fn project(temp: &Folder) -> PathBuf {
     temp.write("project/spec/01-intro.md", "# Intro\n\n## Goals\n\nBe useful.\n");
     temp.path.join("project")
+}
+
+#[test]
+fn a_lock_that_never_answers_does_not_hold_up_the_one_who_stands_by() {
+    let temp = Folder::new();
+    let root = project(&temp);
+    let project = Engines { home: temp.path.join("home") }.open(&root, Arc::new(|_| {})).unwrap_or_else(|why| panic!("{why}")).project;
+    assert!(!project.is_free_to_manage());
+    let lock = root.join(".sakuban/server.lock");
+    fs::remove_file(&lock).unwrap();
+    assert!(project.is_free_to_manage());
+    let name = std::ffi::CString::new(lock.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let (told, heard) = mpsc::channel();
+    let asked = project.clone();
+    thread::spawn(move || told.send(asked.is_free_to_manage()));
+    assert_eq!(heard.recv_timeout(Duration::from_secs(5)), Ok(true));
 }
 
 #[test]

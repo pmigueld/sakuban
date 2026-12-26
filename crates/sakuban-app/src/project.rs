@@ -2,8 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sakuban_core::{ApiResult, Request};
-use sakuban_engine::runs::lock::LockFile;
-use sakuban_engine::runs::processes;
+use sakuban_engine::runs::engine::is_managed;
 use sakuban_engine::{Engine, EngineOptions, EventSink};
 
 use crate::args::WRAPPER;
@@ -32,7 +31,7 @@ pub struct Engines {
 
 struct Managed {
     engine: Engine,
-    lock: PathBuf,
+    data_dir: PathBuf,
 }
 
 impl Project for Managed {
@@ -45,8 +44,7 @@ impl Project for Managed {
     }
 
     fn is_free_to_manage(&self) -> bool {
-        let held = std::fs::read(&self.lock).ok().and_then(|text| serde_json::from_slice::<LockFile>(&text).ok());
-        held.is_none_or(|held| !processes::alive(held.pid, held.start_time.as_deref()))
+        !is_managed(&self.data_dir)
     }
 }
 
@@ -63,7 +61,7 @@ impl Projects for Engines {
     fn open(&self, root: &Path, events: EventSink) -> Result<Opened, String> {
         let options = EngineOptions { root: root.to_owned(), home: Some(self.home.clone()), wrapper: wrapper() };
         let engine = Engine::open(options, events).map_err(|error| error.to_string())?;
-        let lock = root.join(".sakuban").join("server.lock");
-        Ok(Opened { project: Arc::new(Managed { engine, lock }), root: root.to_owned(), name: name_of(root) })
+        let data_dir = root.join(".sakuban");
+        Ok(Opened { project: Arc::new(Managed { engine, data_dir }), root: root.to_owned(), name: name_of(root) })
     }
 }

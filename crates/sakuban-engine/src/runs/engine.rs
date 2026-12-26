@@ -16,7 +16,7 @@ use super::desk::{self, Cancelling, Flight, Landing, Link, Ownership, Shared, on
 use super::diffs::{DIFF_FLAGS, DiffBundle, diff_files, diff_with_patch, resolve_commit, validate_repo_path};
 use super::follow::{self, Recovered, Try, mode_of, reason_name, status_name};
 use super::lifecycle::{Begin, Event, Unstarted};
-use super::lock::{self, Claim};
+use super::lock::{self, Claim, LockFile};
 use super::origin::{Origin, Proof, made_for};
 use super::output::replay_lines;
 use super::processes::{self, Process};
@@ -27,12 +27,14 @@ use super::{clock, scripts};
 use crate::agents::{Detected, get_agent, validate_effort, validate_model};
 use crate::context::Context;
 use crate::git::{GitOptions, RepoInfo, RepoPaths, git, git_is_missing, git_ok, read_blobs, repo_info, repository_paths, spec_repo_path, with_repo_lock};
+use crate::moves::Folder;
 use crate::parsers::create_parser;
 use crate::places::{Places, RealPlaces, leftovers_message, place_name};
 use crate::watch::Asking;
 use crate::workspace::workspace_of;
 use crate::{Fallible, failed};
 
+const LOCK_NAME: &str = "server.lock";
 const MOST_TARGETS: usize = 12;
 const MOST_DECISIONS: usize = 5000;
 const LONGEST_REF: usize = 1000;
@@ -109,6 +111,12 @@ impl Next {
     }
 }
 
+pub fn is_managed(data_dir: &Path) -> bool {
+    let text = Folder::open(data_dir.to_path_buf()).and_then(|folder| folder.read(LOCK_NAME.as_ref())).ok();
+    let held = text.and_then(|text| serde_json::from_str::<LockFile>(&text).ok());
+    held.is_some_and(|held| processes::alive(held.pid, held.start_time.as_deref()))
+}
+
 fn refused<T>(text: impl Into<String>) -> Fallible<T> {
     Err(ApiError::Refused(text.into()))
 }
@@ -164,7 +172,7 @@ impl RunEngine {
     pub fn open(ctx: Context, options: RunOptions) -> Fallible<Self> {
         ctx.ensure_data_dir()?;
         let shared = Shared {
-            lock_file: ctx.data_dir.join("server.lock"),
+            lock_file: ctx.data_dir.join(LOCK_NAME),
             ctx,
             places: options.places,
             wrapper: options.wrapper,

@@ -18,6 +18,6 @@ What a cancel means depends on the phase:
 - `Starting`: there is no process to stop yet, so the cancel is kept for the moment there is one.
 - `Finishing`: nothing changes. A run that finished by itself does not become a cancelled one.
 
-A run counts against the limit on runs in progress from the moment it gets a slot until it has been finalised and checked. A run that ends without starting its agent holds a slot only while its setup command runs.
+A run counts against the limit on runs in progress from the moment it gets a slot until it has been finalised and checked. A run that ends without starting its agent holds a slot only while its setup command runs or its agent is being started.
 
 An agent is only ever started through a run's lifecycle, and only for a run the author asked for while this program had the workspace open. A record found on disk cannot start one: a run with a process on record is picked up at `Running` or `Finishing`, from where no phase leads back to `Starting`, and a run that was still waiting when the last program stopped is recorded as interrupted, not started.

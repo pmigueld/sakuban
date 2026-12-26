@@ -75,6 +75,9 @@ impl Backend for Desktop {
         let (web, inbox, url) = (Arc::clone(&self.0.web), self.0.inbox.clone(), url.to_owned());
         thread::spawn(move || {
             let result = pictures::fetch(web.as_ref(), &url, PICTURE_BYTES, LONGEST_FETCH);
+            if let (true, Err(problem)) = (crate::debugging(), &result) {
+                eprintln!("[sakuban] {url}: {problem}");
+            }
             inbox.push(Inbound::Picture { url, result });
         });
         true

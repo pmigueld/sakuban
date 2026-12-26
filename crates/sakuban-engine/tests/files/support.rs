@@ -164,6 +164,15 @@ pub fn rerun(test: &str, variables: &[(&str, &str)]) {
     assert!(child.status.success(), "{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
 }
 
+pub fn permit(path: &Path, mode: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+pub fn queue(path: &Path) {
+    let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+}
+
 pub fn program(path: &Path, script: &str) {
     write(path, script);
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();

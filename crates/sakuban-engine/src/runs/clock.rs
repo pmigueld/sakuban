@@ -26,25 +26,53 @@ pub fn iso(ms: i64) -> String {
 }
 
 pub fn parse(text: &str) -> Option<i64> {
-    let digits = |from: usize, length: usize| -> Option<i64> {
-        let part = text.get(from..from + length)?;
-        if part.bytes().all(|byte| byte.is_ascii_digit()) { part.parse().ok() } else { None }
-    };
-    let mark = |at: usize, wanted: u8| (text.as_bytes().get(at) == Some(&wanted)).then_some(());
-    let (year, month, date) = (digits(0, 4)?, digits(5, 2)?, digits(8, 2)?);
-    let (hour, minute, second) = (digits(11, 2)?, digits(14, 2)?, digits(17, 2)?);
-    for (at, wanted) in [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')] {
-        mark(at, wanted)?;
-    }
-    if !(1..=12).contains(&month) || !(1..=31).contains(&date) || hour > 23 || minute > 59 || second > 59 {
+    let (day, time) = text.split_once(['T', 't', ' ']).map_or((text, None), |(day, time)| (day, Some(time)));
+    let [year, month, date] = numbers(day, '-', [4, 2, 2])?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&date) {
         return None;
     }
-    let milli = match text.get(19..)? {
-        "Z" => 0,
-        rest if rest.len() == 5 && rest.starts_with('.') && rest.ends_with('Z') => digits(20, 3)?,
+    Some(day_of(year, month, date) * DAY_MS + time.map_or(Some(0), time_of_day)?)
+}
+
+fn numbers<const N: usize>(text: &str, between: char, lengths: [usize; N]) -> Option<[i64; N]> {
+    let mut parts = text.split(between);
+    let mut found = [0; N];
+    for (number, length) in found.iter_mut().zip(lengths) {
+        *number = parts.next().filter(|part| part.len() == length && part.bytes().all(|byte| byte.is_ascii_digit()))?.parse().ok()?;
+    }
+    parts.next().is_none().then_some(found)
+}
+
+fn time_of_day(text: &str) -> Option<i64> {
+    let zone = text.find(['Z', 'z', '+', '-']).unwrap_or(text.len());
+    let (clock, zone) = text.split_at(zone);
+    let (clock, fraction) = clock.split_once('.').map_or((clock, None), |(clock, fraction)| (clock, Some(fraction)));
+    let [hour, minute, second] = match numbers(clock, ':', [2, 2, 2]) {
+        Some(whole) => whole,
+        None => numbers(clock, ':', [2, 2]).filter(|_| fraction.is_none()).map(|[hour, minute]| [hour, minute, 0])?,
+    };
+    let milli = match fraction {
+        None => 0,
+        Some(digits) if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) => format!("{digits:0<3}")[..3].parse().ok()?,
+        Some(_) => return None,
+    };
+    let within = hour <= 23 && minute <= 59 && second <= 59;
+    within.then_some(hour * 3_600_000 + minute * 60_000 + second * 1000 + milli - offset(zone)?)
+}
+
+fn offset(zone: &str) -> Option<i64> {
+    let ahead = match zone.chars().next() {
+        None | Some('Z' | 'z') if zone.len() <= 1 => return Some(0),
+        Some('+') => 1,
+        Some('-') => -1,
         _ => return None,
     };
-    Some(day_of(year, month, date) * DAY_MS + hour * 3_600_000 + minute * 60_000 + second * 1000 + milli)
+    let zone = &zone[1..];
+    let [hours, minutes] = numbers(zone, ':', [2, 2]).or_else(|| {
+        let [both] = numbers(zone, ':', [4])?;
+        Some([both / 100, both % 100])
+    })?;
+    (hours <= 23 && minutes <= 59).then_some(ahead * (hours * 60 + minutes) * 60_000)
 }
 
 fn date_of(day: i64) -> (i64, i64, i64) {
@@ -101,8 +129,37 @@ mod tests {
             assert_eq!(iso(ms), text);
             assert_eq!(parse(text), Some(ms));
         }
-        assert_eq!(parse("2026-12-25T10:20:30Z"), Some(1_798_194_030_000));
-        for wrong in ["", "2026-12-25", "2026-13-25T10:20:30Z", "2026-12-25 10:20:30Z", "2026-12-25T10:20:30+01:00", "no time at all here"] {
+    }
+
+    #[test]
+    fn a_time_with_an_offset_or_without_every_part_is_the_moment_it_names() {
+        let moment = 1_798_194_030_000;
+        for (text, ms) in [
+            ("2026-12-25T10:20:30Z", moment),
+            ("2026-12-25 10:20:30Z", moment),
+            ("2026-12-25T10:20:30", moment),
+            ("2026-12-25T18:20:30+08:00", moment),
+            ("2026-12-25T04:50:30.5-0530", moment + 500),
+            ("2026-12-25T10:20:30.123456Z", moment + 123),
+            ("2026-12-25T10:20Z", moment - 30_000),
+            ("2026-12-26T00:20:30+14:00", moment),
+            ("2026-12-25", 1_798_156_800_000),
+        ] {
+            assert_eq!(parse(text), Some(ms), "{text}");
+        }
+        for wrong in [
+            "",
+            "2026-13-25T10:20:30Z",
+            "2026-12-25T",
+            "2026-12-25T10Z",
+            "2026-12-25T10:20:30.Z",
+            "2026-12-25T10:20:30+1:00",
+            "2026-12-25T10:20:30ZZ",
+            "2026-12-25T10:20:30+",
+            "2026-12-25T10:20:30+é",
+            "2026-12-25T24:20:30Z",
+            "no time at all here",
+        ] {
             assert_eq!(parse(wrong), None, "{wrong}");
         }
     }

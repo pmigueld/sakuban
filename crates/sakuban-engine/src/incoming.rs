@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -13,7 +13,7 @@ use crate::Fallible;
 use crate::context::{Context, at, has_drive};
 use crate::runs::clock;
 use crate::serial::serial;
-use crate::workspace::is_markdown;
+use crate::workspace::{OnDisk, is_markdown, on_disk};
 
 pub const WHILE_SAVING: &str = "a program that wrote while Sakuban saved";
 
@@ -33,8 +33,6 @@ pub struct IncomingDraft<'a> {
     pub who: &'a str,
     pub rescue: bool,
 }
-
-pub type CurrentText<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 type Decisions = BTreeMap<String, BTreeMap<String, ProposalDecision>>;
 
@@ -91,18 +89,22 @@ fn shaped(raw: &Value, id: &str) -> Option<IncomingEntry> {
     let path = text("path").filter(|path| path_problem(path).is_none())?;
     let (base, proposed) = (text_or_null(raw.get("base"))?, text_or_null(raw.get("proposed"))?);
     let who = text("who").filter(|who| who_problem(who).is_none())?;
-    let when = text("when").filter(|when| clock::parse(when).is_some())?;
+    let when = text("when").and_then(clock::parse).map(clock::iso)?;
     let usable = (base.is_some() || proposed.is_some()) && !too_large(base.as_deref()) && !too_large(proposed.as_deref());
-    usable.then(|| IncomingEntry { id: id.to_owned(), path: path.to_owned(), base, proposed, who: who.to_owned(), when: when.to_owned() })
+    usable.then(|| IncomingEntry { id: id.to_owned(), path: path.to_owned(), base, proposed, who: who.to_owned(), when })
 }
 
-fn entry_ids(ctx: &Context) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(incoming_folder(ctx)) else { return Vec::new() };
-    entries.flatten().filter_map(|entry| entry.file_name().to_str()?.strip_suffix(".json").map(str::to_owned)).collect()
+fn entry_ids(ctx: &Context) -> Fallible<Vec<String>> {
+    let folder = incoming_folder(ctx);
+    let entries = match fs::read_dir(&folder) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        opened => opened.and_then(Iterator::collect::<io::Result<Vec<_>>>).map_err(at(&folder))?,
+    };
+    Ok(entries.into_iter().filter_map(|entry| entry.file_name().to_str()?.strip_suffix(".json").map(str::to_owned)).collect())
 }
 
-fn read_json(file: &Path) -> Option<Value> {
-    serde_json::from_str(&String::from_utf8_lossy(&fs::read(file).ok()?)).ok()
+fn json_in(bytes: &[u8]) -> Option<Value> {
+    serde_json::from_str(&String::from_utf8_lossy(bytes)).ok()
 }
 
 fn read_entry(ctx: &Context, id: &str) -> Option<IncomingEntry> {
@@ -110,11 +112,15 @@ fn read_entry(ctx: &Context, id: &str) -> Option<IncomingEntry> {
     if fs::metadata(&file).ok()?.len() > MAX_ENTRY_BYTES {
         return None;
     }
-    shaped(&read_json(&file)?, id)
+    shaped(&json_in(&fs::read(&file).ok()?)?, id)
 }
 
 pub fn read_queue(ctx: &Context) -> Vec<IncomingEntry> {
-    let mut found: Vec<_> = entry_ids(ctx).iter().filter(|id| is_id(id)).filter_map(|id| read_entry(ctx, id)).collect();
+    entries_of(ctx, &entry_ids(ctx).unwrap_or_default())
+}
+
+fn entries_of(ctx: &Context, ids: &[String]) -> Vec<IncomingEntry> {
+    let mut found: Vec<_> = ids.iter().filter(|id| is_id(id)).filter_map(|id| read_entry(ctx, id)).collect();
     found.sort_by(|a, b| (&a.when, &a.id).cmp(&(&b.when, &b.id)));
     found
 }
@@ -180,8 +186,13 @@ fn write_atomically(file: &Path, value: &impl Serialize) -> Fallible<()> {
     })
 }
 
-fn read_decisions(ctx: &Context) -> Decisions {
-    let Some(Value::Object(raw)) = read_json(&decisions_file(ctx)) else { return Decisions::new() };
+fn read_decisions(ctx: &Context) -> Fallible<Decisions> {
+    let file = decisions_file(ctx);
+    let bytes = match fs::read(&file) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Decisions::new()),
+        read => read.map_err(at(&file))?,
+    };
+    let Some(Value::Object(raw)) = json_in(&bytes) else { return Ok(Decisions::new()) };
     let decided = |value: Value| match value.as_str() {
         Some("accepted") => Some(ProposalDecision::Accepted),
         Some("declined") => Some(ProposalDecision::Declined),
@@ -192,7 +203,7 @@ fn read_decisions(ctx: &Context) -> Decisions {
         let decisions: BTreeMap<_, _> = entries.into_iter().filter(|(key, _)| is_key(key)).filter_map(|(key, value)| Some((key, decided(value)?))).collect();
         (is_id(&id) && !decisions.is_empty()).then_some((id, decisions))
     };
-    raw.into_iter().filter_map(of_entry).collect()
+    Ok(raw.into_iter().filter_map(of_entry).collect())
 }
 
 fn is_key(key: &str) -> bool {
@@ -204,33 +215,39 @@ fn write_decisions(ctx: &Context, all: &Decisions) -> Fallible<()> {
     write_atomically(&decisions_file(ctx), all)
 }
 
-fn still_open(entry: &IncomingEntry, decisions: Option<&BTreeMap<String, ProposalDecision>>, current: CurrentText<'_>) -> bool {
+fn still_open(ctx: &Context, entry: &IncomingEntry, decisions: Option<&BTreeMap<String, ProposalDecision>>) -> bool {
+    let current = match on_disk(ctx, &entry.path) {
+        OnDisk::Chapter(chapter) => Some(chapter.content.to_string()),
+        OnDisk::Gone => None,
+        OnDisk::Unclear => return true,
+    };
     let change = ProposalFile { path: entry.path.clone(), base: entry.base.clone(), proposed: entry.proposed.clone() };
-    let set = list_proposals(&[change], current);
+    let set = list_proposals(&[change], &|_| current.clone());
     let undecided = |key: &str| decisions.is_none_or(|decisions| !decisions.contains_key(key));
     set.proposals.iter().any(|proposal| undecided(&proposal.key)) || !set.beyond.is_empty() && undecided(INCOMING_BEYOND)
 }
 
-fn listing(ctx: &Context, current: CurrentText<'_>) -> Fallible<IncomingListing> {
-    let mut decisions = read_decisions(ctx);
+fn listing(ctx: &Context) -> Fallible<IncomingListing> {
+    let mut decisions = read_decisions(ctx)?;
     let recorded = decisions.len();
+    let mut ids = entry_ids(ctx)?;
     let mut entries = Vec::new();
-    let mut dropped = false;
-    for entry in read_queue(ctx) {
-        if still_open(&entry, decisions.get(&entry.id), current) {
+    for entry in entries_of(ctx, &ids) {
+        if still_open(ctx, &entry, decisions.get(&entry.id)) {
             entries.push(entry);
             continue;
         }
         let file = entry_file(ctx, &entry.id);
         match fs::remove_file(&file) {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(at(&file)(error)),
-            _ => dropped = true,
+            _ => ids.retain(|id| *id != entry.id),
         }
     }
-    decisions.retain(|id, _| entries.iter().any(|entry| entry.id == *id));
-    if dropped || decisions.len() != recorded {
+    decisions.retain(|id, _| ids.contains(id));
+    if decisions.len() != recorded {
         write_decisions(ctx, &decisions)?;
     }
+    decisions.retain(|id, _| entries.iter().any(|entry| entry.id == *id));
     Ok(IncomingListing { entries, decisions })
 }
 
@@ -238,11 +255,11 @@ fn in_turn<T>(ctx: &Context, task: impl FnOnce() -> T) -> T {
     serial(&format!("incoming:{}", ctx.state_dir.display()), task)
 }
 
-pub fn list_incoming(ctx: &Context, current: CurrentText<'_>) -> Fallible<IncomingListing> {
-    in_turn(ctx, || listing(ctx, current))
+pub fn list_incoming(ctx: &Context) -> Fallible<IncomingListing> {
+    in_turn(ctx, || listing(ctx))
 }
 
-pub fn decide_incoming(ctx: &Context, id: &str, key: &str, decision: Option<ProposalDecision>, current: CurrentText<'_>) -> Fallible<IncomingListing> {
+pub fn decide_incoming(ctx: &Context, id: &str, key: &str, decision: Option<ProposalDecision>) -> Fallible<IncomingListing> {
     if !is_id(id) {
         return Err(ApiError::Invalid("id must name a queued change".into()));
     }
@@ -253,7 +270,7 @@ pub fn decide_incoming(ctx: &Context, id: &str, key: &str, decision: Option<Prop
         if read_entry(ctx, id).is_none() {
             return Err(ApiError::NotFound(format!("There is no queued change {id}")));
         }
-        let mut all = read_decisions(ctx);
+        let mut all = read_decisions(ctx)?;
         let decisions = all.entry(id.to_owned()).or_default();
         match decision {
             Some(decision) => decisions.insert(key.to_owned(), decision),
@@ -266,12 +283,12 @@ pub fn decide_incoming(ctx: &Context, id: &str, key: &str, decision: Option<Prop
             all.remove(id);
         }
         write_decisions(ctx, &all)?;
-        listing(ctx, current)
+        listing(ctx)
     })
 }
 
 pub fn incoming_mark(ctx: &Context) -> String {
-    let mut ids = entry_ids(ctx);
+    let mut ids = entry_ids(ctx).unwrap_or_default();
     ids.sort();
     let decided = fs::metadata(decisions_file(ctx)).ok().map(|info| {
         let modified = info.modified().ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok()).unwrap_or_default();

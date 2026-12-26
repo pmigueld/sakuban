@@ -5,6 +5,7 @@ pub mod git;
 pub mod history;
 pub mod incoming;
 pub mod isolation;
+mod moves;
 pub mod parsers;
 pub mod places;
 pub mod process;
@@ -17,11 +18,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use sakuban_core::{ApiError, ApiResult, Reply, Request, RunMode, ServerEvent, WorkspaceSnapshot};
+use sakuban_core::{ApiError, ApiResult, Reply, RepositoryState, Request, RunMode, ServerEvent, WorkspaceSnapshot};
 
 use runs::diffs::DiffBundle;
 use runs::engine::{Applied, RunEngine, RunOptions};
-use watch::{RunsCheck, SpecWatcher};
+use watch::{Asking, RunsCheck, SpecWatcher};
 
 pub use context::Context;
 pub use runs::wrapper::main as run_wrapper;
@@ -73,7 +74,6 @@ impl Engine {
     fn answer(&self, request: Request) -> ApiResult {
         let ctx = &self.ctx;
         let runs = &self.runs;
-        let current = |path: &str| workspace::read_spec_file(ctx, path).ok().flatten().map(|file| file.content.to_string());
         Ok(match request {
             Request::Workspace => Reply::Workspace(Box::new(self.workspace()?)),
             Request::WriteFile { path, content, base_hash } => {
@@ -82,7 +82,9 @@ impl Engine {
             Request::RenameFile { from, to } => {
                 let workspace::RenameResult { file, rewritten, skipped } = self.changing(|| {
                     let renamed = workspace::rename_chapter(ctx, &from, &to)?;
-                    runs.rename_chapter(&from, &renamed.file.path)?;
+                    if let Err(error) = runs.rename_chapter(&from, &renamed.file.path) {
+                        eprintln!("[sakuban] {from} is now {to}, but its runs could not be told: {error}");
+                    }
                     Ok(renamed)
                 })?;
                 Reply::Renamed { file, rewritten, skipped }
@@ -91,12 +93,12 @@ impl Engine {
                 self.changing(|| workspace::delete_spec_file(ctx, &path, &base_hash))?;
                 Reply::Done
             }
-            Request::Incoming => Reply::Incoming(incoming::list_incoming(ctx, &current)?),
-            Request::DecideIncoming { id, key, decision } => Reply::Incoming(incoming::decide_incoming(ctx, &id, &key, decision, &current)?),
+            Request::Incoming => Reply::Incoming(incoming::list_incoming(ctx)?),
+            Request::DecideIncoming { id, key, decision } => Reply::Incoming(incoming::decide_incoming(ctx, &id, &key, decision)?),
             Request::History { path } => Reply::Commits(history::chapter_history(ctx, path.as_deref())?),
             Request::SectionHistory { reference } => Reply::Versions(history::section_history(ctx, &reference)?),
             Request::Checkpoint { message } => {
-                let (commit, state) = history::checkpoint(ctx, &message, || Ok(self.watcher.flush()?.state))?;
+                let (commit, state) = history::checkpoint(ctx, &message, || Ok(self.refreshed().unwrap_or_else(|| self.repository())))?;
                 Reply::Checkpointed { commit, state }
             }
             Request::Agents => Reply::Agents(agents::list_agents(ctx)?),
@@ -145,9 +147,18 @@ impl Engine {
     fn changing<T>(&self, change: impl FnOnce() -> Fallible<T>) -> Fallible<T> {
         workspace::spec_change(&self.ctx, || {
             let changed = change()?;
-            self.watcher.flush()?;
+            self.refreshed();
             Ok(changed)
         })
+    }
+
+    fn refreshed(&self) -> Option<RepositoryState> {
+        guarded(|| self.watcher.flush()).inspect_err(|error| eprintln!("[sakuban] the specification will be read again: {error}")).ok().map(|now| now.state)
+    }
+
+    fn repository(&self) -> RepositoryState {
+        let (repo, git) = git::observed(git::worktree_status(&self.ctx)).unzip();
+        RepositoryState { git, runs: self.runs.availability(repo.as_ref(), Asking::Passively).unwrap_or_default() }
     }
 }
 

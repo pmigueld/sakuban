@@ -12,6 +12,7 @@ pub mod pictures;
 pub mod preferences;
 pub mod project;
 pub mod recent;
+pub mod running;
 pub mod window;
 pub mod workers;
 

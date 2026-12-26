@@ -1,5 +1,6 @@
 mod cli;
 mod context;
+mod facade;
 mod git;
 mod golden;
 mod history;

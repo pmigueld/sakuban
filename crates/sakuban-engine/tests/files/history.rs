@@ -211,3 +211,18 @@ fn history_reads_the_text_git_holds_and_not_what_is_on_disk() {
     assert_eq!(committed[0].hash, hash_text(&format!("{}\n", ws.git(&["show", "HEAD:spec/01-intro.md"]))));
     assert!(versions[1].source.contains("The product in one line."));
 }
+
+#[test]
+fn two_chapters_with_one_key_each_show_their_own_text() {
+    let ws = Workspace::uncommitted(&[("spec/a.MD", "\n\n# X\n\nFirst.\n")]);
+    if ws.root.join("spec/a.md").exists() {
+        return;
+    }
+    ws.write("spec/a.md", "# Y");
+    ws.commit("Both");
+    for (reference, title, source) in [("a#x", "X", "# X\n\nFirst.\n"), ("a#y", "Y", "# Y")] {
+        let versions = section_history(&ws.ctx, reference).unwrap();
+        assert_eq!((versions[0].title.as_str(), versions[0].source.trim_end()), (title, source.trim_end()));
+        assert_eq!(versions.len(), 1);
+    }
+}

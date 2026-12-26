@@ -12,7 +12,7 @@ use sakuban_core::{ApiError, RepositoryState, RunsAvailability, ServerEvent, Spe
 
 use crate::Fallible;
 use crate::context::Context;
-use crate::git::{OPERATION_MARKERS, RepoInfo, RepoPaths, observed, repository_mark, repository_paths, status_in, worktree_status};
+use crate::git::{OPERATION_MARKERS, RepoInfo, RepoPaths, nearer_markers, observed, repository_mark, repository_paths, status_in, worktree_status};
 use crate::incoming::{decisions_file, incoming_folder, incoming_mark};
 use crate::workspace::list_spec_files;
 
@@ -147,6 +147,12 @@ impl Sights {
         }
     }
 
+    fn await_repository(&mut self, marker: PathBuf) {
+        marker.parent().inspect(|folder| self.watch(folder, false));
+        self.watch(&marker, false);
+        self.heeded.push(marker);
+    }
+
     fn from(ctx: &Context, repository: Option<Option<&RepoPaths>>) -> Self {
         let mut sights = Self::default();
         let spec = &ctx.spec_path;
@@ -160,11 +166,10 @@ impl Sights {
         }
         match repository {
             None => {}
-            Some(None) => {
-                sights.watch(&ctx.root, false);
-                sights.heeded.push(ctx.root.join(".git"));
-            }
-            Some(Some(RepoPaths { git_dir, common_dir, .. })) => {
+            Some(None) => sights.await_repository(ctx.root.join(".git")),
+            Some(Some(paths)) => {
+                let RepoPaths { git_dir, common_dir, .. } = paths;
+                nearer_markers(paths).into_iter().for_each(|marker| sights.await_repository(marker));
                 sights.watch(git_dir, false);
                 sights.watch(common_dir, false);
                 sights.watch(&common_dir.join("refs/heads"), true);
@@ -231,7 +236,7 @@ impl Shared {
 
     fn ask(&self, mode: Mode) -> Answer {
         let answer = self.request(mode);
-        if self.unsure() || self.look() != *held(&self.sights) {
+        if answer.is_err() || self.unsure() || self.look() != *held(&self.sights) {
             self.wake(false);
         }
         answer
@@ -441,6 +446,11 @@ impl SpecWatcher {
     #[doc(hidden)]
     pub fn waiting(&self) -> usize {
         held(&self.shared.line).next.as_ref().map_or(0, |(_, answer)| Arc::strong_count(answer) - 1)
+    }
+
+    #[doc(hidden)]
+    pub fn shown(&self) -> Option<RepositoryState> {
+        held(&self.shared.book).seen.as_ref().map(|seen| seen.state.clone())
     }
 
     #[doc(hidden)]

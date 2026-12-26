@@ -112,6 +112,19 @@ fn starts_empty_and_on_the_first_row_each_time_and_says_when_nothing_matches() {
 }
 
 #[test]
+fn enter_never_takes_a_row_that_moved_under_the_highlight() {
+    let mut window = open();
+    window.tap("find");
+    window.press(Key::Down);
+    assert!(window.with_role("list-box-option")[1].is("selected"));
+    window.fake.change("00-first.md", "# First\n\nText.\n");
+    window.rest();
+    assert!(window.with_role("list-box-option")[0].is("selected"));
+    window.press(Key::Enter);
+    assert_eq!(window.app.state.selected.as_deref(), Some("00-first#first"));
+}
+
+#[test]
 fn keeps_up_with_the_document_while_it_is_open() {
     let mut window = open();
     window.tap("find");

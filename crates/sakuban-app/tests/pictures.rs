@@ -48,7 +48,7 @@ fn a_picture_is_fetched_without_cookies_or_referrer() {
     let site = Site::with(200, b"picture");
     assert_eq!(fetch(&site, PICTURE, 7, LONGEST_FETCH).as_deref(), Ok(&b"picture"[..]));
     let asked = site.asked.lock().unwrap();
-    assert_eq!((asked.len(), asked[0].url.as_str(), asked[0].timeout), (1, PICTURE, Some(LONGEST_FETCH)));
+    assert_eq!((asked.len(), asked[0].url.as_str(), asked[0].timeout), (1, PICTURE, Some(Duration::from_secs(10))));
     assert_eq!(asked[0].headers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["accept"]);
     assert!(LONGEST_FETCH < Duration::from_secs(60));
 }
@@ -60,6 +60,34 @@ fn a_picture_that_is_too_large_or_missing_or_slow_is_given_up() {
     assert!(fetch(&told, PICTURE, 7, LONGEST_FETCH).is_err());
     assert!(fetch(&Site::with(404, b"no"), PICTURE, 7, LONGEST_FETCH).is_err());
     assert!(fetch(&Trickle, PICTURE, usize::MAX, Duration::from_millis(50)).is_err());
+}
+
+struct DeadAtFirst(Mutex<Vec<Duration>>);
+
+impl Transport for DeadAtFirst {
+    fn get(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        let mut asked = self.0.lock().unwrap();
+        asked.push(request.timeout.unwrap());
+        if asked.len() == 1 {
+            return Err(TransportError::Network("connect timeout".into()));
+        }
+        Site::with(200, b"picture").get(request)
+    }
+}
+
+#[test]
+fn an_address_that_does_not_answer_leaves_time_for_another_try() {
+    let site = DeadAtFirst(Mutex::default());
+    assert_eq!(fetch(&site, PICTURE, 7, LONGEST_FETCH).as_deref(), Ok(&b"picture"[..]));
+    let asked = site.0.lock().unwrap();
+    assert!(asked.len() == 2 && asked[0] <= LONGEST_FETCH / 4 && asked[1] > LONGEST_FETCH / 2, "{asked:?}");
+}
+
+#[test]
+fn an_answer_is_not_asked_for_twice() {
+    let site = Site::with(404, b"no");
+    assert!(fetch(&site, PICTURE, 7, LONGEST_FETCH).is_err());
+    assert_eq!(site.asked.lock().unwrap().len(), 1);
 }
 
 #[test]

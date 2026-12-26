@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -10,8 +11,9 @@ use sakuban_core::{ApiError, ServerEvent, SpecFile, SpecWorkspace, chapter_key_o
 
 use crate::Fallible;
 use crate::context::{Context, at, has_drive};
-use crate::incoming::{IncomingDraft, WHILE_SAVING, enqueue_incoming, hex, unique_id};
-use crate::runs::clock::{now_ms, random_bytes};
+use crate::incoming::{IncomingDraft, WHILE_SAVING, enqueue_incoming, unique_id};
+use crate::moves::{Folder, Kind, passing_name, plain_permissions, read_regular, rename_to_free_name};
+use crate::runs::clock::now_ms;
 use crate::serial::serial;
 
 #[derive(Default)]
@@ -109,17 +111,20 @@ fn real_target(path: &Path) -> Fallible<PathBuf> {
     Ok(path.to_path_buf())
 }
 
-pub fn resolve_inside_spec(ctx: &Context, path: &str) -> Fallible<PathBuf> {
-    let folder = real_target(&ctx.spec_path)?;
-    let target = real_target(&ctx.spec_path.join(path))?;
+fn target_inside(ctx: &Context, path: &Path) -> Fallible<PathBuf> {
+    let (folder, target) = (real_target(&ctx.spec_path)?, real_target(path)?);
     if target != folder && target.starts_with(&folder) { Ok(target) } else { Err(refused("path resolves outside the specification folder")) }
+}
+
+pub fn resolve_inside_spec(ctx: &Context, path: &str) -> Fallible<PathBuf> {
+    target_inside(ctx, &ctx.spec_path.join(path))
 }
 
 struct Passing(PathBuf);
 
 impl Passing {
     fn beside(target: &Path, stamp: &str, ending: &str) -> Self {
-        Self(target.with_file_name(format!(".{}-{stamp}{}.{ending}", std::process::id(), hex(&random_bytes::<6>()))))
+        Self(target.with_file_name(passing_name(stamp, ending)))
     }
 }
 
@@ -133,7 +138,7 @@ fn write_temp(target: &Path, content: &str) -> Fallible<Passing> {
     if let Some(folder) = target.parent() {
         fs::create_dir_all(folder).map_err(at(folder))?;
     }
-    let permissions = fs::metadata(target).map(|info| info.permissions()).ok();
+    let permissions = fs::metadata(target).map(|info| plain_permissions(&info)).ok();
     let temp = Passing::beside(target, &format!("{}-", now_ms()), "sakuban-tmp");
     let written = fs::File::options().write(true).create_new(true).open(&temp.0).and_then(|mut file| file.write_all(content.as_bytes()));
     written.and_then(|()| permissions.map_or(Ok(()), |permissions| fs::set_permissions(&temp.0, permissions))).map_err(at(&temp.0))?;
@@ -178,11 +183,8 @@ fn hold_chapter(target: &Path) -> Hold {
 }
 
 fn read_text(path: &Path) -> io::Result<Option<String>> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(match String::from_utf8(bytes) {
-            Ok(text) => text,
-            Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
-        })),
+    match read_regular(path) {
+        Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -237,37 +239,44 @@ fn queue_outside(ctx: &Context, path: &str, current: Option<&SpecFile>, outside:
     }
 }
 
-fn change_chapter(target: &Path, current: Option<&SpecFile>, step: StepObserver<'_>, change: impl FnOnce() -> Fallible<()>) -> Fallible<Option<Outside>> {
+fn replace_chapter(target: &Path, current: Option<&SpecFile>, step: StepObserver<'_>, with: &Passing) -> Fallible<Option<Outside>> {
     step(SaveStep::Hold);
     let hold = hold_chapter(target);
     let seen = outside_since(&hold, target, current, step)?;
     step(SaveStep::Replace);
-    change()?;
+    fs::rename(&with.0, target).map_err(at(target))?;
     step(SaveStep::ReadHeld);
     Ok(seen.or_else(|| held_outside(&hold, current)))
 }
 
 fn read_chapter(ctx: &Context, path: &str) -> Fallible<Option<SpecFile>> {
-    read_chapter_with(ctx, path, true)
+    read_chapter_at(ctx, path, &ctx.spec_path.join(path), Reading::Remembered)
 }
 
-fn read_chapter_with(ctx: &Context, path: &str, reuse: bool) -> Fallible<Option<SpecFile>> {
-    let file = ctx.spec_path.join(path);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    Remembered,
+    Afresh,
+}
+
+fn read_chapter_at(ctx: &Context, path: &str, file: &Path, reading: Reading) -> Fallible<Option<SpecFile>> {
     let forget = || {
         held(&ctx.memory.chapters).remove(path);
         Ok(None)
     };
-    let info = match fs::metadata(&file) {
+    let info = match fs::metadata(file) {
         Ok(info) => info,
         Err(error) if error.kind() == ErrorKind::NotFound => return forget(),
-        Err(error) => return Err(at(&file)(error)),
+        Err(error) => return Err(at(file)(error)),
     };
     let mark = FileMark::of(&info);
-    if reuse && let Some(known) = held(&ctx.memory.chapters).get(path).filter(|known| known.settled && known.mark == mark) {
+    if reading == Reading::Remembered
+        && let Some(known) = held(&ctx.memory.chapters).get(path).filter(|known| known.settled && known.mark == mark)
+    {
         return Ok(Some(known.file.clone()));
     }
     let settled = mark.settled_before(SystemTime::now());
-    let Some(content) = read_text(&file).map_err(at(&file))? else { return forget() };
+    let Some(content) = read_text(file).map_err(at(file))? else { return forget() };
     let chapter = SpecFile { path: path.to_owned(), hash: hash_text(&content), content: content.into(), mtime_ms: mark.modified_ms() };
     held(&ctx.memory.chapters).insert(path.to_owned(), Remembered { file: chapter.clone(), mark, settled });
     Ok(Some(chapter))
@@ -325,35 +334,41 @@ pub fn write_spec_file_observed(ctx: &Context, path: &str, content: &str, base_h
     let path = safe_spec_path(path)?;
     let target = resolve_inside_spec(ctx, &path)?;
     step(SaveStep::Check);
-    let current = read_chapter_with(ctx, &path, false)?;
+    let current = read_chapter_at(ctx, &path, &target, Reading::Afresh)?;
     if current.as_ref().map(|file| file.hash.as_str()) != base_hash {
         return Err(ApiError::Conflict { file: current });
     }
     step(SaveStep::Prepare);
     let temp = write_temp(&target, content)?;
-    let outside = change_chapter(&target, current.as_ref(), step, || fs::rename(&temp.0, &target).map_err(at(&target)))?;
-    if let Some(outside) = outside {
+    if let Some(outside) = replace_chapter(&target, current.as_ref(), step, &temp)? {
         queue_outside(ctx, &path, current.as_ref(), &outside);
     }
-    read_chapter(ctx, &path)?.ok_or_else(|| ApiError::Failed("The chapter could not be read back after writing".into()))
+    Ok(read_back(ctx, &path).unwrap_or_else(|| SpecFile { path, hash: hash_text(content), content: content.into(), mtime_ms: now_ms() as f64 }))
 }
 
-fn rename_spec_file(ctx: &Context, from: &str, to: &str) -> Fallible<SpecFile> {
+fn read_back(ctx: &Context, path: &str) -> Option<SpecFile> {
+    read_chapter(ctx, path).unwrap_or_else(|error| {
+        eprintln!("[sakuban] {path} could not be read back: {error}");
+        None
+    })
+}
+
+fn rename_spec_file(ctx: &Context, from: &str, to: &str, step: StepObserver<'_>) -> Fallible<SpecFile> {
     if from == to {
         return Err(refused("The new name is the same as the old one"));
     }
     let (source, target) = (resolve_inside_spec(ctx, from)?, resolve_inside_spec(ctx, to)?);
-    if read_chapter(ctx, from)?.is_none() {
-        return Err(ApiError::NotFound(format!("No chapter at {from}")));
-    }
+    let Some(before) = read_chapter(ctx, from)? else { return Err(ApiError::NotFound(format!("No chapter at {from}"))) };
+    let occupied = || ApiError::Refused(format!("A chapter already exists at {to}"));
     if read_chapter(ctx, to)?.is_some() {
-        return Err(ApiError::Refused(format!("A chapter already exists at {to}")));
+        return Err(occupied());
     }
     if let Some(folder) = target.parent() {
         fs::create_dir_all(folder).map_err(at(folder))?;
     }
-    fs::rename(&source, &target).map_err(at(&source))?;
-    read_chapter(ctx, to)?.ok_or_else(|| ApiError::Failed("The chapter could not be read back after renaming".into()))
+    step(SaveStep::Replace);
+    rename_to_free_name(&source, &target).map_err(|error| if error.kind() == ErrorKind::AlreadyExists { occupied() } else { at(&source)(error) })?;
+    Ok(read_back(ctx, to).unwrap_or_else(|| SpecFile { path: to.to_owned(), ..before }))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -371,7 +386,7 @@ pub fn rename_chapter(ctx: &Context, from: &str, to: &str) -> Fallible<RenameRes
 pub fn rename_chapter_observed(ctx: &Context, from: &str, to: &str, step: StepObserver<'_>) -> Fallible<RenameResult> {
     let before = list_spec_files(ctx)?;
     let (from, to) = (safe_spec_path(from)?, safe_spec_path(to)?);
-    let mut result = RenameResult { file: rename_spec_file(ctx, &from, &to)?, rewritten: Vec::new(), skipped: Vec::new() };
+    let mut result = RenameResult { file: rename_spec_file(ctx, &from, &to, step)?, rewritten: Vec::new(), skipped: Vec::new() };
     let (from_key, to_key) = (chapter_key_of(&from), chapter_key_of(&to));
     if from_key == to_key {
         return Ok(result);
@@ -387,8 +402,12 @@ pub fn rename_chapter_observed(ctx: &Context, from: &str, to: &str, step: StepOb
         match write_spec_file_observed(ctx, path, &content, Some(&chapter.hash), step) {
             Ok(written) if *path == to => result.file = written,
             Ok(written) => result.rewritten.push(written),
-            Err(ApiError::Conflict { .. }) => result.skipped.push(path.clone()),
-            Err(error) => return Err(error),
+            Err(error) => {
+                if !matches!(error, ApiError::Conflict { .. }) {
+                    eprintln!("[sakuban] the links in {path} could not be rewritten: {error}");
+                }
+                result.skipped.push(path.clone());
+            }
         }
     }
     Ok(result)
@@ -401,21 +420,94 @@ pub fn delete_spec_file(ctx: &Context, path: &str, base_hash: &str) -> Fallible<
 #[doc(hidden)]
 pub fn delete_spec_file_observed(ctx: &Context, path: &str, base_hash: &str, step: StepObserver<'_>) -> Fallible<()> {
     let path = safe_spec_path(path)?;
-    let target = resolve_inside_spec(ctx, &path)?;
+    let missing = || ApiError::NotFound(format!("No chapter at {path}"));
+    let Pinned { folder, name, target } = pin(ctx, &path)?.ok_or_else(missing)?;
     step(SaveStep::Check);
-    let Some(current) = read_chapter_with(ctx, &path, false)? else { return Err(ApiError::NotFound(format!("No chapter at {path}"))) };
+    let current = read_chapter_at(ctx, &path, &target, Reading::Afresh)?.ok_or_else(missing)?;
     if current.hash != base_hash {
         return Err(ApiError::Conflict { file: Some(current) });
     }
-    let named = ctx.spec_path.join(&path);
-    let outside = change_chapter(&target, Some(&current), step, || match fs::remove_file(&named) {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(at(&named)(error)),
-        _ => Ok(()),
-    })?;
-    if let Some(outside) = outside.filter(|outside| outside.text.is_some()) {
-        queue_outside(ctx, &path, Some(&current), &outside);
+    step(SaveStep::Replace);
+    let aside = OsString::from(passing_name("", "sakuban-removed"));
+    match folder.rename(&name, &aside) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        done => done.map_err(at(&folder.join(&name)))?,
+    }
+    step(SaveStep::ReadHeld);
+    let text = match text_aside(&folder, &aside) {
+        Ok(text) => text,
+        Err(error) => return Err(put_back(&folder, &aside, &name, &error)),
+    };
+    if let Some(text) = text.filter(|text| differs(text, Some(&current))) {
+        queue_outside(ctx, &path, Some(&current), &Outside { text: Some(text) });
+    }
+    if let Err(error) = folder.remove(&aside) {
+        eprintln!("[sakuban] {} could not be removed: {error}", folder.join(&aside).display());
     }
     Ok(())
+}
+
+struct Pinned {
+    folder: Folder,
+    name: OsString,
+    target: PathBuf,
+}
+
+fn pin(ctx: &Context, path: &str) -> Fallible<Option<Pinned>> {
+    let named = ctx.spec_path.join(path);
+    let (Some(parent), Some(name)) = (named.parent(), named.file_name()) else { return Ok(None) };
+    let parent = real_target(parent)?;
+    target_inside(ctx, &parent.join(name))?;
+    let folder = match Folder::open(parent.clone()) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        opened => opened.map_err(at(&parent))?,
+    };
+    let target = target_inside(ctx, &folder.join(name))?;
+    Ok(Some(Pinned { folder, name: name.to_owned(), target }))
+}
+
+fn text_aside(folder: &Folder, aside: &OsStr) -> io::Result<Option<String>> {
+    match folder.kind(aside)? {
+        Kind::File => folder.read(aside).map(Some),
+        Kind::Link => Ok(None),
+        Kind::Other => Err(io::Error::new(ErrorKind::InvalidInput, "not a regular file")),
+    }
+}
+
+fn put_back(folder: &Folder, aside: &OsStr, name: &OsStr, why: &io::Error) -> ApiError {
+    let chapter = folder.join(name);
+    match folder.rename_to_free_name(aside, name) {
+        Ok(()) => at(&chapter)(io::Error::new(why.kind(), format!("{why}, so it was not deleted"))),
+        Err(_) => ApiError::Failed(format!("{} was not deleted: {why}. What stood there is kept as {}.", chapter.display(), folder.join(aside).display())),
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum OnDisk {
+    Chapter(SpecFile),
+    Gone,
+    Unclear,
+}
+
+pub(crate) fn on_disk(ctx: &Context, path: &str) -> OnDisk {
+    if !ctx.spec_path.is_dir() {
+        return OnDisk::Unclear;
+    }
+    let mut file = ctx.spec_path.clone();
+    let mut is_file = false;
+    for part in path.split('/') {
+        file.push(part);
+        match fs::symlink_metadata(&file) {
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => return OnDisk::Gone,
+            Ok(info) if !info.is_symlink() => is_file = info.is_file(),
+            _ => return OnDisk::Unclear,
+        }
+    }
+    match read_chapter(ctx, path) {
+        Ok(Some(chapter)) if is_file => OnDisk::Chapter(chapter),
+        Ok(None) => OnDisk::Gone,
+        _ => OnDisk::Unclear,
+    }
 }
 
 pub fn spec_change<T>(ctx: &Context, task: impl FnOnce() -> T) -> T {

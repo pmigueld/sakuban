@@ -350,12 +350,19 @@ fn stamp(path: &Path) -> String {
     format!("{}:{}", changed.as_nanos(), found.len())
 }
 
+pub(crate) fn nearer_markers(paths: &RepoPaths) -> Vec<PathBuf> {
+    let root = paths.toplevel.join(&paths.prefix);
+    root.ancestors().take_while(|folder| *folder != paths.toplevel).map(|folder| folder.join(".git")).collect()
+}
+
 pub fn repository_mark(root: &Path, paths: Option<&RepoPaths>) -> String {
-    let Some(RepoPaths { git_dir, common_dir, .. }) = paths else { return format!("none|{}", stamp(&root.join(".git"))) };
+    let Some(paths) = paths else { return format!("none|{}", stamp(&root.join(".git"))) };
+    let RepoPaths { git_dir, common_dir, .. } = paths;
     let head = fs::read(git_dir.join("HEAD")).map(|text| String::from_utf8_lossy(&text).trim().to_owned()).unwrap_or_default();
     let branch = head.strip_prefix("ref: ").map_or_else(|| "-".into(), |name| stamp(&common_dir.join(name)));
     let mut marks = vec![branch, stamp(&common_dir.join("packed-refs")), stamp(&git_dir.join("index"))];
     marks.extend(OPERATION_MARKERS.iter().map(|(name, _)| stamp(&git_dir.join(name))));
+    marks.extend(nearer_markers(paths).iter().map(|marker| stamp(marker)));
     format!("{head}|{}", marks.join("|"))
 }
 

@@ -2,7 +2,7 @@ use std::fs;
 
 use sakuban_core::{ApiError, INCOMING_BEYOND, IncomingEntry, ProposalDecision, hash_text};
 use sakuban_engine::incoming::{IncomingDraft, decide_incoming, enqueue_incoming, incoming_folder, incoming_mark, list_incoming, read_queue};
-use sakuban_engine::workspace::{list_spec_files, write_spec_file};
+use sakuban_engine::workspace::write_spec_file;
 use serde_json::{Value, json};
 
 use crate::files::golden::{answer, outcome, rows, text};
@@ -16,11 +16,6 @@ fn changed() -> String {
 
 fn draft<'a>(base: Option<&'a str>, proposed: Option<&'a str>) -> IncomingDraft<'a> {
     IncomingDraft { path: CHAPTER, base, proposed, who: "agent-x", rescue: false }
-}
-
-fn on_disk(ws: &Workspace) -> impl Fn(&str) -> Option<String> {
-    let files = list_spec_files(&ws.ctx).unwrap();
-    move |path| files.iter().find(|file| file.path == path).map(|file| file.content.to_string())
 }
 
 fn ids(entries: &[IncomingEntry]) -> Vec<&str> {
@@ -68,7 +63,8 @@ fn decisions_are_read_and_tidied_as_before() {
         }
         let file = ws.ctx.state_dir.join("incoming-decisions.json");
         write(&file, text(row, "text"));
-        let listing = list_incoming(&ws.ctx, &|_| Some("# Something else\n".to_owned())).unwrap();
+        ws.write("spec/01-intro.md", "# Something else\n");
+        let listing = list_incoming(&ws.ctx).unwrap();
         assert_eq!(json!(listing.decisions), row["decisions"]);
         let after = fs::read_to_string(&file).unwrap();
         match (serde_json::from_str::<Value>(&after), serde_json::from_str::<Value>(text(row, "after"))) {
@@ -98,10 +94,10 @@ fn each_part_is_decided_once_and_the_change_leaves_the_queue_when_all_are() {
     let ws = Workspace::new();
     let both = changed().replace("The product in one line.", "The product in one sentence.");
     let entry = enqueue_incoming(&ws.ctx, draft(Some(INTRO), Some(&both))).unwrap();
-    let listing = list_incoming(&ws.ctx, &on_disk(&ws)).unwrap();
+    let listing = list_incoming(&ws.ctx).unwrap();
     assert_eq!((ids(&listing.entries), listing.decisions.len()), (vec![entry.id.as_str()], 0));
 
-    let decide = |key: &str, decision| decide_incoming(&ws.ctx, &entry.id, key, decision, &on_disk(&ws)).unwrap();
+    let decide = |key: &str, decision| decide_incoming(&ws.ctx, &entry.id, key, decision).unwrap();
     let first = decide("01-intro.md#intro", Some(ProposalDecision::Declined));
     assert_eq!(json!(first.decisions), json!({ &entry.id: { "01-intro.md#intro": "declined" } }));
     assert_eq!(ids(&first.entries), [entry.id.as_str()]);
@@ -118,8 +114,8 @@ fn a_part_beyond_the_sections_is_decided_under_its_own_key() {
     let ws = Workspace::new();
     let retitled = INTRO.replace("title: Introduction", "title: Opening");
     let entry = enqueue_incoming(&ws.ctx, draft(Some(INTRO), Some(&retitled))).unwrap();
-    assert_eq!(ids(&list_incoming(&ws.ctx, &on_disk(&ws)).unwrap().entries), [entry.id.as_str()]);
-    let decided = decide_incoming(&ws.ctx, &entry.id, INCOMING_BEYOND, Some(ProposalDecision::Declined), &on_disk(&ws)).unwrap();
+    assert_eq!(ids(&list_incoming(&ws.ctx).unwrap().entries), [entry.id.as_str()]);
+    let decided = decide_incoming(&ws.ctx, &entry.id, INCOMING_BEYOND, Some(ProposalDecision::Declined)).unwrap();
     assert_eq!(decided.entries, []);
 }
 
@@ -128,7 +124,7 @@ fn a_change_that_no_longer_differs_from_the_chapter_is_dropped() {
     let ws = Workspace::new();
     enqueue_incoming(&ws.ctx, draft(Some(INTRO), Some(&changed()))).unwrap();
     write_spec_file(&ws.ctx, CHAPTER, &changed(), Some(&hash_text(INTRO))).unwrap();
-    assert_eq!(list_incoming(&ws.ctx, &on_disk(&ws)).unwrap().entries, []);
+    assert_eq!(list_incoming(&ws.ctx).unwrap().entries, []);
     assert_eq!(names_in(&incoming_folder(&ws.ctx)), Vec::<String>::new());
 }
 
@@ -136,7 +132,7 @@ fn a_change_that_no_longer_differs_from_the_chapter_is_dropped() {
 fn bad_ids_and_keys_are_refused() {
     let ws = Workspace::new();
     let entry = enqueue_incoming(&ws.ctx, draft(Some(INTRO), Some(&changed()))).unwrap();
-    let decide = |id: &str, key: &str| decide_incoming(&ws.ctx, id, key, Some(ProposalDecision::Declined), &on_disk(&ws)).unwrap_err();
+    let decide = |id: &str, key: &str| decide_incoming(&ws.ctx, id, key, Some(ProposalDecision::Declined)).unwrap_err();
     for id in ["../../x", "", "a b", &"x".repeat(81)] {
         assert_eq!(decide(id, "k"), ApiError::Invalid("id must name a queued change".into()));
     }
@@ -151,7 +147,7 @@ fn a_decision_that_cannot_be_written_is_an_error_and_leaves_no_temporary_file() 
     let ws = Workspace::new();
     let entry = enqueue_incoming(&ws.ctx, draft(Some(INTRO), Some(&changed()))).unwrap();
     fs::create_dir_all(ws.ctx.state_dir.join("incoming-decisions.json")).unwrap();
-    decide_incoming(&ws.ctx, &entry.id, "01-intro.md#goals", Some(ProposalDecision::Declined), &on_disk(&ws)).unwrap_err();
+    decide_incoming(&ws.ctx, &entry.id, "01-intro.md#goals", Some(ProposalDecision::Declined)).unwrap_err();
     assert_eq!(names_in(&ws.ctx.state_dir), ["incoming", "incoming-decisions.json"]);
 }
 
@@ -163,11 +159,11 @@ fn decisions_from_many_threads_are_all_recorded() {
         for index in 0..12 {
             let (ws, entry) = (&ws, &entry);
             scope.spawn(move || {
-                decide_incoming(&ws.ctx, &entry.id, &format!("key-{index}"), Some(ProposalDecision::Declined), &on_disk(ws)).unwrap();
+                decide_incoming(&ws.ctx, &entry.id, &format!("key-{index}"), Some(ProposalDecision::Declined)).unwrap();
             });
         }
     });
-    assert_eq!(list_incoming(&ws.ctx, &on_disk(&ws)).unwrap().decisions[&entry.id].len(), 12);
+    assert_eq!(list_incoming(&ws.ctx).unwrap().decisions[&entry.id].len(), 12);
 }
 
 #[test]
@@ -177,9 +173,9 @@ fn the_mark_moves_when_the_queue_or_the_decisions_do_and_not_otherwise() {
     let entry = enqueue_incoming(&ws.ctx, draft(Some(INTRO), Some(&changed()))).unwrap();
     let queued = incoming_mark(&ws.ctx);
     assert_ne!(empty, queued);
-    list_incoming(&ws.ctx, &on_disk(&ws)).unwrap();
+    list_incoming(&ws.ctx).unwrap();
     write(&incoming_folder(&ws.ctx).join("x.json.1.ab.tmp"), "half");
     assert_eq!(queued, incoming_mark(&ws.ctx));
-    decide_incoming(&ws.ctx, &entry.id, "k", Some(ProposalDecision::Declined), &on_disk(&ws)).unwrap();
+    decide_incoming(&ws.ctx, &entry.id, "k", Some(ProposalDecision::Declined)).unwrap();
     assert_ne!(queued, incoming_mark(&ws.ctx));
 }

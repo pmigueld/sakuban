@@ -634,6 +634,27 @@ fn continued_by_the_old_program() -> (Bench, Runs, Run, Run, u32) {
 }
 
 #[test]
+fn a_run_the_old_program_ended_shows_no_changes_and_can_be_continued() {
+    let bench = Bench::new();
+    let first = bench.engine();
+    let run = first.done(&first.many(&[target("claude", Some("haiku"))]).remove(0).id);
+    first.close();
+    let mut marker = read_json(&first.marker_file(&run.id)).unwrap();
+    marker["result"] = Value::Null;
+    fs::write(first.marker_file(&run.id), marker.to_string()).unwrap();
+    bench.rewrite(&run.id, json!({ "status": "failed", "endReason": "interrupted", "error": "The agent stopped without recording how it ended" }));
+
+    let runs = bench.engine();
+    let shown = runs.now(&run.id);
+    assert_eq!((shown.status, shown.outcome.unwrap().head_commit), (RunStatus::Failed, None));
+    assert!(refusal(runs.diff(&run.id, None, DiffScope::Code, None)).contains(branch(&run)));
+    bench.edit("spec/01-intro.md", "Build a feature.", "Build a feature that also logs.");
+    let next = runs.done(&runs.continue_run(&run.id).unwrap().id);
+    assert_eq!(next.status, RunStatus::Succeeded);
+    assert!(!runs.diff(&next.id, None, DiffScope::Code, None).unwrap().files.is_empty());
+}
+
+#[test]
 fn a_run_the_old_program_continued_is_followed_and_keeps_its_worktree() {
     let (bench, _old, first, next, pid) = continued_by_the_old_program();
     let runs = bench.engine();

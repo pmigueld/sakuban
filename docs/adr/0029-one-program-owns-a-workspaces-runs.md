@@ -1,6 +1,6 @@
 # One program owns a workspace's runs, and an agent starts only once it is on record
 
-`<workspace>/.sakuban/server.lock` says who manages the runs. The Rust engine keeps the format and meaning of the TypeScript server, so the two can share a workspace and take over from each other.
+`<workspace>/.sakuban/server.lock` says who manages the runs. The Rust engine keeps the format and meaning of the TypeScript server, so the two can share a workspace and take over from each other, with the one loss described under "When the old program takes over".
 
 **The file** is one JSON object: `pid`, `startTime` (what `ps -o lstart=` says of that process in the C locale and UTC, or null), `instance` (a UUID per opened engine) and `startedAt`. The owner is alive when the pid exists and its start time matches, in either the fixed wording or the system's own; a pid alone is trusted only when no start time was written.
 
@@ -9,6 +9,8 @@
 **Standing by.** A program that does not own the runs reads the records from disk and refuses every change. It tries to take the lock when a person asks for something, never on a passive refresh. The desktop app also looks every two seconds whether the owner is gone, and asks for the workspace again when it is, which takes the lock.
 
 **Taking over.** Before the first request is answered, the new owner stops what is left of setup and check commands, undoes what a check changed, follows agents that are still running from the byte where the last owner stopped reading, and finalises those that ended. Requests that arrive meanwhile wait.
+
+**When the old program takes over** a run that this one started, it follows the agent as before, but does not see how it ended: that is written only in the author's folder (ADR 0031), and the old program looks in `.sakuban/runs/`. Unless it stopped the agent itself, it records the run as failed and interrupted, also when the agent succeeded, and does not run its check. It does commit what the agent left uncommitted, so the work is on the run's branch. It notes no result in the marker either, so this program, once it owns the runs again, neither shows nor applies that run's changes and names the branch instead; the run can still be continued. Writing the exit where the old program looks as well was rejected: an agent can write in that folder, so nothing there may decide how a run ended.
 
 **Letting go.** Closing never stops an agent, but sees one to its end that was already asked to stop. What an agent started and left behind when it ended was asked to stop too: closing waits until that whole process group is gone, or was killed when its grace period passed. It takes no new work, and waits for what cannot be left half done: the last owner's runs being picked up, a worktree or an isolated run's place being made, an agent being started, work being brought out, a run being continued, removed or deleted, and a setup or check command being stopped and its changes undone. Only then is the lock removed. This can take the grace period and more, so an interface closes the engine off its own thread.
 

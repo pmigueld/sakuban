@@ -46,7 +46,7 @@ impl Counts {
             cache_read_tokens: whole(self.cache_read),
             cache_write_tokens: whole(self.cache_write),
             reasoning_tokens: whole(self.reasoning),
-            cost_usd: self.cost,
+            cost_usd: self.cost.filter(|cost| cost.is_finite()),
         }
     }
 
@@ -104,6 +104,6 @@ mod tests {
 
     #[test]
     fn a_count_that_cannot_be_one_is_unknown() {
-        assert_eq!([Some(3.0), Some(-0.0), Some(-1.0), Some(1e300), None].map(whole), [Some(3), Some(0), None, Some(u64::MAX), None]);
+        assert_eq!([Some(3.0), Some(-0.0), Some(-1.0), Some(1e300), None].map(whole), [Some(3), Some(0), None, None, None]);
     }
 }

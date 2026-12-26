@@ -58,11 +58,18 @@ pub struct PlaceCollected {
     pub warning: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Presence {
+    There,
+    Gone,
+    Unanswered(String),
+}
+
 pub trait Places: Send + Sync {
     fn make(&self, ctx: &Context, repo: &RepoPaths, run: &Run, mode: IsolationMode, agent_program: &str, say: &dyn Fn(&str)) -> Fallible<RunIsolation>;
     fn prepare(&self, ctx: &Context, repo: &RepoPaths, run: &Run, isolation: &RunIsolation, executable: &Path, prefix: &str) -> Fallible<PlaceLaunch>;
     fn collect(&self, ctx: &Context, repo: &RepoPaths, run: &Run, isolation: &RunIsolation, landed: Option<&str>) -> Fallible<PlaceCollected>;
-    fn exists(&self, ctx: &Context, isolation: &RunIsolation) -> bool;
+    fn presence(&self, ctx: &Context, isolation: &RunIsolation) -> Presence;
     fn remove(&self, ctx: &Context, isolation: &RunIsolation) -> Fallible<()>;
     fn stop(&self, ctx: &Context, isolation: &RunIsolation) -> Fallible<()>;
 }
@@ -94,12 +101,13 @@ impl Places for RealPlaces {
         }
     }
 
-    fn exists(&self, ctx: &Context, isolation: &RunIsolation) -> bool {
-        match Stored::checked(isolation) {
-            Ok(Stored::Container { name, .. }) => container::exists(ctx, name),
-            Ok(Stored::Sandbox { name }) => sandbox::exists(ctx, name),
-            Err(_) => false,
-        }
+    fn presence(&self, ctx: &Context, isolation: &RunIsolation) -> Presence {
+        let asked = match Stored::checked(isolation) {
+            Ok(Stored::Container { name, .. }) => container::presence(ctx, name),
+            Ok(Stored::Sandbox { name }) => sandbox::presence(ctx, name),
+            Err(_) => Ok(Presence::Gone),
+        };
+        asked.unwrap_or_else(|error| Presence::Unanswered(error.to_string()))
     }
 
     fn remove(&self, ctx: &Context, isolation: &RunIsolation) -> Fallible<()> {

@@ -31,7 +31,7 @@ use crate::context::Context;
 use crate::git::{RepoInfo, RepoPaths, git_is_missing, read_blobs, repo_info, repository_paths, spec_repo_path, with_repo_lock};
 use crate::moves::Folder;
 use crate::parsers::create_parser;
-use crate::places::{Places, RealPlaces, leftovers_message, place_name};
+use crate::places::{Places, Presence, RealPlaces, leftovers_message, place_name};
 use crate::watch::Asking;
 use crate::workspace::workspace_of;
 use crate::{Fallible, failed};
@@ -477,8 +477,10 @@ impl RunEngine {
             }
             Ok((run, isolation, desk.reserve(Flight::Collecting, &run_id)?))
         })?;
-        if !self.link.shared.places.exists(self.ctx(), &place) {
-            return refused("This run’s place is not available now, so its work cannot be brought out.");
+        match self.link.shared.places.presence(self.ctx(), &place) {
+            Presence::There => {}
+            Presence::Gone => return refused(format!("This run’s {} is not there any more, so its work cannot be brought out.", mode_of(&place))),
+            Presence::Unanswered(why) => return refused(format!("This run’s {} could not be asked, so its work was not brought out: {why}", mode_of(&place))),
         }
         self.collect_again(&run, &place, landing)?;
         self.require(id)
@@ -766,11 +768,12 @@ impl RunEngine {
                 mode_words(now)
             ));
         }
-        match &parent.isolation {
-            Some(isolation) if !self.link.shared.places.exists(self.ctx(), isolation) => {
-                refused(format!("This run’s {} has been removed, so there is nothing to {verb}.", mode_of(isolation)))
-            }
-            _ => Ok(()),
+        let Some(isolation) = &parent.isolation else { return Ok(()) };
+        let place = mode_of(isolation);
+        match self.link.shared.places.presence(self.ctx(), isolation) {
+            Presence::There => Ok(()),
+            Presence::Gone => refused(format!("This run’s {place} has been removed, so there is nothing to {verb}.")),
+            Presence::Unanswered(why) => refused(format!("This run’s {place} could not be asked, so the run cannot be {}: {why}", next.done())),
         }
     }
 
@@ -960,7 +963,7 @@ impl RunEngine {
 
     fn is_all_gone(&self, held: &Held) -> Fallible<bool> {
         let has_folder = held.run.worktree_path.as_ref().is_some_and(|path| Path::new(path).symlink_metadata().is_ok());
-        let has_place = held.run.isolation.as_ref().is_some_and(|isolation| self.link.shared.places.exists(self.ctx(), isolation));
+        let has_place = held.run.isolation.as_ref().is_some_and(|isolation| self.link.shared.places.presence(self.ctx(), isolation) != Presence::Gone);
         let has_branch = match (&held.repo, &held.run.branch) {
             (Some(repo), Some(branch)) => Git::of_the_author(&repo.toplevel).commit(&format!("refs/heads/{branch}"))?.is_some(),
             _ => false,
@@ -1018,25 +1021,36 @@ impl RunEngine {
         };
         let checkout = Checkout::of(origin, held.repo.as_ref());
         let not_removed = |error| because("The worktree was not removed", error);
-        self.require_brought_out(held).map_err(not_removed)?;
+        let place = self.place_without_work(held).map_err(not_removed)?;
         if !held.run.worktree_removed {
             checkout.require_worktree_removable().and_then(|()| self.save_what_is_uncommitted(held, &checkout)).map_err(not_removed)?;
         }
-        if let Some(isolation) = &held.run.isolation {
+        if let Some(isolation) = place {
             self.remove_place(held, isolation)?;
         }
         if held.run.worktree_removed { Ok(()) } else { checkout.remove_worktree(Loss::Refused).map_err(not_removed) }
     }
 
-    fn require_brought_out(&self, held: &Held) -> Fallible<()> {
-        let Some(isolation) = &held.run.isolation else { return Ok(()) };
-        if !held.runs.iter().any(|run| run.end_reason == Some(RunEndReason::BringOutFailed)) || !self.link.shared.places.exists(self.ctx(), isolation) {
-            return Ok(());
+    fn place_without_work<'a>(&self, held: &'a Held) -> Fallible<Option<&'a RunIsolation>> {
+        let Some(isolation) = &held.run.isolation else { return Ok(None) };
+        if !held.runs.iter().any(|run| run.end_reason == Some(RunEndReason::BringOutFailed)) {
+            return Ok(Some(isolation));
         }
         let place = mode_of(isolation);
-        refused(format!(
-            "the run’s work could not be brought out of its {place} and is nowhere else. Bring it out again first, or delete the run if you do not need its work"
-        ))
+        match self.link.shared.places.presence(self.ctx(), isolation) {
+            Presence::There => refused(format!(
+                "the run’s work could not be brought out of its {place} and is nowhere else. Bring it out again first, or delete the run if you do not need its work"
+            )),
+            Presence::Unanswered(why) => {
+                refused(format!("the run’s work could not be brought out of its {place}, and the {place} could not be asked whether it is still there: {why}"))
+            }
+            Presence::Gone => {
+                let (RunIsolation::Container { volume: name, .. } | RunIsolation::Sandbox { sandbox: name }) = isolation;
+                self.link
+                    .say(&held.run.id, format!("The {place} {name} is not there any more, so it was left out of the removal, and the run keeps naming it"));
+                Ok(None)
+            }
+        }
     }
 
     fn save_what_is_uncommitted(&self, held: &Held, checkout: &Checkout<'_>) -> Fallible<()> {

@@ -7,7 +7,7 @@ use sakuban_core::{Run, RunIsolation};
 use super::hosts::{deny_rules, remote_hosts};
 use super::landing::{Landing, NO_HOOKS, land_result, reset_to};
 use super::tools::{call, identity, minutes, ran, ran_well, seconds, tried};
-use super::{COMMIT_INSIDE, PlaceCollected, PlaceLaunch, PlaceWrap, branch_of, committed, leftovers_message, place_name, remove_folder};
+use super::{COMMIT_INSIDE, PlaceCollected, PlaceLaunch, PlaceWrap, Presence, branch_of, committed, leftovers_message, place_name, remove_folder};
 use crate::agents::LaunchIsolation;
 use crate::context::{Context, at};
 use crate::git::{RepoPaths, git_ok};
@@ -116,10 +116,21 @@ fn is_listed(listing: &str, name: &str) -> Option<bool> {
     rows.map(|_| listing.as_ref().items().iter().any(|row| Some(row).field("name").text() == Some(name)))
 }
 
-pub(super) fn exists(ctx: &Context, name: &str) -> bool {
-    let Some(sbx) = sbx_program(ctx) else { return false };
-    let listed = tried(&sbx, &["ls", "--json"]);
-    listed.success() && is_listed(&listed.stdout, name) == Some(true)
+fn listed(sbx: &Path, name: &str) -> Fallible<Presence> {
+    let listed = ran(call(sbx, &["ls", "--json"]).timeout(seconds(60)))?;
+    if !listed.success() {
+        let said = Some(listed.said_last()).filter(|said| !said.is_empty()).unwrap_or_else(|| format!("exit {}", listed.code));
+        return Ok(Presence::Unanswered(format!("the sandboxes could not be listed: {said}")));
+    }
+    Ok(match is_listed(&listed.stdout, name) {
+        Some(true) => Presence::There,
+        Some(false) => Presence::Gone,
+        None => Presence::Unanswered("the sandbox listing could not be read".into()),
+    })
+}
+
+pub(super) fn presence(ctx: &Context, name: &str) -> Fallible<Presence> {
+    listed(&sbx_for(ctx)?, name)
 }
 
 pub(super) fn stop(ctx: &Context, name: &str) -> Fallible<()> {
@@ -130,25 +141,14 @@ pub(super) fn stop(ctx: &Context, name: &str) -> Fallible<()> {
     }
 }
 
-fn remaining(sbx: &Path, name: &str) -> Fallible<Option<String>> {
-    let listed = ran(call(sbx, &["ls", "--json"]).timeout(seconds(60)))?;
-    if !listed.success() {
-        let said = Some(listed.said_last()).filter(|said| !said.is_empty()).unwrap_or_else(|| format!("exit {}", listed.code));
-        return Ok(Some(format!("the sandboxes could not be listed: {said}")));
-    }
-    Ok(match is_listed(&listed.stdout, name) {
-        Some(false) => None,
-        Some(true) => Some(format!("the sandbox {name} is still there")),
-        None => Some("the sandbox listing could not be read".into()),
-    })
-}
-
 pub(super) fn remove(ctx: &Context, name: &str) -> Fallible<()> {
     let sbx =
         sbx_program(ctx).ok_or_else(|| failed("The sandbox tool is not available, so the run’s sandbox could not be removed. Install it, then try again."))?;
     tried(&sbx, &["rm", "--force", name]);
-    if let Some(why) = remaining(&sbx, name)? {
-        return Err(failed(format!("The run’s sandbox could not be removed: {why}")));
-    }
-    remove_folder(&staging_folder(ctx, name))
+    let remaining = match listed(&sbx, name)? {
+        Presence::Gone => return remove_folder(&staging_folder(ctx, name)),
+        Presence::There => format!("the sandbox {name} is still there"),
+        Presence::Unanswered(why) => why,
+    };
+    Err(failed(format!("The run’s sandbox could not be removed: {remaining}")))
 }

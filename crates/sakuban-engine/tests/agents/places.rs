@@ -11,7 +11,7 @@ use sakuban_engine::Fallible;
 use sakuban_engine::agents::LaunchIsolation;
 use sakuban_engine::context::Context;
 use sakuban_engine::git::{RepoPaths, repository_paths};
-use sakuban_engine::places::{PlaceLaunch, Places, RealPlaces, checkout_guards, deny_rules, host_of, leftovers_message, place_name, remote_hosts};
+use sakuban_engine::places::{PlaceLaunch, Places, Presence, RealPlaces, checkout_guards, deny_rules, host_of, leftovers_message, place_name, remote_hosts};
 use serde_json::{Value, json};
 
 use super::adapters::{answer, compare, none_wrong, place};
@@ -99,7 +99,12 @@ impl Playing<'_> {
                 },
                 |collected| json!({ "head": collected.head, "committed": collected.committed, "warning": collected.warning }),
             ),
-            "exists" => json!({ "value": RealPlaces.exists(ctx, isolation) }),
+            "exists" => json!({ "value": RealPlaces.presence(ctx, isolation) == Presence::There }),
+            "presence" => match RealPlaces.presence(ctx, isolation) {
+                Presence::There => json!("there"),
+                Presence::Gone => json!("gone"),
+                Presence::Unanswered(why) => json!({ "unanswered": why }),
+            },
             "stop" => answer(RealPlaces.stop(ctx, isolation), nothing),
             "remove" => answer(RealPlaces.remove(ctx, isolation), nothing),
             other => panic!("{other}"),
@@ -453,6 +458,31 @@ fn a_volume_or_container_that_is_not_labelled_as_one_of_a_run_is_left_alone() {
         assert!(error.contains(&format!("the {} {RUN} is not marked as one of this run", kind.trim_end_matches('s'))), "{kind} {label}: {error}");
         assert_eq!(last, [json!({ "value": null }), json!({ "value": false })], "{kind} {label}");
     }
+}
+
+#[test]
+fn a_place_that_cannot_be_asked_is_not_taken_for_gone() {
+    let silent = |tool: &str, asked: &str| json!({ "rules": { tool: format!("case \"$*\" in \"{asked}\"*) echo \"not signed in\" >&2; exit 1 ;; esac") } });
+    let unreadable = json!({ "rules": { "sbx": "case \"$*\" in ls*) echo nonsense; exit 0 ;; esac" } });
+    let steps = |odd: &[Value]| {
+        let asked = odd.iter().flat_map(|rules| [rules.clone(), json!("presence")]);
+        json!([vec![json!("presence"), json!("make"), json!("presence")], asked.collect()].concat())
+    };
+    let container = container_run(steps(&[silent("docker", "volume inspect")]), json!({ "end": "true" }));
+    let sandbox = container_run(steps(&[silent("sbx", "ls"), unreadable]), json!({ "mode": "sandbox", "end": "true" }));
+    let last = |new: &Value| [&new["answers"][0], &new["answers"][2]].map(Value::clone);
+    assert_eq!((last(&container), last(&sandbox)), ([json!("gone"), json!("there")], [json!("gone"), json!("there")]));
+    let why = |new: &Value, at: usize| new["answers"][at]["unanswered"].as_str().unwrap_or("it answered").to_owned();
+    assert_eq!(why(&container, 3), "checking the run’s volume failed: not signed in");
+    assert_eq!([why(&sandbox, 3), why(&sandbox, 4)], ["the sandboxes could not be listed: not signed in", "the sandbox listing could not be read"]);
+    for tool in ["container", "sandbox"] {
+        let none = container_run(json!([{ "stored": stored(tool) }, "presence"]), json!({ "config": "{}", "end": "true" }));
+        assert!(why(&none, 0).contains("was not found"), "{none}");
+    }
+}
+
+fn stored(mode: &str) -> Value {
+    if mode == "sandbox" { json!({ "mode": mode, "sandbox": RUN }) } else { json!({ "mode": mode, "volume": RUN, "image": "node:24-bookworm" }) }
 }
 
 #[cfg(target_os = "linux")]

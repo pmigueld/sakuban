@@ -9,7 +9,7 @@ use sakuban_core::{Run, RunIsolation, hash_text};
 
 use super::landing::{Landing, land_result};
 use super::tools::{Ran, call, identity, minutes, ran, ran_well, seconds, tried};
-use super::{COMMIT_INSIDE, PlaceCollected, PlaceLaunch, PlaceWrap, branch_of, committed, leftovers_message, place_name, remove_folder};
+use super::{COMMIT_INSIDE, PlaceCollected, PlaceLaunch, PlaceWrap, Presence, branch_of, committed, leftovers_message, place_name, remove_folder};
 use crate::agents::{LaunchIsolation, private_folder};
 use crate::context::{Context, at};
 use crate::git::RepoPaths;
@@ -258,8 +258,8 @@ fn why_not_own(docker: &Path, kind: &str, name: &str) -> Fallible<Option<String>
     })
 }
 
-pub(super) fn exists(ctx: &Context, name: &str) -> bool {
-    docker_program(ctx).is_some_and(|docker| tried(&docker, &["volume", "inspect", name]).success())
+pub(super) fn presence(ctx: &Context, name: &str) -> Fallible<Presence> {
+    Ok(if volume_exists(&docker_for(ctx)?, name)? { Presence::There } else { Presence::Gone })
 }
 
 pub(super) fn stop(ctx: &Context, name: &str) -> Fallible<()> {

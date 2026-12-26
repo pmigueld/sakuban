@@ -94,7 +94,7 @@ fn a_worktree_is_not_continued_while_it_is_being_removed_nor_removed_while_it_is
     thread::scope(|scope| {
         let continuing = with_repo_lock(&repo.common_dir, || {
             let continuing = scope.spawn(|| runs.continue_run(&run.id));
-            places.wait_called("exists", 1);
+            places.wait_called("presence", 1);
             for answer in [runs.remove_worktree(&run.id).map(drop), runs.delete_run(&run.id), runs.bring_out_again(&run.id).map(drop)] {
                 assert!(answer.is_err(), "{answer:?}");
             }

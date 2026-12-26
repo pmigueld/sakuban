@@ -204,6 +204,35 @@ fn a_place_that_still_holds_the_only_copy_of_the_work_is_not_removed() {
     assert_eq!(places.calls("remove"), [places::place_of(&run)]);
 }
 
+#[test]
+fn a_place_that_cannot_be_asked_may_still_hold_the_only_copy() {
+    let (_bench, places, runs) = places::plain();
+    places.fail("collect", "the daemon said no");
+    let run = runs.done(&places::start(&runs).id);
+    places.fail("presence", "the daemon is silent");
+    let told = refusal(runs.remove_worktree(&run.id));
+    assert!(told.contains("could not be asked") && told.contains("the daemon is silent"), "{told}");
+    assert!(places.calls("remove").is_empty() && tree(&run).exists());
+    let told = refusal(runs.bring_out_again(&run.id));
+    assert!(told.contains("the daemon is silent"), "{told}");
+    let kept = runs.now(&run.id);
+    assert!(kept.isolation == run.isolation && kept.agent_ending.is_some() && !kept.worktree_removed);
+}
+
+#[test]
+fn a_place_that_is_not_listed_is_not_destroyed_while_work_is_missing() {
+    let (_bench, places, runs) = places::plain();
+    places.fail("collect", "the daemon said no");
+    let run = runs.done(&places::start(&runs).id);
+    places.lose();
+    assert!(runs.remove_worktree(&run.id).unwrap().worktree_removed && !tree(&run).exists());
+    assert!(places.calls("remove").is_empty());
+    assert_eq!(runs.now(&run.id).isolation, run.isolation);
+    assert!(runs.says(&run.id, &format!("{} is not there any more", places::place_of(&run))));
+    runs.delete_run(&run.id).unwrap();
+    assert_eq!(places.calls("remove"), [places::place_of(&run)]);
+}
+
 const UPDATE: &str = "git -c protocol.file.allow=always submodule --quiet update --init";
 const COMMIT: &str = "git add -A; git -c user.name=C -c user.email=c@example.com commit -q -m mine";
 

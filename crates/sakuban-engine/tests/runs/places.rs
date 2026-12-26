@@ -9,7 +9,7 @@ use sakuban_engine::Fallible;
 use sakuban_engine::agents::LaunchIsolation;
 use sakuban_engine::context::Context;
 use sakuban_engine::git::RepoPaths;
-use sakuban_engine::places::{PlaceCollected, PlaceLaunch, PlaceWrap, Places, place_name};
+use sakuban_engine::places::{PlaceCollected, PlaceLaunch, PlaceWrap, Places, Presence, place_name};
 use sakuban_engine::watch::Asking;
 use serde_json::{Value, json};
 
@@ -118,9 +118,12 @@ impl Places for StandIn {
         Ok(PlaceCollected { head: git(worktree, &["rev-parse", "HEAD"]), committed, warning: None })
     }
 
-    fn exists(&self, _: &Context, isolation: &RunIsolation) -> bool {
-        let _ = self.pass("exists", name_of(isolation));
-        !self.inside.lock().unwrap().gone
+    fn presence(&self, _: &Context, isolation: &RunIsolation) -> Presence {
+        match self.pass("presence", name_of(isolation)) {
+            Err(why) => Presence::Unanswered(why.to_string()),
+            Ok(()) if self.inside.lock().unwrap().gone => Presence::Gone,
+            Ok(()) => Presence::There,
+        }
     }
 
     fn remove(&self, _: &Context, isolation: &RunIsolation) -> Fallible<()> {
@@ -200,6 +203,10 @@ fn a_run_is_not_continued_once_its_place_is_gone_or_its_agent_runs_elsewhere() {
     places.set(|inside| inside.gone = true);
     assert!(refusal(runs.continue_run(&run.id)).contains("sandbox has been removed"));
     places.set(|inside| inside.gone = false);
+    places.fail("presence", "the daemon is silent");
+    let why = refusal(runs.continue_run(&run.id));
+    assert!(why.contains("the daemon is silent") && !why.contains("has been removed"), "{why}");
+    places.mend("presence");
     runs.close();
     configure(&bench, |config| config["agents"]["claude"] = json!({ "isolation": "off" }));
     let fresh = bench.engine_in(places);

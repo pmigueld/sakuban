@@ -244,6 +244,28 @@ fn a_check_is_undone_only_on_the_branch_of_its_run() {
 }
 
 #[test]
+fn a_check_that_left_the_branch_of_its_run_is_not_undone_over_commits_made_elsewhere() {
+    for stays in [true, false] {
+        let bench = Bench::scripts(json!({ "check": shell(&format!("git checkout -q --detach; {WAIT_FOR_GO}; echo x > junk.txt")) }));
+        let runs = bench.engine();
+        let run = runs.whole("ok");
+        wait_until("the check to run", || bench.log.join("ready").exists());
+        let other = bench.home.join("other");
+        bench.git(&["worktree", "add", "-q", other.to_str().unwrap(), branch(&run)]);
+        git(&other, &["commit", "-q", "--allow-empty", "-m", "The author’s own"]);
+        let own = tip(&bench, branch(&run));
+        if !stays {
+            git(&other, &["checkout", "-q", "--detach"]);
+        }
+        bench.allow("go");
+        let check = runs.settled(&run.id).check.unwrap();
+        assert_eq!(tip(&bench, branch(&run)), own, "{stays}");
+        let said = check.error.unwrap();
+        assert!(said.contains(branch(&run)) && said.contains(if stays { "checked out in" } else { &own[..8] }), "{said}");
+    }
+}
+
+#[test]
 fn what_is_left_of_a_check_is_undone_after_a_crash_only_on_the_branch_of_its_run() {
     let bench = Bench::scripts(json!({ "check": shell(&format!("echo x > junk.txt; {WAIT_FOR_GO}")) }));
     let mut host = Host::start(&bench, 1, "ok");

@@ -1,5 +1,6 @@
+use crate::kit;
 use crate::theme::Look;
-use rune::{El, Span, text};
+use rune::{El, Span, memo, text};
 use sakuban_core::{DiffKind, diff_slices};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +54,11 @@ pub fn word_changes(before: &str, after: &str) -> Vec<WordChange> {
         })
         .collect()
 }
-pub fn text_diff(look: &Look, before: &str, after: &str) -> El {
+pub fn text_diff(look: &'static Look, key: &str, before: &str, after: &str) -> El {
+    memo(format!("words-{key}"), (before, after, look.id), || written(look, before, after))
+}
+
+fn written(look: &Look, before: &str, after: &str) -> El {
     let c = &look.color;
     if before == after {
         return text("No difference.").font(look.text.small).color(c.ink_3);
@@ -64,15 +69,15 @@ pub fn text_diff(look: &Look, before: &str, after: &str) -> El {
     for change in word_changes(before, after) {
         let start = value.len();
         value.push_str(&change.text);
-        let ink = match change.kind {
+        let ground = match change.kind {
             WordChangeKind::Same => continue,
-            WordChangeKind::Add => c.ok,
+            WordChangeKind::Add => c.ok.alpha(0.2),
             WordChangeKind::Del => {
-                strikes.push((start, value.len(), Some(c.bad)));
-                c.bad
+                strikes.push((start, value.len(), Some(c.ink)));
+                c.bad.alpha(0.18)
             }
         };
-        spans.push(Span::new(start, value.len()).color(ink).bg(ink.alpha(0.08), 0.0));
+        spans.push(Span::new(start, value.len()).color(c.ink).bg(ground, 0.0));
     }
-    text(value).font(look.text.code).color(c.ink).wrap().spans(spans).strikes(strikes)
+    kit::mono_block(look, value).spans(spans).strikes(strikes)
 }

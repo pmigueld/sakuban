@@ -43,7 +43,7 @@ fn listed(paths: &str) -> impl Iterator<Item = &str> {
 }
 
 fn nothing_undone(why: &str) -> ApiError {
-    ApiError::Refused(format!("{}, so nothing was undone", why.trim_end_matches('.')))
+    ApiError::Refused(format!("{}, so nothing was undone", why.lines().next().unwrap_or_default().trim_end_matches('.')))
 }
 
 pub(crate) fn forget(repository: &Git, run: &str) -> Fallible<()> {

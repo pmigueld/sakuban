@@ -133,6 +133,9 @@ fn nothing_is_undone_when_git_cannot_take_an_edit() {
         if how == "unreadable" {
             sh(&worktree, "chmod 000 src/app.txt");
         }
+        if how == "unreadable" && fs::read(&file).is_ok() {
+            continue;
+        }
         assert_nothing_undone(&bench, &id, &worktree, if how == "filter" { "external filter" } else { "src/app.txt" });
         sh(&worktree, "chmod 644 src/app.txt");
         assert_eq!(fs::read_to_string(file).unwrap(), text, "{how}");

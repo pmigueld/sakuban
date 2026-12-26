@@ -80,3 +80,14 @@ fn typing_and_moving_in_large_documents() {
         type_on(&format!("{layout:?}: a letter with 4200 sections open"), &mut window);
     }
 }
+#[test]
+fn highlight_dims_only_unsent_openings() {
+    let mut w = window(&[("a.md".into(), "Before\n\n# A".into()), ("b.md".into(), "Outside\n\n# B".into())], Layout::Page);
+    w.act(|s, t| {
+        store::select(s, t, Some("a#a"), true);
+        s.context_highlight = true
+    });
+    w.rest();
+    assert!(w.app.elements().iter().any(|e| e.key.as_deref() == Some("dim-opening:b")));
+    assert!(!w.app.elements().iter().any(|e| e.key.as_deref() == Some("dim-opening:a")));
+}

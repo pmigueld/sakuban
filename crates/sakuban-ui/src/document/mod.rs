@@ -114,7 +114,8 @@ fn marks(state: &AppState) -> HashMap<String, Mark> {
 fn lit(state: &AppState) -> Option<HashSet<String>> {
     let selected = state.selected.as_deref().filter(|_| state.context_highlight)?;
     let context = state.context_of(selected, state.scope)?;
-    Some(context.included_refs.iter().cloned().collect())
+    let openings = context.parts.iter().filter(|p| p.role == sakuban_core::ContextRole::Preamble).map(|p| p.reference.clone());
+    Some(context.included_refs.iter().cloned().chain(openings).collect())
 }
 
 pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
@@ -181,7 +182,12 @@ fn draw(state: &AppState, draw: &Draw, row: &DocumentRow) -> El {
     match row {
         DocumentRow::Rule { chapter: key, first } => chapter(key).map_or_else(el, |chapter| rule(state, look, chapter, *first)),
         DocumentRow::Preamble { chapter: key } => {
-            col().w_full().px(SIDE).pb(8.0).children(chapter(key).map(|chapter| prose(state, draw, key, &chapter.preamble)))
+            let opening = col().w_full().px(SIDE).pb(8.0).children(chapter(key).map(|chapter| prose(state, draw, key, &chapter.preamble)));
+            if draw.lit.as_ref().is_some_and(|lit| !lit.contains(key)) {
+                col().w_full().hover_group().child(opening.key(format!("dim-opening:{}", key.replace('%', "%25").replace('/', "%2F"))).group_opacity(0.28, 0.6))
+            } else {
+                opening
+            }
         }
         DocumentRow::Section { reference } => state.spec.section(reference).map_or_else(el, |section| section_block(state, draw, section)),
         DocumentRow::Empty { chapter: key } => {

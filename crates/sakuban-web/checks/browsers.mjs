@@ -191,17 +191,28 @@ async function keepsADocument(context, prepare, where) {
 }
 
 const checks = {
-  async 'text of one folder is never recovered into another'({ context, engine }) {
+  async 'text of the folder on screen is saved there while another one is ready'({ context, engine }) {
     if (engine !== 'chromium') return 'only Chromium has a folder chooser';
     const { tab, base } = await showsOneWhileAnotherIsOpen(context);
-    const notes = await tab.page.evaluate((asked) => {
-      window.sakubanProbe(asked);
+    const { ticket, notes } = await tab.page.evaluate((asked) => {
+      const ticket = JSON.parse(window.sakubanProbe(asked));
       window.dispatchEvent(new PageTransitionEvent('pagehide'));
-      return Object.entries(localStorage).filter(([key]) => key.startsWith('sakuban_unfinished'));
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      const kept = Object.entries(localStorage).filter(([key]) => key.startsWith('sakuban_unfinished'));
+      return { ticket, notes: kept.map(([, notes]) => JSON.parse(notes)[0].document) };
     }, JSON.stringify({ op: 'write', path: 'a.md', content: 'text of one', base }));
-    assert.deepEqual(notes, []);
-    const answer = await tab.until((message) => message.error, 'the refusal');
-    assert.equal(answer.error, 'refused');
+    assert.equal(notes.length, 1);
+    assert.notEqual(notes[0], await tab.page.evaluate(() => localStorage.getItem('sakuban_open_document')));
+    const saved = await tab.until((message) => message.ticket === ticket, 'the answer to the write');
+    assert.equal(saved.ok?.content, 'text of one', JSON.stringify(saved));
+    const read = (name) =>
+      tab.page.evaluate(async (name) => {
+        const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(name);
+        return (await (await folder.getFileHandle('a.md')).getFile()).text();
+      }, name);
+    assert.deepEqual([await read('one'), await read('two')], ['text of one', 'same']);
+    assert.equal((await tab.opened()).open, 'two');
+    assert.equal((await tab.files())['a.md'].content, 'same');
     await tab.load(() => tab.page.reload());
     assert.equal((await tab.opened()).open, 'two');
     assert.equal((await tab.files())['a.md'].content, 'same');

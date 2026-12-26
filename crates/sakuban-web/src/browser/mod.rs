@@ -78,11 +78,11 @@ impl Backend for Browser {
 
     fn send(&self, opening: Opening, ticket: Ticket, request: Request) {
         self.page.displayed.set(opening);
-        if opening != self.page.opening.get() {
+        if !self.page.answers(opening) {
             let result = Err(ApiError::Refused(texts::ANOTHER_IS_OPEN.into()));
             return self.page.inbox.push(Inbound::Reply { ticket, result });
         }
-        self.page.begin(ticket, &request);
+        self.page.begin(opening, ticket, &request);
         self.page.jobs.push(Job::Answer(opening, ticket, request));
     }
 
@@ -323,12 +323,13 @@ struct Worker {
     page: Rc<Page>,
     database: Option<Database>,
     desk: Option<Desk<Kept>>,
+    before: Option<(Opening, Desk<Kept>)>,
     connected: bool,
 }
 
 async fn work(page: Rc<Page>) {
     let database = Database::open().await.ok();
-    let mut worker = Worker { page: Rc::clone(&page), database, desk: None, connected: true };
+    let mut worker = Worker { page: Rc::clone(&page), database, desk: None, before: None, connected: true };
     worker.begin().await;
     loop {
         let job = page.jobs.next().await;
@@ -368,23 +369,27 @@ impl Worker {
     }
 
     async fn answer(&mut self, opening: Opening, ticket: Ticket, request: Request) {
-        let (result, event) = match &mut self.desk {
-            _ if opening != self.page.opening.get() => (Err(ApiError::Refused(texts::ANOTHER_IS_OPEN.into())), None),
+        let newest = opening == self.page.opening.get();
+        self.before.take_if(|_| newest);
+        let before = self.before.as_mut().filter(|(before, _)| *before == opening).map(|(_, desk)| desk);
+        let desk = if newest { self.desk.as_mut() } else { before };
+        let (result, event) = match desk {
             Some(desk) => {
                 let answer = desk.answer(request).await;
                 (answer.result, answer.event)
             }
-            None => (Err(ApiError::Failed(texts::NOTHING_IS_OPEN.into())), None),
+            None if newest => (Err(ApiError::Failed(texts::NOTHING_IS_OPEN.into())), None),
+            None => (Err(ApiError::Refused(texts::ANOTHER_IS_OPEN.into())), None),
         };
         self.page.finish(ticket, &result);
-        self.publish(event);
+        self.publish(opening, event);
         self.page.inbox.push(Inbound::Reply { ticket, result });
     }
 
-    fn publish(&self, event: Option<ServerEvent>) {
+    fn publish(&self, opening: Opening, event: Option<ServerEvent>) {
         if let Some(event) = event {
-            self.page.inbox.push(Inbound::Event { opening: self.page.opening.get(), event });
-            self.page.tell_other_tabs();
+            self.page.inbox.push(Inbound::Event { opening, event });
+            self.page.tell_other_tabs(opening);
         }
     }
 
@@ -426,8 +431,10 @@ impl Worker {
             return self.refuse(error.text());
         }
         let document = folder.as_ref().map_or(THIS_BROWSER, |folder| &folder.id);
-        if let Some(before) = self.desk.take().filter(|_| self.page.is_open(document)) {
-            desk.carry_on(before);
+        match self.desk.take() {
+            Some(open) if self.page.is_open(document) => desk.carry_on(open),
+            Some(shown) if self.page.shows_the_newest() => self.before = Some((self.page.opening.get(), shown)),
+            _ => {}
         }
         let notes = self.page.notes();
         let leftovers = notes.iter().flat_map(|(_, value)| crate::leaving::from_store(value)).filter(|note| note.document == document).collect();
@@ -458,7 +465,7 @@ impl Worker {
             reply.notice = texts::together(notice, warning.map(str::to_owned));
         });
         self.page.inbox.push(Inbound::Connected(true));
-        self.publish(event);
+        self.publish(opening, event);
         if let Some(problem) = problem {
             self.page.trouble(problem);
         }
@@ -505,7 +512,7 @@ impl Worker {
         let Some(desk) = &mut self.desk else { return self.page.trouble(texts::NOTHING_IS_OPEN) };
         let (mut outcome, event) = desk.take_in(read.imports).await;
         outcome.refused.extend(read.refused);
-        self.publish(event);
+        self.publish(self.page.opening.get(), event);
         let (notice, problem) = texts::imported(&outcome);
         self.page.announce(|reply| {
             reply.notice = notice;

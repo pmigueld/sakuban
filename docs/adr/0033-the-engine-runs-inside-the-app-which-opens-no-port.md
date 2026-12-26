@@ -6,7 +6,7 @@ Files, git and agents used to be the work of a server on the loopback address: a
 
 **What still reaches the app.** One app runs for each settings folder. A second start hands its folder to the first and ends, through a socket file that only the author's account can reach, and on Linux through a name on the session bus as well. It can say "come forward" and "open this folder", and nothing else.
 
-**Requests keep their order and their workspace.** At most eight are worked on at once. Chapter writes are made one at a time in the order they were asked for, and whatever is asked after a write waits for it, so an answer never shows the text from before it. Every opening of a folder has a number, and a request names the opening it belongs to. One that names another is refused, so a save can never land in the next workspace, however late it arrives.
+**Requests keep their order and their workspace.** At most eight are worked on at once. Chapter writes are made one at a time in the order they were asked for, and whatever is asked after a write waits for it, so an answer never shows the text from before it. Every opening of a folder has a number, and a request names the opening it belongs to. One that names an opening the app has left is refused, so a save can never land in the next workspace, however late it arrives. While another folder opens, the first one still answers (ADR 0038).
 
 **What it costs.**
 

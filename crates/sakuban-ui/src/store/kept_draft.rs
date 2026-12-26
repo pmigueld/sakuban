@@ -6,6 +6,7 @@ use super::editing::show_editor;
 use super::notices::notify;
 use super::section_draft::{SectionDraft, draft_source, first_chapter_source, open_section};
 use super::selection::{select_now, show_layout};
+use crate::backend::{DraftCopy, HostRequest};
 use crate::state::{AppState, Layout, NoticeKind, Phase};
 
 const BACK: &str = "What you were writing when Sakuban stopped was not saved then. It is in the editor again: save it or discard it.";
@@ -68,7 +69,7 @@ pub(crate) fn offer(state: &mut AppState, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn forget(state: &AppState, id: &str) {
-    state.backend.forget_draft(state.host.opening, id);
+    state.backend.host(HostRequest::DiscardDraft { opening: state.host.opening, draft: DraftCopy::Kept { id: id.into() } });
 }
 
 fn go_to(state: &mut AppState, tx: &mut Tx, what: &Editing) {

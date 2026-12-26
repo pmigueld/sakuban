@@ -139,16 +139,25 @@ fn actions(state: &AppState, look: &'static Look, section: &Section) -> El {
         .center_y()
         .my(-3.0)
         .mr(-6.0)
-        .child(run.on_press(|state, tx| store::open_margin(state, tx, Some(MarginTab::Runs))).el())
+        .children(state.capabilities.agents.then(|| run.on_press(|state, tx| store::open_margin(state, tx, Some(MarginTab::Runs))).el()))
         .child(edit.on_press(move |state, tx| store::start_editing(state, tx, &reference)).el())
-        .child(kit::menu(look, state, SECTION_ACTIONS, more, Align::End, section_menu(look, section)))
+        .child(kit::menu_returning_to(look, state, SECTION_ACTIONS, more, Align::End, section_menu(look, section), Some(card_key(&section.reference))))
 }
 
-fn keys(look: &'static Look) -> El {
+fn keys(agents: bool, look: &'static Look) -> El {
     let hint = |id: &str, what: &str| {
         row().center_y().gap(4.0).child(kit::key_hint(look, &[&shortcut_key(id)])).child(text(what).font(look.text.tiny).color(look.color.ink_3))
     };
-    row().key("keys").w_full().justify_end().gap(10.4).pr(16.8).a11y_hidden().child(hint("edit", "Edit")).child(hint("run", "Run")).child(hint("more", "More"))
+    row()
+        .key("keys")
+        .w_full()
+        .justify_end()
+        .gap(10.4)
+        .pr(16.8)
+        .a11y_hidden()
+        .child(hint("edit", "Edit"))
+        .children(agents.then(|| hint("run", "Run")))
+        .child(hint("more", "More"))
 }
 
 fn add(look: &'static Look, key: &str, name: &str, tip: &str, side: Side, act: impl Fn(&mut AppState, &mut Tx) + 'static) -> El {
@@ -248,7 +257,7 @@ fn card(state: &AppState, shown: &Shown, section: &Section, light: CardLight, en
     }
     let frame = frame
         .child(head(state, shown, section, skin.ink, badge))
-        .children(own_keys.then(|| keys(look)))
+        .children(own_keys.then(|| keys(state.capabilities.agents, look)))
         .children(prose(state, look, &shown.scene, &section.chapter_key, &section.body, skin.ink, false).map(|body| body.pt(4.8)));
     let frame = if own_keys && !dragging {
         frame

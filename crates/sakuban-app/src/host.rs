@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use rune_update::transport::Transport;
 use sakuban_core::Request;
-use sakuban_ui::{Backend, Capabilities, HostRequest, Inbound, Inbox, Opening, PICTURE_BYTES, Ticket};
+use sakuban_ui::{Backend, Capabilities, DraftCopy, HostRequest, Inbound, Inbox, Opening, PICTURE_BYTES, Ticket};
 
 use crate::desk::{Desk, Window};
 use crate::links::Links;
@@ -60,16 +60,13 @@ impl Backend for Desktop {
                 Err(problem) => host.desk.tell(&problem),
             },
             HostRequest::StorePreference { key, value } => host.preferences.keep(&key, &value),
-            HostRequest::ImportFiles | HostRequest::ExportFiles => {}
+            HostRequest::DiscardDraft { opening, draft: DraftCopy::Kept { id } } => host.desk.forget_draft(opening, &id),
+            HostRequest::ImportFiles | HostRequest::ExportFiles | HostRequest::DiscardDraft { draft: DraftCopy::OfSave { .. }, .. } => {}
         }
     }
 
     fn preference(&self, key: &str) -> Option<String> {
         self.0.preferences.get(key)
-    }
-
-    fn forget_draft(&self, opening: Opening, id: &str) {
-        self.0.desk.forget_draft(opening, id);
     }
 
     fn fetch_picture(&self, url: &str) -> bool {

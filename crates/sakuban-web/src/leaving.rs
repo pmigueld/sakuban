@@ -46,6 +46,10 @@ impl Unfinished {
         self.saves.insert(ticket, Save { leftover, state: SaveState::Pending });
     }
 
+    pub fn discard(&mut self, document: &str, path: &str) {
+        self.saves.retain(|_, save| matches!(save.state, SaveState::Pending) || save.leftover.document != document || save.leftover.path != path);
+    }
+
     pub fn answered(&mut self, ticket: u64, result: &ApiResult, leaving: bool, now_ms: f64) {
         match result {
             Err(_) if leaving => self.fail(ticket, SaveState::Recover),

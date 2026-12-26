@@ -15,7 +15,12 @@ pub(super) fn view(state: &AppState, cx: &Cx<AppState>, look: &'static Look) -> 
     let look = look.on_page();
     let room = WIDTH.min(cx.window_width() - 32.0) - INSIDE;
     let across = if room >= 2.0 * GROUP + GAP { 2 } else { 1 };
-    let groups = shortcut_groups(state.read_only);
+    let mut groups = shortcut_groups(state.read_only);
+    if !state.capabilities.agents {
+        for (_, items) in &mut groups {
+            items.retain(|item| item.id != "run")
+        }
+    }
     let bands = groups.chunks(across).map(|band| {
         let missing = across - band.len();
         row()

@@ -109,10 +109,6 @@ fn reconnecting(look: &'static Look) -> El {
 }
 
 fn open_active_run(state: &mut AppState, tx: &mut Tx, run: &ActiveRun) {
-    if state.spec.section(&run.section_ref).is_some() {
-        store::select(state, tx, Some(&run.section_ref), true);
-    }
-    store::open_margin(state, tx, Some(MarginTab::Runs));
     store::open_run(state, tx, Some(&run.id));
 }
 
@@ -180,7 +176,9 @@ fn files(state: &AppState, look: &'static Look) -> El {
     if state.capabilities.open_folder {
         entries.push(item("open", "Open a folder…", open(HostRequest::ChooseFolder)).icon(&icons::FOLDER_OPEN).into());
     }
-    entries.push(item("import", "Import .md files…", ask(HostRequest::ImportFiles)).icon(&icons::UPLOAD).into());
+    if !state.read_only {
+        entries.push(item("import", "Import .md files…", ask(HostRequest::ImportFiles)).icon(&icons::UPLOAD).into());
+    }
     entries.push(item("export", "Export a copy", ask(HostRequest::ExportFiles)).icon(&icons::DOWNLOAD).into());
     let here = state.host.open.as_deref();
     let others: Vec<Entry> = state

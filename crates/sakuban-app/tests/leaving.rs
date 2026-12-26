@@ -13,7 +13,7 @@ use sakuban_core::Request;
 use sakuban_engine::EventSink;
 use sakuban_ui::state::Phase;
 use sakuban_ui::store::{EditEvent, edit, has_unsaved_text, start_editing};
-use sakuban_ui::{AppState, Backend, Capabilities, HostRequest, Inbox, Opening, Ticket, WINDOW_SIZE};
+use sakuban_ui::{AppState, Backend, Capabilities, DraftCopy, HostRequest, Inbox, Opening, Ticket, WINDOW_SIZE};
 
 use super::support::{Folder, Gate, PATIENCE, Titles};
 
@@ -42,17 +42,15 @@ impl Backend for Slow {
     }
 
     fn host(&self, request: HostRequest) {
-        if let HostRequest::OpenFolder(folder) = request {
-            self.desk.open(folder);
+        match request {
+            HostRequest::OpenFolder(folder) => self.desk.open(folder),
+            HostRequest::DiscardDraft { opening, draft: DraftCopy::Kept { id } } => self.desk.forget_draft(opening, &id),
+            _ => {}
         }
     }
 
     fn preference(&self, _: &str) -> Option<String> {
         None
-    }
-
-    fn forget_draft(&self, opening: Opening, id: &str) {
-        self.desk.forget_draft(opening, id);
     }
 }
 

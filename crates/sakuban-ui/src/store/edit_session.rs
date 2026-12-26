@@ -100,11 +100,21 @@ pub struct EditSession {
     seq: Seq,
     source: String,
     kept: Kept,
+    recovery_paths: Vec<String>,
 }
 
 impl EditSession {
     pub fn new(what: Editing, opened: SectionDraft, seq: Seq) -> Self {
-        Self { what, draft: opened.clone(), opened, phase: EditPhase::Writing(Writing::Open), seq, source: String::new(), kept: Kept::Nowhere }
+        Self {
+            what,
+            draft: opened.clone(),
+            opened,
+            phase: EditPhase::Writing(Writing::Open),
+            seq,
+            source: String::new(),
+            kept: Kept::Nowhere,
+            recovery_paths: Vec::new(),
+        }
     }
 
     pub(crate) fn written_from(self, source: String) -> Self {
@@ -172,6 +182,39 @@ impl EditSession {
             && let Some(now) = renames.get(reference)
         {
             reference.clone_from(now);
+        }
+    }
+
+    pub(crate) fn remember_save(state: &mut crate::state::AppState, draft: &SectionDraft, place: SavePlace) {
+        if !state.capabilities.browser_files {
+            return;
+        }
+        let Some(session) = state.editing.as_ref() else { return };
+        let path = match (session.what(), place) {
+            (Editing::FirstCard, _) | (Editing::Section { .. }, SavePlace::NewChapter) => {
+                super::chapters::suggest_chapter_path(state, &title_text(&draft.title))
+            }
+            (Editing::Chapter { key, .. }, SavePlace::NewChapter) => format!("{key}.md"),
+            (what, SavePlace::Own) => {
+                let key = match what {
+                    Editing::Section { reference } => sakuban_core::split_ref(reference).0,
+                    Editing::Chapter { key, .. } => key.clone(),
+                    Editing::FirstCard => return,
+                };
+                let Some(chapter) = state.spec.chapter(&key) else { return };
+                chapter.path.clone()
+            }
+        };
+        if let Some(session) = state.editing.as_mut()
+            && !session.recovery_paths.contains(&path)
+        {
+            session.recovery_paths.push(path);
+        }
+    }
+
+    pub(crate) fn discard_recovery(&mut self, backend: &dyn crate::Backend, opening: crate::Opening) {
+        for path in self.recovery_paths.drain(..) {
+            backend.host(crate::HostRequest::DiscardDraft { opening, draft: crate::DraftCopy::OfSave { path } });
         }
     }
 

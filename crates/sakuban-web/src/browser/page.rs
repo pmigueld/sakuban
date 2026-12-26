@@ -32,6 +32,7 @@ pub struct Page {
     pub folders: RefCell<Vec<Folder>>,
     pub opening: Cell<Opening>,
     pub displayed: Cell<Opening>,
+    pub read_only: Cell<bool>,
     standing: RefCell<HostReply>,
     document: RefCell<Option<String>>,
     before: RefCell<Option<(Opening, String)>>,
@@ -50,6 +51,7 @@ impl Page {
             folders: RefCell::default(),
             opening: Cell::default(),
             displayed: Cell::default(),
+            read_only: Cell::new(stored(sakuban_ui::store::preferences::READ_ONLY).as_deref() == Some("true")),
             standing: RefCell::default(),
             document: RefCell::default(),
             before: RefCell::default(),
@@ -129,6 +131,13 @@ impl Page {
         if let (Request::WriteFile { path, content, base_hash }, Some(document)) = (request, self.document_of(opening)) {
             let leftover = Leftover { document, path: path.clone(), content: content.clone(), base_hash: base_hash.clone() };
             self.unfinished.borrow_mut().begin(ticket.0, leftover);
+            self.note();
+        }
+    }
+
+    pub fn discard(&self, opening: Opening, path: &str) {
+        if let Some(document) = self.document_of(opening) {
+            self.unfinished.borrow_mut().discard(&document, path);
             self.note();
         }
     }

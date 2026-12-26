@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use sakuban_core::*;
-use sakuban_ui::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inbox, Opening, Ticket};
+use sakuban_ui::{Backend, Capabilities, DraftCopy, HostReply, HostRequest, Inbound, Inbox, Opening, Ticket};
 
 use super::data::file;
 
@@ -24,7 +24,6 @@ struct Disk {
     open: Option<(Opening, String)>,
     pictures: Vec<String>,
     refuses_pictures: bool,
-    forgotten: Vec<(Opening, String)>,
     hosted: Vec<HostRequest>,
     address: Option<String>,
     shown_addresses: Vec<Option<String>>,
@@ -86,10 +85,6 @@ impl Backend for Fake {
         disk.pictures.push(url.into());
         !disk.refuses_pictures
     }
-
-    fn forget_draft(&self, opening: Opening, id: &str) {
-        self.disk.borrow_mut().forgotten.push((opening, id.into()));
-    }
 }
 
 impl Fake {
@@ -117,7 +112,6 @@ impl Fake {
             open: None,
             pictures: Vec::new(),
             refuses_pictures: false,
-            forgotten: Vec::new(),
             hosted: Vec::new(),
             address: None,
             shown_addresses: Vec::new(),
@@ -189,7 +183,11 @@ impl Fake {
     }
 
     pub fn forgotten(&self) -> Vec<(Opening, String)> {
-        self.disk.borrow().forgotten.clone()
+        let kept = |request: HostRequest| match request {
+            HostRequest::DiscardDraft { opening, draft: DraftCopy::Kept { id } } => Some((opening, id)),
+            _ => None,
+        };
+        self.hosted().into_iter().filter_map(kept).collect()
     }
 
     pub fn hosted(&self) -> Vec<HostRequest> {

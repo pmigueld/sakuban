@@ -59,7 +59,14 @@ pub enum HostRequest {
     OpenLink(String),
     ImportFiles,
     ExportFiles,
+    DiscardDraft { opening: Opening, draft: DraftCopy },
     StorePreference { key: String, value: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DraftCopy {
+    OfSave { path: String },
+    Kept { id: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,8 +119,6 @@ pub trait Backend {
     fn fetch_picture(&self, _url: &str) -> bool {
         false
     }
-
-    fn forget_draft(&self, _opening: Opening, _id: &str) {}
 }
 
 #[derive(Clone, Default)]

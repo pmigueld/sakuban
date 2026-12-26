@@ -71,6 +71,15 @@ fn row(hit: &Hit) -> Found {
     };
     let key = format!("{kind}:{}", reference.replace('%', "%25").replace('/', "%2F"));
     let place = if hit.kind == Kind::Chapter { "Chapter" } else { &hit.chapter };
-    let row = found(key, hit.title.clone(), move |state, tx| store::select(state, tx, Some(&reference), true)).tag(place);
+    let row = found(key, hit.title.clone(), move |state, tx| {
+        let reference = reference.clone();
+        store::settle_editing(state, tx, move |state, tx, ok| {
+            if ok && state.spec.section(&reference).is_some() {
+                store::select(state, tx, Some(&reference), true);
+                super::shortcuts::follow_with_focus(state, tx);
+            }
+        });
+    })
+    .tag(place);
     if hit.kind == Kind::Text { row.beneath(hit.context.clone()) } else { row.beneath_mono(hit.context.clone()) }
 }

@@ -78,3 +78,18 @@ fn a_notice_leaves_a_window_by_itself_and_sooner_when_dismissed() {
     window.wait(2.0);
     assert!(window.app.state.notices.is_empty());
 }
+
+#[test]
+fn a_long_refusal_stays_as_long_as_it_takes_to_read_and_an_error_never_less_than_ten_seconds() {
+    let mut desk = desk();
+    let long = "Run the command yourself. ".repeat(15);
+    desk.act(|state, tx| {
+        store::notify(state, tx, NoticeKind::Error, long.clone());
+        store::notify(state, tx, NoticeKind::Error, "Short");
+    });
+    for (now, left) in [(9.9, 2), (10.0, 1), (25.9, 1), (26.0, 0)] {
+        desk.now = now;
+        desk.settle();
+        assert_eq!(desk.state.notices.len(), left, "at {now}");
+    }
+}

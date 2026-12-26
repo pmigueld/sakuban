@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::bench::{Bench, Runs, paths_of, refusal, shell, target};
 use super::places;
-use crate::files::support::{attempt_git, git, write};
+use crate::files::support::{attempt_git, git, start_repository, write};
 
 fn tree(run: &Run) -> &Path {
     Path::new(run.worktree_path.as_ref().unwrap())
@@ -36,7 +36,7 @@ fn beside_a_library(script: &str) -> (Bench, Runs, Run) {
     let bench = Bench::with(json!({ "agents": { "mine": { "label": "Mine", "command": shell(script), "prompt": "stdin", "parser": "text" } } }), json!({}));
     let lib = bench.home.join("lib-origin");
     fs::create_dir_all(&lib).unwrap();
-    git(&lib, &["init", "-q"]);
+    start_repository(&lib);
     git(&lib, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
     for text in ["one\n", "two\n", "three\n"] {
         write(&lib.join("lib.txt"), text);

@@ -82,6 +82,7 @@ struct Shelf {
     clock: Cell<f64>,
     reads: Cell<usize>,
     readback: Cell<Readback>,
+    vanishing: RefCell<Option<String>>,
     failing: RefCell<Option<StorageError>>,
     between: RefCell<Option<(String, String)>>,
 }
@@ -132,6 +133,11 @@ impl MemoryStorage {
     pub fn deny_readback_after_removal(&self) {
         self.shelf.readback.set(Readback::DenyAfterRemoval);
     }
+
+    pub fn vanish_once_read(&self, path: &str) {
+        *self.shelf.vanishing.borrow_mut() = Some(path.to_owned());
+    }
+
     pub fn write_in_between(&self, path: &str, content: &str) {
         *self.shelf.between.borrow_mut() = Some((path.to_owned(), content.to_owned()));
     }
@@ -158,7 +164,11 @@ impl Storage for MemoryStorage {
             return Err(StorageError::Denied);
         }
         self.shelf.reads.set(self.shelf.reads.get() + 1);
-        Ok(self.shelf.files.borrow().get(path).cloned())
+        let found = self.shelf.files.borrow().get(path).cloned();
+        if found.is_some() && self.shelf.vanishing.borrow_mut().take_if(|vanishing| vanishing == path).is_some() {
+            self.take(path);
+        }
+        Ok(found)
     }
 
     async fn write(&self, path: &str, content: &str, base_hash: Option<&str>) -> Result<(), StorageError> {

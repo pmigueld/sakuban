@@ -104,8 +104,18 @@ impl<S: Storage> Desk<S> {
             Request::DeleteFile { path, base_hash } => self.delete(&path, &base_hash).await.map(|()| Reply::Done),
             _ => return Answer { result: Err(ApiError::Unsupported(ONLY_THE_EDITOR.into())), event: None },
         };
+        self.expect_news_of(&result);
         let event = self.look().await.unwrap_or_default();
         Answer { result, event }
+    }
+
+    fn expect_news_of(&mut self, result: &ApiResult) {
+        let written: Vec<&SpecFile> = match result {
+            Ok(Reply::File(file)) => vec![file],
+            Ok(Reply::Renamed { file, rewritten, .. }) => rewritten.iter().chain([file]).collect(),
+            _ => Vec::new(),
+        };
+        self.known.extend(written.into_iter().map(|file| (file.path.clone(), String::new())));
     }
 
     pub async fn look(&mut self) -> Result<Option<ServerEvent>, StorageError> {

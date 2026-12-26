@@ -10,7 +10,7 @@ use sakuban_ui::store::notify;
 use sakuban_ui::{AppState, Inbox, RecentFolder};
 use serde::{Deserialize, Serialize};
 
-use crate::desk::{Desk, Window};
+use crate::desk::{Desk, Waits, Window};
 use crate::host::{Desktop, Host, Screen};
 use crate::leaving::{Saved, leave_at_once, saves_before_quitting};
 use crate::links::Links;
@@ -22,7 +22,7 @@ const TITLE: &str = "Sakuban";
 const LAST_WINDOW: &str = "sakuban_window";
 const CLOSING: Duration = Duration::from_secs(10);
 const SESSION_END: Duration = Duration::from_secs(3);
-const LOOK_AGAIN: Duration = Duration::from_secs(2);
+const WAITS: Waits = Waits { look_again: Duration::from_secs(2), closing: Duration::from_secs(60) };
 
 static HOST: OnceLock<Arc<Host>> = OnceLock::new();
 
@@ -162,7 +162,6 @@ fn stop(app: &AppHandle<AppState>) {
         thread::sleep(CLOSING);
     }
     if let Some(host) = host() {
-        host.preferences.flush();
         host.close();
     }
     std::process::exit(1);
@@ -210,7 +209,7 @@ pub fn run(folder: Option<PathBuf>) {
     let (inbox, screen) = (Inbox::default(), Arc::new(RuneScreen::default()));
     let window = Arc::clone(&screen) as Arc<dyn Window>;
     let host = Arc::new(Host {
-        desk: Desk::new(Engines { home: home.clone() }, window, inbox.clone(), &home, LOOK_AGAIN),
+        desk: Desk::new(Engines { home: home.clone() }, window, inbox.clone(), &home, WAITS),
         preferences: Preferences::open(&home),
         links: Links::default(),
         screen: Arc::clone(&screen) as Arc<dyn Screen>,

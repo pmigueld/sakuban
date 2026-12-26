@@ -9,7 +9,7 @@ use sakuban_app::links::Links;
 use sakuban_app::preferences::Preferences;
 use sakuban_ui::{Backend, HostRequest, Inbound, Inbox, RecentFolder};
 
-use super::support::{Folder, Made, wait_until};
+use super::support::{Folder, Made, looking_every, wait_until};
 
 #[derive(Default)]
 struct Told(Mutex<Vec<String>>);
@@ -40,7 +40,7 @@ impl Transport for NoWeb {
 
 fn desktop(temp: &Folder) -> (Desktop, Arc<Told>, Inbox) {
     let (inbox, told, home) = (Inbox::default(), Arc::new(Told::default()), temp.folder("home"));
-    let desk = Desk::new(Made::default(), told.clone(), inbox.clone(), &home, Duration::from_secs(5));
+    let desk = Desk::new(Made::default(), told.clone(), inbox.clone(), &home, looking_every(Duration::from_secs(5)));
     let host = Host { desk, preferences: Preferences::open(&home), links: Links::default(), screen: told.clone(), web: Arc::new(NoWeb), inbox: inbox.clone() };
     (Desktop(Arc::new(host)), told, inbox)
 }

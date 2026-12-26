@@ -5,13 +5,17 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sakuban_app::desk::{Desk, Window};
+use sakuban_app::desk::{Desk, Waits, Window};
 use sakuban_app::project::{Opened, Project, Projects};
 use sakuban_core::{ApiResult, Reply, Request};
 use sakuban_engine::EventSink;
 use sakuban_ui::{HostReply, Inbound, Inbox, Opening, RecentFolder, Ticket};
 
 pub const PATIENCE: Duration = Duration::from_secs(20);
+
+pub fn looking_every(look_again: Duration) -> Waits {
+    Waits { look_again, closing: PATIENCE }
+}
 
 pub struct Folder {
     pub path: PathBuf,
@@ -189,8 +193,12 @@ pub struct Bench {
 
 impl Bench {
     pub fn new(made: Made) -> Self {
+        Self::waiting(made, looking_every(Duration::from_millis(10)))
+    }
+
+    pub fn waiting(made: Made, waits: Waits) -> Self {
         let (inbox, titles, temp) = (Inbox::default(), Arc::new(Titles::default()), Folder::new());
-        let desk = Desk::new(made.clone(), titles.clone(), inbox.clone(), &temp.folder("home"), Duration::from_millis(10));
+        let desk = Desk::new(made.clone(), titles.clone(), inbox.clone(), &temp.folder("home"), waits);
         Self { desk, inbox, made, titles, heard: Vec::new(), temp }
     }
 

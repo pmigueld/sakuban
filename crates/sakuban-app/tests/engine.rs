@@ -9,7 +9,7 @@ use sakuban_app::project::{Engines, Projects};
 use sakuban_core::{ApiError, Reply, Request, RunsBlocker, WorkspaceSnapshot};
 use sakuban_ui::{Inbound, Inbox, Opening, Ticket};
 
-use super::support::{Folder, Titles, wait_until};
+use super::support::{Folder, Titles, looking_every, wait_until};
 
 struct Sakuban {
     desk: Desk,
@@ -20,7 +20,7 @@ struct Sakuban {
 impl Sakuban {
     fn new(home: &Path) -> Self {
         let inbox = Inbox::default();
-        let desk = Desk::new(Engines { home: home.to_owned() }, Arc::new(Titles::default()), inbox.clone(), home, Duration::from_millis(50));
+        let desk = Desk::new(Engines { home: home.to_owned() }, Arc::new(Titles::default()), inbox.clone(), home, looking_every(Duration::from_millis(50)));
         Self { desk, inbox, asked: 0 }
     }
 

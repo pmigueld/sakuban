@@ -40,6 +40,7 @@ pub struct Seen {
     pub role: String,
     pub name: String,
     pub description: String,
+    pub value: String,
     pub states: Vec<String>,
 }
 
@@ -60,12 +61,17 @@ fn field(node: &Value, name: &str) -> String {
     node.get(name).and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
+fn said(value: &Value) -> String {
+    value.as_str().map_or_else(|| value.to_string(), str::to_owned)
+}
+
 fn seen(node: &Value) -> Seen {
     let states = node.get("states").and_then(Value::as_array).into_iter().flatten();
     Seen {
         role: field(node, "role"),
         name: field(node, "name"),
         description: field(node, "description"),
+        value: node.get("value").map(said).unwrap_or_default(),
         states: states.filter_map(Value::as_str).map(str::to_owned).collect(),
     }
 }
@@ -112,6 +118,13 @@ impl Screen {
         self.settle();
     }
 
+    pub fn click_at(&mut self, x: f32, y: f32) {
+        self.runtime.pointer_move(x, y);
+        self.runtime.pointer_down(x, y);
+        self.runtime.pointer_up(x, y);
+        self.settle();
+    }
+
     pub fn focus(&mut self, key: &str) {
         self.runtime.update(|_, tx| tx.focus(key, true));
         self.settle();
@@ -132,8 +145,32 @@ impl Screen {
         self.find(key).unwrap_or_else(|| panic!("nothing announced has the key {key}: {:#?}", self.all()))
     }
 
+    pub fn is_open(&self, key: &str) -> bool {
+        self.find(key).is_some()
+    }
+
+    pub fn place(&self, key: &str) -> [f32; 4] {
+        let found = self.runtime.elements().into_iter().find(|element| element.key.as_deref() == Some(key));
+        found.unwrap_or_else(|| panic!("nothing drawn has the key {key}")).rect
+    }
+
     pub fn focused(&self) -> String {
         self.all().into_iter().rfind(|(key, seen)| seen.is("focused") && !key.is_empty()).map(|(key, _)| key).unwrap_or_default()
+    }
+
+    pub fn written(&self, key: &str) -> String {
+        self.see(key).value
+    }
+
+    pub fn active(&self) -> String {
+        let tree = self.runtime.accessibility_json();
+        let mut active = String::new();
+        walk(&tree, &mut |node| {
+            if let Some(named) = node.get("active_descendant") {
+                active = said(named);
+            }
+        });
+        active
     }
 
     pub fn answer(&self) -> String {

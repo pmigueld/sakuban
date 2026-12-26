@@ -20,6 +20,11 @@ manifest = next(package["manifest_path"] for package in packages if package["nam
 print(next(folder for folder in pathlib.Path(manifest).parents if (folder / "scripts/web-build.sh").is_file()))
 ')}
 
+case " ${flags[*]-} " in
+  *" --dev "* | *" --size "*) ;;
+  *) flags+=(--size) ;;
+esac
+
 "$rune/scripts/web-build.sh" sakuban-web --no-html --out "$out" ${flags[@]+"${flags[@]}"}
 
 python3 -I - "$page" "$out" <<'PY'
@@ -27,8 +32,10 @@ import hashlib, pathlib, re, sys
 
 page, out = map(pathlib.Path, sys.argv[1:])
 
-for name in ("app.d.ts", "app_bg.wasm.d.ts"):
+for name in ("app.d.ts", "app_bg.wasm.d.ts", "assets.json"):
     (out / name).unlink(missing_ok=True)
+for file in out.glob("spell.*.wasm"):
+    file.unlink()
 
 def mark(data):
     return hashlib.sha256(data).hexdigest()[:16]

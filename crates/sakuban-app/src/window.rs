@@ -209,9 +209,11 @@ pub fn run(folder: Option<PathBuf>) {
     if cfg!(target_os = "macos") {
         app = app.keep_running();
     }
+    if !cfg!(debug_assertions) {
+        app = app.args([]);
+    }
     let woken = app.handle();
     saves_before_quitting(app)
-        .args([])
         .chrome(Chrome { full_size_content: false, ..Chrome::DEFAULT })
         .on_placement(on_placement)
         .on_open_files(on_open_files)

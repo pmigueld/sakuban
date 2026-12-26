@@ -24,38 +24,27 @@ impl Kept {
             Some("database") => Self::Database(database.ok_or(UNAVAILABLE)?.clone()),
             Some("directory") => directory(private_files().await?.ok_or(UNAVAILABLE)?),
             Some(_) => return Err(UNAVAILABLE.into()),
-            None => {
-                if let Some(db) = database
-                    && !db.list().await.map_err(|_| UNAVAILABLE)?.is_empty()
-                {
-                    Self::Database(db.clone())
-                } else if let Some(root) = private_files().await? {
-                    directory(root)
-                } else if let Some(db) = database {
-                    Self::Database(db.clone())
-                } else {
-                    Self::Memory(MemoryStorage::default())
-                }
-            }
+            None => match database {
+                Some(database) if !database.list().await.map_err(|error| error.text())?.is_empty() => Self::Database(database.clone()),
+                database => match (private_files().await, database) {
+                    (Ok(Some(root)), _) => directory(root),
+                    (_, Some(database)) => Self::Database(database.clone()),
+                    (_, None) => Self::Memory(MemoryStorage::default()),
+                },
+            },
         };
         Ok(storage)
     }
 
-    pub fn remember_choice(&self) -> Result<(), String> {
+    pub fn remember_choice(&self) {
         let choice = match self {
             Self::Directory(_) => "directory",
             Self::Database(_) => "database",
-            Self::Memory(_) => return Ok(()),
+            Self::Memory(_) => return,
         };
-        match super::page::stored(CHOICE).as_deref() {
-            Some(current) if current == choice => return Ok(()),
-            Some(_) => return Err(UNAVAILABLE.into()),
-            None => super::page::store(CHOICE, choice),
+        if super::page::stored(CHOICE).is_none() {
+            super::page::store(CHOICE, choice);
         }
-        if super::page::stored(CHOICE).as_deref() != Some(choice) {
-            return Err(UNAVAILABLE.into());
-        }
-        Ok(())
     }
 
     pub fn lasts(&self) -> bool {

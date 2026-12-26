@@ -193,44 +193,58 @@ async function checkDocument(tab, where) {
   return tab;
 }
 
+function denyDirectoryOnce() {
+  if (sessionStorage.getItem('retried')) return;
+  sessionStorage.setItem('retried', '1');
+  StorageManager.prototype.getDirectory = async () => { throw new DOMException('blocked', 'SecurityError'); };
+}
+
+function refuseChoice() {
+  const set = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (key, value) {
+    if (key === 'sakuban_browser_store') throw new DOMException('full', 'QuotaExceededError');
+    return set.call(this, key, value);
+  };
+}
+
 const checks = {
-  ...Object.fromEntries(['private storage fails', 'choice cannot be saved'].map((failure) => [
-    `legacy storage keeps drafts when ${failure}`,
+  ...Object.fromEntries([false, true].map((full) => [
+    `a new visitor whose private files are refused${full ? ' and whose choice cannot be saved' : ''} keeps the text when they open again`,
     async ({ context }) => {
-      const tab = await Tab.open(context);
-      await tab.opened();
+      const tab = await Tab.open(context, `(${denyDirectoryOnce})(); if (${full}) (${refuseChoice})();`);
+      assert.equal((await tab.until((message) => message.host, 'first open')).host.open, 'In this browser');
       await tab.write('a.md', 'original');
-      await tab.page.evaluate(() => {
-        localStorage.removeItem('sakuban_browser_store');
-        localStorage.setItem('sakuban_unfinished:legacy', JSON.stringify([{ document: 'browser', path: 'b.md', content: 'draft', baseHash: null }]));
-      });
-      await tab.page.addInitScript((failure) => {
-        if (sessionStorage.getItem('retried')) return;
-        sessionStorage.setItem('retried', '1');
-        if (failure === 'private storage fails') {
-          navigator.storage.getDirectory = async () => { throw new DOMException('temporarily unavailable', 'NotAllowedError'); };
-        } else {
-          const set = Storage.prototype.setItem;
-          Storage.prototype.setItem = function (key, value) {
-            if (key === 'sakuban_browser_store') throw new DOMException('full', 'QuotaExceededError');
-            return set.call(this, key, value);
-          };
-        }
-      }, failure);
-      await tab.load(() => tab.page.reload());
-      assert.ok((await tab.until((m) => m.host, 'storage error')).host.problem);
-      assert.equal(await tab.page.evaluate(() => localStorage.getItem('sakuban_browser_store')), null);
-      assert.ok(await tab.page.evaluate(() => localStorage.getItem('sakuban_unfinished:legacy')));
-      assert.deepEqual(await databaseFiles(tab.page), []);
+      assert.deepEqual(await databaseFiles(tab.page), ['a.md']);
       await tab.load(() => tab.page.reload());
       await tab.opened();
-      const files = await tab.files();
-      assert.equal(files['a.md'].content, 'original');
-      assert.equal(files['b.md'].content, 'draft');
-      assert.equal(await tab.page.evaluate(() => localStorage.getItem('sakuban_unfinished:legacy')), null);
+      assert.equal((await tab.files())['a.md'].content, 'original');
+      assert.deepEqual(await privateFiles(tab.page), []);
       return tab;
     },
   ])),
+
+  async 'a visitor whose recorded private files are refused is told so and loses nothing'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    await tab.write('a.md', 'original');
+    await tab.page.evaluate(() => {
+      localStorage.setItem('sakuban_unfinished:test', JSON.stringify([{ document: 'browser', path: 'b.md', content: 'draft', baseHash: null }]));
+    });
+    await tab.page.addInitScript(denyDirectoryOnce);
+    await tab.load(() => tab.page.reload());
+    const { host } = await tab.until((message) => message.host, 'storage error');
+    assert.match(host.problem, /Cannot open the document/);
+    assert.equal(host.open, null);
+    assert.equal(await tab.page.evaluate(() => localStorage.getItem('sakuban_browser_store')), 'directory');
+    assert.ok(await tab.page.evaluate(() => localStorage.getItem('sakuban_unfinished:test')));
+    assert.deepEqual(await databaseFiles(tab.page), []);
+    await tab.load(() => tab.page.reload());
+    await tab.opened();
+    const files = await tab.files();
+    assert.equal(files['a.md'].content, 'original');
+    assert.equal(files['b.md'].content, 'draft');
+    return tab;
+  },
 
   async 'review reading mode blocks imports'({ context }) {
     const tab = await Tab.open(context);
@@ -255,7 +269,7 @@ const checks = {
     await tab.page.evaluate(() => localStorage.setItem('sakuban_unfinished:test', JSON.stringify([{document:'browser', path:'b.md', content:'draft', baseHash:null}])));
     await tab.page.addInitScript(withoutWriting);
     await tab.load(() => tab.page.reload());
-    assert.ok((await tab.until(m => m.host, 'storage error')).host.problem);
+    assert.ok((await tab.until((message) => message.host, 'storage error')).host.problem);
     assert.ok(await tab.page.evaluate(() => localStorage.getItem('sakuban_unfinished:test')));
     assert.deepEqual(await databaseFiles(tab.page), []);
     return tab;
@@ -471,20 +485,11 @@ const checks = {
     return keepsADocument(context, null, privateFiles);
   },
 
-  async 'a private window keeps a document or reports a failed storage open'({ engine }) {
+  async 'a private window keeps a document while it is open'({ engine }) {
     const browser = await playwright[engine].launch(await settings());
     try {
       const tab = await Tab.open(await browser.newContext());
-      const host = await tab.until((message) => message.host, 'private storage result');
-      if (host.host.problem) {
-        assert.match(host.host.problem, /Cannot open the document in this browser right now/);
-        assert.equal(host.host.open, null);
-        assert.equal(await tab.page.evaluate(() => localStorage.getItem('sakuban_browser_store')), null);
-        assert.ok(await tab.page.evaluate(() => navigator.storage.getDirectory().then(() => false, () => true)));
-      } else {
-        tab.seen.unshift(host);
-        await checkDocument(tab, async () => ['01-intro.md']);
-      }
+      await checkDocument(tab, async () => ['01-intro.md']);
       assert.deepEqual(tab.trouble, []);
       return tab;
     } finally {

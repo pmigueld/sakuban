@@ -16,7 +16,7 @@ use crate::leaving::{save_at_once, saves_before_quitting};
 use crate::links::Links;
 use crate::preferences::Preferences;
 use crate::project::Engines;
-use crate::{APP_ID, args, menu, pictures};
+use crate::{APP_ID, args, menu, pictures, running};
 
 const TITLE: &str = "Sakuban";
 const LAST_WINDOW: &str = "sakuban_window";
@@ -105,6 +105,7 @@ pub fn place_text(place: &WindowPlacement) -> Option<String> {
 
 pub fn place_from(text: &str) -> Option<WindowPlacement> {
     let Place { position, content_position, content_size, scale, maximized } = serde_json::from_str(text).ok()?;
+    let position = if cfg!(target_os = "macos") { content_position } else { position };
     let sound = content_size.0 > 0 && content_size.1 > 0 && scale.is_finite() && scale > 0.0;
     sound.then(|| WindowPlacement { position, content_position, content_size, scale, maximized, ..WindowPlacement::default() })
 }
@@ -181,6 +182,10 @@ pub fn run(folder: Option<PathBuf>) {
     if !rune::single_instance(&instance_id(&home)) {
         return;
     }
+    let claim = running::claim(&home);
+    if cfg!(target_os = "macos") && running::handed_over(&claim, folder.as_deref()) {
+        return;
+    }
     rune::prewarm_gpu();
     let (inbox, screen) = (Inbox::default(), Arc::new(RuneScreen::default()));
     let window = Arc::clone(&screen) as Arc<dyn Window>;
@@ -223,4 +228,5 @@ pub fn run(folder: Option<PathBuf>) {
         .on_ready(move |_| woken.wake())
         .run();
     host.close();
+    drop(claim);
 }

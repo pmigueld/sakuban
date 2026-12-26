@@ -1,5 +1,6 @@
 mod diffs;
 mod incoming;
+mod view;
 
 use sakuban_ui::runs::*;
 use serde_json::{Value, json};

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use rune::{El, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
+use rune_kit::{Placement, Popover};
 use sakuban_core::{INCOMING_BEYOND, IncomingEntry, ProposalDecision, ProposalFile, ProposalKind, SpecWorkspace, chapter_key_of};
 
 use crate::document::EditorPlace;
@@ -13,7 +14,7 @@ use crate::store;
 use crate::theme::Look;
 
 const REVIEW_WIDTH: f32 = 560.0;
-const REVIEW_HEIGHT: f32 = 560.0;
+const REVIEW_HEIGHT: f32 = 440.0;
 
 #[derive(Default)]
 pub struct State {
@@ -186,10 +187,29 @@ pub fn chapter_incoming(state: &AppState, look: &'static Look, path: &str) -> Op
     let waiting = state.incoming_ui.chapters.get(path)?;
     let label = format!("{} queued from a program", store::plural(waiting.len(), "chapter-wide change"));
     let trigger = pill(look, format!("{} chapter-wide", waiting.len())).key(format!("{}-open", popup(path))).label(label.clone());
-    Some(kit::popover(look, state, &popup(path), &label, trigger, kit::Align::Start, |look| {
-        let list = entries(state, look, waiting, true).padding(4.0);
-        col().key("queued-review").w(REVIEW_WIDTH).max_h(REVIEW_HEIGHT).scroll(ScrollSpec { stick_bottom: false }).child(list)
-    }))
+    Some(review_popover(state, look, &popup(path), &label, trigger, |look| entries(state, look, waiting, true).padding(4.0)))
+}
+
+fn review_popover(state: &AppState, look: &'static Look, key: &str, label: &str, trigger: El, list: impl FnOnce(&'static Look) -> El) -> El {
+    let look = look.on_page();
+    let [toggled, closed] = [(); 2].map(|()| key.to_owned());
+    let open = state.popup_open(key);
+    let mut popover = Popover::new(key)
+        .label(label)
+        .trigger(trigger.on_press(move |state: &mut AppState, _: &mut Tx| state.toggle_popup(&toggled)))
+        .open(open)
+        .width(REVIEW_WIDTH)
+        .placement(Placement::BottomStart)
+        .surface_fill(look.color.pop)
+        .shadows(look.shadow.pop.to_vec())
+        .on_close(move |state: &mut AppState| state.close_popup(&closed));
+    if open {
+        popover = popover
+            .child(col().key("queued-review").w_full().shrink().min_h(0.0).max_h(REVIEW_HEIGHT).scroll(ScrollSpec { stick_bottom: false }).child(list(look)));
+    }
+    let mut layer = Vec::new();
+    let trigger = popover.build(&look.kit, &mut layer);
+    layer.into_iter().fold(trigger, |trigger, overlay| trigger.portal(kit::POPUPS, overlay))
 }
 
 pub fn new_chapters(state: &AppState, look: &'static Look, place: EditorPlace) -> Option<El> {

@@ -31,6 +31,10 @@ fn changed() -> String {
 }
 
 fn showing(chapter: &str, entries: Vec<IncomingEntry>) -> Window {
+    showing_in(900.0, chapter, entries)
+}
+
+fn showing_in(height: f32, chapter: &str, entries: Vec<IncomingEntry>) -> Window {
     let fake = Fake::desktop(&[(PATH, chapter)]).with_incoming(IncomingListing { entries, decisions: BTreeMap::new() });
     let (backend, inbox) = (shared(&fake), fake.inbox.clone());
     let mut spec = AppSpec::new(
@@ -51,7 +55,7 @@ fn showing(chapter: &str, entries: Vec<IncomingEntry>) -> Window {
         },
     );
     spec.poll = Some(|state: &mut AppState, now, tx| state.poll(now, tx));
-    let app = App::new(spec).init(move || AppState::new(backend, inbox)).headless_runtime((900.0, 900.0), Env::new(true, 1.0));
+    let app = App::new(spec).init(move || AppState::new(backend, inbox)).headless_runtime((900.0, height), Env::new(true, 1.0));
     let mut window = Window { app, fake };
     window.fake.connect(true);
     window.fake.opens("/ws");
@@ -231,4 +235,14 @@ fn every_open_proposal_can_be_reached_whatever_was_queued() {
         }
         assert!(shown.created().is_empty());
     });
+}
+
+#[test]
+fn the_review_ends_inside_a_low_window_so_that_its_last_button_can_be_reached() {
+    let long = format!("---\ntitle: Intro\n---\n{}", changed().replace("Build", &"Many more words. ".repeat(300)));
+    let mut window = showing_in(360.0, INTRO, vec![entry("q", &long)]);
+    window.click("queued-01-intro.md-open");
+    window.wait(1.0);
+    let [_, top, _, height] = window.place("queued-review");
+    assert!(top + height <= 360.0, "{top} {height}");
 }

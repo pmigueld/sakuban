@@ -52,9 +52,8 @@ pub(crate) fn apply_incoming(state: &mut AppState, listing: IncomingListing) {
 }
 
 pub fn host_answered(state: &mut AppState, tx: &mut Tx, mut reply: HostReply) {
-    let recent = std::mem::take(&mut reply.recent);
-    if !recent.is_empty() {
-        state.host.recent = recent;
+    if let Some(recent) = reply.recent.take() {
+        state.host.recent = Some(recent);
     }
     if reply.open.is_some() && (state.host.open != reply.open || state.host.opening != reply.opening) {
         folder_is_ready(state, tx, reply);

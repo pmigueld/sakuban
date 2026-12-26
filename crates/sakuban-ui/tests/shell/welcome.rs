@@ -20,7 +20,7 @@ fn at_the_door(fake: Fake, reply: HostReply) -> Window {
 
 #[test]
 fn offers_the_folder_chooser_and_the_recent_folders_by_id() {
-    let mut window = at_the_door(Fake::desktop(&[]), HostReply { recent: recent(), ..HostReply::default() });
+    let mut window = at_the_door(Fake::desktop(&[]), HostReply { recent: Some(recent()), ..HostReply::default() });
     assert_eq!(window.app.state.phase, Phase::Welcome);
     assert!(window.said("Open a project folder. Its specification is the markdown in its spec/ folder"));
     assert!(!window.shows("start-document") && !window.shows("import-files") && !window.shows("top-bar"));

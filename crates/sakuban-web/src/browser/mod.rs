@@ -351,7 +351,7 @@ impl Worker {
             Some(folder) => {
                 let recent = self.recent();
                 self.page.announce(|reply| {
-                    reply.recent = recent;
+                    reply.recent = Some(recent);
                     reply.notice = Some(texts::ask_again(&folder.handle.name()));
                 });
             }
@@ -461,7 +461,7 @@ impl Worker {
         self.page.announce(|reply| {
             reply.open = Some(open);
             reply.opening = opening;
-            reply.recent = recent;
+            reply.recent = Some(recent);
             reply.notice = texts::together(notice, warning.map(str::to_owned));
         });
         self.page.inbox.push(Inbound::Connected(true));
@@ -474,7 +474,7 @@ impl Worker {
     fn refuse(&self, problem: String) {
         let recent = self.recent();
         self.page.announce(|reply| {
-            reply.recent = recent;
+            reply.recent = Some(recent);
             reply.problem = Some(problem);
         });
     }

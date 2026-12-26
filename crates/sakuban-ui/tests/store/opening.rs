@@ -38,10 +38,23 @@ fn waits_on_the_welcome_page_until_a_folder_is_open() {
     let mut desk = Desk::closed(Fake::desktop(&[]));
     let recent = vec![RecentFolder { id: "/ws".into(), name: "ws".into(), path: "/ws".into() }];
     desk.fake.connect(true);
-    desk.fake.host_says(HostReply { recent: recent.clone(), problem: Some("That folder is gone.".into()), ..HostReply::default() });
+    desk.fake.host_says(HostReply { recent: Some(recent.clone()), problem: Some("That folder is gone.".into()), ..HostReply::default() });
     desk.settle();
     assert_eq!((desk.state.phase.clone(), desk.fake.sent()), (Phase::Welcome, vec![]));
-    assert_eq!((desk.state.host.recent.clone(), desk.state.host.problem.as_deref()), (recent, Some("That folder is gone.")));
+    assert_eq!((desk.state.host.recent(), desk.state.host.problem.as_deref()), (&*recent, Some("That folder is gone.")));
+}
+
+#[test]
+fn the_recent_folders_go_when_the_list_is_cleared() {
+    let mut desk = Desk::closed(Fake::desktop(&[]));
+    let recent = vec![RecentFolder { id: "/ws".into(), name: "ws".into(), path: "/ws".into() }];
+    desk.fake.host_says(HostReply { recent: Some(recent.clone()), ..HostReply::default() });
+    desk.fake.host_says(HostReply { problem: Some("That folder is gone.".into()), ..HostReply::default() });
+    desk.settle();
+    assert_eq!(desk.state.host.recent(), recent);
+    desk.fake.host_says(HostReply { recent: Some(Vec::new()), ..HostReply::default() });
+    desk.settle();
+    assert_eq!(desk.state.host.recent(), []);
 }
 
 #[test]

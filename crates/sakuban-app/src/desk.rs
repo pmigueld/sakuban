@@ -98,7 +98,7 @@ impl Shared {
     }
 
     fn announce(&self, change: impl FnOnce(&mut HostReply)) {
-        let mut reply = HostReply { recent: self.show_what_is_open(), ..HostReply::default() };
+        let mut reply = HostReply { recent: Some(self.show_what_is_open()), ..HostReply::default() };
         change(&mut reply);
         self.inbox.push(Inbound::Host(reply));
     }

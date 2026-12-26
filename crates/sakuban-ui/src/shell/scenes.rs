@@ -72,7 +72,7 @@ mod shown {
         ("welcome", |state| {
             let folder = |name: &str| RecentFolder { id: name.into(), name: name.into(), path: format!("/Users/sample/projects/{name}") };
             state.phase = Phase::Welcome;
-            state.host = HostReply { recent: ["sakuban", "field-notes", "atlas"].map(folder).into(), ..HostReply::default() };
+            state.host = HostReply { recent: Some(["sakuban", "field-notes", "atlas"].map(folder).into()), ..HostReply::default() };
         }),
         ("welcome-problem", |state| {
             state.phase = Phase::Welcome;

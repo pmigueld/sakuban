@@ -18,8 +18,8 @@ fn a_folder_opens_and_answers() {
     let folder = bench.temp.folder("a");
     bench.desk.open(folder.clone());
     let reply = bench.host();
-    assert_eq!((reply.open.as_deref(), reply.opening, reply.problem, reply.notice), (folder.to_str(), Opening(1), None, None));
-    assert_eq!(reply.recent.iter().map(|recent| recent.name.as_str()).collect::<Vec<_>>(), ["a"]);
+    assert_eq!((reply.open.as_deref(), reply.opening, reply.problem.as_deref(), reply.notice.as_deref()), (folder.to_str(), Opening(1), None, None));
+    assert_eq!(reply.recent().iter().map(|recent| recent.name.as_str()).collect::<Vec<_>>(), ["a"]);
     bench.hear("the connection", |message| matches!(message, Inbound::Connected(true)).then_some(()));
     bench.desk.send(Opening(1), Ticket(7), Request::Runs);
     assert_eq!(bench.answer(Ticket(7)), Ok(Reply::Done));
@@ -34,7 +34,7 @@ fn a_specification_folder_opens_its_project_and_says_so() {
     let reply = bench.host();
     assert_eq!(reply.open.as_deref(), spec.parent().unwrap().to_str());
     assert_eq!(reply.notice.as_deref(), Some("Opened project: the folder you chose, spec, is its specification folder."));
-    assert_eq!(reply.recent.len(), 1);
+    assert_eq!(reply.recent().len(), 1);
 }
 
 #[test]
@@ -236,7 +236,7 @@ fn a_recent_folder_is_opened_by_its_id() {
     bench.desk.open_recent("/elsewhere");
     assert_eq!(bench.host().problem.as_deref(), Some("That folder is no longer in the list."));
     bench.desk.clear_recent();
-    assert!(bench.host().recent.is_empty());
+    assert!(bench.host().recent.is_some_and(|recent| recent.is_empty()));
 }
 
 #[test]

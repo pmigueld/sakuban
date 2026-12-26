@@ -71,9 +71,15 @@ pub struct RecentFolder {
 pub struct HostReply {
     pub open: Option<String>,
     pub opening: Opening,
-    pub recent: Vec<RecentFolder>,
+    pub recent: Option<Vec<RecentFolder>>,
     pub problem: Option<String>,
     pub notice: Option<String>,
+}
+
+impl HostReply {
+    pub fn recent(&self) -> &[RecentFolder] {
+        self.recent.as_deref().unwrap_or_default()
+    }
 }
 
 pub const PICTURE_BYTES: usize = 16 * 1024 * 1024;

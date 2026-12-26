@@ -158,7 +158,7 @@ The code carries no comments. A design decision goes in [`docs/adr/`](docs/adr/)
 | `verify/tla/` | TLA+ models of the protocols where programs and requests interleave |
 | `xtask/` | Checks, builds and packages: `cargo xtask` |
 
-The app opens no network port and listens on nothing, so no web page can reach it. It is no boundary against a program running as you, which can run the same commands itself.
+The app opens no network port, so no web page and no other computer can reach it. That is no boundary against a program running as you, which can run the same commands itself.
 
 ## Licence
 

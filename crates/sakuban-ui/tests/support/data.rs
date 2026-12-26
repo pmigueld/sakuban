@@ -50,6 +50,7 @@ pub fn run(id: &str) -> Run {
         usage: RunUsage::default(),
         outcome: None,
         leftovers: None,
+        undone: None,
         verdict: None,
         applied_at: None,
         proposal_decisions: BTreeMap::new(),

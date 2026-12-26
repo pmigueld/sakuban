@@ -505,6 +505,8 @@ pub struct Run {
     pub outcome: Option<RunOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leftovers: Option<Leftovers>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undone: Option<String>,
     pub verdict: Option<RunVerdict>,
     #[serde(default)]
     pub applied_at: Option<String>,

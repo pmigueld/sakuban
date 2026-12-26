@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use sakuban_core::{Run, RunEventKind};
 use serde_json::json;
 
-use super::bench::{Bench, Host, Runs, read_json, shell, wait_until};
+use super::bench::{Bench, Host, Runs, read_json, shell, target, wait, wait_until};
 use crate::files::support::{git, write};
 
 const WAIT_FOR_GO: &str = "touch ../../../log/ready; while [ ! -e ../../../log/go ]; do sleep 0.01; done";
@@ -58,8 +58,13 @@ fn what_the_author_did_after_a_crash_is_kept_before_the_check_is_undone() {
             assert_eq!(bench.git(&["show", &format!("{kept}:{path}")]), text);
         }
         assert_eq!(end.outcome.unwrap().head_commit, Some(result));
+        assert_eq!(runs.now(&id).undone.as_deref(), Some(kept.as_str()));
+        let other = format!("refs/sakuban/undone/{}/of-another-run", id.replace('-', "0"));
+        bench.git(&["update-ref", &other, "HEAD"]);
+        assert!(runs.remove_worktree(&id).unwrap().worktree_removed);
+        assert_eq!(set_aside(&bench).len(), 2);
         runs.delete_run(&id).unwrap();
-        assert_eq!(set_aside(&bench), [kept]);
+        assert_eq!(set_aside(&bench), [other]);
     }
 }
 
@@ -128,7 +133,7 @@ fn nothing_is_undone_when_git_cannot_take_an_edit() {
         if how == "unreadable" {
             sh(&worktree, "chmod 000 src/app.txt");
         }
-        assert_nothing_undone(&bench, &id, &worktree, if how == "filter" { "locked" } else { "src/app.txt" });
+        assert_nothing_undone(&bench, &id, &worktree, if how == "filter" { "external filter" } else { "src/app.txt" });
         sh(&worktree, "chmod 644 src/app.txt");
         assert_eq!(fs::read_to_string(file).unwrap(), text, "{how}");
     }
@@ -254,11 +259,25 @@ fn a_repository_whose_commits_hold_all_of_it_is_kept_by_them() {
         assert_eq!(bench.git(&["show", &format!("{head}:work.txt")]), "by the author");
         let holding = bench.git(&["for-each-ref", "--format=%(refname)", "--contains", &head]);
         assert!(holding.lines().count() >= 2 && holding.lines().all(|name| name.starts_with(&format!("refs/sakuban/undone/{id}/"))), "{holding}");
-        assert_eq!(bench.git(&["ls-tree", "--object-only", &kept_files(&bench, &id), "own"]), head);
+        let kept = runs.now(&id).undone.unwrap();
+        assert_eq!(bench.git(&["ls-tree", "--object-only", &kept, "own"]), head);
+        assert_eq!(git(&worktree, &["show-ref", "--verify", "--hash", &kept]).len(), 40);
+        runs.delete_run(&id).unwrap();
+        assert_eq!(set_aside(&bench), Vec::<String>::new());
     }
 }
 
-fn kept_files(bench: &Bench, id: &str) -> String {
-    let prefix = format!("refs/sakuban/undone/{id}/");
-    set_aside(bench).into_iter().find(|name| name.strip_prefix(&prefix).is_some_and(|rest| !rest.contains('/'))).unwrap()
+#[test]
+fn what_was_kept_goes_with_its_run_and_not_with_the_one_that_continued_it() {
+    let bench = Bench::scripts(json!({ "check": shell("echo x > junk.txt") }));
+    let runs = bench.engine();
+    let first = runs.settled(&runs.many(&[target("claude", Some("haiku"))]).remove(0).id);
+    bench.edit("spec/01-intro.md", "Build a feature.", "Build a feature that also logs.");
+    let next = runs.settled(&wait("the run to be let go", || runs.continue_run(&first.id).ok()).id);
+    let kept = [first.undone.unwrap(), next.undone.unwrap()];
+    assert!(kept[0].contains(&first.id) && kept[1].contains(&next.id));
+    wait("the run to be let go", || runs.delete_run(&first.id).ok());
+    assert_eq!(set_aside(&bench), kept[1..]);
+    runs.delete_run(&next.id).unwrap();
+    assert_eq!(set_aside(&bench), Vec::<String>::new());
 }

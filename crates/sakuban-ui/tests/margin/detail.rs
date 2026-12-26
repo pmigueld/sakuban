@@ -130,6 +130,20 @@ fn work_that_was_left_uncommitted_is_shown_with_the_run() {
 }
 
 #[test]
+fn what_was_undone_after_a_check_is_shown_with_its_name_and_goes_with_the_run() {
+    let name = "refs/sakuban/undone/a/0123456789ab";
+    let mut w = showing(Run { undone: Some(name.into()), ..ended("a") });
+    assert!(says(&w, name) && says(&w, "since the check began") && shows(&w, "detail-copy-undone"));
+    press(&mut w, "detail-delete");
+    assert!(asked(&w).contains("kept from its check"), "{}", asked(&w));
+    w.click("question-cancel");
+    edit(&mut w, "a", |run| run.undone = None);
+    assert!(!shows(&w, "detail-undone"));
+    press(&mut w, "detail-delete");
+    assert!(!asked(&w).contains("kept from its check"));
+}
+
+#[test]
 fn the_questions_say_what_goes_with_a_worktree() {
     let mut w = showing(Run { isolation: Some(RunIsolation::Sandbox { sandbox: "sakuban-a".into() }), ..ended("a") });
     press(&mut w, "detail-remove");

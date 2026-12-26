@@ -251,7 +251,8 @@ fn actions(l: L, s: &AppState, r: &Run, busy: bool) -> El {
         );
     }
     let branch = r.branch.as_ref().map(|b| format!(" {b}")).unwrap_or_default();
-    let message = format!("Its worktree with everything in it, its branch{branch} and its record are removed; this cannot be undone.");
+    let kept = if r.undone.is_some() { ", what was kept from its check" } else { "" };
+    let message = format!("Its worktree with everything in it, its branch{branch}{kept} and its record are removed; this cannot be undone.");
     out.child(
         action(l, r, "delete", "Delete", move |s, _, id| {
             let id = id.to_owned();
@@ -280,6 +281,19 @@ fn leftovers(l: L, left: &Leftovers) -> El {
         }
     };
     boxed(l, kit::value(l, said).wrap_anywhere().color(ink))
+}
+
+fn undone(l: L, s: &AppState, name: &str) -> El {
+    let said = "What had changed in the worktree since the check began, by the check or by you, was kept in git until this run is deleted, as";
+    let name = pair().child(kit::value(l, name).font(l.text.code_small).wrap_anywhere().grow(1.).shrink()).child(kit::copy_button(
+        l,
+        s,
+        "detail-copy-undone",
+        "Copy the name",
+        name,
+        Size::Small,
+    ));
+    boxed(l, col().w_full().gap(4.).child(note(l, said)).child(name))
 }
 
 fn capitalised(sentence: &str) -> String {
@@ -385,6 +399,7 @@ pub(super) fn body(l: L, s: &AppState, r: &Arc<Run>) -> El {
         top = top.child(boxed(l, kit::value(l, error).wrap_anywhere().color(c.bad)).key("detail-ending"));
     }
     top = top.children(r.leftovers.as_ref().map(|left| leftovers(l, left).key("detail-leftovers")));
+    top = top.children(r.undone.as_ref().map(|name| undone(l, s, name).key("detail-undone")));
     if r.end_reason == Some(End::UsageLimit) {
         let resets = r.resets_at.as_deref().map(|v| format!("The limit resets {}.", store::format_date_time(Some(v))));
         top = top.child(kit::value(l, resets.unwrap_or_else(|| "The agent did not say when the limit resets.".into())).color(c.ink_2).key("detail-resets"));

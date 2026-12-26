@@ -22,6 +22,7 @@ use super::origin::{Origin, Proof, made_for};
 use super::output::replay_lines;
 use super::processes::{self, Process};
 use super::store::{RunText, ScriptKind, new_run_id};
+use super::undone;
 use super::unsaved::Kept;
 use super::work::{self, Checked, TempDir, Uncommitted};
 use super::{clock, scripts};
@@ -376,6 +377,7 @@ impl RunEngine {
             usage: RunUsage::default(),
             outcome: None,
             leftovers: None,
+            undone: None,
             verdict: None,
             applied_at: None,
             proposal_decisions: Default::default(),
@@ -1078,6 +1080,10 @@ impl RunEngine {
         if held.sharing.len() < 2 {
             self.remove_what_a_run_made(&held)?;
         }
+        if let Some(repo) = &held.repo {
+            let forgotten = with_repo_lock(&repo.common_dir, || undone::forget(&Git::of_the_author(&repo.toplevel), id));
+            forgotten.map_err(|error| failed(format!("The run was not deleted, because what was kept from its check could not be: {error}")))?;
+        }
         let known = held.origin.iter().filter(|_| held.sharing.len() > 1).flat_map(Origin::known).map(str::to_owned).collect::<Vec<_>>();
         let (id, landing) = (held.run.id, held.landing);
         self.link.ask(move |desk| {
@@ -1261,6 +1267,7 @@ fn next_run(parent: &Run, agent: &Detected, continuation: Continuation, note: &s
         usage: RunUsage::default(),
         outcome: None,
         leftovers: None,
+        undone: None,
         verdict: None,
         applied_at: None,
         error: None,

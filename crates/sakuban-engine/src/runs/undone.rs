@@ -30,7 +30,7 @@ pub(crate) struct Undone {
     pub left: Vec<String>,
 }
 
-pub(crate) fn names_for(run: &str) -> String {
+fn names_for(run: &str) -> String {
     format!("refs/sakuban/undone/{run}")
 }
 
@@ -44,6 +44,11 @@ fn listed(paths: &str) -> impl Iterator<Item = &str> {
 
 fn nothing_undone(why: &str) -> ApiError {
     ApiError::Refused(format!("{}, so nothing was undone", why.trim_end_matches('.')))
+}
+
+pub(crate) fn forget(repository: &Git, run: &str) -> Fallible<()> {
+    let names = repository.ok(&["for-each-ref", "--format=delete %(refname)", &names_for(run)])?;
+    if names.is_empty() { Ok(()) } else { repository.feed(&["update-ref", "--stdin"], &format!("{names}\n")).map(drop) }
 }
 
 impl Back<'_> {

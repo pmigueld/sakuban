@@ -196,7 +196,12 @@ fn undo(link: &Link, run: &Run, checked: Checked) -> Fallible<()> {
     if checked == Checked::ByAnEarlierVersion {
         checkout.require_on_the_way(from)?;
     }
-    let undone = checkout.undo(&run.id, from, |_| {});
+    let undone = checkout.undo(&run.id, from, |name| {
+        let name = name.to_owned();
+        if let Err(error) = link.change(&run.id, move |run| run.undone = Some(name)) {
+            link.say_error(&run.id, format!("What was kept before the check was undone could not be noted: {error}"));
+        }
+    });
     let id = run.id.clone();
     link.ask(move |desk| desk.store.note(&id, |origin| origin.stage = Stage::Begun))?;
     let Undone { kept, has_commits, left } = undone?;

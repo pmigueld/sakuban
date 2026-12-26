@@ -1,21 +1,27 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sakuban_core::{ApiError, Run, RunEndReason, RunEvent, RunEventKind, RunStatus, RunUsage, RunsAvailability, RunsBlocker, ScriptResult, ServerEvent};
+use sakuban_core::{
+    ApiError, Run, RunEndReason, RunEvent, RunEventKind, RunIsolation, RunOutcome, RunStatus, RunUsage, RunsAvailability, RunsBlocker, ScriptResult,
+    ServerEvent,
+};
 
+use super::checkout::{folder_in, repository_of};
 use super::follow::{self, Order};
 use super::lifecycle::{Begin, Effect, Ending, Event, Lifecycle, StopReason, Unstarted};
 use super::lock::{self, LockFile};
+use super::origin::{Origin, Stage};
 use super::processes::{self, Ask, Process};
 use super::scripts::{self, ScriptHandle};
 use super::store::{ProcInfo, RunStore, ScriptKind};
-use super::{clock, command};
+use super::{clock, command, work};
 use crate::context::Context;
+use crate::git::RepoPaths;
 use crate::parsers::ParsedEvent;
 use crate::places::Places;
 use crate::{Fallible, failed};
@@ -31,6 +37,23 @@ pub(crate) enum Flight {
     Launching,
     Command,
     Collecting,
+    Continuing,
+    Removing,
+    Deleting,
+}
+
+const HOLDS: [Flight; 4] = [Flight::Continuing, Flight::Removing, Flight::Deleting, Flight::Collecting];
+
+impl Flight {
+    const fn why_not(self) -> &'static str {
+        match self {
+            Self::Continuing => "This run is already being continued or resumed.",
+            Self::Removing => "The run’s worktree is being removed. Wait for that to finish.",
+            Self::Deleting => "This run is being deleted. Wait for that to finish.",
+            Self::Collecting => "The run’s work is being brought out. Wait for that to finish.",
+            Self::Recovering | Self::Making | Self::Launching | Self::Command => "The run is still in progress.",
+        }
+    }
 }
 
 type Task = Box<dyn FnOnce(&mut Desk) + Send>;
@@ -199,7 +222,6 @@ pub(crate) struct Desk {
     lives: HashMap<String, Life>,
     agents: HashMap<String, Agent>,
     in_flight: HashMap<(Flight, String), Vec<Sender<()>>>,
-    pub continuing: HashSet<String>,
     stragglers: Vec<Straggler>,
     pub prefix: String,
 }
@@ -215,7 +237,6 @@ pub(crate) fn open(shared: Shared) -> Fallible<Link> {
         lives: HashMap::new(),
         agents: HashMap::new(),
         in_flight: HashMap::new(),
-        continuing: HashSet::new(),
         stragglers: Vec::new(),
         prefix: String::new(),
         link: link.clone(),
@@ -337,6 +358,17 @@ impl Desk {
         Landing { link: self.link.clone(), flight, id: Some(id.to_owned()) }
     }
 
+    pub fn reserve(&mut self, flight: Flight, id: &str) -> Fallible<Landing> {
+        if !self.is_open() {
+            return Err(ApiError::Refused("Sakuban is closing this workspace.".into()));
+        }
+        let holds = |other: &String| HOLDS.into_iter().find(|hold| self.is_under_way(*hold, other) && !(*hold == Flight::Collecting && self.has_life(other)));
+        match self.store.sharing(id).iter().find_map(holds) {
+            Some(hold) => Err(ApiError::Refused(hold.why_not().into())),
+            None => Ok(self.take_off(flight, id)),
+        }
+    }
+
     pub fn land(&mut self, mut landing: Landing) {
         if let Some(id) = landing.id.take() {
             self.in_flight.remove(&(landing.flight, id));
@@ -362,9 +394,40 @@ impl Desk {
         run.is_active() || self.has_life(&run.id)
     }
 
-    pub fn workdir(&self, run: &Run) -> Option<PathBuf> {
-        let dir = Path::new(run.worktree_path.as_ref().filter(|_| !run.worktree_removed)?).join(&self.prefix);
-        dir.exists().then_some(dir)
+    fn workdir(&self, id: &str) -> Fallible<PathBuf> {
+        let worktree = self.store.get(id).and_then(work::worktree_at).ok_or_else(|| failed("the run's worktree is missing"))?;
+        folder_in(worktree, &self.prefix)
+    }
+
+    pub fn work_in(&mut self, repo: &RepoPaths) {
+        self.prefix.clone_from(&repo.prefix);
+        self.store.work_in(repository_of(repo));
+    }
+
+    pub fn settle_place(&mut self, id: &str, place: Option<RunIsolation>) -> Fallible<()> {
+        self.store.note(id, |origin| origin.place.clone_from(&place))?;
+        if let Some(run) = self.store.get_mut(id) {
+            run.isolation = place;
+        }
+        Ok(())
+    }
+
+    pub fn saw_tip(&mut self, id: &str, tip: &str) {
+        for other in self.store.sharing(id) {
+            if let Err(error) = self.store.note(&other, |origin| origin.tip = Some(tip.to_owned())) {
+                complain(&other, "the last commit of its branch could not be noted", &error);
+            }
+        }
+    }
+
+    pub fn settle_outcome(&mut self, id: &str, outcome: Option<RunOutcome>) {
+        let result = outcome.as_ref().and_then(|outcome| outcome.head_commit.clone());
+        if let Err(error) = self.store.note(id, |origin| origin.result = result) {
+            complain(id, "the commit it ended with could not be noted", &error);
+        }
+        if let Some(run) = self.store.get_mut(id) {
+            run.outcome = outcome;
+        }
     }
 
     pub fn announce(&self, event: ServerEvent) {
@@ -575,15 +638,25 @@ impl Desk {
             ScriptKind::Setup => scripts.setup.clone(),
             ScriptKind::Check => scripts.check.clone(),
         };
-        let cwd = self.store.get(id).and_then(|run| self.workdir(run));
-        let (Some(config), Some(cwd), Ok(paths)) = (config, cwd, self.store.paths(id)) else {
-            let error = format!("The {} command could not run: the run's worktree is missing", kind.as_str());
+        let ready = config.ok_or_else(|| failed("it is no longer set")).and_then(|config| Ok((config, self.workdir(id)?, self.store.paths(id)?)));
+        let (config, cwd, paths) = match ready {
+            Ok(ready) => ready,
+            Err(why) => {
+                let error = format!("The {} command could not run: {why}", kind.as_str());
+                return self.link.tell(id, Event::ScriptDone { passed: false, error: Some(error) });
+            }
+        };
+        if kind == ScriptKind::Check
+            && let Err(error) = self.store.note(id, begin_checking)
+        {
+            let error = format!("The check was not run: what it starts from could not be noted: {error}");
+            self.status(id, error.clone(), true);
             self.link.tell(id, Event::ScriptDone { passed: false, error: Some(error) });
             return;
-        };
+        }
         let landing = self.take_off(Flight::Command, id);
-        let told = format!("{}: {}", kind.label(), config.command.join(" "));
         let handle = command::start(&self.link, id, kind, config, cwd, paths.log(kind).to_path_buf(), landing);
+        let told = format!("{}: {}", kind.label(), handle.started.command.join(" "));
         self.record_script(id, kind, handle.started.clone());
         self.status(id, told, false);
         if let Some(life) = self.lives.get_mut(id) {
@@ -621,6 +694,12 @@ impl Desk {
         self.forget_agent(id);
         self.lives.remove(id);
         self.pump();
+    }
+}
+
+fn begin_checking(origin: &mut Origin) {
+    if let Some(from) = origin.result.clone() {
+        origin.stage = Stage::Checking { from };
     }
 }
 

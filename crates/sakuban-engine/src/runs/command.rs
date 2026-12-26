@@ -6,7 +6,8 @@ use super::desk::{Landing, Link, complain};
 use super::lifecycle::Event;
 use super::scripts::{ScriptHandle, ScriptOptions, start_script};
 use super::store::{ScriptKind, ScriptProcInfo};
-use super::{clock, processes, work};
+use super::work::{self, Checked};
+use super::{clock, processes};
 use crate::agents::agent_env;
 use crate::context::ScriptConfig;
 
@@ -48,7 +49,7 @@ pub fn start(link: &Link, id: &str, kind: ScriptKind, config: ScriptConfig, cwd:
         if kind == ScriptKind::Check
             && let Ok(Some(run)) = link.run(&id)
         {
-            result = work::undo_check(&link, &run, result);
+            result = work::with_what_is_left(result, work::undo_check(&link, &run, Checked::AsNoted));
         }
         let told = describe_script(kind.label(), &result);
         let passed = result.passed;

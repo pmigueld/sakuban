@@ -1,4 +1,5 @@
 pub mod branches;
+mod checkout;
 pub mod clock;
 mod command;
 pub mod continuation;
@@ -9,6 +10,7 @@ pub mod engine;
 mod follow;
 pub mod lifecycle;
 pub mod lock;
+pub mod origin;
 pub mod output;
 pub mod processes;
 pub mod scripts;

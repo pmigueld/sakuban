@@ -10,22 +10,22 @@ use sakuban_core::{
 };
 
 use super::branches::{branch_name_for, branch_namespace};
+use super::checkout::{Checkout, repository_of};
 use super::continuation::{ContinuationInput, ResumeInput, build_continuation_note, build_resume_note, unfinished_reason_of};
-use super::desk::{self, Cancelling, Flight, Link, Ownership, Shared, on_a_thread, turn};
+use super::desk::{self, Cancelling, Flight, Landing, Link, Ownership, Shared, on_a_thread, turn};
 use super::diffs::{DIFF_FLAGS, DiffBundle, diff_files, diff_with_patch, resolve_commit, validate_repo_path};
 use super::follow::{self, Recovered, Try, mode_of, reason_name, status_name};
 use super::lifecycle::{Begin, Event, Unstarted};
 use super::lock::{self, Claim};
+use super::origin::{Origin, Proof, made_for};
 use super::output::replay_lines;
 use super::processes::{self, Process};
 use super::store::{RunText, ScriptKind, new_run_id};
-use super::work::{self, TempDir, Uncommitted};
+use super::work::{self, Checked, TempDir, Uncommitted};
 use super::{clock, scripts};
 use crate::agents::{Detected, get_agent, validate_effort, validate_model};
 use crate::context::Context;
-use crate::git::{
-    GitOptions, RepoInfo, RepoPaths, git, git_is_missing, git_ok, git_retry, read_blobs, repo_info, repository_paths, spec_repo_path, with_repo_lock,
-};
+use crate::git::{GitOptions, RepoInfo, RepoPaths, git, git_is_missing, git_ok, read_blobs, repo_info, repository_paths, spec_repo_path, with_repo_lock};
 use crate::parsers::create_parser;
 use crate::places::{Places, RealPlaces, place_name};
 use crate::watch::Asking;
@@ -148,18 +148,6 @@ fn place_for(ctx: &Context, id: &str, mode: IsolationMode) -> Fallible<Option<Ru
     })
 }
 
-struct Continuing<'a> {
-    link: &'a Link,
-    id: String,
-}
-
-impl Drop for Continuing<'_> {
-    fn drop(&mut self) {
-        let id = std::mem::take(&mut self.id);
-        let _ = self.link.look(move |desk| desk.continuing.remove(&id));
-    }
-}
-
 impl RunEngine {
     pub fn open(ctx: Context, options: RunOptions) -> Fallible<Self> {
         ctx.ensure_data_dir()?;
@@ -245,8 +233,8 @@ impl RunEngine {
             return refused(reason);
         }
         let Some(repo) = repo else { return refused("The repository is missing.") };
-        let prefix = repo.paths.prefix.clone();
-        self.link.look(move |desk| desk.prefix = prefix)?;
+        let paths = repo.paths.clone();
+        self.link.look(move |desk| desk.work_in(&paths))?;
         Ok(repo)
     }
 
@@ -374,10 +362,11 @@ impl RunEngine {
         };
         let setup = ctx.scripts.setup.is_some() && isolation == IsolationMode::Off;
         let (kept, text) = (run.clone(), context.text.clone());
+        let origin = Origin::new(&run, &id, Proof::Marker, &repository_of(&repo.paths)).ok_or_else(|| failed("The run has no branch or folder of its own."))?;
         let ended = self.link.ask(move |desk| {
             let id = kept.id.clone();
             desk.store.write_text(&id, RunText::Context, &text)?;
-            desk.store.add(kept)?;
+            desk.store.add(kept, origin)?;
             desk.publish(&id);
             Ok(desk.begin(&id, Begin::Preparing, setup))
         })?;
@@ -403,8 +392,7 @@ impl RunEngine {
         if scripts.setup.is_some() || scripts.check.is_some() {
             self.link.say(id, "The workspace’s setup and check commands are not run for an isolated run: they would run its code on your machine");
         }
-        let planned = place.clone();
-        self.link.change(id, move |run| run.isolation = Some(planned))?;
+        settle_place(&self.link, id, Some(place.clone()))?;
         let (link, repo, id, program) = (self.link.clone(), repo.paths.clone(), id.to_owned(), program.to_owned());
         let run = id.clone();
         let landing = self.link.look(move |desk| desk.take_off(Flight::Making, &run))?;
@@ -450,9 +438,6 @@ impl RunEngine {
             if desk.store.all().any(holds) {
                 return refused("This run was continued, and the continuation holds its place; bring its work out instead.");
             }
-            if desk.continuing.contains(&run.id) {
-                return refused("This run is already being continued or resumed.");
-            }
             Ok(isolation)
         })?;
         if !self.link.shared.places.exists(self.ctx(), &place) {
@@ -460,17 +445,14 @@ impl RunEngine {
         }
         let run_id = id.to_owned();
         let (run, landing) = self.link.ask(move |desk| {
-            if desk.is_under_way(Flight::Collecting, &run_id) {
-                return refused("This run’s work is already being brought out.");
-            }
             let run = desk.store.require(&run_id)?.clone();
-            Ok((run, desk.take_off(Flight::Collecting, &run_id)))
+            Ok((run, desk.reserve(Flight::Collecting, &run_id)?))
         })?;
         self.collect_again(&run, &place, landing)?;
         self.require(id)
     }
 
-    fn collect_again(&self, run: &Run, place: &RunIsolation, landing: desk::Landing) -> Fallible<()> {
+    fn collect_again(&self, run: &Run, place: &RunIsolation, landing: Landing) -> Fallible<()> {
         let id = run.id.clone();
         if let Some(why) = follow::bring_out_work(&self.link, run, place, Try::Again) {
             let message = format!("{why}. It is kept there; bringing it out again may work.");
@@ -508,7 +490,7 @@ impl RunEngine {
         if !runs.is_empty()
             && let Ok(Some(repo)) = repository_paths(&self.ctx().root)
         {
-            let _ = self.link.look(move |desk| desk.prefix = repo.prefix);
+            let _ = self.link.look(move |desk| desk.work_in(&repo));
         }
         for run in runs {
             let id = run.id.clone();
@@ -521,11 +503,15 @@ impl RunEngine {
 
     fn recover_run(&self, run: Run) -> Fallible<()> {
         self.settle_scripts(&run)?;
-        if !run.is_active() {
-            return Ok(());
-        }
         let id = run.id.clone();
         let proc = self.link.look(move |desk| desk.store.read_proc(&id))?;
+        if !run.is_active() {
+            return match proc {
+                Some(proc) if processes::alive(proc.pid, proc.start_time.as_deref()) => self.follow_again(&run.id, Some(proc)),
+                Some(_) => self.link.ask(move |desk| desk.store.remove_proc(&run.id)),
+                None => Ok(()),
+            };
+        }
         if run.status == RunStatus::Queued && proc.is_none() {
             return follow::record_unstarted(&self.link, &run.id, &Unstarted::interrupted(NEVER_BEGUN));
         }
@@ -535,9 +521,10 @@ impl RunEngine {
     fn follow_again(&self, id: &str, proc: Option<super::store::ProcInfo>) -> Fallible<()> {
         let (run_id, spawned_at) = (id.to_owned(), proc.as_ref().map(|proc| proc.spawned_at.clone()));
         let (run, paths) = self.link.ask(move |desk| {
-            if let Some(run) = desk.store.get_mut(&run_id).filter(|run| run.status == RunStatus::Queued) {
+            if let Some(run) = desk.store.get_mut(&run_id).filter(|run| run.status != RunStatus::Running) {
                 run.status = RunStatus::Running;
                 run.started_at = run.started_at.take().or(spawned_at);
+                (run.end_reason, run.error, run.finished_at) = (None, None, None);
                 desk.keep(&run_id)?;
             }
             Ok((desk.store.require(&run_id)?.clone(), desk.store.paths(&run_id)?))
@@ -570,19 +557,23 @@ impl RunEngine {
 
     fn settle_scripts(&self, run: &Run) -> Fallible<()> {
         let id = run.id.clone();
-        if let Some(proc) = self.link.look(move |desk| desk.store.read_script_proc(&id))? {
+        let (proc, is_earlier) = self.link.look(move |desk| (desk.store.read_script_proc(&id), desk.store.is_earlier(&id)))?;
+        let mut checked = Checked::AsNoted;
+        if let Some(proc) = proc {
             self.stop_left_behind(proc.pid, proc.start_time.as_deref());
+            if is_earlier && proc.kind == ScriptKind::Check {
+                checked = Checked::ByAnEarlierVersion;
+            }
             let id = run.id.clone();
             self.link.ask(move |desk| desk.store.remove_script_proc(&id))?;
         }
+        let mut left = work::undo_check(&self.link, run, checked);
         for (kind, script) in [(ScriptKind::Setup, &run.setup), (ScriptKind::Check, &run.check)] {
             let Some(script) = script.as_ref().filter(|script| script.finished_at.is_none()) else { continue };
             let error = scripts::shutdown_error();
-            let mut result = sakuban_core::ScriptResult { finished_at: Some(clock::now()), passed: false, error: Some(error), ..script.clone() };
-            if kind == ScriptKind::Check {
-                result = work::undo_check(&self.link, run, result);
-            }
-            let id = run.id.clone();
+            let result = sakuban_core::ScriptResult { finished_at: Some(clock::now()), passed: false, error: Some(error), ..script.clone() };
+            let left = if kind == ScriptKind::Check { left.take() } else { None };
+            let (id, result) = (run.id.clone(), work::with_what_is_left(result, left));
             self.link.look(move |desk| desk.record_script(&id, kind, result))?;
         }
         Ok(())
@@ -618,31 +609,32 @@ impl RunEngine {
     fn next_from(&self, id: &str, next: Next) -> Fallible<Run> {
         let repo = self.require_repo()?;
         let run_id = id.to_owned();
-        self.link.ask(move |desk| {
-            desk.store.require(&run_id)?;
-            if desk.continuing.insert(run_id) { Ok(()) } else { refused("This run is already being continued.") }
-        })?;
-        let _continuing = Continuing { link: &self.link, id: id.to_owned() };
-        let run_id = id.to_owned();
-        let (parent, in_use, child) = self.link.ask(move |desk| {
-            let parent = desk.store.require(&run_id)?.clone();
-            let child = desk.store.all().find(|run| run.parent_run_id.as_ref() == Some(&run_id)).map(|run| run.id.clone());
-            Ok((parent.clone(), desk.in_use(&parent), child))
+        let (from, landing) = self.link.ask(move |desk| {
+            let run = desk.store.require(&run_id)?.clone();
+            let child = desk.store.all().find(|other| other.parent_run_id.as_ref() == Some(&run_id)).map(|run| run.id.clone());
+            let landing = desk.reserve(Flight::Continuing, &run_id)?;
+            Ok((Parent { in_use: desk.in_use(&run), child, origin: desk.store.origin(&run_id), run }, landing))
         })?;
         match next {
-            Next::Continue => self.continue_from(&repo, &parent, in_use, child),
-            Next::Resume => self.resume_from(&repo, &parent, in_use, child),
+            Next::Continue => self.continue_from(&repo, &from, landing),
+            Next::Resume => self.resume_from(&repo, &from, landing),
         }
     }
 
-    fn continue_from(&self, repo: &RepoInfo, parent: &Run, in_use: bool, child: Option<String>) -> Fallible<Run> {
+    fn require_own_worktree(&self, repo: &RepoInfo, parent: &Parent, next: Next) -> Fallible<()> {
+        let Some(origin) = &parent.origin else { return refused(format!("It is not known where this run worked, so it cannot be {}.", next.done())) };
+        Checkout::of(origin, Some(&repo.paths)).on_branch(|_| Ok(())).map_err(|error| because(&format!("The run cannot be {}", next.done()), error))
+    }
+
+    fn continue_from(&self, repo: &RepoInfo, from: &Parent, landing: Landing) -> Fallible<Run> {
+        let parent = &from.run;
         if parent.is_active() {
             return refused("This run is still in progress. Let it finish, or cancel it, before continuing it.");
         }
-        if in_use {
+        if from.in_use {
             return refused("This run’s check is still running in its worktree. Let it finish, or stop it, first.");
         }
-        if let Some(child) = child {
+        if let Some(child) = &from.child {
             return refused(format!("This run was already continued by run {child}. Continue that one instead."));
         }
         if work::worktree_at(parent).is_none() {
@@ -652,6 +644,7 @@ impl RunEngine {
             return refused("This run’s agent never started, so there is no session to continue. Start a new run instead.");
         }
         let agent = self.resumable(parent, Next::Continue)?;
+        self.require_own_worktree(repo, from, Next::Continue)?;
         let compiled = self.recompiled(repo, parent)?;
         let drift = context_drift(&parent.context_parts, &compiled.context.parts).filter(|_| compiled.context.revision != parent.revision);
         let Some(drift) = drift else {
@@ -673,14 +666,15 @@ impl RunEngine {
         run.covered_refs = compiled.context.covered_refs;
         run.revision = compiled.context.revision;
         run.context_parts = compiled.context.parts;
-        self.start_next(run, note, compiled.context.text, said)
+        self.start_next(run, from, landing, note, compiled.context.text, said)
     }
 
-    fn resume_from(&self, repo: &RepoInfo, parent: &Run, in_use: bool, child: Option<String>) -> Fallible<Run> {
+    fn resume_from(&self, repo: &RepoInfo, from: &Parent, landing: Landing) -> Fallible<Run> {
+        let parent = &from.run;
         if parent.is_active() {
             return refused("This run is still in progress.");
         }
-        if in_use {
+        if from.in_use {
             return refused("This run’s check is still running in its worktree. Let it finish, or stop it, first.");
         }
         let Some(unfinished) = unfinished_reason_of(parent) else {
@@ -689,13 +683,14 @@ impl RunEngine {
         if never_started(parent) {
             return refused("This run’s agent never started, so there is no session to resume. Start a new run instead.");
         }
-        if let Some(child) = child {
+        if let Some(child) = &from.child {
             return refused(format!("This run was already continued by run {child}. Resume or continue that one instead."));
         }
         if work::worktree_at(parent).is_none() {
             return refused("This run’s worktree has been removed, so there is nothing to resume.");
         }
         let agent = self.resumable(parent, Next::Resume)?;
+        self.require_own_worktree(repo, from, Next::Resume)?;
         let compiled = self.recompiled(repo, parent)?.context;
         if compiled.revision != parent.revision && context_drift(&parent.context_parts, &compiled.parts).is_some() {
             return refused("The specification has changed since this run started. Continue it instead, so the agent is given the change.");
@@ -710,7 +705,8 @@ impl RunEngine {
         let id = parent.id.clone();
         let before = self.link.look(move |desk| desk.store.compiled_context(&id))?;
         let run = next_run(parent, &agent, Continuation::Resume, &note)?;
-        self.start_next(run, note, before.unwrap_or(compiled.text), format!("Resuming run {}, which did not finish: {unfinished}", parent.id))
+        let said = format!("Resuming run {}, which did not finish: {unfinished}", parent.id);
+        self.start_next(run, from, landing, note, before.unwrap_or(compiled.text), said)
     }
 
     fn resumable(&self, parent: &Run, next: Next) -> Fallible<Detected> {
@@ -768,12 +764,14 @@ impl RunEngine {
         }
     }
 
-    fn start_next(&self, run: Run, note: String, compiled: String, said: String) -> Fallible<Run> {
+    fn start_next(&self, run: Run, from: &Parent, landing: Landing, note: String, compiled: String, said: String) -> Fallible<Run> {
+        let origin = from.origin.clone().ok_or_else(|| failed("It is not known where the run worked."))?.continued_by(&run);
         self.link.ask(move |desk| {
             let id = run.id.clone();
             desk.store.write_text(&id, RunText::Context, &note)?;
             desk.store.write_text(&id, RunText::Compiled, &compiled)?;
-            desk.store.add(run)?;
+            desk.store.add(run, origin)?;
+            desk.land(landing);
             desk.status(&id, said, false);
             desk.publish(&id);
             drop(desk.begin(&id, Begin::Waiting, false));
@@ -882,116 +880,149 @@ impl RunEngine {
         self.require(id)
     }
 
-    fn require_at_rest(&self, id: &str, active: &'static str, checking: &'static str) -> Fallible<Run> {
+    fn reserve_at_rest(&self, flight: Flight, id: &str, active: &'static str, checking: &'static str) -> Fallible<Held> {
         self.require_owner()?;
-        let id = id.to_owned();
-        self.link.ask(move |desk| {
-            let run = desk.store.require(&id)?;
+        let repo = repository_paths(&self.ctx().root)?;
+        let (id, paths) = (id.to_owned(), repo.clone());
+        let (run, sharing, origin, landing) = self.link.ask(move |desk| {
+            if let Some(repo) = &paths {
+                desk.work_in(repo);
+            }
+            let run = desk.store.require(&id)?.clone();
             if run.is_active() {
                 return refused(active);
             }
-            if desk.in_use(run) {
+            if desk.has_life(&id) {
                 return refused(checking);
             }
-            if desk.is_under_way(Flight::Collecting, &id) {
-                return refused("The run’s work is being brought out. Wait for that to finish.");
+            let sharing = desk.store.sharing(&id);
+            if flight == Flight::Removing && sharing.iter().any(|other| desk.store.get(other).is_some_and(|run| desk.in_use(run))) {
+                return refused("A continuation of this run is still using the worktree.");
             }
-            Ok(run.clone())
+            let landing = desk.reserve(flight, &id)?;
+            Ok((run, sharing, desk.store.origin(&id), landing))
+        })?;
+        Ok(Held { run, sharing, origin, repo, landing })
+    }
+
+    fn remove_place(&self, held: &Held, isolation: &RunIsolation) -> Fallible<()> {
+        self.link.shared.places.remove(self.ctx(), isolation)?;
+        let sharing = held.sharing.clone();
+        self.link.ask(move |desk| {
+            for id in sharing {
+                desk.settle_place(&id, None)?;
+                desk.keep(&id)?;
+            }
+            Ok(())
         })
     }
 
-    pub fn remove_worktree(&self, id: &str) -> Fallible<Run> {
-        let run =
-            self.require_at_rest(id, "The run is still in progress. Cancel it first.", "The run’s check is still running in the worktree. Stop it first.")?;
-        let places = &self.link.shared.places;
-        let Some(path) = run.worktree_path.clone().filter(|_| !run.worktree_removed) else {
-            if let Some(isolation) = &run.isolation {
-                places.remove(self.ctx(), isolation)?;
-                self.link.change(id, |run| run.isolation = None)?;
-            }
-            return self.require(id);
+    fn is_all_gone(&self, held: &Held) -> Fallible<bool> {
+        let has_folder = held.run.worktree_path.as_ref().is_some_and(|path| Path::new(path).symlink_metadata().is_ok());
+        let has_place = held.run.isolation.as_ref().is_some_and(|isolation| self.link.shared.places.exists(self.ctx(), isolation));
+        let has_branch = match (&held.repo, &held.run.branch) {
+            (Some(repo), Some(branch)) => resolve_commit(&repo.toplevel, &format!("refs/heads/{branch}"))?.is_some(),
+            _ => false,
         };
-        let shared_path = path.clone();
-        let sharing = self.link.ask(move |desk| {
-            let sharing = desk.store.all().filter(|run| run.worktree_path.as_ref() == Some(&shared_path)).collect::<Vec<_>>();
-            if sharing.iter().any(|run| desk.in_use(run)) {
-                return refused("A continuation of this run is still using the worktree.");
-            }
-            Ok(sharing.into_iter().map(|run| run.id.clone()).collect::<Vec<_>>())
+        Ok(!has_folder && !has_place && !has_branch)
+    }
+
+    fn by_hand<T>(&self, held: &Held) -> Fallible<T> {
+        let maker = made_for(&held.run).to_owned();
+        let known = self.link.look({
+            let maker = maker.clone();
+            move |desk| desk.store.get(&maker).is_some()
         })?;
-        if let Some(isolation) = &run.isolation {
-            places.remove(self.ctx(), isolation)?;
-            let sharing = sharing.clone();
-            self.link.look(move |desk| {
-                for id in sharing {
-                    if let Some(run) = desk.store.get_mut(&id) {
-                        run.isolation = None;
-                    }
+        let unknown = "This run was recorded by an earlier version of Sakuban, which did not note whose worktree it works in";
+        if known {
+            return refused(format!("{unknown}, so nothing was removed. Remove run {maker} instead, which the worktree and branch are named after."));
+        }
+        let folder = held.run.worktree_path.as_ref().map(|path| format!("`git worktree remove --force {}`", quoted(path)));
+        let branch = held.run.branch.as_ref().map(|branch| format!("`git branch -D {branch}`"));
+        let place = held.run.isolation.as_ref().map(|isolation| match isolation {
+            RunIsolation::Container { volume, .. } => format!("`docker volume rm {volume}`"),
+            RunIsolation::Sandbox { sandbox } => format!("`sbx rm {sandbox}`"),
+        });
+        let steps = place.into_iter().chain(folder).chain(branch).collect::<Vec<_>>().join(", then ");
+        refused(format!("{unknown}, so nothing was removed. If you no longer need its work, run {steps} yourself, and delete the run here afterwards."))
+    }
+
+    pub fn remove_worktree(&self, id: &str) -> Fallible<Run> {
+        let held = self.reserve_at_rest(
+            Flight::Removing,
+            id,
+            "The run is still in progress. Cancel it first.",
+            "The run’s check is still running in the worktree. Stop it first.",
+        )?;
+        if !held.run.worktree_removed || held.run.isolation.is_some() {
+            self.remove_what_it_works_in(&held)?;
+        }
+        let (id, sharing, landing) = (id.to_owned(), held.sharing, held.landing);
+        self.link.ask(move |desk| {
+            for other in sharing {
+                if let Some(run) = desk.store.get_mut(&other).filter(|run| run.worktree_path.is_some()) {
+                    run.worktree_removed = true;
                 }
-            })?;
+                desk.keep(&other)?;
+            }
+            desk.land(landing);
+            desk.store.require(&id).cloned()
+        })
+    }
+
+    fn remove_what_it_works_in(&self, held: &Held) -> Fallible<()> {
+        let Some(origin) = held.origin.as_ref().filter(|origin| origin.proof == Proof::Marker) else {
+            let has_folder = held.run.worktree_path.as_ref().is_some_and(|path| Path::new(path).symlink_metadata().is_ok());
+            return if has_folder || held.run.isolation.is_some() { self.by_hand(held) } else { Ok(()) };
+        };
+        let checkout = Checkout::of(origin, held.repo.as_ref());
+        let not_removed = |error| because("The worktree was not removed", error);
+        if !held.run.worktree_removed {
+            checkout.require_worktree_removable().map_err(not_removed)?;
         }
-        work::drop_worktree(repository_paths(&self.ctx().root)?.as_ref(), Path::new(&path))?;
-        for id in &sharing {
-            self.link.change(id, |run| run.worktree_removed = true)?;
+        if let Some(isolation) = &held.run.isolation {
+            self.remove_place(held, isolation)?;
         }
-        self.require(id)
+        if held.run.worktree_removed { Ok(()) } else { checkout.remove_worktree().map_err(not_removed) }
     }
 
     pub fn delete_run(&self, id: &str) -> Fallible<()> {
-        let run = self.require_at_rest(
+        let held = self.reserve_at_rest(
+            Flight::Deleting,
             id,
             "The run is still in progress. Cancel it before deleting it.",
             "The run’s check is still running in the worktree. Stop it before deleting the run.",
         )?;
-        let (own, branch) = (run.id.clone(), run.branch.clone());
-        let is_shared = self.link.look(move |desk| branch.is_some() && desk.store.all().any(|other| other.id != own && other.branch == branch))?;
-        if !is_shared {
-            self.remove_what_a_run_made(&run)?;
+        if held.sharing.len() < 2 {
+            self.remove_what_a_run_made(&held)?;
         }
-        let id = run.id;
+        let (id, landing) = (held.run.id, held.landing);
         self.link.ask(move |desk| {
             desk.store.remove(&id)?;
+            desk.land(landing);
             desk.announce(ServerEvent::RunRemoved { id });
             Ok(())
         })
     }
 
-    fn remove_what_a_run_made(&self, run: &Run) -> Fallible<()> {
-        let mut repo = repository_paths(&self.ctx().root)?;
-        let mut has_git = true;
-        if let (Some(found), Some(branch)) = (&repo, &run.branch) {
-            match work::checked_out_at(found, branch) {
-                Ok(places) => {
-                    let own = run.worktree_path.as_ref().map(|path| work::real(Path::new(path)));
-                    if let Some(elsewhere) = places.iter().find(|path| Some(work::real(path)) != own) {
-                        return refused(format!(
-                            "The branch {branch} is checked out in {}. Switch that checkout to another branch first.",
-                            elsewhere.display()
-                        ));
-                    }
-                }
-                Err(error) if git_is_missing(&error) => {
-                    has_git = false;
-                    repo = None;
-                }
-                Err(error) => return Err(error),
+    fn remove_what_a_run_made(&self, held: &Held) -> Fallible<()> {
+        let Some(origin) = held.origin.as_ref().filter(|origin| origin.proof == Proof::Marker) else {
+            return if self.is_all_gone(held)? { Ok(()) } else { self.by_hand(held) };
+        };
+        let not_deleted = |error| because("The run was not deleted", error);
+        let mut checkout = Checkout::of(origin, held.repo.as_ref());
+        match checkout.require_deletable() {
+            Err(error) if git_is_missing(&error) => {
+                checkout = Checkout::of(origin, None);
+                checkout.require_deletable()
             }
+            checked => checked,
         }
-        if let Some(isolation) = &run.isolation {
-            self.link.shared.places.remove(self.ctx(), isolation)?;
-            if has_git {
-                repo = repository_paths(&self.ctx().root)?;
-            }
+        .map_err(not_deleted)?;
+        if let Some(isolation) = &held.run.isolation {
+            self.remove_place(held, isolation)?;
         }
-        if let Some(path) = run.worktree_path.as_ref().filter(|_| !run.worktree_removed) {
-            work::drop_worktree(repo.as_ref(), Path::new(path))?;
-        }
-        if let (Some(repo), Some(branch)) = (&repo, &run.branch)
-            && resolve_commit(&repo.toplevel, &format!("refs/heads/{branch}"))?.is_some()
-        {
-            with_repo_lock(&repo.common_dir, || git_retry(&repo.toplevel, &["branch", "-D", branch], &GitOptions::default()))?;
-        }
-        Ok(())
+        checkout.remove_worktree().and_then(|()| checkout.delete_branch()).map_err(not_deleted)
     }
 
     pub fn rename_chapter(&self, from: &str, to: &str) -> Fallible<()> {
@@ -1069,6 +1100,33 @@ impl Drop for RunEngine {
     }
 }
 
+struct Parent {
+    run: Run,
+    in_use: bool,
+    child: Option<String>,
+    origin: Option<Origin>,
+}
+
+struct Held {
+    run: Run,
+    sharing: Vec<String>,
+    origin: Option<Origin>,
+    repo: Option<RepoPaths>,
+    landing: Landing,
+}
+
+fn because(what: &str, error: ApiError) -> ApiError {
+    match error {
+        ApiError::Refused(why) => ApiError::Refused(format!("{what}: {why}.")),
+        error => error,
+    }
+}
+
+fn quoted(text: &str) -> String {
+    let plain = |letter: char| letter.is_alphanumeric() || "/._-+=:@%,".contains(letter);
+    if text.chars().all(plain) { text.to_owned() } else { format!("'{}'", text.replace('\'', r"'\''")) }
+}
+
 fn never_started(run: &Run) -> bool {
     run.started_at.is_none() || matches!(run.end_reason, Some(RunEndReason::SetupFailed | RunEndReason::SpawnFailed))
 }
@@ -1123,15 +1181,23 @@ fn not_applied(stderr: &str, branch: Option<&str>) -> String {
     )
 }
 
+fn settle_place(link: &Link, id: &str, place: Option<RunIsolation>) -> Fallible<()> {
+    let id = id.to_owned();
+    link.ask(move |desk| {
+        desk.settle_place(&id, place)?;
+        desk.keep(&id)
+    })
+}
+
 fn make_isolated(link: &Link, repo: &RepoPaths, id: &str, planned: RunIsolation, mode: IsolationMode, program: &str) -> Fallible<()> {
     let run = link.run(id)?.ok_or_else(|| failed("The run’s record is gone."))?;
     let places = &link.shared.places;
     let error = match places.make(link.ctx(), repo, &run, mode, program, &|text| link.say(id, text)) {
-        Ok(made) => return link.change(id, move |run| run.isolation = Some(made)),
+        Ok(made) => return settle_place(link, id, Some(made)),
         Err(error) => error,
     };
     match places.remove(link.ctx(), &planned) {
-        Ok(()) => link.change(id, |run| run.isolation = None)?,
+        Ok(()) => settle_place(link, id, None)?,
         Err(removal) => {
             link.say_error(id, format!("What was made of the run’s {} could not be removed: {removal}. Removing the run tries again.", mode_of(&planned)))
         }

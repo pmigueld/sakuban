@@ -13,6 +13,7 @@ use super::clock;
 use super::processes::{self, Ask};
 use super::store::plain;
 use super::wrapper::outcome;
+use crate::agents::without_credentials;
 use crate::context::ScriptConfig;
 
 const GROUP_POLL: Duration = Duration::from_millis(25);
@@ -171,7 +172,7 @@ impl ScriptHandle {
 
 pub fn start_script(options: ScriptOptions, on_spawn: impl FnOnce(u32) + Send + 'static, on_done: impl FnOnce(ScriptResult) + Send + 'static) -> ScriptHandle {
     let started = ScriptResult {
-        command: options.config.command.clone(),
+        command: without_credentials(&options.config.command),
         started_at: clock::now(),
         finished_at: None,
         exit_code: None,
@@ -266,7 +267,7 @@ pub fn minutes(minutes: f64) -> Duration {
 fn spawn(options: &ScriptOptions, offset: &mut u64) -> Result<Child, String> {
     let told = |error: std::io::Error| plain(&error);
     let mut log = OpenOptions::new().append(true).create(true).open(&options.log_file).map_err(told)?;
-    log.write_all(format!("$ {}\n", options.config.command.join(" ")).as_bytes()).map_err(told)?;
+    log.write_all(format!("$ {}\n", without_credentials(&options.config.command).join(" ")).as_bytes()).map_err(told)?;
     *offset = log.metadata().map_err(told)?.len();
     let (program, args) = options.config.command.split_first().ok_or("there is no command")?;
     let mut command = Command::new(program);

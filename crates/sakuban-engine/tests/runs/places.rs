@@ -114,7 +114,8 @@ impl Places for StandIn {
         Ok(PlaceCollected { head: git(worktree, &["rev-parse", "HEAD"]), committed, warning: None })
     }
 
-    fn exists(&self, _: &Context, _: &RunIsolation) -> bool {
+    fn exists(&self, _: &Context, isolation: &RunIsolation) -> bool {
+        let _ = self.pass("exists", name_of(isolation));
         !self.inside.lock().unwrap().gone
     }
 

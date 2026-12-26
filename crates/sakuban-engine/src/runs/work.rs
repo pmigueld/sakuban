@@ -2,11 +2,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use sakuban_core::{ApiError, Run, RunCommit, RunOutcome, ScriptResult, SpecFile, hash_text};
+use sakuban_core::{Run, RunCommit, RunOutcome, ScriptResult, SpecFile, hash_text};
 
+use super::checkout::Checkout;
 use super::clock;
 use super::desk::Link;
 use super::diffs::{diff_files, resolve_commit};
+use super::origin::{Origin, Stage};
 use super::store::plain;
 use crate::git::{
     GitOptions, RepoInfo, RepoPaths, SAKUBAN_COMMIT_CONFIG, answer, commit_identity_env, git, git_ok, git_ok_with, git_retry, head_tree_and_branch, read_blobs,
@@ -18,7 +20,6 @@ use crate::{Fallible, failed};
 const NOTHING: GitOptions<'static> = GitOptions { input: None, env: &[] };
 const NOT_AN_OPTION: i32 = 129;
 const STATUS: [&str; 4] = ["status", "--porcelain=v1", "-z", "--untracked-files=all"];
-const UNDONE_SHOWN: usize = 5;
 
 pub(crate) struct TempDir(PathBuf);
 
@@ -141,39 +142,34 @@ pub(crate) fn is_clean(worktree: &Path) -> Fallible<bool> {
     Ok(status.success() && status.stdout.is_empty())
 }
 
-pub(crate) fn commit_leftovers(run: &Run, worktree: &Path) -> Fallible<bool> {
-    let repo = repository_paths(worktree)?;
-    if let Some(repo) = &repo {
-        let _ = fs::remove_file(repo.git_dir.join("index.lock"));
-    }
-    if git_ok(worktree, &STATUS)?.is_empty() {
-        return Ok(false);
-    }
-    let key = repo.map_or_else(|| worktree.to_path_buf(), |repo| repo.common_dir);
-    with_repo_lock(&key, || {
+pub(crate) fn commit_leftovers(link: &Link, run: &Run) -> Fallible<bool> {
+    let origin = own(link, run)?;
+    Checkout::of(&origin, repository_paths(&link.ctx().root)?.as_ref()).on_branch(|worktree| {
+        if git_ok(worktree, &STATUS)?.is_empty() {
+            return Ok(false);
+        }
         git_retry(worktree, &["add", "-A"], &NOTHING)?;
         let identity = commit_identity_env(worktree)?;
         let args = [SAKUBAN_COMMIT_CONFIG.as_slice(), &["commit", "--no-verify", "--quiet", "-F", "-"]].concat();
-        git_retry(worktree, &args, &GitOptions { input: Some(&leftovers_message(run)), env: &borrowed(&identity) })
-    })?;
-    Ok(true)
+        git_retry(worktree, &args, &GitOptions { input: Some(&leftovers_message(run)), env: &borrowed(&identity) })?;
+        Ok(true)
+    })
+}
+
+pub(crate) fn own(link: &Link, run: &Run) -> Fallible<Origin> {
+    let id = run.id.clone();
+    link.look(move |desk| desk.store.origin(&id))?.ok_or_else(|| failed("it is not known where this run works"))
 }
 
 pub(crate) fn measure(link: &Link, run: &Run, summary: Option<String>) -> Fallible<Option<RunOutcome>> {
     let Some(base) = &run.base_commit else { return Ok(None) };
     let Some(repo) = repository_paths(&link.ctx().root)? else { return Ok(None) };
     let spec = spec_repo_path(link.ctx(), &repo);
-    let mut head = match worktree_at(run) {
-        Some(worktree) => resolve_commit(worktree, "HEAD^{commit}")?,
-        None => None,
-    };
-    if head.is_none()
-        && let Some(branch) = &run.branch
-    {
-        head = resolve_commit(&repo.toplevel, &format!("refs/heads/{branch}"))?;
-    }
+    let head = tip_of(&repo, run)?;
     let mut outcome = RunOutcome { summary, commits: Vec::new(), files: Vec::new(), spec_files: Vec::new(), added: 0, removed: 0, head_commit: head.clone() };
     let Some(head) = head else { return Ok(Some(outcome)) };
+    let (id, tip) = (run.id.clone(), head.clone());
+    link.look(move |desk| desk.saw_tip(&id, &tip))?;
     if !git(&repo.toplevel, &["merge-base", "--is-ancestor", base, &head], &NOTHING)?.success() {
         link.say_error(&run.id, "The run’s branch no longer starts from its base commit; its diff may include unrelated changes");
     }
@@ -194,57 +190,62 @@ pub(crate) fn measure(link: &Link, run: &Run, summary: Option<String>) -> Fallib
     Ok(Some(outcome))
 }
 
-pub(crate) fn undo_check(link: &Link, run: &Run, result: ScriptResult) -> ScriptResult {
-    let Some(worktree) = worktree_at(run) else { return result };
-    let head = run.outcome.as_ref().and_then(|outcome| outcome.head_commit.as_deref()).unwrap_or("HEAD");
-    let undo = || {
-        let key = repository_paths(worktree)?.map_or_else(|| worktree.to_path_buf(), |repo| repo.common_dir);
-        with_repo_lock(&key, || {
-            git_retry(worktree, &["reset", "--hard", "--quiet", head], &NOTHING)?;
-            git_retry(worktree, &["clean", "-d", "--force", "--force", "--quiet"], &NOTHING)?;
-            git_ok(worktree, &["status", "--porcelain=v1", "--untracked-files=all"])
-        })
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Checked {
+    AsNoted,
+    ByAnEarlierVersion,
+}
+
+fn undo(link: &Link, run: &Run, checked: Checked) -> Fallible<()> {
+    let origin = match own(link, run) {
+        Err(_) if checked == Checked::AsNoted => return Ok(()),
+        origin => origin?,
     };
-    let left = undo().unwrap_or_else(|error: ApiError| error.to_string());
-    let left = left.trim();
-    if left.is_empty() {
-        return result;
+    let from = match (&origin.stage, checked) {
+        (Stage::Checking { from }, _) => Some(from),
+        (_, Checked::ByAnEarlierVersion) => origin.result.as_ref(),
+        (_, Checked::AsNoted) => None,
+    };
+    let Some(from) = from else { return Ok(()) };
+    let repo = repository_paths(&link.ctx().root)?;
+    let checkout = Checkout::of(&origin, repo.as_ref());
+    if checked == Checked::ByAnEarlierVersion {
+        checkout.require_on_the_way(from)?;
     }
-    let shown = left.split('\n').take(UNDONE_SHOWN).collect::<Vec<_>>().join("; ");
-    let what = format!("What the check changed in the worktree could not all be undone: {shown}");
+    let undone = checkout.undo(from);
+    let id = run.id.clone();
+    link.ask(move |desk| desk.store.note(&id, |origin| origin.stage = Stage::Begun))?;
+    undone
+}
+
+pub(crate) fn undo_check(link: &Link, run: &Run, checked: Checked) -> Option<String> {
+    let left = undo(link, run, checked).err()?;
+    let what = format!("What the check changed in the worktree could not all be undone: {left}");
     link.say_error(&run.id, what.clone());
+    Some(what)
+}
+
+pub(crate) fn with_what_is_left(result: ScriptResult, left: Option<String>) -> ScriptResult {
+    let Some(left) = left else { return result };
     let error = match &result.error {
-        Some(error) => format!("{error}. {what}"),
-        None => what,
+        Some(error) => format!("{error}. {left}"),
+        None => left,
     };
     ScriptResult { passed: false, error: Some(error), ..result }
 }
 
-pub(crate) fn head_of(repo: &RepoPaths, run: &Run) -> Fallible<Option<String>> {
-    if let Some(head) = run.outcome.as_ref().and_then(|outcome| outcome.head_commit.clone()) {
-        return Ok(Some(head));
-    }
+fn tip_of(repo: &RepoPaths, run: &Run) -> Fallible<Option<String>> {
     match &run.branch {
         Some(branch) => resolve_commit(&repo.toplevel, &format!("refs/heads/{branch}")),
         None => Ok(None),
     }
 }
 
-pub(crate) fn drop_worktree(repo: Option<&RepoPaths>, path: &Path) -> Fallible<()> {
-    let remove = || match fs::remove_dir_all(path) {
-        Err(error) if path.exists() => Err(failed(format!("{}: {}", path.display(), plain(&error)))),
-        _ => Ok(()),
-    };
-    let Some(repo) = repo else { return remove() };
-    with_repo_lock(&repo.common_dir, || {
-        if path.exists() {
-            let removed = git(&repo.toplevel, &["worktree", "remove", "--force", "--", &path.to_string_lossy()], &NOTHING)?;
-            if !removed.success() && path.exists() {
-                remove()?;
-            }
-        }
-        git(&repo.toplevel, &["worktree", "prune"], &NOTHING).map(drop)
-    })
+pub(crate) fn head_of(repo: &RepoPaths, run: &Run) -> Fallible<Option<String>> {
+    match run.outcome.as_ref().and_then(|outcome| outcome.head_commit.clone()) {
+        Some(head) => Ok(Some(head)),
+        None => tip_of(repo, run),
+    }
 }
 
 pub(crate) fn checked_out_at(repo: &RepoPaths, branch: &str) -> Fallible<Vec<PathBuf>> {

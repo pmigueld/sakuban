@@ -10,9 +10,12 @@ use std::time::{Duration, Instant};
 
 use sakuban_core::{ApiError, Run, RunEndReason, RunEnding, RunEventKind, RunIsolation, RunOutcome, RunStatus};
 
+use super::checkout::{Checkout, folder_in};
 use super::desk::{Desk, Flight, Landing, Link, Output, Report, complain, on_a_thread};
+use super::diffs::resolve_commit;
 use super::ending::{Facts, judge};
 use super::lifecycle::{Event, StopReason, Unstarted};
+use super::origin::Stage;
 use super::output::{LineReader, last_lines};
 use super::processes::{self, Ask, Process};
 use super::store::{ExitInfo, ProcInfo, RunPaths, RunText, plain, read_json, remove_quietly};
@@ -126,6 +129,12 @@ fn size_of(file: &Path) -> u64 {
     fs::metadata(file).map_or(0, |info| info.len())
 }
 
+fn own_folder(link: &Link, run: &Run, repo: Option<&RepoPaths>, prefix: &str) -> Fallible<PathBuf> {
+    let origin = work::own(link, run)?;
+    let folder = Checkout::of(&origin, repo).on_branch(|worktree| folder_in(worktree, prefix));
+    folder.map_err(|error| refused(format!("The agent was not started: {error}")))
+}
+
 fn launch(link: &Link, id: &str) -> Fallible<Follow> {
     let ctx = link.ctx();
     let not_waiting = || refused("The run is no longer waiting to start.");
@@ -139,8 +148,11 @@ fn launch(link: &Link, id: &str) -> Fallible<Follow> {
 
     let repo = repository_paths(&ctx.root)?;
     let prefix = repo.as_ref().map_or("", |repo| repo.prefix.as_str());
-    let cwd = run.worktree_path.as_ref().filter(|_| !run.worktree_removed).map(|path| crate::context::normal(&Path::new(path).join(prefix)));
-    let cwd = cwd.filter(|cwd| cwd.exists()).ok_or_else(|| refused("The run’s worktree is missing."))?;
+    let worktree = work::worktree_at(&run).ok_or_else(|| refused("The run’s worktree is missing."))?;
+    let cwd = match &run.isolation {
+        Some(_) => crate::context::normal(&worktree.join(prefix)),
+        None => own_folder(link, &run, repo.as_ref(), prefix)?,
+    };
 
     if let Some(parent) = run.parent_run_id.clone()
         && let Some(collected) = link.look(move |desk| desk.landing_of(Flight::Collecting, &parent))?
@@ -211,7 +223,8 @@ fn launch(link: &Link, id: &str) -> Fallible<Follow> {
     let place = place.map_or_else(|| format!("in {}", cwd.display()), |place| place.place);
     let told = format!("Started {}{model} {place}", run.agent_label);
     let run_id = id.to_owned();
-    link.look(move |desk| {
+    link.ask(move |desk| {
+        desk.store.note(&run_id, |origin| origin.stage = Stage::Begun)?;
         if let Err(error) = desk.store.write_proc(&run_id, &proc) {
             complain(&run_id, "what is known of its process could not be kept", &error);
         }
@@ -226,6 +239,7 @@ fn launch(link: &Link, id: &str) -> Fallible<Follow> {
         }
         desk.status(&run_id, told, false);
         desk.publish(&run_id);
+        Ok(())
     })?;
     let _ = go.write_all(b"g");
     Ok(follow)
@@ -542,12 +556,12 @@ impl Found {
         run.exit_code = found.exit_code;
         run.agent_exited_at = found.agent_exited_at;
         run.agent_ending = found.agent_ending;
-        run.outcome = found.outcome;
         run.status = ending.status;
         run.end_reason = ending.end_reason;
         run.error.clone_from(&ending.error);
         run.resets_at = ending.resets_at;
         run.finished_at = Some(clock::now());
+        desk.settle_outcome(id, found.outcome);
         if let Err(error) = desk.store.save(id) {
             complain(id, "its record could not be saved", &error);
         }
@@ -573,26 +587,41 @@ pub(crate) fn reason_name(reason: RunEndReason) -> String {
 }
 
 fn commit_what_is_left(link: &Link, run: &Run) {
-    let Some(worktree) = work::worktree_at(run) else { return };
-    match work::commit_leftovers(run, worktree) {
+    if work::worktree_at(run).is_none() {
+        return;
+    }
+    match work::commit_leftovers(link, run) {
         Ok(true) => link.say(&run.id, "Committed the changes the agent left uncommitted"),
         Ok(false) => {}
+        Err(ApiError::Refused(why)) => {
+            let branch = run.branch.as_deref().unwrap_or_default();
+            link.say_error(&run.id, format!("What the agent left could not be committed: {why}. The run’s result is what is on {branch}"));
+        }
         Err(error) => link.say_error(&run.id, format!("Uncommitted changes could not be committed: {error}")),
     }
 }
 
 fn is_checkable(link: &Link, run: &Run) -> bool {
-    if run.isolation.is_some() || link.ctx().scripts.check.is_none() {
+    let Some(result) = run.outcome.as_ref().and_then(|outcome| outcome.head_commit.clone()) else { return false };
+    if run.isolation.is_some() || link.ctx().scripts.check.is_none() || work::worktree_at(run).is_none() {
         return false;
     }
-    let looked_at = run.clone();
-    let has_workdir = link.look(move |desk| desk.workdir(&looked_at).is_some()).unwrap_or(false);
-    let Some(worktree) = work::worktree_at(run).filter(|_| has_workdir) else { return false };
-    if work::is_clean(worktree).unwrap_or(false) {
-        return true;
+    let checkable = || {
+        let origin = work::own(link, run)?;
+        let repo = repository_paths(&link.ctx().root)?;
+        folder_in(Path::new(&origin.worktree), repo.as_ref().map_or("", |repo| &repo.prefix))?;
+        Checkout::of(&origin, repo.as_ref()).on_branch(|worktree| {
+            let at_the_result = resolve_commit(worktree, "HEAD^{commit}")?.as_ref() == Some(&result);
+            if at_the_result && work::is_clean(worktree)? { Ok(()) } else { Err(refused("the worktree has changes that could not be committed")) }
+        })
+    };
+    match checkable() {
+        Ok(()) => true,
+        Err(why) => {
+            link.say_error(&run.id, format!("The check was not run: {why}"));
+            false
+        }
     }
-    link.say_error(&run.id, "The check was not run: the worktree has changes that could not be committed");
-    false
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -651,8 +680,8 @@ pub(crate) fn restore_ending(link: &Link, run: &Run, ending: RunEnding) -> Falli
     });
     let id = run.id.clone();
     link.ask(move |desk| {
+        desk.settle_outcome(&id, outcome);
         let Some(run) = desk.store.get_mut(&id) else { return Ok(()) };
-        run.outcome = outcome;
         run.status = ending.status;
         run.end_reason = ending.end_reason;
         run.error = ending.error;
@@ -705,7 +734,9 @@ struct Left {
 fn clear_up(link: &Link, id: &str) -> Fallible<Left> {
     let Some(run) = link.run(id)? else { return Ok(Left { isolation: None, outcome: None }) };
     let mut isolation = run.isolation.clone();
-    if let Some(place) = run.isolation.as_ref().filter(|_| run.parent_run_id.is_none()) {
+    let origin = work::own(link, &run).ok();
+    let is_unused = origin.is_some_and(|origin| origin.owner == run.id && origin.stage == Stage::Waiting);
+    if let Some(place) = run.isolation.as_ref().filter(|_| is_unused) {
         match link.shared.places.remove(link.ctx(), place) {
             Ok(()) => isolation = None,
             Err(error) => {
@@ -718,15 +749,17 @@ fn clear_up(link: &Link, id: &str) -> Fallible<Left> {
 
 impl Left {
     fn save(self, desk: &mut Desk, id: &str, how: &Unstarted) {
+        if let Err(error) = desk.settle_place(id, self.isolation) {
+            complain(id, "that its place was removed could not be noted", &error);
+        }
+        desk.settle_outcome(id, self.outcome);
         let Some(run) = desk.store.get_mut(id) else { return };
-        run.isolation = self.isolation;
         if let Some(error) = how.error() {
             run.error = Some(error.to_owned());
         }
         run.status = how.status();
         run.end_reason = Some(how.end_reason());
         run.finished_at = Some(clock::now());
-        run.outcome = self.outcome;
         let error = run.error.clone();
         if let Err(error) = desk.store.save(id) {
             complain(id, "its record could not be saved", &error);

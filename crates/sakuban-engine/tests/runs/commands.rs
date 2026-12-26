@@ -203,3 +203,26 @@ fn a_worktree_is_kept_while_its_check_runs_and_stopping_the_check_leaves_the_end
     assert_eq!(end.check.unwrap().error.as_deref(), Some("Stopped"));
     wait("the run to be let go", || runs.delete_run(&run.id).ok());
 }
+
+#[test]
+fn a_credential_given_to_a_command_of_the_workspace_is_used_and_not_recorded() {
+    let command =
+        |name: &str| json!(["/bin/sh", "-c", format!("echo \"$@\" > ../../../log/{name}.given"), "sh", "--api-key", "SECRET-ONE", "--token=SECRET-TWO"]);
+    let bench = bench(json!({ "setup": command("setup"), "check": command("check") }));
+    let runs = bench.engine();
+    let end = runs.settled(&runs.one("ok").id);
+    for (name, result) in [("setup", end.setup.unwrap()), ("check", end.check.unwrap())] {
+        assert!(result.passed);
+        assert_eq!(result.command[4..], ["--api-key", "<hidden>", "--token=<hidden>"]);
+        assert_eq!(fs::read_to_string(bench.log.join(format!("{name}.given"))).unwrap().trim(), "--api-key SECRET-ONE --token=SECRET-TWO");
+    }
+    runs.close();
+    for entry in fs::read_dir(bench.root.join(".sakuban/runs")).unwrap() {
+        let file = entry.unwrap().path();
+        assert!(!fs::read_to_string(&file).unwrap().contains("SECRET"), "{}", file.display());
+    }
+    let mut record = super::bench::read_json(&bench.record(&end.id)).unwrap();
+    record["check"]["command"] = json!(["check", "--api-key", "SECRET-OLD"]);
+    fs::write(bench.record(&end.id), record.to_string()).unwrap();
+    assert_eq!(bench.engine().now(&end.id).check.unwrap().command, ["check", "--api-key", "<hidden>"]);
+}

@@ -6,12 +6,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sakuban_core::{ApiError, Run, RunEvent, RunIsolation};
+use sakuban_core::{ApiError, Run, RunEvent, RunIsolation, ScriptResult};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::clock;
+use super::origin::{Marked, Origin, made_for};
 use crate::agents::without_credentials;
 use crate::places::place_name;
 use crate::{Fallible, failed};
@@ -72,7 +73,8 @@ pub fn record_problem(run: &Run, worktree_dir: &Path) -> Option<&'static str> {
     if run.parent_run_id.as_deref().is_some_and(|parent| !is_run_id(parent)) {
         return Some("parentRunId");
     }
-    if !is_commit(run.base_commit.as_deref()) || !is_commit(run.start_commit.as_deref()) {
+    let result = run.outcome.as_ref().and_then(|outcome| outcome.head_commit.as_deref());
+    if ![run.base_commit.as_deref(), run.start_commit.as_deref(), result].into_iter().all(is_commit) {
         return Some("commit");
     }
     let mut made_for = run.parent_run_id.is_none().then_some(run.id.as_str());
@@ -139,7 +141,10 @@ pub fn read_record(text: &str, id: &str, worktree_dir: &Path) -> Reading {
         Ok(run) if run.id != id => Reading::NotThisRecord,
         Ok(run) => match record_problem(&run, worktree_dir) {
             Some(problem) => Reading::Foreign(problem),
-            None => Reading::Good(Box::new(Run { command: without_credentials(&run.command), ..run })),
+            None => {
+                let shown = |script: Option<ScriptResult>| script.map(|script| ScriptResult { command: without_credentials(&script.command), ..script });
+                Reading::Good(Box::new(Run { command: without_credentials(&run.command), setup: shown(run.setup), check: shown(run.check), ..run }))
+            }
         },
         Err(_) => match decode::<Value>(text) {
             Ok(value) if value.get("id").and_then(Value::as_str) == Some(id) => Reading::Foreign("shape"),
@@ -333,6 +338,7 @@ fn stamp_of(_file: &Path) -> Option<Stamp> {
 
 struct Kept {
     run: Run,
+    marked: Marked,
     stamp: Option<Stamp>,
 }
 
@@ -340,6 +346,7 @@ pub struct RunStore {
     dir: PathBuf,
     state_dir: PathBuf,
     worktree_dir: PathBuf,
+    repository: Option<String>,
     runs: HashMap<String, Kept>,
     sequences: HashMap<String, u64>,
     ignored: usize,
@@ -347,7 +354,7 @@ pub struct RunStore {
 
 impl RunStore {
     pub fn new(dir: PathBuf, state_dir: PathBuf, worktree_dir: PathBuf) -> Self {
-        Self { dir, state_dir, worktree_dir, runs: HashMap::new(), sequences: HashMap::new(), ignored: 0 }
+        Self { dir, state_dir, worktree_dir, repository: None, runs: HashMap::new(), sequences: HashMap::new(), ignored: 0 }
     }
 
     pub fn dir(&self) -> &Path {
@@ -398,19 +405,67 @@ impl RunStore {
             let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".json")).filter(|id| is_run_id(id)) else { continue };
             let file = entry.path();
             let stamp = if reuse { stamp_of(&file) } else { None };
-            let known = previous.remove(id).filter(|kept| stamp.is_some() && kept.stamp == stamp).map(|kept| kept.run);
-            let reading = match known {
-                Some(run) => Reading::Good(Box::new(run)),
-                None => fs::read_to_string(&file).map_or(Reading::NotThisRecord, |text| read_record(&text, id, &self.worktree_dir)),
+            if let Some(kept) = previous.remove(id).filter(|kept| stamp.is_some() && kept.stamp == stamp) {
+                self.runs.insert(id.to_owned(), kept);
+                continue;
+            }
+            let Some(marked) = self.marked(id) else {
+                self.ignored += 1;
+                continue;
             };
-            match reading {
-                Reading::Good(run) if self.marker(id).exists() => {
-                    self.runs.insert(id.to_owned(), Kept { run: *run, stamp });
-                }
-                Reading::Good(_) | Reading::Foreign(_) => self.ignored += 1,
-                Reading::NotThisRecord => {}
+            let run = match fs::read_to_string(&file).map_or(Reading::NotThisRecord, |text| read_record(&text, id, &self.worktree_dir)) {
+                Reading::Good(run) => marked.settle(*run).ok().filter(|run| !self.is_claimed(run, &marked)),
+                Reading::Foreign(_) => None,
+                Reading::NotThisRecord => continue,
+            };
+            match run {
+                Some(run) => drop(self.runs.insert(id.to_owned(), Kept { run, marked, stamp })),
+                None => self.ignored += 1,
             }
         }
+    }
+
+    fn marked(&self, id: &str) -> Option<Marked> {
+        Marked::read(&fs::read_to_string(self.marker(id)).ok()?)
+    }
+
+    fn is_claimed(&self, run: &Run, marked: &Marked) -> bool {
+        let maker = made_for(run);
+        *marked == Marked::Earlier && maker != run.id && matches!(self.marked(maker), Some(Marked::Kept(_)))
+    }
+
+    pub fn is_earlier(&self, id: &str) -> bool {
+        self.runs.get(id).is_some_and(|kept| kept.marked == Marked::Earlier)
+    }
+
+    pub fn origin(&self, id: &str) -> Option<Origin> {
+        self.runs.get(id).and_then(|kept| kept.marked.origin(&kept.run, self.repository.as_deref()))
+    }
+
+    pub fn work_in(&mut self, repository: String) {
+        self.repository = Some(repository);
+    }
+
+    pub fn sharing(&self, id: &str) -> Vec<String> {
+        let Some(own) = self.get(id) else { return Vec::new() };
+        let shares = |run: &&Run| {
+            run.id == id || (own.worktree_path.is_some() && run.worktree_path == own.worktree_path) || (own.branch.is_some() && run.branch == own.branch)
+        };
+        self.all().filter(shares).map(|run| run.id.clone()).collect()
+    }
+
+    pub fn note(&mut self, id: &str, change: impl FnOnce(&mut Origin)) -> Fallible<()> {
+        let mut origin = self.origin(id).ok_or_else(|| failed("it is not known where this run works"))?;
+        change(&mut origin);
+        self.write_marker(id, &origin)?;
+        if let Some(kept) = self.runs.get_mut(id) {
+            kept.marked = Marked::Kept(Box::new(origin));
+        }
+        Ok(())
+    }
+
+    fn write_marker(&self, id: &str, origin: &Origin) -> Fallible<()> {
+        write_atomic(&self.marker(id), &serde_json::to_vec(origin).map_err(failed)?)
     }
 
     pub fn list(&self) -> Vec<Run> {
@@ -438,13 +493,12 @@ impl RunStore {
         self.get(checked_id(id)?).ok_or_else(|| ApiError::NotFound("No such run".into()))
     }
 
-    pub fn add(&mut self, run: Run) -> Fallible<()> {
+    pub fn add(&mut self, run: Run, origin: Origin) -> Fallible<()> {
         let id = checked_id(&run.id)?.to_owned();
         self.ensure_dir()?;
-        let marker = self.marker(&id);
-        fs::write(&marker, "").map_err(|error| failed(format!("{}: {}", marker.display(), plain(&error))))?;
+        self.write_marker(&id, &origin)?;
         self.write_record(&run)?;
-        self.runs.insert(id, Kept { run, stamp: None });
+        self.runs.insert(id, Kept { run, marked: Marked::Kept(Box::new(origin)), stamp: None });
         Ok(())
     }
 

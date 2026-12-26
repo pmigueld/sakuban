@@ -14,7 +14,7 @@ fn item(l: L, s: &AppState, r: &Run, i: usize, cover: bool) -> El {
     let mut meta = row()
         .w_full()
         .flex_wrap()
-        .gaps(8., 2.)
+        .gaps(2., 8.)
         .child(note(l, format!("{:?}", r.scope)))
         .child(note(l, store::format_duration(store::run_duration_ms(r, now))))
         .child(note(l, store::format_ago(Some(&r.created_at), now)));
@@ -60,7 +60,7 @@ fn item(l: L, s: &AppState, r: &Run, i: usize, cover: bool) -> El {
         .child(pair().child(line(&name).font(l.text.ui_strong)).child(crate::runs::run_status(l, r)))
         .child(meta)
         .child(tokens(l, &r.usage.counts))
-        .children((!more.is_empty()).then(|| row().w_full().flex_wrap().center_y().gaps(8., 4.).children(more)));
+        .children((!more.is_empty()).then(|| row().w_full().flex_wrap().center_y().gaps(4., 8.).children(more)));
     let tick =
         kit::checkbox(l, format!("margin-check-{i}"), "", ticked, false, move |s, _, t| store::toggle_compare(s, t, &id)).label(format!("Compare {name}"));
     let card = kit::card(l).key(format!("margin-card-{i}")).padding(10.).child(row().w_full().items_start().gap(4.).child(tick.pt(3.)).child(info));

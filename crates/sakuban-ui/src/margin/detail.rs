@@ -260,7 +260,7 @@ fn usage(l: L, r: &Run) -> El {
     let mut line = row()
         .w_full()
         .flex_wrap()
-        .gaps(16., 4.)
+        .gaps(4., 16.)
         .child(figure("Cost", store::format_cost(u.counts.cost_usd)).children(priced.then(|| note(l, "at list price"))).help(hint))
         .child(figure("Turns", store::format_exact(u.turns)));
     if let Some(v) = u.counts.reasoning_tokens {
@@ -331,18 +331,18 @@ pub(super) fn body(l: L, s: &AppState, r: &Arc<Run>) -> El {
                     .child(note(l, format!("{:?} · {took} · started {when}{ran_as}", r.scope))),
             );
     if let Some(error) = r.error.as_deref().or_else(|| r.end_reason.and_then(ending)) {
-        top = top.child(boxed(l, kit::value(l, error).wrap_anywhere().color(c.bad)));
+        top = top.child(boxed(l, kit::value(l, error).wrap_anywhere().color(c.bad)).key("detail-ending"));
     }
     if r.end_reason == Some(End::UsageLimit) {
         let resets = r.resets_at.as_deref().map(|v| format!("The limit resets {}.", store::format_date_time(Some(v))));
-        top = top.child(kit::value(l, resets.unwrap_or_else(|| "The agent did not say when the limit resets.".into())).color(c.ink_2));
+        top = top.child(kit::value(l, resets.unwrap_or_else(|| "The agent did not say when the limit resets.".into())).color(c.ink_2).key("detail-resets"));
     }
     if may {
         top = top.children(bring_out(l, s, r));
     }
-    top = top.child(usage(l, r)).child(facts::body(l, s, r));
+    top = top.child(usage(l, r).key("detail-usage")).child(facts::body(l, s, r).key("detail-facts"));
     if may {
-        top = top.child(actions(l, s, r, busy));
+        top = top.child(actions(l, s, r, busy).key("detail-actions"));
     }
     let count = r.outcome.as_ref().map_or(0, |o| o.files.len());
     let mut tabs = vec![choice(Tab::Summary, "Summary"), choice(Tab::Changes, if count == 0 { "Changes".into() } else { format!("Changes {count}") })];

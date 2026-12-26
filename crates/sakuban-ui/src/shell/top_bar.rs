@@ -41,7 +41,7 @@ pub(super) fn view(state: &AppState, cx: &Cx<AppState>, look: &'static Look) -> 
         .children((state.phase == Phase::Ready && !state.connected).then(|| reconnecting(look)))
         .children(runs_in_progress(state, look))
         .children(branch(state, look))
-        .children(state.capabilities.browser_files.then(|| files(state, look)))
+        .children((state.capabilities.browser_files || !cx.has_native_menubar()).then(|| files(state, look)))
         .child(find(cx, look))
         .child(
             icon_button(look, "shortcuts", &icons::KEYBOARD, "Keyboard shortcuts")
@@ -103,16 +103,12 @@ fn reconnecting(look: &'static Look) -> El {
         .radius(look.radius.pill)
         .border(1.0, share(c.warn, 40.0, c.rule))
         .fill(share(c.warn, 14.0, c.page))
-        .help("The connection to the Sakuban server dropped. Reconnecting.")
+        .help("Sakuban lost touch with this folder. Reconnecting.")
         .child(icon(&icons::WIFI_OFF, 12.0).color(c.warn).a11y_hidden())
         .child(text("Reconnecting").font(look.text.small).color(c.warn).a11y_hidden())
 }
 
 fn open_active_run(state: &mut AppState, tx: &mut Tx, run: &ActiveRun) {
-    if state.spec.section(&run.section_ref).is_some() {
-        store::select(state, tx, Some(&run.section_ref), true);
-    }
-    store::open_margin(state, tx, Some(MarginTab::Runs));
     store::open_run(state, tx, Some(&run.id));
 }
 
@@ -180,8 +176,12 @@ fn files(state: &AppState, look: &'static Look) -> El {
     if state.capabilities.open_folder {
         entries.push(item("open", "Open a folder…", open(HostRequest::ChooseFolder)).icon(&icons::FOLDER_OPEN).into());
     }
-    entries.push(item("import", "Import .md files…", ask(HostRequest::ImportFiles)).icon(&icons::UPLOAD).into());
-    entries.push(item("export", "Export a copy", ask(HostRequest::ExportFiles)).icon(&icons::DOWNLOAD).into());
+    if state.capabilities.browser_files && !state.read_only {
+        entries.push(item("import", "Import .md files…", ask(HostRequest::ImportFiles)).icon(&icons::UPLOAD).into());
+    }
+    if state.capabilities.browser_files {
+        entries.push(item("export", "Export a copy", ask(HostRequest::ExportFiles)).icon(&icons::DOWNLOAD).into());
+    }
     let here = state.host.open.as_deref();
     let others: Vec<Entry> = state
         .host

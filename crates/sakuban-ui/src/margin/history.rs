@@ -47,7 +47,7 @@ fn save(s: &mut AppState, t: &mut Tx) {
 pub(super) fn follow(s: &mut AppState, t: &mut Tx) -> bool {
     let Some(git) = &s.git else { return false };
     let Some(x) = s.selected.as_deref().and_then(|r| s.spec.section(r)) else { return false };
-    let Some(c) = s.spec.chapter(&x.chapter_key) else { return false };
+    let Some(c) = s.spec.by_ref.get(&x.reference).map(|at| &s.spec.chapters[at.chapter]) else { return false };
     let path = c.path.clone();
     let id = x.reference.clone();
     let head = git.head.clone().unwrap_or_default();
@@ -128,7 +128,7 @@ pub(super) fn body(l: L, s: &AppState, x: &Section) -> El {
                 ),
         );
     }
-    let Some(c) = s.spec.chapter(&x.chapter_key) else { return out };
+    let Some(c) = s.spec.by_ref.get(&x.reference).map(|at| &s.spec.chapters[at.chapter]) else { return out };
     let age = |a: &Commit| store::format_ago(Some(&a.date), s.margin_ui.now);
     let data = match h.versions.shown(&x.reference) {
         Shown::Loading => {

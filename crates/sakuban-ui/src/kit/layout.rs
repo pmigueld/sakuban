@@ -1,5 +1,5 @@
 use rune::{Curve, El, ScrollSpec, Tx, col, el, icon, row};
-use rune_kit::{ScrollBarStyle, SplitPane};
+use rune_kit::ScrollBarStyle;
 
 use super::{icons, label};
 use crate::state::AppState;
@@ -51,25 +51,4 @@ pub fn scroll_area(look: &'static Look, key: &str, content: El) -> El {
     let viewport = col().key(key).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(content);
     let style = ScrollBarStyle::from_kit(&look.kit);
     col().w_full().grow(1.0).shrink().min_h(0.0).child(style.fill_viewport(viewport)).child(rune_kit::scroll_bar(&look.kit, key, &format!("{key}-bar"), el()))
-}
-
-pub struct Split<'a> {
-    pub key: &'a str,
-    pub label: &'a str,
-    pub ratio: f32,
-    pub least: (f32, f32),
-}
-
-pub fn split(look: &'static Look, split: Split, first: El, second: El, on_change: impl Fn(&mut AppState, f32, &mut Tx) + 'static) -> El {
-    SplitPane::horizontal(split.ratio, first, second)
-        .key(split.key)
-        .label(split.label)
-        .min_sizes(split.least.0, split.least.1)
-        .step(16.0, 64.0)
-        .tab_stop(true)
-        .divider_color(look.color.rule)
-        .hover_color(look.color.rule_strong)
-        .active_color(look.color.accent)
-        .on_change_tx(on_change)
-        .build(&look.kit)
 }

@@ -79,7 +79,15 @@ pub fn root(state: &AppState, cx: &mut Cx<AppState>, view: ViewFn) -> El {
     cx.disabled_cursor(Cursor::NotAllowed);
     cx.focus_into_popovers();
     cx.tab_into_view();
-    cx.help_look(HelpLook::system(look.dark).fill(look.color.ink).ink(look.color.page).radius(look.radius.control).padding(7.0, 3.0).font(look.text.small));
+    cx.help_look(
+        HelpLook::system(look.dark)
+            .fill(look.color.ink)
+            .ink(look.color.page)
+            .radius(look.radius.control)
+            .padding(7.0, 3.0)
+            .font(look.text.small)
+            .on_focus(true),
+    );
     let body = match &state.kit_ui.gallery {
         Some(gallery) => gallery::view(state, look, gallery),
         None => view(state, cx),

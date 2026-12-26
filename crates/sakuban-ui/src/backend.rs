@@ -57,6 +57,7 @@ pub enum HostRequest {
     OpenLink(String),
     ImportFiles,
     ExportFiles,
+    DiscardDraft { opening: Opening, path: String },
     StorePreference { key: String, value: String },
 }
 

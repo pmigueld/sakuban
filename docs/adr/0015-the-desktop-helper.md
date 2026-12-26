@@ -1,5 +1,7 @@
 # The desktop helper is the same server, reachable only by the shell
 
+*Replaced by ADR 0033: there is no helper. The agent wrapper is still the program itself, started with `--agent-wrapper` (ADR 0005).*
+
 The helper (`server/desktop.ts`, started by `src-tauri/src/helper.rs`) is the local server of `server/index.ts`, differing only in who may reach it and what it serves:
 
 - **API only.** The interface is packaged inside the shell, so the helper serves no page and has no development server to fall back to.

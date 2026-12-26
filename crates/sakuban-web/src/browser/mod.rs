@@ -29,6 +29,7 @@ use js::{Permitted, Picker, Turn, has, object, settle, was_cancelled, window};
 use kept::Kept;
 use page::{Job, Page, THIS_BROWSER, listen, store, stored};
 
+const READING: &str = "Turn off reading mode to import files.";
 const LOOK_EVERY_MS: i32 = 4000;
 const TURN: &str = "sakuban";
 const RECENT_FOLDERS: usize = 8;
@@ -88,10 +89,12 @@ impl Backend for Browser {
 
     fn host(&self, request: HostRequest) {
         match request {
+            HostRequest::DiscardDraft { opening, path } => self.page.discard(opening, &path),
             HostRequest::ChooseFolder => choose_folder(&self.page),
             HostRequest::OpenRecent(id) => open_recent(&self.page, &id),
             HostRequest::OpenFolder(_) => self.page.trouble(texts::NO_FOLDERS_HERE),
             HostRequest::OpenLink(url) => open_link(&self.page, &url),
+            HostRequest::ImportFiles if self.page.read_only.get() => self.page.trouble(READING),
             HostRequest::ImportFiles => {
                 let page = Rc::clone(&self.page);
                 let opening = page.displayed.get();
@@ -101,7 +104,12 @@ impl Backend for Browser {
                 });
             }
             HostRequest::ExportFiles => self.page.jobs.push(Job::Export(self.page.displayed.get())),
-            HostRequest::StorePreference { key, value } => store(&key, &value),
+            HostRequest::StorePreference { key, value } => {
+                if key == sakuban_ui::store::preferences::READ_ONLY {
+                    self.page.read_only.set(value == "true");
+                }
+                store(&key, &value);
+            }
         }
     }
 
@@ -130,6 +138,7 @@ pub fn start() {
     sakuban_ui::app(backend, inbox)
         .on_quit(save_before_leaving)
         .on_frame_drawn(move |runtime| {
+            browser.page.read_only.set(runtime.state.read_only);
             browser.hold_unsaved_text(has_unsaved_text(&runtime.state));
             show_as_drawn();
         })
@@ -307,6 +316,9 @@ fn take_dropped_files(page: &Rc<Page>, event: web_sys::Event) {
     }
     event.prevent_default();
     event.stop_immediate_propagation();
+    if page.read_only.get() {
+        return page.trouble(READING);
+    }
     if let Some(target) = event.target() {
         let options = DragEventInit::new();
         options.set_bubbles(true);
@@ -372,6 +384,9 @@ impl Worker {
             _ if opening != self.page.opening.get() => (Err(ApiError::Refused(texts::ANOTHER_IS_OPEN.into())), None),
             Some(desk) => {
                 let answer = desk.answer(request).await;
+                if let Some(error) = desk.refresh_error.take() {
+                    self.page.trouble(format!("Saved, but could not refresh the chapter. {}", error.text()));
+                }
                 (answer.result, answer.event)
             }
             None => (Err(ApiError::Failed(texts::NOTHING_IS_OPEN.into())), None),
@@ -416,7 +431,7 @@ impl Worker {
     async fn open(&mut self, folder: Option<Folder>) {
         let opened = match &folder {
             Some(folder) => desk_over(folder).await,
-            None => Ok(Desk::new(Kept::in_this_browser(self.database.as_ref()).await, in_this_browser())),
+            None => Kept::in_this_browser(self.database.as_ref()).await.map(|storage| Desk::new(storage, in_this_browser())),
         };
         let mut desk = match opened {
             Ok(desk) => desk,
@@ -479,7 +494,17 @@ impl Worker {
             folders.retain(|known| known.id != folder.id);
             folders.insert(0, folder.clone());
             let kept = folders.len().min(RECENT_FOLDERS);
-            folders.split_off(kept)
+            let mut forgotten = folders.split_off(kept);
+            let drafts: Vec<_> = self.page.notes().iter().flat_map(|(_, data)| crate::leaving::from_store(data)).collect();
+            forgotten.retain(|folder| {
+                if drafts.iter().any(|draft| draft.document == folder.id) {
+                    folders.push(folder.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            forgotten
         };
         if let Some(database) = &self.database {
             database.keep_folder(&folder).await.ok();
@@ -490,7 +515,7 @@ impl Worker {
     }
 
     fn recent(&self) -> Vec<sakuban_ui::RecentFolder> {
-        let mut names: Vec<_> = self.page.folders.borrow().iter().map(|folder| (folder.id.clone(), folder.handle.name())).collect();
+        let mut names: Vec<_> = self.page.folders.borrow().iter().take(RECENT_FOLDERS).map(|folder| (folder.id.clone(), folder.handle.name())).collect();
         names.push((THIS_BROWSER.into(), texts::IN_THIS_BROWSER.into()));
         named_apart(names)
     }
@@ -499,11 +524,14 @@ impl Worker {
         if opening != self.page.opening.get() {
             return self.page.trouble(texts::ANOTHER_IS_OPEN);
         }
+        if self.page.read_only.get() {
+            return self.page.trouble(READING);
+        }
         if self.desk.is_none() && !read.imports.is_empty() {
             self.open(None).await;
         }
         let Some(desk) = &mut self.desk else { return self.page.trouble(texts::NOTHING_IS_OPEN) };
-        let (mut outcome, event) = desk.take_in(read.imports).await;
+        let (mut outcome, event) = desk.take_in_when(read.imports, || !self.page.read_only.get()).await;
         outcome.refused.extend(read.refused);
         self.publish(event);
         let (notice, problem) = texts::imported(&outcome);

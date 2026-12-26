@@ -215,6 +215,7 @@ fn kit(dark: bool, c: &Colors, shadow: &Shadows) -> Kit {
     p.text_strong = c.ink;
     p.text_weak = c.ink_2;
 
+    kit.popover_escape = true;
     let ty = &mut kit.ty;
     ty.ui = TYPE.control;
     ty.ui_medium = TYPE.control;

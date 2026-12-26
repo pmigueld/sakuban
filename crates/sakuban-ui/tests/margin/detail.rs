@@ -285,3 +285,40 @@ fn a_file_opens_on_what_changed_in_it_and_closes_again() {
     w.wait(1.);
     assert!(!says(&w, "+new line"));
 }
+#[test]
+fn continuation_requires_a_saved_editor() {
+    for resume in [false, true] {
+        let mut w = if resume { unchanged(limited("a")) } else { showing(limited("a")) };
+        w.act(|s, t| store::start_editing(s, t, SHELF));
+        w.act(|s, t| store::edit(s, t, store::EditEvent::Body("Changed".into())));
+        if !resume {
+            w.fake.fail_next_write("disk full")
+        }
+        w.act(|s, t| if resume { store::resume_run(s, t, "a") } else { store::continue_run(s, t, "a") });
+        assert_eq!(w.fake.count(|r| matches!(r, Request::ResumeRun { .. } | Request::ContinueRun { .. })), 0);
+        assert_eq!(w.app.state.editing.is_none(), resume);
+    }
+}
+#[test]
+fn late_child_does_not_navigate() {
+    let mut w = showing(limited("a"));
+    w.fake.hold(|r| matches!(r, Request::ContinueRun { .. }));
+    w.click("detail-continue");
+    w.act(|s, t| store::select(s, t, Some(LOANS), true));
+    w.fake.stop_holding();
+    w.settle();
+    assert!(w.app.state.open_run.is_none());
+    assert!(w.app.state.runs.iter().any(|r| r.id == "started-1"));
+}
+#[test]
+fn active_shortcut_must_save_raw_text() {
+    let mut w = holding(vec![going("a")]);
+    w.act(|s, t| {
+        store::select(s, t, Some(LOANS), true);
+        store::open_raw_chapter(s, t, Some("01-shelf"))
+    });
+    w.act(|s, t| store::edit(s, t, store::EditEvent::Body("# Changed".into())));
+    w.fake.fail_next_write("full");
+    w.click("runs-in-progress");
+    assert!(w.app.state.open_run.is_none());
+}

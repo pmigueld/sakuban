@@ -1,8 +1,8 @@
 # Agents are command-line tools behind adapters that declare what they can do
 
-Sakuban drives agent CLIs the author already has signed in and never calls a model API. Each agent is one adapter (`server/agents/`) that says how it is found and started, how its output is read, and what it can do: resume a session, take a session id from Sakuban, report usage, keep its own session record to read back, and which isolation modes its runs can use (ADR 0019). The engine asks the adapter these questions and never which agent it is, and capabilities are never inferred from a name. Adding an agent means adding an adapter.
+Sakuban drives agent CLIs the author already has signed in and never calls a model API. Each agent is one adapter (`crates/sakuban-engine/src/agents/`) that says how it is found and started, how its output is read, and what it can do: resume a session, take a session id from Sakuban, report usage, keep its own session record to read back, and which isolation modes its runs can use (ADR 0019). The engine asks the adapter these questions and never which agent it is, and capabilities are never inferred from a name. Adding an agent means adding an adapter.
 
-How agents are launched (`server/agents.ts`, `server/agents/*.ts`):
+How agents are launched (`agents/mod.rs` and the adapters beside it):
 
 - Arguments are always separate argv elements. There is never a shell, and placeholders are substituted inside an element only.
 - The context goes in on standard input, for Claude Code and opencode alike. As an argument it would be capped by the operating system (about 128 KB for one argument on Linux) and readable in the process list.

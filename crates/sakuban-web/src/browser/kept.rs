@@ -16,17 +16,33 @@ pub enum Kept {
 }
 
 impl Kept {
-    pub async fn in_this_browser(database: Option<&Database>) -> Self {
-        if let Some(database) = database
-            && database.list().await.is_ok_and(|found| !found.is_empty())
-        {
-            return Self::Database(database.clone());
+    pub async fn in_this_browser(database: Option<&Database>) -> Result<Self, String> {
+        const KEY: &str = "sakuban_browser_store";
+        let missing = || "Cannot reopen this browser’s document storage. Restore site access and reload to try again.".to_owned();
+        let chosen = super::page::stored(KEY);
+        let storage = match chosen.as_deref() {
+            Some("database") => Self::Database(database.ok_or_else(missing)?.clone()),
+            Some("directory") => Self::Directory(DirectoryStorage::new(private_files().await.ok_or_else(missing)?, vec![PRIVATE_FOLDER.into()])),
+            _ => {
+                if let Some(db) = database
+                    && !db.list().await.map_err(|e| e.text())?.is_empty()
+                {
+                    Self::Database(db.clone())
+                } else if let Some(root) = private_files().await {
+                    Self::Directory(DirectoryStorage::new(root, vec![PRIVATE_FOLDER.into()]))
+                } else if let Some(db) = database {
+                    Self::Database(db.clone())
+                } else {
+                    Self::Memory(MemoryStorage::default())
+                }
+            }
+        };
+        match &storage {
+            Self::Directory(_) => super::page::store(KEY, "directory"),
+            Self::Database(_) => super::page::store(KEY, "database"),
+            Self::Memory(_) => {}
         }
-        match (private_files().await, database) {
-            (Some(root), _) => Self::Directory(DirectoryStorage::new(root, vec![PRIVATE_FOLDER.into()])),
-            (None, Some(database)) => Self::Database(database.clone()),
-            (None, None) => Self::Memory(MemoryStorage::default()),
-        }
+        Ok(storage)
     }
 
     pub fn lasts(&self) -> bool {

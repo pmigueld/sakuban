@@ -222,6 +222,8 @@ fn more_actions_opens_the_menu_of_the_section() {
     assert!(items.len() >= 5, "{items:?}");
     window.type_key(Key::Escape);
     assert!(window.with_role("menu-item").is_empty());
+    window.type_key(Key::Enter);
+    assert_eq!(window.app.state.editing_ref(), Some("01-one#beta"));
     assert_eq!(window.chosen(), Some("01-one#beta"));
 }
 

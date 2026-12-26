@@ -1,40 +1,46 @@
 ---
-title: Local Server
+title: Engine
 ---
 
-# Local Server <!-- section:id="server" status="done" -->
+# Engine <!-- section:id="server" status="done" -->
 
-Sakuban runs as a small server on the author's machine. It is the only part that touches the file system, git and agent processes; the interface is a client of it, in a browser or in the window of the [[06-desktop|desktop app]]. The exact request and response shapes are the TypeScript types in `src/core/types.ts`, which both sides import.
+The engine is the part of Sakuban that touches the file system, git and agent processes. It runs inside the [[06-desktop|desktop app]], in the same process as the interface, and it is the only part that does any of this: the interface asks it and draws the answers. What can be asked and what comes back are the Rust types in `crates/sakuban-core/src/api.rs`, which both sides use.
 
 ## Process <!-- section:id="process" status="done" -->
 
-The server is started in, or pointed at, a workspace directory. It serves the interface and the API on one port. In development, or when no build exists, it embeds the Vite dev server; otherwise it serves the built files.
+The app opens an engine for one workspace folder and closes it when it opens another folder or quits. The engine answers requests on the app's worker threads, never on the one that draws, and tells the interface about changes through [[#api-events|events]]. A mistake inside the engine ends the request it happened in, with an error, and not the app.
 
 A workspace that is not a git repository still opens and can be edited; history and runs are unavailable and the interface says why.
 
-### Running agents or only reading <!-- section:id="run-mode" status="done" -->
+### Running agents or only editing <!-- section:id="run-mode" status="done" -->
 
-A server either runs agents or only reads runs. Started as `sakuban`, it serves the document, its history and the record of runs, with their logs, diffs, proposals and contexts, but starts, stops and changes no run: agents run from the [[06-desktop|desktop app]]. Started with `--runs`, or in development (`--dev`, as `bun run dev` does), a browser copy runs agents as well. The desktop app's helper always does.
+Agents run from the [[06-desktop|desktop app]] and nowhere else. The commands `sakuban context` and `sakuban propose` start none, and neither does the web editor.
 
-The interface is told which it is and offers nothing a reading server would refuse. Only one server manages a workspace's runs at a time, so a reading copy beside the desktop app shows what the app is doing.
+The **web editor** is the same interface in a browser with no engine behind it. It is a folder of static files that any web server can offer, over `https` or from the author's own machine. It edits the document and nothing more: it has no agents, no runs, no history and no queue of changes from programs, and it offers none of them. The document it edits is one of two things:
+
+- A folder on the author's computer, in browsers that let a page open one, such as Chrome and Edge. The author picks the folder and allows the page to read and write it. Chapters are read from its specification folder as they are in the app.
+- A document kept by the browser itself, for that site only. Markdown files can be brought into it, never replacing a chapter that is there, and a copy of it can be saved as a markdown file, or as a zip file when it has several chapters.
+
+A write there follows the same rule as in the app: it is accepted only if the chapter is still the text the author saw. The page looks at an open folder every four seconds while it is visible, and when the author comes back to it, so changes made by other programs appear.
+
+Only one program manages a workspace's runs at a time. A second one, such as an app started with another settings folder, opens the same workspace to edit it, but refuses every request that would start, stop or change a run, and says which process has them. It looks every two seconds whether that program is gone, and takes the runs over when it is.
 
 Pointed at a specification folder instead of the project that holds it, Sakuban opens the project. Looking for a specification inside the specification folder would show an empty document while the chapters sit right there, and what the author means is plain. This is done only when the folder has no specification folder of its own, is not the root of a repository, has markdown in it, and is named as the specification folder by a folder above it: by that folder's `sakuban.config.json`, looking no higher than the repository, or by being called `spec` directly inside it. What counts is where the folder really is on disk: a link somewhere in the path to it does not lead into another project, and a name typed in different capitals is the same folder where the disk treats it as the same. Sakuban says which folder it opened.
 
 ### Who may call it <!-- section:id="access" status="done" -->
 
-The server can write files and start processes, so it answers only its own page. It listens on the loopback interface only. It refuses any request whose `Host` is not a loopback name, which stops another site reaching it through a rebound domain name, and any request carrying an `Origin` that is not its own. Requests that change anything must be JSON, which a form on another site cannot send.
+The engine can write files and start processes, so only the app it is part of can call it. The app opens no network port: no web page and no other computer can reach it. What a second start of the app may ask of the one that is running is described in [[06-desktop#desktop-access|Who may reach the app]].
 
-This is a boundary against other web pages, not against the machine: any program running as the author can call the API, just as it can run the same commands directly.
-
-The desktop app goes further and opens no port at all: its server listens on a socket file only the author's account can reach, and answers only requests that carry a secret made up for that launch. See [[06-desktop#desktop-access|Who may reach the helper]].
+This is a boundary against web pages, not against the machine: any program running as the author can run the same commands directly.
 
 Paths in requests are relative to the specification folder, must end in `.md`, may not name hidden files, and may not leave the folder even through a symlink. Git and agents are always started with argument lists, never through a shell.
 
 ### The command line <!-- section:id="command-line" status="done" -->
 
-`sakuban` starts the server. Two commands of the same program also work on their own, against the workspace named by `--root` or found from the current folder:
+`sakuban` opens the app. Two commands of the same program work on their own, without a window, against the workspace named by `--root`, or else the current folder:
 
 ```text
+sakuban [folder]
 sakuban context [ref] [--chain] [--root <folder>]
 sakuban propose <chapter.md> [file] [--from <label>] [--root <folder>]
 ```
@@ -90,7 +96,7 @@ Configuration is split by whether it can run a command.
 
 `isolation` is `off`, `container` or `sandbox`, see [[03-execution#isolation|Isolation]]. Left out, Pi's is `container` and every other agent's is `off`. An agent given a mode its adapter does not support is unavailable, with the reason. `container.image` is the image a container run's tools work in. It needs `sh`, `git` and `setsid` (util-linux or busybox): without `setsid` a command could not be stopped, so Pi's bash refuses to run one. `sandbox.memory` and `sandbox.cpus` size each sandbox, which otherwise takes half the machine's memory. `docker` and `sbx` name those programs when they are not on PATH; they must be absolute paths.
 
-`workspaces` gives a workspace its [[03-execution#scripts|setup and check commands]], keyed by the workspace folder: an absolute path, or one starting with `~/`. It matches the folder as it really is on disk, links followed. A command is a list of a program and its arguments; there is no shell, so a pipeline or `&&` needs one named explicitly, such as `["sh", "-c", "…"]`. A command may also be written as the list alone, which takes the default time limit: 15 minutes for setup, 30 for check. An entry that is not valid is left out and reported once in the server's output.
+`workspaces` gives a workspace its [[03-execution#scripts|setup and check commands]], keyed by the workspace folder: an absolute path, or one starting with `~/`. It matches the folder as it really is on disk, links followed. A command is a list of a program and its arguments; there is no shell, so a pipeline or `&&` needs one named explicitly, such as `["sh", "-c", "…"]`. A command may also be written as the list alone, which takes the default time limit: 15 minutes for setup, 30 for check. An entry that is not valid is left out and reported on the app's standard error.
 
 ## Storage <!-- section:id="storage" status="done" -->
 
@@ -99,13 +105,17 @@ Configuration is split by whether it can run a command.
 | `spec/**/*.md` | The specification | Yes |
 | `sakuban.config.json` | Workspace configuration | Yes |
 | `.sakuban/runs/<id>.json` | Run record | No |
-| `.sakuban/runs/<id>.context.txt` | Compiled context given to the run | No |
-| `.sakuban/runs/<id>.stdout.jsonl` | The agent's output, exactly as written | No |
+| `.sakuban/runs/<id>.context.txt` | What the run's agent was given: the compiled context, or for a continued or resumed run a note on what came before | No |
+| `.sakuban/runs/<id>.compiled.txt` | For a continued or resumed run, the whole compiled context | No |
+| `.sakuban/runs/<id>.stdout.jsonl`, `<id>.stderr.log` | The agent's output, exactly as written | No |
 | `.sakuban/runs/<id>.events.jsonl` | The parsed log | No |
 | `.sakuban/runs/<id>.exit.json` | How the agent's process ended, and when | No |
 | `.sakuban/runs/<id>.setup.log`, `<id>.check.log` | Output of the setup and check commands | No |
+| `.sakuban/server.lock` | Which program manages this workspace's runs | No |
 | `~/.sakuban/config.json` | The author's agent settings | No |
 | `~/.sakuban/desktop.json` | Folders opened recently in the desktop app | No |
+| `~/.sakuban/preferences.json` | The author's choices in the interface, and where the window was | No |
+| `~/.sakuban/desktop.lock` | Held by the running desktop app | No |
 | `~/.sakuban/worktrees/<workspace>/<id>/` | Run worktree | No |
 | `~/.sakuban/state/<workspace>/<id>.run` | Marks a run this machine created | No |
 | `~/.sakuban/state/<workspace>/<id>.proc.json` | The process behind a run in progress | No |
@@ -114,84 +124,98 @@ Configuration is split by whether it can run a command.
 | `~/.sakuban/state/<workspace>/<id>.stage/` | The copy of a sandbox run's branch that its sandbox is made from | No |
 | `~/.sakuban/state/<workspace>/incoming/<id>.json` | A change a program queued for the author's review | No |
 | `~/.sakuban/state/<workspace>/incoming-decisions.json` | The author's decisions on queued changes | No |
+| `~/.sakuban/state/<workspace>/incoming-lost-<id>.md` | A program's text that could not be queued | No |
 | `~/.sakuban/state/<workspace>/pi-sessions/` | Pi's sessions for container runs | No |
 | `~/.sakuban/pi/container-tools-<hash>.ts` | The extension that sends Pi's tools into a run's container | No |
 | Docker volume and container `sakuban-<id>`; sandbox `sakuban-<id>` | An isolated run's copy of its work | No |
 
-`.sakuban/` contains its own ignore file so nothing in it is ever staged. Chapters are written through a temporary file, so a reader never sees half a chapter. Changes to the specification folder made through the server take turns: a write is accepted only if the chapter is still what the author saw. A program outside Sakuban can still write between that check and the rename; what it wrote is queued for the author rather than lost, and Sakuban's text still wins on disk, see [[03-execution#incoming|Changes queued from outside]].
+`.sakuban/` contains its own ignore file so nothing in it is ever staged. Chapters are written through a temporary file, so a reader never sees half a chapter. Changes to the specification folder made by the engine take turns: a write is accepted only if the chapter is still what the author saw. A program outside Sakuban can still write between that check and the rename; what it wrote is queued for the author rather than lost, and Sakuban's text still wins on disk, see [[03-execution#incoming|Changes queued from outside]].
 
-The queue of changes from programs is kept in the author's folder, never inside the workspace: one file per entry, written under a temporary name and renamed into place, so a program queues without a server and a reader never sees half an entry. It holds at most 200 entries and 2 MiB per text, and an unreadable or malformed entry is ignored rather than breaking the queue. The decisions on those entries live beside them and are written atomically.
+The queue of changes from programs is kept in the author's folder, never inside the workspace: one file per entry, written under a temporary name and renamed into place, so a program queues whether or not the app is running and a reader never sees half an entry. It holds at most 200 entries and 2 MiB per text, and an unreadable or malformed entry is ignored rather than breaking the queue. The decisions on those entries live beside them and are written atomically.
 
 ### Records are not trusted because they are there <!-- section:id="record-trust" status="done" -->
 
-`.sakuban/` is inside the workspace, and a workspace can be somebody else's repository. A run record names a worktree, a branch and commits, and the server acts on them, so a record that arrived with a repository must never be acted on.
+`.sakuban/` is inside the workspace, and a workspace can be somebody else's repository. A run record names a worktree, a branch and commits, and the engine acts on them, so a record that arrived with a repository must never be acted on.
 
-A record is read only if this machine created the run, which Sakuban notes in the author's own folder where a repository cannot write, and only if its worktree and branch are the ones made for that run. Anything else in `.sakuban/runs/` is ignored and reported once in the server's output. The process id of a run in progress is kept in the author's folder for the same reason.
+A record is read only if this machine created the run, which Sakuban notes in the author's own folder where a repository cannot write, and only if its worktree and branch are the ones made for that run. Anything else in `.sakuban/runs/` is ignored, and how many there were is reported on the app's standard error. The process id of a run in progress is kept in the author's folder for the same reason.
 
 The note is kept per workspace folder. Moving the workspace, or pointing Sakuban at another settings folder, leaves earlier runs unread, so they are not shown; their branches remain in the repository.
 
-## API <!-- section:id="api" status="done" -->
+## Requests <!-- section:id="api" status="done" -->
 
-All routes are under `/api` and exchange JSON. Errors are `{ "error": string }` with a 4xx or 5xx status.
+The interface asks for everything through one list of requests, and each is answered once, with a reply or with an error. An error says what kind it is, so the interface can act on it, and carries a sentence for the author where one is needed:
+
+| Error | Meaning |
+| --- | --- |
+| `Conflict` | The chapter is no longer the text the request was based on. Carries the chapter as it is now. |
+| `Outdated` | The specification no longer has the [[02-context#revision|revision]] the author was shown. |
+| `Refused` | The request cannot be done as things stand; the reason says why. |
+| `Invalid` | The request itself is wrong, such as a path outside the specification folder. |
+| `NotFound` | There is no such chapter, section or run. |
+| `Unsupported` | This Sakuban does not do that. The [[#run-mode|web editor]] answers this to everything but the requests under [[#api-workspace|Workspace]]. |
+| `Failed` | Something went wrong that no rule covers, such as a disk that is full. |
 
 ### Workspace <!-- section:id="api-workspace" status="done" -->
 
-| Route | Purpose |
+| Request | Purpose |
 | --- | --- |
-| `GET /workspace` | Name, paths, git state, whether this server [[#run-mode|runs agents or only reads runs]], whether runs are available, and every chapter with its content and hash. |
-| `PUT /files` | Write a chapter. Body: `path`, `content`, `baseHash` (`null` to create). Answers 409 with the current file when `baseHash` is out of date. |
-| `POST /files/rename` | Rename a chapter, rewrite the links that named it, and update the refs stored in run records. |
-| `DELETE /files` | Delete a chapter. Body: `path`, `baseHash`. |
+| `Workspace` | Name, paths, git state, [[#run-mode|whether this Sakuban runs agents]], whether runs are available, and every chapter with its content and hash. |
+| `WriteFile` | Write a chapter: its path, its content and the hash of the text it is based on, or none to create it. Answers `Conflict` when that hash is out of date. |
+| `RenameFile` | Rename a chapter, rewrite the links that named it, and update the refs stored in run records. The answer names the chapters whose links could not be rewritten because they had just changed on disk. |
+| `DeleteFile` | Delete a chapter, given its path and the hash of the text the author saw. |
 
 ### Changes queued from outside <!-- section:id="api-incoming" status="done" -->
 
-| Route | Purpose |
+| Request | Purpose |
 | --- | --- |
-| `GET /incoming` | Every change a program has queued and the decisions recorded for it. |
-| `POST /incoming/:id/proposals` | Record that an entry's proposal was accepted or declined, or forget the decision. Body: `key`, `decision`; the part that is not a section's own text is reviewed under the key `beyond`. |
+| `Incoming` | Every change a program has queued and the decisions recorded for it. |
+| `DecideIncoming` | Record that an entry's proposal was accepted or declined, or forget the decision. The part that is not a section's own text is reviewed under the key `beyond`. |
 
-The full paths are `GET /api/incoming` and `POST /api/incoming/:id/proposals`. They are document work and answer the same whether the server runs agents or only reads runs.
+They are document work and are answered the same whether or not this program manages the workspace's runs.
 
 ### Events <!-- section:id="api-events" status="done" -->
 
-`GET /events` is a server-sent event stream. The server watches the specification folder and the state of the repository, and pushes:
+The engine watches the specification folder, the queue and the state of the repository, and tells the interface:
 
 | Event | When |
 | --- | --- |
-| `files` | Chapters changed or were removed on disk, by anyone. Carries the changed files, the git state and whether runs can start. |
-| `git` | The branch, head or set of uncommitted chapters changed, or whether runs can start did: a repository was made, a first commit was made, a merge or rebase began or ended. Carries the git state and whether runs can start, with the reason when they cannot. |
-| `run` | A run was created or changed. Carries the run. |
-| `run-removed` | A run was deleted. |
-| `run-event` | A line was appended to a run's log. |
-| `incoming` | A program queued a change, a decision was recorded, or an entry stopped differing from the chapter. Carries nothing; the page reads the queue again. |
+| `Files` | Chapters changed or were removed on disk, by anyone. Carries the changed files, the git state and whether runs can start. |
+| `Git` | The branch, head or set of uncommitted chapters changed, or whether runs can start did: a repository was made, a first commit was made, a merge or rebase began or ended. Carries the git state and whether runs can start, with the reason when they cannot. |
+| `Run` | A run was created or changed. Carries the run. |
+| `RunRemoved` | A run was deleted. |
+| `RunEvent` | A line was appended to a run's log. |
+| `Incoming` | A program queued a change, a decision was recorded, or an entry stopped differing from the chapter. Carries nothing; the interface reads the queue again. |
+| `IncomingLost` | A program's change was found while Sakuban saved and could not be queued. Carries the chapter, the reason, and where the text was put instead when it had any. |
+
+It is told of changes by the file system and looks again 80 milliseconds after the last one, or after a second when they keep coming. Where the file system cannot be relied on to tell, as with a network folder, it looks every four seconds.
 
 ### Runs <!-- section:id="api-runs" status="done" -->
 
-| Route | Purpose |
+| Request | Purpose |
 | --- | --- |
-| `GET /agents` | Agents, whether each is installed and its isolation can be used, its isolation mode and the modes it supports, and its models. |
-| `GET /runs` | Every run. |
-| `POST /runs` | Start runs. Body: `sectionRef`, `scope`, `targets` (a list of agent, model and effort) and the `expectedRevision` the author was shown. One run per target; 409 when the revision no longer matches. |
-| `GET /runs/:id/context` | The compiled context the run was given. |
-| `GET /runs/:id/events` | The run's log so far. |
-| `GET /runs/:id/diff` | Unified diff of the run's branch against its starting commit, optionally for one `path`, and for code, specification or both. With `against` set to another run’s id, it compares that result to this one. Both runs must have ended or the server returns 409. |
-| `POST /runs/:id/cancel` | Stop a queued or running run. |
-| `POST /runs/:id/continue` | Continue a finished run with what changed in the specification. |
-| `POST /runs/:id/resume` | Resume a run that stopped before it finished, with the same specification. |
-| `POST /runs/:id/bring-out` | Bring an ended isolated run's work out of its container or sandbox again, after an earlier attempt failed. The run takes back the ending its agent's work had when the work comes out; 409 for any other run. |
-| `POST /runs/:id/verdict` | Record the author's verdict. |
-| `POST /runs/:id/apply` | Apply the run's changes outside the specification to the author's checkout, staged. All or nothing; 409 with the reason when they do not apply. |
-| `GET /runs/:id/proposals` | Each specification file the run changed, as it was where the run started and as the run left it. |
-| `POST /runs/:id/proposals` | Record that a proposal was accepted or declined, or forget the decision. Body: `key`, `decision`. |
-| `POST /runs/:id/remove-worktree` | Remove the worktree, and an isolated run's container volume or sandbox; keep the branch. |
-| `DELETE /runs/:id` | Remove the worktree, the isolated copy, the branch and the record. |
+| `Agents` | Agents, whether each is installed and its isolation can be used, its isolation mode and the modes it supports, and its models. |
+| `Runs` | Every run. |
+| `StartRuns` | Start runs: the section, the scope, up to 12 targets (each an agent, a model and an effort) and the revision the author was shown. One run per target; `Outdated` when the revision no longer matches. |
+| `RunContext` | The compiled context the run was given. |
+| `RunEvents` | The run's log so far. |
+| `RunDiff` | Unified diff of the run's branch against its starting commit, optionally for one path, and for code, specification or both. Given another run as well, it compares that result to this one; both runs must have ended or it is refused. |
+| `CancelRun` | Stop a queued or running run. |
+| `ContinueRun` | Continue a finished run with what changed in the specification. |
+| `ResumeRun` | Resume a run that stopped before it finished, with the same specification. |
+| `BringOutRun` | Bring an ended isolated run's work out of its container or sandbox again, after an earlier attempt failed. The run takes back the ending its agent's work had when the work comes out; refused for any other run. |
+| `SetVerdict` | Record the author's verdict. |
+| `ApplyRun` | Apply the run's changes outside the specification to the author's checkout, staged. All or nothing; refused with the reason when they do not apply. |
+| `RunProposals` | Each specification file the run changed, as it was where the run started and as the run left it. |
+| `DecideProposal` | Record that a proposal was accepted or declined, or forget the decision. |
+| `RemoveWorktree` | Remove the worktree, and an isolated run's container volume or sandbox; keep the branch. |
+| `DeleteRun` | Remove the worktree, the isolated copy, the branch and the record. |
 
-A server that only reads runs answers the routes that change a run with 409 and the reason.
+While another program manages the workspace's runs, every request here that starts or changes a run is refused with the reason.
 
 ### History <!-- section:id="api-history" status="done" -->
 
-| Route | Purpose |
+| Request | Purpose |
 | --- | --- |
-| `GET /history?path=` | Commits touching a chapter, or the whole specification when `path` is omitted. |
-| `GET /history/section?ref=` | The versions of one section, newest first, each with its source text. The working copy is the first entry when it differs from the last commit. |
-| `POST /checkpoint` | Commit the specification folder. Body: `message`. |
+| `History` | The last 200 commits touching a chapter, or the whole specification when no chapter is named. |
+| `SectionHistory` | The versions of one section, newest first, each with its source text, from the last 150 commits of its chapter. The working copy is the first entry when it differs from the last commit. |
+| `Checkpoint` | Commit the specification folder, with a message of at most 10,000 characters. |

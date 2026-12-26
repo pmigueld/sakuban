@@ -32,7 +32,7 @@ pub struct State {
     folded: BTreeMap<String, bool>,
     question: Option<Question>,
     copied: Option<Copied>,
-    highlighted: usize,
+    highlighted: Option<(u64, usize)>,
     gallery: Option<gallery::Gallery>,
 }
 

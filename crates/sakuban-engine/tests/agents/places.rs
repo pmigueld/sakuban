@@ -252,13 +252,20 @@ fn places_make_the_same_calls_in_the_same_order_and_give_the_same_answers() {
     none_wrong(&wrong.into_inner().unwrap(), scenarios.len());
 }
 
+#[cfg(target_os = "linux")]
+fn most_memory() -> i64 {
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    let peak = status.lines().find_map(|line| line.strip_prefix("VmHWM:")).unwrap();
+    peak.trim().strip_suffix(" kB").unwrap().parse::<i64>().unwrap() * 1024
+}
+
+#[cfg(not(target_os = "linux"))]
 fn most_memory() -> i64 {
     let mut used = std::mem::MaybeUninit::<libc::rusage>::zeroed();
-    let used = unsafe {
+    unsafe {
         assert_eq!(libc::getrusage(libc::RUSAGE_SELF, used.as_mut_ptr()), 0);
-        used.assume_init()
-    };
-    if cfg!(target_os = "macos") { used.ru_maxrss } else { used.ru_maxrss * 1024 }
+        used.assume_init().ru_maxrss
+    }
 }
 
 #[test]

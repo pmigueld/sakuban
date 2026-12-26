@@ -1,4 +1,4 @@
-use rune::{El, GridTrack, TextStyle, col, row, text};
+use rune::{Color, El, GridTrack, TextStyle, col, row, text};
 use sakuban_core::{Run, RunVerdict, TokenCounts};
 
 use crate::kit::{Status, icons, meter, status_dot};
@@ -17,9 +17,9 @@ pub fn run_status(look: &'static Look, run: &Run) -> El {
         .children(ending_label(run).map(|ending| text(format!("· {ending}")).font(font).color(c.ink_3)))
 }
 
-pub fn lines_changed(look: &'static Look, font: TextStyle, added: u64, removed: u64) -> El {
+pub fn lines_changed(look: &'static Look, font: TextStyle, none: Color, added: u64, removed: u64) -> El {
     let c = &look.color;
-    let figure = |sign: char, count: u64, ink| text(format!("{sign}{count}")).font(font).color(if count > 0 { ink } else { c.ink_3 });
+    let figure = |sign: char, count: u64, ink| text(format!("{sign}{count}")).font(font).color(if count > 0 { ink } else { none });
     row().gap(6.0).child(figure('+', added, c.ok)).child(figure('−', removed, c.bad))
 }
 

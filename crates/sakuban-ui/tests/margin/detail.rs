@@ -285,6 +285,24 @@ fn a_file_opens_on_what_changed_in_it_and_closes_again() {
     w.wait(1.);
     assert!(!says(&w, "+new line"));
 }
+
+#[test]
+fn nothing_on_an_open_file_is_written_in_the_faintest_ink() {
+    let mut w = holding(vec![ended("a")]);
+    let faint = w.app.state.theme.look(true).on_page().color.ink_3;
+    let inks = |w: &Window| {
+        let row = |path: &str| path.contains("detail-file-lib%2Fmain.rs") && !path.contains("-diff");
+        w.app.elements().into_iter().filter(|part| row(&part.path)).filter_map(|part| part.text_color).collect::<Vec<_>>()
+    };
+    edit(&mut w, "a", |run| run.outcome.as_mut().unwrap().files.iter_mut().for_each(|file| file.removed = 0));
+    w.act(|s, t| store::open_run(s, t, Some("a")));
+    w.click("detail-tabs-1");
+    assert_eq!(inks(&w).iter().filter(|ink| **ink == faint).count(), 2);
+    press(&mut w, "detail-file-lib%2Fmain.rs");
+    w.wait(1.);
+    assert!(inks(&w).len() >= 4 && !inks(&w).contains(&faint));
+}
+
 #[test]
 fn continuation_requires_a_saved_editor() {
     for resume in [false, true] {

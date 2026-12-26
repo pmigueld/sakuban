@@ -98,6 +98,18 @@ The review is numbered 1 to 28. Whoever owns a finding first writes a test that 
 | 2, 8, 12, 21 | web |
 | 16, 26 | packaging |
 
+## Second review: who fixes what
+
+The second review is numbered 1 to 32 and read `f797a28`. The same rule holds: a failing test first, and an answer when a finding is wrong. Some findings were there in the old program too; they are fixed all the same when text or a branch could be lost.
+
+| Findings | Owner |
+| --- | --- |
+| 1, 2, 6, 8, 17, 18, 20, 21, 23, 24 (format), 27, 29, 30 | store |
+| 4, 7, 10, 11, 15, 16, 17 (history), 19, 22, 28, 31 | engine, files and facade |
+| 5, 9, 13, 14, 24 (sums), 32 | engine, agents and places |
+| 3, 12 | web |
+| 25, 26 | lead |
+
 ## Rules for the hosts (desktop and web)
 
 - **Opening a folder goes through the store.** Views call `store::open_another(state, tx, request)` and never send `ChooseFolder`, `OpenRecent` or `OpenFolder` themselves. It saves the open editor and waits for every write first. A host that learns of a folder by itself (the chooser returned, a folder was dropped on the icon, a second start named one) pushes `Inbound::Chosen(path)`; the store answers with `HostRequest::OpenFolder(path)`.

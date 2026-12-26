@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,7 +12,7 @@ use sakuban_core::{ApiError, ServerEvent, SpecFile, SpecWorkspace, chapter_key_o
 use crate::Fallible;
 use crate::context::{Context, at, has_drive};
 use crate::incoming::{IncomingDraft, WHILE_SAVING, enqueue_incoming, unique_id};
-use crate::moves::{Folder, Kind, is_unsupported, passing_name, plain_permissions, read_regular, text_in};
+use crate::moves::{Folder, Kind, decoded, is_unsupported, passing_name, plain_permissions, read_regular, text_in};
 use crate::runs::clock::now_ms;
 use crate::serial::serial;
 
@@ -161,28 +161,74 @@ impl Pinned {
         }
     }
 
-    fn copy(&self, held: &OsStr) -> io::Result<()> {
-        let mut last = self.folder.reader(&self.name)?;
-        io::copy(&mut last, &mut self.folder.create(held)?).inspect_err(|_| self.let_go(held)).map(drop)
+    fn is_still(&self, file: &fs::File) -> bool {
+        let inode = |info: io::Result<fs::Metadata>| info.map(|info| FileMark::of(&info).inode).ok();
+        inode(self.info()).is_some_and(|now| Some(now) == inode(file.metadata()))
     }
 
-    fn publish(&self, temp: &OsStr, disk: Disk) -> io::Result<Option<OsString>> {
-        let folder = &self.folder;
-        let held = OsString::from(passing_name("", "sakuban-held"));
-        let replace = || folder.rename(temp, &self.name).inspect_err(|_| self.let_go(&held)).map(|()| Some(held.clone()));
-        let (answer, next) = match disk {
-            Disk::Exchanges => (folder.exchange(temp, &self.name).map(|()| Some(temp.to_owned())), Disk::Links),
-            Disk::Links => (folder.link(&self.name, &held).and_then(|()| replace()), Disk::Renames),
-            Disk::Renames => (self.copy(&held).and_then(|()| replace()), Disk::Renames),
+    fn copy(&self, step: StepObserver<'_>) -> io::Result<(Held, Vec<u8>, fs::File)> {
+        let mut turns = 0;
+        loop {
+            let mut file = self.folder.reader(&self.name)?;
+            let (held, mut bytes) = (Held::unread(), Vec::new());
+            file.read_to_end(&mut bytes)?;
+            self.folder.create(&held.name)?.write_all(&bytes).inspect_err(|_| self.let_go(&held.name))?;
+            step(SaveStep::Copied);
+            turns += 1;
+            if turns == COPIES || self.is_still(&file) {
+                return Ok((held, bytes, file));
+            }
+            self.let_go(&held.name);
+        }
+    }
+
+    fn hold_and_replace(&self, temp: &OsStr, disk: Disk, step: StepObserver<'_>) -> io::Result<Held> {
+        let replace = |held: &Held| {
+            step(SaveStep::Swap);
+            self.folder.rename(temp, &self.name).inspect_err(|_| self.let_go(&held.name))
         };
-        match answer {
-            Err(error) if error.kind() == ErrorKind::NotFound => match folder.move_to(temp, folder, &self.name) {
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => self.publish(temp, disk),
+        match disk {
+            Disk::Exchanges => self.folder.exchange(temp, &self.name).map(|()| Held { name: temp.to_owned(), newer: None }),
+            Disk::Links => {
+                let held = Held::unread();
+                self.folder.link(&self.name, &self.folder, &held.name)?;
+                replace(&held).map(|()| held)
+            }
+            Disk::Renames => {
+                let (mut held, bytes, mut file) = self.copy(step)?;
+                replace(&held)?;
+                let mut now = Vec::new();
+                let read = file.rewind().and_then(|()| file.read_to_end(&mut now));
+                held.newer = read.ok().filter(|_| now != bytes).map(|_| decoded(now));
+                Ok(held)
+            }
+        }
+    }
+
+    fn publish(&self, temp: &OsStr, disk: Disk, step: StepObserver<'_>) -> io::Result<Option<Held>> {
+        match self.hold_and_replace(temp, disk, step) {
+            Err(error) if error.kind() == ErrorKind::NotFound => match self.folder.move_to(temp, &self.folder, &self.name) {
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => self.publish(temp, disk, step),
                 moved => moved.map(|()| None),
             },
-            Err(error) if is_unsupported(&error) && next != disk => self.publish(temp, next),
-            answer => answer,
+            Err(error) if is_unsupported(&error) && disk != Disk::Renames => {
+                self.publish(temp, if disk == Disk::Exchanges { Disk::Links } else { Disk::Renames }, step)
+            }
+            answer => answer.map(Some),
         }
+    }
+}
+
+const COPIES: usize = 5;
+
+struct Held {
+    name: OsString,
+    newer: Option<String>,
+}
+
+impl Held {
+    fn unread() -> Self {
+        Self { name: OsString::from(passing_name("", "sakuban-held")), newer: None }
     }
 }
 
@@ -203,6 +249,8 @@ pub enum SaveStep {
     Look,
     ReadReplacement,
     Replace,
+    Copied,
+    Swap,
     ReadHeld,
 }
 
@@ -352,14 +400,15 @@ pub fn write_spec_file_on(ctx: &Context, disk: Disk, path: &str, content: &str, 
         chapter.folder.read(&chapter.name).ok()
     });
     step(SaveStep::Replace);
-    let kept = chapter.publish(&temp, disk).inspect_err(|_| chapter.let_go(&temp)).map_err(at(&chapter.target))?;
+    let kept = chapter.publish(&temp, disk, step).inspect_err(|_| chapter.let_go(&temp)).map_err(at(&chapter.target))?;
     step(SaveStep::ReadHeld);
     settle_displaced(ctx, &path, current.as_ref(), &chapter, kept, seen);
     Ok(chapter.current(&path).ok().flatten().unwrap_or_else(|| SpecFile { path, hash: hash_text(content), content: content.into(), mtime_ms: now_ms() as f64 }))
 }
 
-fn settle_displaced(ctx: &Context, path: &str, current: Option<&SpecFile>, chapter: &Pinned, kept: Option<OsString>, seen: Option<String>) {
-    let last = kept.as_deref().map(|name| chapter.folder.read(name)).transpose();
+fn settle_displaced(ctx: &Context, path: &str, current: Option<&SpecFile>, chapter: &Pinned, kept: Option<Held>, seen: Option<String>) {
+    let (kept, newer) = kept.map(|held| (held.name, held.newer)).unzip();
+    let last = kept.as_deref().map(|name| newer.flatten().map_or_else(|| chapter.folder.read(name), Ok)).transpose();
     let place = kept.as_deref().map(|name| chapter.folder.join(name));
     if let Some(text) = seen.filter(|text| last.as_ref().ok().and_then(Option::as_ref) != Some(text)) {
         queue_outside(ctx, path, current, &Outside { text: Some(text) }, None);

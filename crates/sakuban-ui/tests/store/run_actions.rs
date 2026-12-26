@@ -176,3 +176,58 @@ fn a_late_checkpoint_does_not_replace_newer_news_about_the_repository() {
         assert_eq!(desk.state.runs_available, if news { waiting.clone() } else { blocked.clone() });
     }
 }
+
+fn run_while_saving(files: &[(&str, &str)], edited: &str, event: EditEvent, run: &str, meanwhile: fn(&mut Desk)) -> (Desk, Vec<String>) {
+    let mut desk = Desk::with(files);
+    type_into(&mut desk, edited, event);
+    desk.fake.hold_writes();
+    desk.act(|state, tx| store::start_runs(state, tx, run, RunScope::Slice, vec![target()], |_, _, _| {}));
+    meanwhile(&mut desk);
+    desk.fake.stop_holding();
+    desk.settle();
+    let refs = started(&desk).into_iter().filter_map(|request| if let Request::StartRuns { section_ref, .. } = request { Some(section_ref) } else { None });
+    let refs = refs.collect();
+    (desk, refs)
+}
+
+#[test]
+fn a_run_goes_to_the_section_it_was_asked_for_whatever_is_selected_while_the_text_is_saved() {
+    let elsewhere: fn(&mut Desk) = |desk| desk.act(|state, tx| store::select(state, tx, Some("01-engine#engine"), false));
+    let doc = [("01-engine.md", DOC)];
+    let (desk, refs) = run_while_saving(&doc, RUNS, EditEvent::Body("Rewritten.".into()), RUNS, elsewhere);
+    assert_eq!((refs, desk.state.selected.as_deref()), (vec![RUNS.to_owned()], Some("01-engine#engine")));
+    let (_, refs) = run_while_saving(&doc, "01-engine#new-section", EditEvent::Title("Saving a link".into()), "01-engine#new-section", elsewhere);
+    assert_eq!(refs, ["01-engine#saving-a-link"]);
+}
+
+#[test]
+fn a_run_follows_a_section_whose_address_moves_because_the_one_before_it_got_its_name() {
+    let doc = [("01-engine.md", "# Engine\n\n## New section\n\nFirst.\n\n## New section\n\nSecond.")];
+    let (desk, refs) = run_while_saving(&doc, "01-engine#new-section", EditEvent::Title("Named".into()), "01-engine#new-section-2", |_| {});
+    assert_eq!((refs.as_slice(), desk.section(&refs[0]).body.as_str()), (&["01-engine#new-section".to_owned()][..], "Second."));
+}
+
+#[test]
+fn a_run_of_a_section_that_went_meanwhile_is_not_started_and_the_author_is_told() {
+    let doc = [("01-engine.md", DOC), ("02-more.md", "# More")];
+    let (desk, refs) = run_while_saving(&doc, RUNS, EditEvent::Body("Rewritten.".into()), "02-more#more", |desk| {
+        desk.fake.remove("02-more.md");
+        desk.settle();
+    });
+    assert!(refs.is_empty());
+    assert_eq!(desk.said(), ["That section is no longer in the file, so no run was started."]);
+}
+
+#[test]
+fn a_run_of_a_section_that_goes_while_its_marker_is_written_is_not_started() {
+    let mut desk = desk();
+    desk.fake.hold_writes();
+    desk.act(|state, tx| store::start_runs(state, tx, RUNS, RunScope::Slice, vec![target()], |_, _, started| assert!(!started)));
+    let marked = desk.fake.writes()[0].1.clone();
+    desk.fake.change("01-engine.md", "# Engine");
+    desk.settle();
+    desk.fake.release_with(0, Ok(Reply::File(file("01-engine.md", &marked))));
+    desk.settle();
+    assert!(started(&desk).is_empty());
+    assert_eq!(desk.said(), ["That section is no longer in the file, so no run was started."]);
+}

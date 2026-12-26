@@ -108,16 +108,18 @@ pub fn format_exact(value: Option<u64>) -> String {
 
 pub fn format_cost(usd: Option<f64>) -> String {
     match usd {
+        Some(usd) if !usd.is_finite() => "—".into(),
         None => "—".into(),
         Some(0.0) => "$0".into(),
         Some(usd) if usd < 0.01 => "<$0.01".into(),
+        Some(usd) if usd >= 1e21 => format!("${}", format!("{usd:e}").replace('e', "e+")),
         Some(usd) => format!("${}", to_fixed(usd, if usd < 10.0 { 2 } else { usize::from(usd < 100.0) })),
     }
 }
 
 pub fn format_duration(ms: Option<i64>) -> String {
     let Some(ms) = ms.filter(|ms| *ms >= 0) else { return "—".into() };
-    let seconds = (ms + 500) / 1000;
+    let seconds = ms.saturating_add(500) / 1000;
     let minutes = seconds / 60;
     match (seconds, minutes) {
         (..60, _) => format!("{seconds}s"),

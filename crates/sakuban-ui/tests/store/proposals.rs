@@ -204,3 +204,30 @@ fn a_decision_can_be_taken_back_and_one_that_was_not_saved_is_said() {
     assert_eq!(desk.said(), ["The decision could not be saved", "The decision could not be saved"]);
     assert_eq!(decide(&mut desk, None, true), (None, None));
 }
+
+#[test]
+fn an_addition_is_made_once_and_only_where_it_was_offered() {
+    let limits = "## Limits <!-- section:id=\"limits\" -->\n\nThree.\n\n";
+    let with = |added: &str| BASE.replace("## Agents", &format!("{added}## Agents"));
+    let addition = the(proposed(BASE, &with(limits), BASE), ProposalKind::Add);
+    let without_place = BASE.split("## Agents").next().unwrap().to_owned();
+    for seen in [true, false] {
+        for (now, outcome) in [
+            (with(limits), ProposalApplyOutcome::Applied),
+            (with(&limits.replace("Three.", "Four.")), ProposalApplyOutcome::Stale),
+            (without_place.clone(), ProposalApplyOutcome::Stale),
+        ] {
+            let mut desk = Desk::with(&[("01-doc.md", if seen { &now } else { BASE })]);
+            desk.fake.change_unseen("01-doc.md", &now);
+            assert_eq!(plainly(&mut desk, &addition), outcome);
+            assert_eq!((desk.fake.on_disk("01-doc.md"), desk.content("01-doc")), (Some(now.clone()), now));
+            assert_eq!(desk.said(), if outcome == ProposalApplyOutcome::Stale { vec![STALE] } else { vec![] });
+        }
+    }
+    let last = the(proposed(BASE, &format!("{BASE}\n## End\n\nLast.\n"), BASE), ProposalKind::Add);
+    let mut desk = Desk::with(&[("01-doc.md", BASE)]);
+    for _ in 0..2 {
+        assert_eq!(plainly(&mut desk, &last), ProposalApplyOutcome::Applied);
+    }
+    assert_eq!(desk.content("01-doc").matches("## End").count(), 1);
+}

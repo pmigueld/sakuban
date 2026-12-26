@@ -1,9 +1,9 @@
 use rune::Tx;
-use sakuban_core::{Reply, Request, chapter_key_of, new_chapter_content, slugify, text::trim};
+use sakuban_core::{ApiResult, Reply, Request, chapter_key_of, new_chapter_content, slugify, text::trim};
 
 use super::edit_session::{Editing, SaveOutcome};
 use super::editing::settle_editing;
-use super::files::{Renames, apply_files, apply_files_renamed};
+use super::files::{ChapterMove, apply_files, is_one_file};
 use super::format::iso_time;
 use super::legacy::{LEGACY_HANDLED_KEY, legacy_to_markdown, pending_legacy};
 use super::notices::notify;
@@ -23,8 +23,18 @@ pub fn suggest_chapter_path(state: &AppState, title: &str) -> String {
         return format!("{slug}.md");
     }
     let width = numbers.iter().map(|number| number.len()).max().unwrap_or(2);
-    let next = numbers.iter().map(|number| number.parse::<u64>().unwrap_or(u64::MAX - 1)).max().map_or(0, |last| last + 1);
-    format!("{next:0width$}-{slug}.md")
+    let largest = numbers.iter().map(|number| number.trim_start_matches('0')).max_by_key(|number| (number.len(), *number));
+    let next = largest.map_or_else(|| "0".into(), one_more);
+    format!("{next:0>width$}-{slug}.md")
+}
+
+fn one_more(number: &str) -> String {
+    let kept = number.trim_end_matches('9');
+    let zeros = "0".repeat(number.len() - kept.len());
+    match kept.char_indices().next_back().and_then(|(at, last)| Some((&kept[..at], last.to_digit(10)? + 1))) {
+        Some((before, last)) => format!("{before}{last}{zeros}"),
+        None => format!("1{zeros}"),
+    }
 }
 
 pub(crate) fn write_chapter(
@@ -99,28 +109,34 @@ pub fn dismiss_legacy(state: &mut AppState, tx: &mut Tx) {
 
 pub fn rename_chapter(state: &mut AppState, tx: &mut Tx, key: &str, new_path: &str) {
     let (key, target) = (key.to_owned(), trim(new_path).to_owned());
-    settle_editing(state, tx, move |state, _, closed| {
-        if closed && !target.is_empty() {
-            rename_settled(state, key, target);
+    settle_editing(state, tx, move |state, tx, closed| {
+        if closed && !target.is_empty() && is_one_file(state, tx, &key) {
+            rename_settled(state, &key, target);
         }
     });
 }
 
-fn rename_settled(state: &mut AppState, key: String, mut target: String) {
-    let Some(chapter) = state.spec.chapter(&key).cloned() else { return };
+fn rename_settled(state: &mut AppState, key: &str, mut target: String) {
+    let Some(chapter) = state.spec.chapter(key).cloned() else { return };
     if !target.to_ascii_lowercase().ends_with(".md") {
         target.push_str(".md");
     }
     if target == chapter.path {
         return;
     }
-    state.call(Request::RenameFile { from: chapter.path.clone(), to: target }, move |state, tx, result| match result {
+    state.moving.push(ChapterMove::of(&chapter, &target));
+    state.call(Request::RenameFile { from: chapter.path.clone(), to: target }, move |state, tx, result| {
+        let moved = state.moving.iter().position(|moving| moving.from == chapter.path).map(|at| state.moving.remove(at));
+        renamed(state, tx, &chapter.path, moved, result);
+    });
+}
+
+fn renamed(state: &mut AppState, tx: &mut Tx, from: &str, moved: Option<ChapterMove>, result: ApiResult) {
+    match result {
         Ok(Reply::Renamed { file, rewritten, skipped }) => {
-            let now = chapter_key_of(&file.path);
-            let sections = state.spec.chapter(&key).map(|chapter| chapter.sections.as_slice()).unwrap_or_default();
-            let renames: Renames = sections.iter().map(|section| (section.reference.clone(), format!("{now}#{}", section.id))).collect();
-            let changed = std::iter::once(file).chain(rewritten).collect();
-            apply_files_renamed(state, tx, changed, std::slice::from_ref(&chapter.path), renames);
+            state.moving.extend(moved.map(|moved| ChapterMove { to: file.path.clone(), ..moved }));
+            apply_files(state, tx, std::iter::once(file).chain(rewritten).collect(), &[from.to_owned()]);
+            state.moving.retain(|moving| moving.from != from);
             if !skipped.is_empty() {
                 let names = skipped.join(", ");
                 let text = format!("Links to the old name were left in {names}, which changed on disk meanwhile. Update them by hand.");
@@ -130,7 +146,7 @@ fn rename_settled(state: &mut AppState, key: String, mut target: String) {
         }
         Ok(_) => notify(state, tx, NoticeKind::Error, NOT_RENAMED),
         Err(error) => notify(state, tx, NoticeKind::Error, reason_of(&error, NOT_RENAMED)),
-    });
+    }
 }
 
 const NOT_RENAMED: &str = "The chapter could not be renamed";
@@ -148,7 +164,10 @@ pub fn unless_changed(state: &AppState, key: &str, then: impl Fn(&mut AppState, 
     }
 }
 
-pub fn delete_chapter(state: &mut AppState, _tx: &mut Tx, key: &str) {
+pub fn delete_chapter(state: &mut AppState, tx: &mut Tx, key: &str) {
+    if !is_one_file(state, tx, key) {
+        return;
+    }
     let Some(chapter) = state.spec.chapter(key).cloned() else { return };
     state.call(Request::DeleteFile { path: chapter.path.clone(), base_hash: chapter.hash.clone() }, move |state, tx, result| match result {
         Ok(_) => apply_files(state, tx, Vec::new(), std::slice::from_ref(&chapter.path)),

@@ -128,3 +128,21 @@ fn a_count_takes_its_plural() {
     assert_eq!(plural(0, "run"), "0 runs");
     assert_eq!(plural_as(2, "box", "boxes"), "2 boxes");
 }
+
+#[test]
+fn a_number_no_agent_should_report_is_shown_without_harm() {
+    let costs = [
+        (f64::INFINITY, "—"),
+        (f64::NEG_INFINITY, "—"),
+        (f64::NAN, "—"),
+        (1e308, "$1e+308"),
+        (1.5e21, "$1.5e+21"),
+        (999_999_999_999_999_900_000.0, "$999999999999999868928"),
+        (123_456.7, "$123457"),
+    ];
+    for (usd, shown) in costs {
+        assert_eq!(format_cost(Some(usd)), shown, "{usd}");
+    }
+    assert_eq!(format_tokens(Some(u64::MAX)), "18446744073710M");
+    assert!(format_duration(Some(i64::MAX)).ends_with('m'));
+}

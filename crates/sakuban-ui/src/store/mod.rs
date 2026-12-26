@@ -3,7 +3,7 @@ pub mod derived;
 pub mod edit_queue;
 pub mod edit_session;
 mod editing;
-mod files;
+pub(crate) mod files;
 pub mod format;
 pub(crate) mod glance;
 pub mod history;

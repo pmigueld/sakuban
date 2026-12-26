@@ -20,6 +20,9 @@ fn a_new_chapter_takes_the_next_number_in_the_width_the_others_have() {
     assert_eq!(suggested(&[("00-a.md", "# A"), ("09-b.md", "# B")], "Ünder way!"), format!("10-{}.md", slugify("Ünder way!")));
     assert_eq!(suggested(&[("007-a.md", "# A"), ("more/99-b.md", "# B")], "Next"), "008-next.md");
     assert_eq!(suggested(&[("notes.md", "# Notes")], "Next"), "next.md");
+    assert_eq!(suggested(&[("18446744073709551615-a.md", "# A")], "Next"), "18446744073709551616-next.md");
+    assert_eq!(suggested(&[("99999999999999999999999-a.md", "# A"), ("7-b.md", "# B")], "Next"), "100000000000000000000000-next.md");
+    assert_eq!(suggested(&[("099-a.md", "# A"), ("9-b.md", "# B")], "Next"), "100-next.md");
 }
 
 #[test]
@@ -113,4 +116,27 @@ fn the_document_of_the_first_sakuban_can_be_declined_for_good() {
     desk.act(store::dismiss_legacy);
     assert!(matches!(&desk.fake.hosted()[..], [HostRequest::StorePreference { key, value }] if key == LEGACY_HANDLED_KEY && !value.is_empty()));
     assert!(desk.fake.writes().is_empty());
+}
+
+#[test]
+fn a_rename_told_by_an_event_first_keeps_the_selection_and_then_leaves_the_author_alone() {
+    let part = "# A\n\n## Part\n\nText.";
+    for moves_on in [false, true] {
+        let mut desk = Desk::with(&[("01-a.md", part)]);
+        desk.act(|state, tx| store::select(state, tx, Some("01-a#part"), false));
+        desk.act(|state, _| state.viewed = Some("01-a#a".into()));
+        desk.fake.hold(|request| matches!(request, Request::RenameFile { .. }));
+        rename(&mut desk, "01-a", "03-new.md");
+        let changed = vec![file("03-new.md", part)];
+        desk.fake.push(ServerEvent::Files { changed, removed: vec!["01-a.md".into()], git: None, runs: None });
+        desk.settle();
+        assert_eq!((desk.state.selected.as_deref(), desk.state.viewed.as_deref()), (Some("03-new#part"), Some("03-new#a")));
+        if moves_on {
+            desk.act(|state, tx| store::select(state, tx, Some("03-new#a"), false));
+        }
+        desk.fake.release_with(0, Ok(Reply::Renamed { file: file("03-new.md", part), rewritten: vec![], skipped: vec![] }));
+        desk.settle();
+        assert_eq!(desk.state.selected.as_deref(), Some(if moves_on { "03-new#a" } else { "03-new#part" }));
+        assert!(desk.said().is_empty());
+    }
 }

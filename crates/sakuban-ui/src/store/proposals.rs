@@ -81,8 +81,15 @@ fn removal(proposal: Proposal) -> Option<(String, ChapterEdit)> {
 
 fn addition(proposal: Proposal) -> (String, ChapterEdit) {
     let key = chapter_key_of(&proposal.path);
+    let id = proposal.key.strip_prefix(&format!("{}#", proposal.path)).map(str::to_owned);
     let add = move |chapter: &Chapter| {
+        if let Some(there) = id.as_ref().and_then(|id| section_in(chapter, id)) {
+            return if section_source(chapter, there) == proposal.proposed { Change::Unchanged } else { Change::Stale };
+        }
         let before = proposal.before_id.as_ref().and_then(|id| section_in(chapter, id));
+        if before.is_none() && proposal.before_id.is_some() {
+            return Change::Stale;
+        }
         let content = insert_source(chapter, before, proposal.insert.as_ref().unwrap_or(&proposal.proposed));
         if keeps_every_section(chapter, &content) { Change::write(content) } else { Change::Stop(SWALLOWS.into()) }
     };
@@ -139,7 +146,7 @@ fn add_chapter(state: &mut AppState, proposal: &Proposal, then: impl FnOnce(&mut
 }
 
 fn remove_chapter(state: &mut AppState, tx: &mut Tx, proposal: &Proposal, then: impl FnOnce(&mut AppState, &mut Tx, ProposalApplyOutcome) + 'static) {
-    let chapter = state.spec.chapter(&chapter_key_of(&proposal.path)).filter(|chapter| *chapter.content == *proposal.current);
+    let chapter = state.spec.chapters.iter().find(|chapter| chapter.path == proposal.path && *chapter.content == *proposal.current);
     let Some(chapter) = chapter.cloned() else { return say(state, tx, Outcome::Stale, then) };
     state.call(Request::DeleteFile { path: chapter.path.clone(), base_hash: chapter.hash.clone() }, move |state, tx, result| {
         let outcome = match result {

@@ -1,9 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use rune::Tx;
 use rune::machine::Effects;
-use sakuban_core::{ApiError, ApiResult, IncomingListing, Reply, Request, Run, ServerEvent, SpecFile, WorkspaceSnapshot};
+use sakuban_core::{ApiError, ApiResult, IncomingListing, Reply, Request, Run, ServerEvent, WorkspaceSnapshot};
 
 use super::files::apply_files;
 use super::notices::notify;
@@ -197,7 +197,8 @@ fn apply_snapshot(state: &mut AppState, tx: &mut Tx, snapshot: WorkspaceSnapshot
     for event in replay {
         match event {
             ServerEvent::Files { changed, removed, git: now, runs } => {
-                files.retain(|file| !removed.contains(&file.path) && !changed.iter().any(|change| change.path == file.path));
+                let replaced: HashSet<&str> = removed.iter().chain(changed.iter().map(|file| &file.path)).map(String::as_str).collect();
+                files.retain(|file| !replaced.contains(file.path.as_str()));
                 files.extend(changed);
                 git = now;
                 available = runs.unwrap_or(available);
@@ -209,7 +210,8 @@ fn apply_snapshot(state: &mut AppState, tx: &mut Tx, snapshot: WorkspaceSnapshot
             _ => {}
         }
     }
-    let gone: Vec<String> = state.files.iter().filter(|known| !contains(&files, &known.path)).map(|known| known.path.clone()).collect();
+    let there: HashSet<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    let gone: Vec<String> = state.files.iter().filter(|known| !there.contains(known.path.as_str())).map(|known| known.path.clone()).collect();
     let empty = files.is_empty();
     apply_files(state, tx, files, &gone);
     state.phase = Phase::Ready;
@@ -227,13 +229,13 @@ fn apply_snapshot(state: &mut AppState, tx: &mut Tx, snapshot: WorkspaceSnapshot
     load_incoming(state, tx);
 }
 
-fn contains(files: &[SpecFile], path: &str) -> bool {
-    files.iter().any(|file| file.path == path)
-}
-
 fn apply_runs(state: &mut AppState, tx: &mut Tx, runs: Vec<Run>, replay: Vec<ServerEvent>) {
     let known = std::mem::take(&mut state.runs);
-    let kept = |run: Run| known.iter().find(|known| ***known == run).cloned().unwrap_or_else(|| Arc::new(run));
+    let known: HashMap<&str, &Arc<Run>> = known.iter().map(|run| (run.id.as_str(), run)).collect();
+    let kept = |run: Run| match known.get(run.id.as_str()) {
+        Some(known) if ***known == run => Arc::clone(known),
+        _ => Arc::new(run),
+    };
     state.runs = runs.into_iter().map(kept).collect();
     state.runs_read += 1;
     state.run_record = RunRecord::Read;

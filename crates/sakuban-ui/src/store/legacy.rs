@@ -1,10 +1,11 @@
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use sakuban_core::hash_text;
 use sakuban_core::text::{trim, trim_end};
 use serde::Deserialize;
-use serde::de::{Deserializer, MapAccess, Visitor};
+use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
 
 use crate::backend::Backend;
@@ -47,20 +48,45 @@ impl<'de> Deserialize<'de> for InOrder {
             type Value = InOrder;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("cards by their id")
+                f.write_str("cards by their id, or a list of cards")
             }
 
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<InOrder, A::Error> {
                 let mut cards = Vec::new();
-                while let Some((_, card)) = map.next_entry::<String, Value>()? {
+                while let Some(card) = map.next_entry::<String, Value>()? {
+                    cards.push(card);
+                }
+                Ok(InOrder(as_a_browser_orders(cards)))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<InOrder, A::Error> {
+                let mut cards = Vec::new();
+                while let Some(card) = list.next_element()? {
                     cards.push(card);
                 }
                 Ok(InOrder(cards))
             }
         }
 
-        deserializer.deserialize_map(Cards)
+        deserializer.deserialize_any(Cards)
     }
+}
+
+fn as_a_browser_orders<T>(entries: impl IntoIterator<Item = (String, T)>) -> Vec<T> {
+    let mut places: HashMap<String, usize> = HashMap::new();
+    let mut ordered: Vec<(Option<u32>, T)> = Vec::new();
+    for (key, value) in entries {
+        let index = key.parse().ok().filter(|index: &u32| *index != u32::MAX && index.to_string() == key);
+        match places.entry(key) {
+            Entry::Occupied(place) => ordered[*place.get()].1 = value,
+            Entry::Vacant(place) => {
+                place.insert(ordered.len());
+                ordered.push((index, value));
+            }
+        }
+    }
+    ordered.sort_by_key(|(index, _)| index.unwrap_or(u32::MAX));
+    ordered.into_iter().map(|(_, value)| value).collect()
 }
 
 fn card(value: &Value) -> Option<LegacyCard> {
@@ -78,13 +104,7 @@ fn card(value: &Value) -> Option<LegacyCard> {
 
 pub fn parse_legacy(raw: Option<&str>) -> Option<LegacyDocument> {
     let stored: Stored = serde_json::from_str(raw?).ok()?;
-    let mut cards: Vec<LegacyCard> = Vec::new();
-    for card in stored.cards.0.iter().filter_map(card) {
-        match cards.iter_mut().find(|known| known.id == card.id) {
-            Some(known) => *known = card,
-            None => cards.push(card),
-        }
-    }
+    let cards = as_a_browser_orders(stored.cards.0.iter().filter_map(card).map(|card| (card.id.clone(), card)));
     if cards.is_empty() {
         return None;
     }

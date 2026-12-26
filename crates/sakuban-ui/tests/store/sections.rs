@@ -141,3 +141,54 @@ fn no_move_or_change_of_level_loses_a_section_whatever_the_chapter_holds() {
     });
     assert!(refused > 5, "only {refused} moves were refused, so the check was hardly made");
 }
+
+#[test]
+fn a_section_that_grew_after_the_author_agreed_to_remove_it_stays() {
+    let doc = "# A\n\nText.\n\n## B\n\nBelow.\n\n# Z\n\nLast.";
+    let said = "The section changed just as it was being removed, so nothing was removed. Look at it again, and remove it again if you still mean it.";
+    for theirs in
+        [doc.replace("# Z", "## Author’s note\n\nNot seen yet.\n\n# Z"), doc.replace("Below.", "Below, and more."), doc.replace("Text.", "Other text.")]
+    {
+        let mut desk = Desk::with(&[("01-a.md", doc)]);
+        desk.fake.change_unseen("01-a.md", &theirs);
+        desk.act(|state, tx| store::remove_section(state, tx, "01-a#a"));
+        assert_eq!((desk.fake.on_disk("01-a.md"), desk.content("01-a"), desk.said()), (Some(theirs.clone()), theirs, vec![said]));
+    }
+    let mut desk = Desk::with(&[("01-a.md", doc)]);
+    desk.fake.change_unseen("01-a.md", &doc.replace("Last.", "The last one."));
+    desk.act(|state, tx| store::remove_section(state, tx, "01-a#a"));
+    assert_eq!((desk.fake.on_disk("01-a.md").as_deref(), desk.said().len()), (Some("# Z\n\nThe last one."), 0));
+}
+
+#[test]
+fn nothing_is_written_when_two_files_could_be_the_chapter() {
+    let files = [("a.MD", "\n\n# X\n\nOne."), ("a.md", "# Y\n\n## Below\n\nTwo.")];
+    let said = "a.MD and a.md are both the chapter “a”, so Sakuban cannot tell which one to change. Rename one of them in the folder.";
+    let actions: [fn(&mut sakuban_ui::AppState, &mut rune::Tx); 16] = [
+        |state, tx| store::start_editing(state, tx, "a#x"),
+        |state, tx| store::start_editing(state, tx, "a#y"),
+        |state, tx| store::open_raw_chapter(state, tx, Some("a")),
+        |state, tx| store::set_status(state, tx, "a#x", Some(SectionStatus::Ready)),
+        |state, tx| store::set_status(state, tx, "a#y", Some(SectionStatus::Ready)),
+        |state, tx| store::ensure_marker(state, tx, "a#x", |_, _, marked| assert!(!marked)),
+        |state, tx| store::add_section(state, tx, "a#y", true),
+        |state, tx| store::add_section_above(state, tx, "a#y"),
+        |state, tx| store::add_first_section(state, tx, "a"),
+        |state, tx| store::remove_section(state, tx, "a#x"),
+        |state, tx| store::remove_section(state, tx, "a#y"),
+        |state, tx| store::reorder_section(state, tx, "a#x", MoveDirection::Down),
+        |state, tx| store::shift_level(state, tx, "a#x", 1),
+        |state, tx| store::drop_section(state, tx, "a#below", "a#y", Placement::Before, |_, _, moved| assert!(!moved)),
+        |state, tx| store::rename_chapter(state, tx, "a", "b.md"),
+        |state, tx| store::delete_chapter(state, tx, "a"),
+    ];
+    for (at, action) in actions.into_iter().enumerate() {
+        let mut desk = Desk::with(&files);
+        desk.act(action);
+        assert_eq!((desk.said(), desk.state.editing.is_none()), (vec![said], true), "action {at}");
+        for (path, text) in files {
+            assert_eq!(desk.fake.on_disk(path).as_deref(), Some(text), "action {at}");
+        }
+        assert!(desk.fake.writes().is_empty() && desk.fake.count(|request| matches!(request, Request::RenameFile { .. } | Request::DeleteFile { .. })) == 0);
+    }
+}

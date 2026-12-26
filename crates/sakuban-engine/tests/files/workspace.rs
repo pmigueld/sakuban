@@ -530,7 +530,7 @@ fn a_change_made_by_a_program_at_any_step_of_a_save_is_on_disk_or_in_the_queue()
                     is_conflict(result, proposed);
                     assert_eq!((disk.as_deref(), changes(&queue)), (proposed, vec![]), "{case}");
                 }
-                (SaveStep::ReadReplacement, _) | (SaveStep::Replace, Outside::Replace | Outside::Remove) => {
+                (SaveStep::ReadReplacement, _) => {
                     assert_eq!((&*result.unwrap().content, disk), (mine().as_str(), Some(mine())), "{case}");
                     assert_eq!(changes(&queue), [], "{case}");
                 }
@@ -556,11 +556,14 @@ fn a_replacement_removed_before_it_was_read_is_queued_as_a_removal() {
 }
 
 #[test]
-fn only_the_second_of_two_programs_in_flight_can_be_lost() {
+fn both_observed_versions_are_queued_when_the_replacement_changes_again() {
     let ws = Workspace::new();
     save_amid(&ws, &[(SaveStep::Look, Outside::Replace, "# First\n"), (SaveStep::Replace, Outside::Write, "# Second\n")]).unwrap();
     assert_eq!(ws.read("spec/01-intro.md"), mine());
-    assert_eq!(changes(&read_queue(&ws.ctx)), [(Some(INTRO), Some("# First\n"))]);
+    let queue = read_queue(&ws.ctx);
+    let mut versions = changes(&queue);
+    versions.sort();
+    assert_eq!(versions, [(Some(INTRO), Some("# First\n")), (Some(INTRO), Some("# Second\n"))]);
 }
 
 #[test]
@@ -636,8 +639,30 @@ fn a_removal_that_cannot_be_queued_is_reported_without_a_file() {
 }
 
 #[test]
+fn review_unreadable_edit_survives_publication() {
+    let ws = Workspace::new();
+    let path = ws.root.join("spec/01-intro.md");
+    write_spec_file_observed(&ws.ctx, CHAPTER, &mine(), Some(&hash_text(INTRO)), &|step| {
+        if step == SaveStep::Look {
+            fs::write(&path, "outside").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0)).unwrap()
+        }
+    })
+    .unwrap();
+    assert_eq!(ws.read("spec/01-intro.md"), mine());
+    if !read_queue(&ws.ctx).is_empty() {
+        assert_eq!(read_queue(&ws.ctx)[0].proposed.as_deref(), Some("outside"));
+        return;
+    }
+    let events = ws.take_events();
+    let [ServerEvent::IncomingLost { rescued_path: Some(file), .. }] = events.as_slice() else { panic!("{events:?}") };
+    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), "outside");
+}
+
+#[test]
 fn review_parents_cannot_redirect_a_save_or_rename() {
-    for rename in [true] {
+    for rename in [false, true] {
         let ws = Workspace::new();
         let dir = ws.root.join("spec/part");
         let outside = ws.root.join("outside");

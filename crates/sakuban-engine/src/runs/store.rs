@@ -395,14 +395,15 @@ impl RunStore {
             let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".json")).filter(|id| is_run_id(id)) else { continue };
             let file = entry.path();
             let stamp = if reuse { stamp_of(&file) } else { None };
-            if let Some(kept) = previous.remove(id).filter(|kept| stamp.is_some() && kept.stamp == stamp) {
-                self.runs.insert(id.to_owned(), kept);
-                continue;
-            }
             let Some(marked) = self.marked(id) else {
                 self.ignored += 1;
                 continue;
             };
+            let unchanged = |kept: &Kept| stamp.is_some() && kept.stamp == stamp && kept.marked == marked && !self.is_claimed(&kept.run, &marked);
+            if let Some(kept) = previous.remove(id).filter(unchanged) {
+                self.runs.insert(id.to_owned(), kept);
+                continue;
+            }
             let run = match read_text(&file).map_or(Reading::NotThisRecord, |text| read_record(&text, id, &self.worktree_dir)) {
                 Reading::Good(run) => marked.settle(*run).ok().filter(|run| !self.is_claimed(run, &marked)),
                 Reading::Foreign(_) => None,

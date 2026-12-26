@@ -9,6 +9,7 @@ mod following;
 mod golden;
 mod places;
 mod restarts;
+mod reusing;
 mod starting;
 mod stopping;
 mod takeover;

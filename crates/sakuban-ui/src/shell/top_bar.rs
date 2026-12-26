@@ -180,7 +180,9 @@ fn files(state: &AppState, look: &'static Look) -> El {
     if state.capabilities.open_folder {
         entries.push(item("open", "Open a folder…", open(HostRequest::ChooseFolder)).icon(&icons::FOLDER_OPEN).into());
     }
-    entries.push(item("import", "Import .md files…", ask(HostRequest::ImportFiles)).icon(&icons::UPLOAD).into());
+    if !state.read_only {
+        entries.push(item("import", "Import .md files…", ask(HostRequest::ImportFiles)).icon(&icons::UPLOAD).into());
+    }
     entries.push(item("export", "Export a copy", ask(HostRequest::ExportFiles)).icon(&icons::DOWNLOAD).into());
     let here = state.host.open.as_deref();
     let others: Vec<Entry> = state

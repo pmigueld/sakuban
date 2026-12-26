@@ -191,6 +191,114 @@ async function keepsADocument(context, prepare, where) {
 }
 
 const checks = {
+  async 'review reading mode blocks imports'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    await tab.probe('keep', { key:'sakuban_read_only', value:'true' });
+    await tab.page.evaluate(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['draft'], 'x.md'));
+      document.body.dispatchEvent(new DragEvent('drop', { dataTransfer:data, bubbles:true, cancelable:true }));
+    });
+    assert.match((await tab.said()).problem ?? '', /reading mode/i);
+    await tab.probe('import');
+    assert.match((await tab.said()).problem ?? '', /reading mode/i);
+    assert.deepEqual(await tab.files(), {});
+    return tab;
+  },
+
+  async 'review private store unavailable'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    await tab.write('a.md', 'original');
+    await tab.page.evaluate(() => localStorage.setItem('sakuban_unfinished:test', JSON.stringify([{document:'browser', path:'b.md', content:'draft', baseHash:null}])));
+    await tab.page.addInitScript(withoutWriting);
+    await tab.load(() => tab.page.reload());
+    assert.ok((await tab.until(m => m.host, 'storage error')).host.problem);
+    assert.ok(await tab.page.evaluate(() => localStorage.getItem('sakuban_unfinished:test')));
+    assert.deepEqual(await databaseFiles(tab.page), []);
+    return tab;
+  },
+
+  async 'review rename continues past denied links'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    await tab.write('a.md', 'old');
+    for (const path of ['c.md','d.md']) await tab.write(path, '[[a]]');
+    await tab.page.evaluate(() => {
+      const create = FileSystemFileHandle.prototype.createWritable;
+      FileSystemFileHandle.prototype.createWritable = function (...args) {
+        if (this.name === 'c.md') return Promise.reject(new DOMException('denied','NotAllowedError'));
+        return create.apply(this,args);
+      };
+    });
+    const reply = await tab.ask('rename',{from:'a.md',to:'b.md'});
+    assert.deepEqual(reply.ok?.skipped, ['c.md']);
+    assert.deepEqual(reply.ok.rewritten.map(file => file.path), ['d.md']);
+    return tab;
+  },
+
+  async 'review committed write survives lost readback'({ context }) {
+    const tab = await Tab.open(context);
+    await tab.opened();
+    const file = await tab.write('a.md','old');
+    await tab.page.evaluate(() => {
+      const create = FileSystemFileHandle.prototype.createWritable;
+      FileSystemFileHandle.prototype.createWritable = async function (...args) {
+        const stream = await create.apply(this,args);
+        const close = stream.close.bind(stream);
+        stream.close = async () => {
+          await close();
+          FileSystemFileHandle.prototype.getFile = () => Promise.reject(new DOMException('denied','NotAllowedError'));
+        };
+        return stream;
+      };
+    });
+    const saved = await tab.write('a.md','new',file.hash);
+    assert.equal(saved.content,'new');
+    assert.notEqual(saved.hash,file.hash);
+    assert.ok((await tab.said()).problem);
+    return tab;
+  },
+
+  async 'review recent eviction preserves recovery'({ context, engine }) {
+    if (engine !== 'chromium') return 'only Chromium has a folder chooser';
+    const tab = await Tab.open(context, withAPickedFolder);
+    await tab.opened();
+    const pick = async name => {
+      await tab.page.evaluate(name => localStorage.setItem('picked',name),name);
+      await tab.click('chooseFolder');
+      return tab.opened();
+    };
+    const id = (await pick('one')).recent[0].id;
+    await tab.page.evaluate(document => localStorage.setItem('sakuban_unfinished:test',JSON.stringify([{document,path:'a.md',content:'draft',baseHash:null}])),id);
+    for (let i=0;i<8;i++) await pick('folder'+i);
+    await tab.load(() => tab.page.reload());
+    assert.equal((await tab.opened()).recent.length,9);
+    assert.equal((await pick('one')).recent[0].id,id);
+    assert.equal((await tab.files())['a.md'].content,'draft');
+    return tab;
+  },
+
+  async 'review database callbacks detach'({ context }) {
+    const tab = await Tab.open(context, withoutWriting);
+    await tab.opened();
+    await tab.page.evaluate(() => {
+      window.scans = [];
+      for (const name of ['getAll','put']) {
+        const original = IDBObjectStore.prototype[name];
+        IDBObjectStore.prototype[name] = function (...args) {
+          const request = original.apply(this,args);
+          window.scans.push(request);
+          return request;
+        };
+      }
+    });
+    await tab.write('a.md','test');
+    assert.ok(await tab.page.evaluate(() => window.scans.length >= 2 && window.scans.every(r => !r.onerror && !r.onsuccess && !r.transaction.onabort && !r.transaction.oncomplete)));
+    return tab;
+  },
+
   async 'text of one folder is never recovered into another'({ context, engine }) {
     if (engine !== 'chromium') return 'only Chromium has a folder chooser';
     const { tab, base } = await showsOneWhileAnotherIsOpen(context);

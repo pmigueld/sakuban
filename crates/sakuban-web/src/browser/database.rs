@@ -1,9 +1,9 @@
-use js_sys::{Array, Date, Function};
+use js_sys::{Array, Date};
 use sakuban_core::hash_text;
 use wasm_bindgen::prelude::*;
 use web_sys::{FileSystemDirectoryHandle, IdbDatabase, IdbObjectStore, IdbRequest, IdbTransactionMode};
 
-use super::js::{field, object, once, settle, storage_error, window};
+use super::js::{field, object, once, storage_error, window};
 use crate::storage::{Found, Stamp, StorageError, Text};
 
 const NAME: &str = "sakuban";
@@ -101,7 +101,7 @@ impl Database {
             store.transaction().abort().ok();
             return Err(storage_error(&error));
         }
-        settle(finished(&store)).await.map(|_| ())
+        finished(&store).await
     }
 
     pub async fn remove(&self, path: &str, expected: &str) -> Result<(), StorageError> {
@@ -109,16 +109,14 @@ impl Database {
         if text(&get(&store, path).await?).is_none_or(|text| hash_text(&text.content) != expected) {
             return Err(StorageError::Changed);
         }
-        let done = finished(&store);
         store.delete(&path.into()).map_err(|error| storage_error(&error))?;
-        settle(done).await.map(|_| ())
+        finished(&store).await
     }
 
     async fn erase(&self, name: &str, key: &str) -> Result<(), StorageError> {
         let store = self.store(name, IdbTransactionMode::Readwrite)?;
-        let done = finished(&store);
         store.delete(&key.into()).map_err(|error| storage_error(&error))?;
-        settle(done).await.map(|_| ())
+        finished(&store).await
     }
 
     fn store(&self, name: &str, mode: IdbTransactionMode) -> Result<IdbObjectStore, StorageError> {
@@ -138,9 +136,8 @@ async fn get(store: &IdbObjectStore, key: &str) -> Result<JsValue, StorageError>
 }
 
 async fn put(store: &IdbObjectStore, key: &str, value: &JsValue) -> Result<(), StorageError> {
-    let done = finished(store);
     store.put_with_key(value, &key.into()).map_err(|error| storage_error(&error))?;
-    settle(done).await.map(|_| ())
+    finished(store).await
 }
 
 fn text(value: &JsValue) -> Option<Text> {
@@ -149,34 +146,30 @@ fn text(value: &JsValue) -> Option<Text> {
     Some(Text { content, stamp })
 }
 
-fn finished(store: &IdbObjectStore) -> js_sys::Promise {
+async fn finished(store: &IdbObjectStore) -> Result<(), StorageError> {
     let transaction = store.transaction();
-    once(|resolve, reject| {
+    let result = js_sys::futures::JsFuture::from(once(|resolve, reject| {
         transaction.set_oncomplete(Some(resolve));
-        let failing = transaction.clone();
-        let reject = reject.clone();
-        let on_abort = Closure::once_into_js(move || {
-            let reason = failing.error().map_or(JsValue::UNDEFINED, JsValue::from);
-            reject.call1(&JsValue::NULL, &reason).ok();
-        });
-        transaction.set_onabort(Some(on_abort.unchecked_ref()));
-    })
+        transaction.set_onabort(Some(reject));
+    }))
+    .await;
+    transaction.set_oncomplete(None);
+    transaction.set_onabort(None);
+    result.map(|_| ()).map_err(event_error)
+}
+
+fn event_error(event: JsValue) -> StorageError {
+    storage_error(&field(&field(&event, "target"), "error"))
 }
 
 async fn answer(request: &IdbRequest) -> Result<JsValue, StorageError> {
-    let settled = once(|resolve, reject| {
+    let result = js_sys::futures::JsFuture::from(once(|resolve, reject| {
         request.set_onsuccess(Some(resolve));
-        request.set_onerror(Some(&rejecting(request, reject)));
-    });
-    settle(settled).await?;
+        request.set_onerror(Some(reject));
+    }))
+    .await;
+    request.set_onsuccess(None);
+    request.set_onerror(None);
+    result.map_err(event_error)?;
     request.result().map_err(|error| storage_error(&error))
-}
-
-fn rejecting(request: &IdbRequest, reject: &Function) -> Function {
-    let (request, reject) = (request.clone(), reject.clone());
-    Closure::once_into_js(move || {
-        let reason = request.error().ok().flatten().map_or(JsValue::UNDEFINED, JsValue::from);
-        reject.call1(&JsValue::NULL, &reason).ok();
-    })
-    .unchecked_into()
 }

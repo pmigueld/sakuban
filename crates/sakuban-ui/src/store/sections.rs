@@ -2,12 +2,12 @@ use rune::Tx;
 use sakuban_core::{
     Chapter, HeadingDepthError, InsertAt, Inserted, MoveDirection, NEW_SECTION_TITLE, NavDirection, Placement, Refusal, Section, SectionStatus, delete_section,
     ensure_section_marker, insert_section, keeps_its_sections, move_section, parse_chapter, relocate_section, replace_section_source, section_source,
-    set_section_status, shift_section_level, split_ref, structural_damage,
+    set_section_status, shift_section_level, split_ref, structural_damage, subtree_source,
 };
 
 use super::edit_queue::{Change, Turn};
 use super::editing::{GONE, start_editing};
-use super::files::Renames;
+use super::files::{Renames, is_one_file};
 use super::notices::notify;
 use super::selection::select;
 use super::writing::{ask_turn, edit_or_say};
@@ -90,11 +90,20 @@ pub fn add_first_section(state: &mut AppState, tx: &mut Tx, key: &str) {
     edit_or_say(state, tx, key.into(), insert, GONE, |state, tx, written| edit_it(state, tx, written.map(|written| written.heading)));
 }
 
+const CHANGED_BEFORE_REMOVAL: &str =
+    "The section changed just as it was being removed, so nothing was removed. Look at it again, and remove it again if you still mean it.";
+
 pub fn remove_section(state: &mut AppState, tx: &mut Tx, reference: &str) {
-    let Some(section) = state.spec.section(reference) else { return };
+    if !is_one_file(state, tx, &split_ref(reference).0) {
+        return;
+    }
+    let Some((chapter, section)) = here(state, reference) else { return };
+    let seen = subtree_source(chapter, section);
     let parent = section.parent_id.as_ref().map(|id| format!("{}#{id}", section.chapter_key));
     let fallback = state.spec.navigate(Some(reference), NavDirection::Prev).or(parent);
-    let delete = |chapter: &Chapter, section: &Section| Change::write(delete_section(chapter, section));
+    let delete = move |chapter: &Chapter, section: &Section| {
+        if subtree_source(chapter, section) == seen { Change::write(delete_section(chapter, section)) } else { Change::Stop(CHANGED_BEFORE_REMOVAL.into()) }
+    };
     edit_section(state, tx, reference, delete, |state, tx, written| {
         if written.is_some() {
             let shown = fallback.filter(|reference| state.spec.section(reference).is_some());
@@ -112,6 +121,9 @@ fn unless_it_swallows(chapter: &Chapter, changed: Option<String>) -> Change {
 }
 
 pub fn reorder_section(state: &mut AppState, tx: &mut Tx, reference: &str, direction: MoveDirection) {
+    if !is_one_file(state, tx, &split_ref(reference).0) {
+        return;
+    }
     if here(state, reference).and_then(|(chapter, section)| move_section(chapter, section, direction)).is_none() {
         return;
     }
@@ -129,6 +141,9 @@ fn here<'a>(state: &'a AppState, reference: &str) -> Option<(&'a Chapter, &'a Se
 }
 
 pub fn shift_level(state: &mut AppState, tx: &mut Tx, reference: &str, delta: i8) {
+    if !is_one_file(state, tx, &split_ref(reference).0) {
+        return;
+    }
     let Some((chapter, section)) = here(state, reference) else { return };
     if shift_section_level(chapter, section, delta).is_none() {
         let limit = if delta > 0 { "A subsection is already at the deepest heading level." } else { "This is already a top-level heading." };

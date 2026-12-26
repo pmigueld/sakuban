@@ -13,6 +13,7 @@ use crate::backend::{Backend, Capabilities, HostReply, HostRequest, Inbound, Inb
 use crate::store::edit_queue::EditQueue;
 use crate::store::edit_session::{EditSession, Editing};
 use crate::store::glance::Glance;
+use crate::store::files::{ChapterMove, Renames};
 use crate::store::history::EditHistory;
 use crate::store::pictures::{Pictures, follow_pictures, picture_arrived};
 use crate::store::session::Session;
@@ -180,6 +181,8 @@ pub struct AppState {
     pub(crate) next_edit: u64,
     pub(crate) attempts: Seq,
     pub(crate) settling: Vec<Then<bool>>,
+    pub(crate) moving: Vec<ChapterMove>,
+    pub(crate) renamed: Vec<Renames>,
     pub(crate) leaving: Option<HostRequest>,
     pub(crate) pictures: Pictures,
     waiting: BTreeMap<Ticket, Waiting>,
@@ -270,6 +273,8 @@ impl AppState {
             next_edit: 0,
             attempts: Seq::new(),
             settling: Vec::new(),
+            moving: Vec::new(),
+            renamed: Vec::new(),
             leaving: None,
             pictures: Pictures::default(),
             waiting: BTreeMap::new(),
@@ -360,6 +365,8 @@ impl AppState {
     pub(crate) fn leave_workspace(&mut self) {
         self.waiting.clear();
         self.settling.clear();
+        self.moving.clear();
+        self.renamed.clear();
         self.leaving = None;
         self.pictures = Pictures::default();
         self.edits = EditQueue::default();

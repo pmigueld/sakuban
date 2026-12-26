@@ -1,10 +1,10 @@
 use rune::{TextEdit, Tx};
-use sakuban_core::{Eol, NEW_SECTION_TITLE, parse_heading_line, section_source, text::is_blank};
+use sakuban_core::{Eol, NEW_SECTION_TITLE, parse_heading_line, section_source, split_ref, text::is_blank};
 
 use super::chapters::{write_chapter, write_new_file};
 use super::edit_queue::{Change, Outcome};
 use super::edit_session::{Destination, EditEffect, EditEvent, EditPhase, EditSession, Editing, SaveOutcome, SavePlace, Writing};
-use super::files::tell_of_orphan;
+use super::files::{is_one_file, tell_of_orphan};
 use super::preferences::{READ_ONLY, keep};
 use super::run_actions::show_run;
 use super::section_draft::{SectionDraft, draft_source, first_chapter_source, open_section};
@@ -22,6 +22,9 @@ pub fn start_editing(state: &mut AppState, tx: &mut Tx, reference: &str) {
         if state.editing_ref() != Some(reference) {
             edit(state, tx, EditEvent::Leave(Destination::Edit { reference: reference.into() }));
         }
+        return;
+    }
+    if !is_one_file(state, tx, &split_ref(reference).0) {
         return;
     }
     let Some(source) = source_of(state, reference) else { return };
@@ -52,6 +55,9 @@ pub fn open_raw_chapter(state: &mut AppState, tx: &mut Tx, key: Option<&str>) {
             _ => return,
         };
         edit(state, tx, EditEvent::Leave(destination));
+        return;
+    }
+    if key.is_some_and(|key| !is_one_file(state, tx, key)) {
         return;
     }
     let Some(chapter) = key.and_then(|key| state.spec.chapter(key)).cloned() else { return };

@@ -114,3 +114,26 @@ fn the_document_of_the_first_sakuban_can_be_declined_for_good() {
     assert!(matches!(&desk.fake.hosted()[..], [HostRequest::StorePreference { key, value }] if key == LEGACY_HANDLED_KEY && !value.is_empty()));
     assert!(desk.fake.writes().is_empty());
 }
+
+#[test]
+fn a_rename_told_by_an_event_first_keeps_the_selection_and_then_leaves_the_author_alone() {
+    let part = "# A\n\n## Part\n\nText.";
+    for moves_on in [false, true] {
+        let mut desk = Desk::with(&[("01-a.md", part)]);
+        desk.act(|state, tx| store::select(state, tx, Some("01-a#part"), false));
+        desk.act(|state, _| state.viewed = Some("01-a#a".into()));
+        desk.fake.hold(|request| matches!(request, Request::RenameFile { .. }));
+        rename(&mut desk, "01-a", "03-new.md");
+        let changed = vec![file("03-new.md", part)];
+        desk.fake.push(ServerEvent::Files { changed, removed: vec!["01-a.md".into()], git: None, runs: None });
+        desk.settle();
+        assert_eq!((desk.state.selected.as_deref(), desk.state.viewed.as_deref()), (Some("03-new#part"), Some("03-new#a")));
+        if moves_on {
+            desk.act(|state, tx| store::select(state, tx, Some("03-new#a"), false));
+        }
+        desk.fake.release_with(0, Ok(Reply::Renamed { file: file("03-new.md", part), rewritten: vec![], skipped: vec![] }));
+        desk.settle();
+        assert_eq!(desk.state.selected.as_deref(), Some(if moves_on { "03-new#a" } else { "03-new#part" }));
+        assert!(desk.said().is_empty());
+    }
+}

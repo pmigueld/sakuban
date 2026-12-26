@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rune::Tx;
-use sakuban_core::{SpecFile, SpecWorkspace};
+use sakuban_core::{Chapter, SpecFile, SpecWorkspace, chapter_key_of};
 
 use super::edit_session::{EditEvent, Editing};
 use super::editing::edit;
@@ -17,11 +17,47 @@ const SECTION_GONE: &str =
 
 pub(crate) type Renames = BTreeMap<String, String>;
 
-pub(crate) fn apply_files(state: &mut AppState, tx: &mut Tx, changed: Vec<SpecFile>, removed: &[String]) {
-    apply_files_renamed(state, tx, changed, removed, Renames::new());
+pub(crate) struct ChapterMove {
+    pub from: String,
+    pub to: String,
+    pub sections: Vec<(String, String)>,
 }
 
-pub(crate) fn apply_files_renamed(state: &mut AppState, tx: &mut Tx, changed: Vec<SpecFile>, removed: &[String], mut renames: Renames) {
+impl ChapterMove {
+    pub fn of(chapter: &Chapter, to: &str) -> Self {
+        let sections = chapter.sections.iter().map(|section| (section.reference.clone(), section.id.clone())).collect();
+        Self { from: chapter.path.clone(), to: to.into(), sections }
+    }
+
+    fn renames(&self, files: &[SpecFile]) -> Renames {
+        let there = |path: &String| files.iter().any(|file| file.path == *path);
+        if there(&self.from) || !there(&self.to) {
+            return Renames::new();
+        }
+        let key = chapter_key_of(&self.to);
+        self.sections.iter().map(|(reference, id)| (reference.clone(), format!("{key}#{id}"))).collect()
+    }
+}
+
+impl AppState {
+    pub(crate) fn renamed_since(&self, seen: usize, reference: String) -> String {
+        self.renamed.iter().skip(seen).fold(reference, |reference, renames| renames.get(&reference).cloned().unwrap_or(reference))
+    }
+
+    pub(crate) fn two_files_of(&self, key: &str) -> Option<String> {
+        let mut paths = self.spec.chapters.iter().filter(|chapter| chapter.key == key).map(|chapter| chapter.path.as_str());
+        let (one, other) = (paths.next()?, paths.next()?);
+        Some(format!("{one} and {other} are both the chapter “{key}”, so Sakuban cannot tell which one to change. Rename one of them in the folder."))
+    }
+}
+
+pub(crate) fn is_one_file(state: &mut AppState, tx: &mut Tx, key: &str) -> bool {
+    let reason = state.two_files_of(key);
+    reason.map(|reason| notify(state, tx, NoticeKind::Error, reason)).is_none()
+}
+
+pub(crate) fn apply_files(state: &mut AppState, tx: &mut Tx, changed: Vec<SpecFile>, removed: &[String]) {
+    let mut renames = Renames::new();
     let before = state.files.len();
     state.files.retain(|file| !removed.contains(&file.path));
     let mut dirty = state.files.len() != before;
@@ -39,7 +75,11 @@ pub(crate) fn apply_files_renamed(state: &mut AppState, tx: &mut Tx, changed: Ve
     }
     if dirty {
         let known = state.orphaned_draft().is_some();
+        renames.extend(state.moving.iter().flat_map(|moving| moving.renames(&state.files)));
         rebuild(state, &renames);
+        if !renames.is_empty() {
+            state.renamed.push(renames);
+        }
         if !known {
             tell_of_orphan(state, tx);
         }

@@ -74,6 +74,10 @@ fn start_what_may(state: &mut AppState, tx: &mut Tx) {
 }
 
 fn write(state: &mut AppState, tx: &mut Tx, key: String) {
+    if let Some(reason) = state.two_files_of(&key) {
+        finish(state, tx, &key, Outcome::Refused(reason));
+        return;
+    }
     let Some(chapter) = state.spec.chapter(&key).cloned() else {
         finish(state, tx, &key, Outcome::Missing);
         return;

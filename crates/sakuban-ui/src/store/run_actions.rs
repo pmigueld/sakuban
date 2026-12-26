@@ -13,6 +13,7 @@ use crate::state::{AppState, MarginTab, NoticeKind, View};
 
 const NOT_SETTLED: &str = "The text being edited could not be saved, so no run was started. The editor says why.";
 const SPEC_CHANGED: &str = "The specification changed on disk just as the run was starting, so nothing was started. Check the text and run again.";
+const SECTION_GONE: &str = "That section is no longer in the file, so no run was started.";
 const NOT_STARTED: &str = "The run could not be started";
 
 pub(crate) fn attempt<T: 'static>(
@@ -65,27 +66,34 @@ pub fn start_runs(
     targets: Vec<RunTarget>,
     then: impl FnOnce(&mut AppState, &mut Tx, bool) + 'static,
 ) {
-    let edited = state.editing_ref() == Some(section_ref);
-    let section_ref = section_ref.to_owned();
+    let (section_ref, seen) = (section_ref.to_owned(), state.renamed.len());
     settle_editing(state, tx, move |state, tx, closed| {
         if !closed {
             notify(state, tx, NoticeKind::Error, NOT_SETTLED);
             then(state, tx, false);
             return;
         }
-        let section_ref = state.selected.clone().filter(|_| edited).unwrap_or(section_ref);
-        if state.spec.section(&section_ref).is_none() || targets.is_empty() {
+        let section_ref = state.renamed_since(seen, section_ref);
+        if targets.is_empty() || !is_still_there(state, tx, &section_ref) {
             then(state, tx, false);
             return;
         }
         ensure_marker(state, tx, &section_ref.clone(), move |state, tx, marked| {
-            if marked {
+            if marked && is_still_there(state, tx, &section_ref) {
                 start_marked(state, section_ref, scope, targets, then);
             } else {
                 then(state, tx, false);
             }
         });
     });
+}
+
+fn is_still_there(state: &mut AppState, tx: &mut Tx, section_ref: &str) -> bool {
+    let there = state.spec.section(section_ref).is_some();
+    if !there {
+        notify(state, tx, NoticeKind::Error, SECTION_GONE);
+    }
+    there
 }
 
 fn start_marked(

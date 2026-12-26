@@ -5,8 +5,8 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
-use super::store::{plain, read_json};
-use super::{clock, processes};
+use super::store::plain;
+use super::{clock, files, processes};
 use crate::{Fallible, failed};
 
 const ATTEMPTS: usize = 2;
@@ -38,7 +38,7 @@ pub fn claim(file: &Path, instance: &str) -> Fallible<Claim> {
         if create_whole(file, instance, &text)? {
             return Ok(Claim::Taken);
         }
-        let held = read_json::<LockFile>(file);
+        let held = read(file);
         if let Some(holder) = held.clone().filter(|held| processes::alive(held.pid, held.start_time.as_deref())) {
             return Ok(Claim::HeldBy(holder));
         }
@@ -56,9 +56,13 @@ fn one_at_a_time(file: &Path) -> Option<File> {
 }
 
 pub fn release(file: &Path, instance: &str) {
-    if read_json::<LockFile>(file).is_some_and(|held| held.instance == instance) {
+    if read(file).is_some_and(|held| held.instance == instance) {
         let _ = fs::remove_file(file);
     }
+}
+
+fn read(file: &Path) -> Option<LockFile> {
+    serde_json::from_slice(&files::read_from(file.parent()?, file.file_name()?).ok()?).ok()
 }
 
 fn beside(file: &Path, instance: &str, end: &str) -> PathBuf {
@@ -87,7 +91,7 @@ fn create_whole(file: &Path, instance: &str, text: &[u8]) -> Fallible<bool> {
 fn set_aside(file: &Path, instance: &str, stale: Option<&LockFile>) -> Option<LockFile> {
     let aside = beside(file, instance, "stale");
     fs::rename(file, &aside).ok()?;
-    let taken = read_json::<LockFile>(&aside);
+    let taken = read(&aside);
     let fresh = taken.filter(|taken| Some(taken) != stale);
     if fresh.is_some() {
         let _ = fs::hard_link(&aside, file);

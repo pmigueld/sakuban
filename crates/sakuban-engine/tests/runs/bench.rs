@@ -293,6 +293,10 @@ impl Runs {
         self.ctx.state_dir.join(format!("{id}.run"))
     }
 
+    pub fn exit_file(&self, id: &str) -> PathBuf {
+        self.ctx.state_dir.join(format!("{id}.exit.json"))
+    }
+
     pub fn script_file(&self, id: &str) -> PathBuf {
         self.ctx.state_dir.join(format!("{id}.script.json"))
     }

@@ -1,8 +1,7 @@
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::clock;
+use super::files::{self, beside};
 use super::origin::{Marked, Origin, made_for};
 use crate::agents::without_credentials;
 use crate::places::place_name;
@@ -215,6 +215,7 @@ pub struct RunPaths {
     pub proc: PathBuf,
     pub script_proc: PathBuf,
     pub exit: PathBuf,
+    pub earlier_exit: PathBuf,
     pub setup_log: PathBuf,
     pub check_log: PathBuf,
 }
@@ -227,20 +228,12 @@ impl RunPaths {
         }
     }
 
-    fn all(&self) -> [&Path; 11] {
-        [
-            &self.record,
-            &self.context,
-            &self.compiled,
-            &self.stdout,
-            &self.stderr,
-            &self.events,
-            &self.proc,
-            &self.script_proc,
-            &self.exit,
-            &self.setup_log,
-            &self.check_log,
-        ]
+    fn shown(&self) -> [&Path; 9] {
+        [&self.record, &self.context, &self.compiled, &self.stdout, &self.stderr, &self.events, &self.earlier_exit, &self.setup_log, &self.check_log]
+    }
+
+    fn private(&self) -> [&Path; 3] {
+        [&self.proc, &self.script_proc, &self.exit]
     }
 }
 
@@ -251,24 +244,13 @@ pub enum RunText {
 }
 
 pub(crate) fn write_atomic(file: &Path, content: &[u8]) -> Fallible<()> {
-    let written = create_beside(file).and_then(|(mut open, temp)| {
-        let moved = open.write_all(content).and_then(|()| fs::rename(&temp, file));
-        moved.inspect_err(|_| drop(fs::remove_file(&temp)))
-    });
-    written.map_err(|error| failed(format!("{}: {}", file.display(), plain(&error))))
+    let temp = file.with_file_name(beside(file.file_name().unwrap_or_default()));
+    let written = fs::write(&temp, content).and_then(|()| fs::rename(&temp, file));
+    written.inspect_err(|_| drop(fs::remove_file(&temp))).map_err(|error| about(file, &error))
 }
 
-fn create_beside(file: &Path) -> io::Result<(File, PathBuf)> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    loop {
-        let mut name = file.as_os_str().to_owned();
-        name.push(format!(".{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let temp = PathBuf::from(name);
-        match OpenOptions::new().write(true).create_new(true).open(&temp) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            opened => return opened.map(|open| (open, temp)),
-        }
-    }
+fn about(file: &Path, error: &io::Error) -> ApiError {
+    failed(format!("{}: {}", file.display(), plain(error)))
 }
 
 pub(crate) fn plain(error: &io::Error) -> String {
@@ -279,19 +261,27 @@ pub(crate) fn plain(error: &io::Error) -> String {
     }
 }
 
-pub(crate) fn remove_quietly(file: &Path) -> Fallible<()> {
-    match fs::remove_file(file) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(failed(format!("{}: {}", file.display(), plain(&error)))),
+fn unless_gone(file: &Path, removed: io::Result<()>) -> Fallible<()> {
+    match removed {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(about(file, &error)),
         _ => Ok(()),
     }
+}
+
+pub(crate) fn remove_quietly(file: &Path) -> Fallible<()> {
+    unless_gone(file, fs::remove_file(file))
 }
 
 pub(crate) fn read_json<T: DeserializeOwned>(file: &Path) -> Option<T> {
     serde_json::from_slice(&fs::read(file).ok()?).ok()
 }
 
+fn read_text(file: &Path) -> Option<String> {
+    String::from_utf8(files::read(file).ok()?).ok()
+}
+
 fn last_sequence(file: &Path) -> Option<u64> {
-    let mut file = File::open(file).ok()?;
+    let mut file = files::open(file).ok()?;
     let mut end = file.metadata().ok()?.len();
     let mut line = Vec::new();
     while end > 0 {
@@ -324,7 +314,7 @@ struct Stamp {
 #[cfg(unix)]
 fn stamp_of(file: &Path) -> Option<Stamp> {
     use std::os::unix::fs::MetadataExt;
-    let info = fs::metadata(file).ok()?;
+    let info = fs::symlink_metadata(file).ok()?;
     let inode_changed = UNIX_EPOCH + std::time::Duration::new(u64::try_from(info.ctime()).ok()?, u32::try_from(info.ctime_nsec()).ok()?);
     let stamp = Stamp { changed: (info.modified().ok()?, inode_changed), file: info.ino(), size: info.len() };
     let latest = clock::millis(stamp.changed.0.max(stamp.changed.1)).div_euclid(1000);
@@ -367,7 +357,7 @@ impl RunStore {
 
     pub fn ensure_dir(&self) -> Fallible<()> {
         for dir in [&self.dir, &self.state_dir] {
-            fs::create_dir_all(dir).map_err(|error| failed(format!("{}: {}", dir.display(), plain(&error))))?;
+            fs::create_dir_all(dir).map_err(|error| about(dir, &error))?;
         }
         Ok(())
     }
@@ -389,7 +379,8 @@ impl RunStore {
             events: shown("events.jsonl"),
             proc: hidden("proc.json"),
             script_proc: hidden("script.json"),
-            exit: shown("exit.json"),
+            exit: hidden("exit.json"),
+            earlier_exit: shown("exit.json"),
             setup_log: shown("setup.log"),
             check_log: shown("check.log"),
         })
@@ -413,7 +404,7 @@ impl RunStore {
                 self.ignored += 1;
                 continue;
             };
-            let run = match fs::read_to_string(&file).map_or(Reading::NotThisRecord, |text| read_record(&text, id, &self.worktree_dir)) {
+            let run = match read_text(&file).map_or(Reading::NotThisRecord, |text| read_record(&text, id, &self.worktree_dir)) {
                 Reading::Good(run) => marked.settle(*run).ok().filter(|run| !self.is_claimed(run, &marked)),
                 Reading::Foreign(_) => None,
                 Reading::NotThisRecord => continue,
@@ -511,16 +502,18 @@ impl RunStore {
     fn write_record(&self, run: &Run) -> Fallible<()> {
         let mut text = serde_json::to_vec_pretty(run).map_err(failed)?;
         text.push(b'\n');
-        write_atomic(&self.paths(&run.id)?.record, &text)
+        let file = self.paths(&run.id)?.record;
+        files::write(&file, &text).map_err(|error| about(&file, &error))
     }
 
     pub fn write_text(&self, id: &str, kind: RunText, text: &str) -> Fallible<()> {
         self.ensure_dir()?;
-        write_atomic(&self.text_file(id, kind)?, text.as_bytes())
+        let file = self.text_file(id, kind)?;
+        files::write(&file, text.as_bytes()).map_err(|error| about(&file, &error))
     }
 
     pub fn read_text(&self, id: &str, kind: RunText) -> Option<String> {
-        fs::read(self.text_file(id, kind).ok()?).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        files::read(&self.text_file(id, kind).ok()?).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn text_file(&self, id: &str, kind: RunText) -> Fallible<PathBuf> {
@@ -555,12 +548,11 @@ impl RunStore {
             lines.push(b'\n');
         }
         let file = self.paths(id)?.events;
-        let written = OpenOptions::new().append(true).create(true).open(&file).and_then(|mut file| file.write_all(&lines));
-        written.map_err(|error| failed(format!("{}: {}", file.display(), plain(&error))))
+        files::append(&file).and_then(|mut file| file.write_all(&lines)).map_err(|error| about(&file, &error))
     }
 
     pub fn read_events(&self, id: &str) -> Vec<RunEvent> {
-        let Some(bytes) = self.paths(id).ok().and_then(|paths| fs::read(paths.events).ok()) else { return Vec::new() };
+        let Some(bytes) = self.paths(id).ok().and_then(|paths| files::read(&paths.events).ok()) else { return Vec::new() };
         bytes.split(|byte| *byte == b'\n').filter_map(|line| decode(&String::from_utf8_lossy(line)).ok()).collect()
     }
 
@@ -591,7 +583,11 @@ impl RunStore {
     }
 
     pub fn remove(&mut self, id: &str) -> Fallible<()> {
-        for file in self.paths(id)?.all() {
+        let paths = self.paths(id)?;
+        for file in paths.shown() {
+            unless_gone(file, files::remove(file))?;
+        }
+        for file in paths.private() {
             remove_quietly(file)?;
         }
         remove_quietly(&self.marker(id))?;

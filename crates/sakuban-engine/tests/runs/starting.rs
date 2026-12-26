@@ -267,7 +267,7 @@ fn when_the_agent_exited_is_kept_apart_from_when_the_run_was_recorded() {
     let bench = Bench::new();
     let runs = bench.engine();
     let end = runs.whole("ok");
-    let exit = read_json(&runs.run_file(&end.id, "exit.json")).unwrap();
+    let exit = read_json(&runs.exit_file(&end.id)).unwrap();
     assert_eq!(end.agent_exited_at.as_deref(), exit["at"].as_str());
     assert!(ms(end.started_at.as_ref()) <= ms(end.agent_exited_at.as_ref()));
     assert!(ms(end.agent_exited_at.as_ref()) <= ms(end.finished_at.as_ref()));

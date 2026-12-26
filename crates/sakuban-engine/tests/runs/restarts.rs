@@ -41,7 +41,7 @@ fn a_run_that_ended_meanwhile_is_measured_to_when_it_ended() {
     let (run, pid) = sleeping(&bench, &first);
     first.close();
     ask_group(pid, Ask::Stop);
-    let exit = wait("the wrapper to record the exit", || read_json(&first.run_file(&run.id, "exit.json")));
+    let exit = wait("the wrapper to record the exit", || read_json(&first.exit_file(&run.id)));
     let since = Instant::now();
     wait_until("some time to pass", || since.elapsed() > Duration::from_millis(400));
     let end = bench.engine().done(&run.id);

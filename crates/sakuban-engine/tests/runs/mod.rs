@@ -3,6 +3,7 @@ mod bench;
 mod commands;
 mod continuing;
 mod facade;
+mod folder;
 mod following;
 mod golden;
 mod places;

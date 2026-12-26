@@ -7,6 +7,7 @@ mod desk;
 pub mod diffs;
 pub mod ending;
 pub mod engine;
+mod files;
 mod follow;
 pub mod lifecycle;
 pub mod lock;

@@ -533,7 +533,7 @@ impl RunEngine {
         let seen = replay_lines(&paths.stdout, proc.as_ref().map(|proc| proc.stdout_offset), |line| drop(parser.feed(line)));
         let offsets = match &proc {
             Some(proc) => (proc.stdout_offset, proc.stderr_offset),
-            None => (seen, std::fs::metadata(&paths.stderr).map_or(0, |info| info.len())),
+            None => (seen, std::fs::symlink_metadata(&paths.stderr).map_or(0, |info| info.len())),
         };
         let process = proc.as_ref().and_then(|proc| Process::started_as(proc.pid, proc.start_time.as_deref()));
         let still_running = process.is_some();

@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, PipeWriter, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ use super::origin::Stage;
 use super::output::{LineReader, last_lines};
 use super::processes::{self, Ask, Process};
 use super::store::{ExitInfo, ProcInfo, RunPaths, RunText, plain, read_json, remove_quietly};
-use super::{clock, scripts, work, wrapper};
+use super::{clock, files, scripts, work, wrapper};
 use crate::agents::{Detected, LaunchInput, LaunchIsolation, ReadBackInput, ReadBackOutcome, agent_env, agent_specs, get_agent, without_credentials};
 use crate::context::{Context, ParserKind};
 use crate::git::{RepoPaths, repository_paths};
@@ -31,6 +31,7 @@ const READ_LIMIT: usize = 4 * 1024 * 1024;
 const STDERR_EVENTS: usize = 400;
 const QUICK: Duration = Duration::from_millis(40);
 const QUIET: Duration = Duration::from_millis(250);
+const LINGER: Duration = Duration::from_millis(500);
 const SESSION_SLACK_MS: i64 = 250;
 
 pub(crate) enum Order {
@@ -43,6 +44,12 @@ enum Leader {
     Child,
     Adopted(Process),
     Gone,
+}
+
+enum Lingering {
+    No,
+    Since(Instant),
+    Asked,
 }
 
 enum Watching {
@@ -60,6 +67,7 @@ pub(crate) struct Follow {
     process: Option<Process>,
     leader: Leader,
     exited: Option<ExitInfo>,
+    lingering: Lingering,
     out: LineReader,
     err: LineReader,
     stderr_events: usize,
@@ -126,7 +134,7 @@ fn prepare_place(link: &Link, run: &Run, repo: Option<&RepoPaths>, executable: &
 }
 
 fn size_of(file: &Path) -> u64 {
-    fs::metadata(file).map_or(0, |info| info.len())
+    fs::symlink_metadata(file).map_or(0, |info| info.len())
 }
 
 fn own_folder(link: &Link, run: &Run, repo: Option<&RepoPaths>, prefix: &str) -> Fallible<PathBuf> {
@@ -215,6 +223,7 @@ fn launch(link: &Link, id: &str) -> Fallible<Follow> {
         process: process.clone(),
         leader: Leader::Child,
         exited: None,
+        lingering: Lingering::No,
         stderr_events: 0,
         limit: Instant::now().checked_add(scripts::minutes(ctx.user.run_timeout_minutes)),
         orders,
@@ -253,6 +262,10 @@ fn make_private(dir: &Path) -> Fallible<()> {
     builder.create(dir).map_err(|error| failed(format!("{}: {}", dir.display(), plain(&error))))
 }
 
+fn output(file: &Path) -> io::Result<File> {
+    files::append(file).map_err(|error| io::Error::other(format!("{}: {}", file.display(), plain(&error))))
+}
+
 fn spawn(
     link: &Link,
     paths: &RunPaths,
@@ -262,13 +275,12 @@ fn spawn(
     env: &std::collections::BTreeMap<String, String>,
 ) -> Result<(Child, PipeWriter), String> {
     remove_quietly(&paths.exit).map_err(|error| error.to_string())?;
-    let append = |file: &PathBuf| OpenOptions::new().append(true).create(true).open(file);
     let start = || -> io::Result<(Child, PipeWriter)> {
         let (program, before) = link.shared.wrapper.split_first().ok_or_else(|| io::Error::other("there is no wrapper"))?;
         let mut command = Command::new(program);
         command.args(before).arg(&paths.exit).args(argv).current_dir(cwd).env_clear().envs(env);
-        command.stdin(if takes_input { Stdio::from(File::open(&paths.context)?) } else { Stdio::null() });
-        command.stdout(append(&paths.stdout)?).stderr(append(&paths.stderr)?);
+        command.stdin(if takes_input { Stdio::from(files::open(&paths.context)?) } else { Stdio::null() });
+        command.stdout(output(&paths.stdout)?).stderr(output(&paths.stderr)?);
         processes::detach(&mut command);
         let (waits, go) = io::pipe()?;
         let handed = processes::hand_down(&mut command, &waits);
@@ -310,6 +322,7 @@ pub(crate) fn follow_again(link: &Link, recovered: Recovered) -> Fallible<()> {
         process: process.clone(),
         leader: process.clone().map_or(Leader::Gone, Leader::Adopted),
         exited: None,
+        lingering: Lingering::No,
         stderr_events: 0,
         limit: Instant::now().checked_add(left),
         orders,
@@ -365,15 +378,33 @@ impl Follow {
     }
 
     fn has_ended(&mut self) -> bool {
-        if self.exited.is_none() && self.paths.exit.exists() {
-            self.exited = read_json(&self.paths.exit);
+        let ended = match &self.leader {
+            Leader::Child => self.exited.is_some(),
+            Leader::Adopted(process) => !process.is_running(),
+            Leader::Gone => true,
+        };
+        if !ended {
+            self.see_off_a_wrapper_that_lingers();
         }
-        self.exited.is_some()
-            || match &self.leader {
-                Leader::Child => false,
-                Leader::Adopted(process) => !process.is_running(),
-                Leader::Gone => true,
+        ended
+    }
+
+    fn see_off_a_wrapper_that_lingers(&mut self) {
+        self.lingering = match self.lingering {
+            Lingering::No if self.paths.exit.exists() => Lingering::Since(Instant::now()),
+            Lingering::Since(at) if at.elapsed() > LINGER => {
+                self.stop_the_rest();
+                Lingering::Asked
             }
+            _ => return,
+        };
+    }
+
+    fn recorded_exit(&self) -> Option<ExitInfo> {
+        let id = self.id.clone();
+        let is_earlier = || self.link.look(move |desk| desk.store.is_earlier(&id)).unwrap_or(false);
+        let earlier = || is_earlier().then(|| files::read(&self.paths.earlier_exit).ok()).flatten();
+        read_json(&self.paths.exit).or_else(|| serde_json::from_slice(&earlier()?).ok())
     }
 
     fn read(&mut self, last: bool) -> usize {
@@ -445,7 +476,7 @@ impl Follow {
         let link = self.link.clone();
         self.read(true);
         let Some(mut run) = link.run(&self.id)? else { return Ok(None) };
-        let exit = read_json::<ExitInfo>(&self.paths.exit).or_else(|| self.exited.clone());
+        let exit = self.recorded_exit().or_else(|| self.exited.clone());
 
         self.read_session_back(&run);
         self.stop_the_rest();
@@ -491,7 +522,7 @@ impl Follow {
     fn stop_the_rest(&self) {
         let is_ours = match &self.leader {
             Leader::Child => true,
-            Leader::Adopted(process) => process.is_running(),
+            Leader::Adopted(process) => !process.was_replaced(),
             Leader::Gone => false,
         };
         if is_ours {
@@ -502,7 +533,7 @@ impl Follow {
     }
 
     fn last_output_at(&self) -> Option<String> {
-        let changed = |file: &Path| fs::metadata(file).and_then(|info| info.modified()).ok();
+        let changed = |file: &Path| fs::symlink_metadata(file).and_then(|info| info.modified()).ok();
         changed(&self.paths.stdout).max(changed(&self.paths.stderr)).map(|at| clock::iso(clock::millis(at)))
     }
 

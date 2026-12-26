@@ -1,6 +1,8 @@
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+
+use super::files;
 
 const REPLAY_CHUNK: usize = 1 << 20;
 const TAIL: u64 = 8192;
@@ -31,12 +33,12 @@ impl LineReader {
 
     pub fn read(&mut self, limit: usize, lines: &mut Vec<String>) -> usize {
         let from = self.reached();
-        let grown = fs::metadata(&self.file).map_or(0, |info| info.len().saturating_sub(from));
+        let grown = fs::symlink_metadata(&self.file).map_or(0, |info| info.len().saturating_sub(from));
         if grown == 0 || limit == 0 {
             return 0;
         }
         let mut chunk = Vec::new();
-        let read = File::open(&self.file).and_then(|mut file| {
+        let read = files::open(&self.file).and_then(|mut file| {
             file.seek(SeekFrom::Start(from))?;
             file.take(grown.min(limit as u64)).read_to_end(&mut chunk)
         });
@@ -94,7 +96,7 @@ pub fn replay_lines(file: &Path, end: Option<u64>, mut on_line: impl FnMut(&str)
 
 pub fn last_lines(file: &Path, count: usize) -> String {
     let read = || -> io::Result<Vec<u8>> {
-        let mut file = File::open(file)?;
+        let mut file = files::open(file)?;
         let start = file.metadata()?.len().saturating_sub(TAIL);
         file.seek(SeekFrom::Start(start))?;
         let mut bytes = Vec::new();

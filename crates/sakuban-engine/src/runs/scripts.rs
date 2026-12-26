@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -10,6 +9,7 @@ use std::time::{Duration, Instant};
 use sakuban_core::ScriptResult;
 
 use super::clock;
+use super::files;
 use super::processes::{self, Ask};
 use super::store::plain;
 use super::wrapper::outcome;
@@ -266,7 +266,7 @@ pub fn minutes(minutes: f64) -> Duration {
 
 fn spawn(options: &ScriptOptions, offset: &mut u64) -> Result<Child, String> {
     let told = |error: std::io::Error| plain(&error);
-    let mut log = OpenOptions::new().append(true).create(true).open(&options.log_file).map_err(told)?;
+    let mut log = files::append(&options.log_file).map_err(told)?;
     log.write_all(format!("$ {}\n", without_credentials(&options.config.command).join(" ")).as_bytes()).map_err(told)?;
     *offset = log.metadata().map_err(told)?.len();
     let (program, args) = options.config.command.split_first().ok_or("there is no command")?;
@@ -279,7 +279,7 @@ fn spawn(options: &ScriptOptions, offset: &mut u64) -> Result<Child, String> {
 
 fn output_tail(file: &Path, offset: u64) -> String {
     let read = || -> std::io::Result<Vec<u8>> {
-        let mut file = File::open(file)?;
+        let mut file = files::open(file)?;
         let end = file.metadata()?.len();
         let start = offset.max(end.saturating_sub(TAIL_BYTES));
         file.seek(SeekFrom::Start(start))?;

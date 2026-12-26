@@ -274,7 +274,7 @@ fn places_make_the_same_calls_in_the_same_order_and_give_the_same_answers() {
     none_wrong(&wrong.into_inner().unwrap(), scenarios.len());
 }
 
-const WORK: &str = "cd docker/volumes/*/repo && echo made > made.txt && git add -A && git -c user.name=Agent -c user.email=agent@example.com commit -q -m made";
+const WORK: &str = "cd docker/volumes/*/repo && echo made > made.txt && mkdir kept && echo made > kept/in.txt && git add -A && git -c user.name=Agent -c user.email=agent@example.com commit -q -m made";
 
 fn container_run(steps: Value, more: Value) -> Value {
     let golden = read("agents-places.json");
@@ -297,7 +297,7 @@ struct Mismatch {
     undone: &'static str,
 }
 
-const MISMATCHES: [Mismatch; 12] = [
+const MISMATCHES: [Mismatch; 13] = [
     Mismatch {
         what: "the worktree is on another branch",
         done: "cd tree && git checkout -q -b mine && echo mine >> packages/app/a.txt",
@@ -346,6 +346,13 @@ const MISMATCHES: [Mismatch; 12] = [
         refused: "files in the run’s worktree are in the way of the work: made.txt/mine",
         kept: ("cat tree/made.txt/mine", "mine\n"),
         undone: "rm -r tree/made.txt",
+    },
+    Mismatch {
+        what: "a file is where the work has a folder",
+        done: "echo mine > tree/kept",
+        refused: "files in the run’s worktree are in the way of the work: kept",
+        kept: ("cat tree/kept", "mine\n"),
+        undone: "rm tree/kept",
     },
     Mismatch {
         what: "the branch has a commit of the author",
@@ -416,11 +423,12 @@ fn work_that_was_brought_out_before_may_be_written_anew_by_the_agent() {
 }
 
 #[test]
-fn a_branch_that_was_deleted_is_made_again_for_the_work() {
-    let gone = "cd workspace && git worktree remove --force ../tree && git branch -q -D sakuban/intro-1";
-    let steps = json!(["make", { "shell": WORK }, { "shell": gone }, "collect"]);
-    let new = container_run(steps, json!({ "end": "git -C workspace log --format=%s sakuban/intro-1" }));
-    assert_eq!((new["answers"][1]["error"].as_str(), new["end"].as_str()), (None, Some("made\nInitial\n")));
+fn work_is_put_on_its_branch_when_the_worktree_or_the_branch_is_gone() {
+    for gone in ["rm -rf tree", "cd workspace && git worktree remove --force ../tree && git branch -q -D sakuban/intro-1"] {
+        let steps = json!(["make", { "shell": WORK }, { "shell": gone }, "collect"]);
+        let new = container_run(steps, json!({ "end": "git -C workspace log --format=%s sakuban/intro-1" }));
+        assert_eq!((new["answers"][1]["error"].as_str(), new["end"].as_str()), (None, Some("made\nInitial\n")), "{gone}");
+    }
 }
 
 #[test]

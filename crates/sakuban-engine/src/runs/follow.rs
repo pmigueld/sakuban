@@ -8,9 +8,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sakuban_core::{ApiError, Run, RunEndReason, RunEnding, RunEventKind, RunIsolation, RunStatus};
+use sakuban_core::{ApiError, Run, RunEndReason, RunEnding, RunEventKind, RunIsolation, RunOutcome, RunStatus};
 
-use super::desk::{Flight, Landing, Link, Output, Report, complain, on_a_thread};
+use super::desk::{Desk, Flight, Landing, Link, Output, Report, complain, on_a_thread};
 use super::ending::{Facts, judge};
 use super::lifecycle::{Event, StopReason, Unstarted};
 use super::output::{LineReader, last_lines};
@@ -410,21 +410,27 @@ impl Follow {
     }
 
     fn finish(mut self, stop: Option<StopReason>, landing: Landing) {
-        let check = self.finalize(stop).unwrap_or_else(|error| {
-            let id = self.id.clone();
-            let _ = self.link.look(move |desk| desk.abandon(&id, format!("This run could not be finalised: {error}")));
-            false
-        });
+        let found = self.finalize(stop);
         let id = self.id.clone();
-        let _ = self.link.look(move |desk| desk.forget_agent(&id));
-        drop(landing);
-        self.link.tell(&self.id, Event::Finished { check });
+        let _ = self.link.look(move |desk| {
+            let check = match found {
+                Ok(Some(found)) => found.save(desk, &id),
+                Ok(None) => false,
+                Err(error) => {
+                    desk.abandon(&id, format!("This run could not be finalised: {error}"));
+                    false
+                }
+            };
+            desk.forget_agent(&id);
+            desk.land(landing);
+            desk.advance(&id, Event::Finished { check });
+        });
     }
 
-    fn finalize(&mut self, stop: Option<StopReason>) -> Fallible<bool> {
+    fn finalize(&mut self, stop: Option<StopReason>) -> Fallible<Option<Found>> {
         let link = self.link.clone();
         self.read(true);
-        let Some(mut run) = link.run(&self.id)? else { return Ok(false) };
+        let Some(mut run) = link.run(&self.id)? else { return Ok(None) };
         let exit = read_json::<ExitInfo>(&self.paths.exit).or_else(|| self.exited.clone());
 
         self.read_session_back(&run);
@@ -465,31 +471,7 @@ impl Follow {
             }
         }
         let check = ending.status == RunStatus::Succeeded && is_checkable(&link, &run);
-        self.save_ending(run, ending)?;
-        Ok(check)
-    }
-
-    fn save_ending(&self, found: Run, ending: RunEnding) -> Fallible<()> {
-        let (id, report) = (self.id.clone(), self.report());
-        self.link.look(move |desk| {
-            let Some(run) = desk.store.get_mut(&id) else { return };
-            report.adopt_into(run);
-            run.exit_code = found.exit_code;
-            run.agent_exited_at = found.agent_exited_at;
-            run.agent_ending = found.agent_ending;
-            run.outcome = found.outcome;
-            run.status = ending.status;
-            run.end_reason = ending.end_reason;
-            run.error.clone_from(&ending.error);
-            run.resets_at = ending.resets_at;
-            run.finished_at = Some(clock::now());
-            if let Err(error) = desk.store.save(&id) {
-                complain(&id, "its record could not be saved", &error);
-            }
-            let why = ending.error.map(|error| format!(" ({error})")).unwrap_or_default();
-            desk.status(&id, format!("Finished: {}{why}", status_name(ending.status)), ending.status == RunStatus::Failed);
-            desk.publish(&id);
-        })
+        Ok(Some(Found { run, ending, check, report: self.report() }))
     }
 
     fn stop_the_rest(&self) {
@@ -542,6 +524,37 @@ impl Follow {
         };
         let counts = if unknown { "unknown" } else { "from its output only" };
         self.link.say(&run.id, format!("{}’s session record could not be {action}; token counts are {counts}", spec.label));
+    }
+}
+
+struct Found {
+    run: Run,
+    ending: RunEnding,
+    check: bool,
+    report: Report,
+}
+
+impl Found {
+    fn save(self, desk: &mut Desk, id: &str) -> bool {
+        let Self { run: found, ending, check, report } = self;
+        let Some(run) = desk.store.get_mut(id) else { return false };
+        report.adopt_into(run);
+        run.exit_code = found.exit_code;
+        run.agent_exited_at = found.agent_exited_at;
+        run.agent_ending = found.agent_ending;
+        run.outcome = found.outcome;
+        run.status = ending.status;
+        run.end_reason = ending.end_reason;
+        run.error.clone_from(&ending.error);
+        run.resets_at = ending.resets_at;
+        run.finished_at = Some(clock::now());
+        if let Err(error) = desk.store.save(id) {
+            complain(id, "its record could not be saved", &error);
+        }
+        let why = ending.error.map(|error| format!(" ({error})")).unwrap_or_default();
+        desk.status(id, format!("Finished: {}{why}", status_name(ending.status)), ending.status == RunStatus::Failed);
+        desk.publish(id);
+        check
     }
 }
 
@@ -663,12 +676,15 @@ fn settle_parent(link: &Link, child: &Run) {
 pub(crate) fn finish_unstarted(link: &Link, id: &str, how: Unstarted, landing: Landing) {
     let (worker, run) = (link.clone(), id.to_owned());
     let started = on_a_thread("sakuban-run", move || {
-        if let Err(error) = record_unstarted(&worker, &run, &how) {
-            let id = run.clone();
-            let _ = worker.look(move |desk| desk.abandon(&id, format!("This run could not be finalised: {error}")));
-        }
-        drop(landing);
-        worker.tell(&run, Event::Finished { check: false });
+        let left = clear_up(&worker, &run);
+        let _ = worker.look(move |desk| {
+            match left {
+                Ok(left) => left.save(desk, &run, &how),
+                Err(error) => desk.abandon(&run, format!("This run could not be finalised: {error}")),
+            }
+            desk.land(landing);
+            desk.advance(&run, Event::Finished { check: false });
+        });
     });
     if started.is_err() {
         link.tell(id, Event::Finished { check: false });
@@ -676,7 +692,18 @@ pub(crate) fn finish_unstarted(link: &Link, id: &str, how: Unstarted, landing: L
 }
 
 pub(crate) fn record_unstarted(link: &Link, id: &str, how: &Unstarted) -> Fallible<()> {
-    let Some(run) = link.run(id)? else { return Ok(()) };
+    let left = clear_up(link, id)?;
+    let (id, how) = (id.to_owned(), how.clone());
+    link.look(move |desk| left.save(desk, &id, &how))
+}
+
+struct Left {
+    isolation: Option<RunIsolation>,
+    outcome: Option<RunOutcome>,
+}
+
+fn clear_up(link: &Link, id: &str) -> Fallible<Left> {
+    let Some(run) = link.run(id)? else { return Ok(Left { isolation: None, outcome: None }) };
     let mut isolation = run.isolation.clone();
     if let Some(place) = run.isolation.as_ref().filter(|_| run.parent_run_id.is_none()) {
         match link.shared.places.remove(link.ctx(), place) {
@@ -686,26 +713,28 @@ pub(crate) fn record_unstarted(link: &Link, id: &str, how: &Unstarted) -> Fallib
             }
         }
     }
-    let outcome = work::measure(link, &run, None).unwrap_or(None);
-    let (id, status, reason, error) = (id.to_owned(), how.status(), how.end_reason(), how.error().map(str::to_owned));
-    link.look(move |desk| {
-        let Some(run) = desk.store.get_mut(&id) else { return };
-        run.isolation = isolation;
-        if error.is_some() {
-            run.error = error;
+    Ok(Left { isolation, outcome: work::measure(link, &run, None).unwrap_or(None) })
+}
+
+impl Left {
+    fn save(self, desk: &mut Desk, id: &str, how: &Unstarted) {
+        let Some(run) = desk.store.get_mut(id) else { return };
+        run.isolation = self.isolation;
+        if let Some(error) = how.error() {
+            run.error = Some(error.to_owned());
         }
-        run.status = status;
-        run.end_reason = Some(reason);
+        run.status = how.status();
+        run.end_reason = Some(how.end_reason());
         run.finished_at = Some(clock::now());
-        run.outcome = outcome;
+        run.outcome = self.outcome;
         let error = run.error.clone();
-        if let Err(error) = desk.store.save(&id) {
-            complain(&id, "its record could not be saved", &error);
+        if let Err(error) = desk.store.save(id) {
+            complain(id, "its record could not be saved", &error);
         }
         if let Some(error) = error {
-            desk.status(&id, error, true);
+            desk.status(id, error, true);
         }
-        desk.status(&id, if status == RunStatus::Cancelled { "Cancelled before it started" } else { "Did not start" }, false);
-        desk.publish(&id);
-    })
+        desk.status(id, if how.status() == RunStatus::Cancelled { "Cancelled before it started" } else { "Did not start" }, false);
+        desk.publish(id);
+    }
 }

@@ -48,13 +48,13 @@ impl StandIn {
         });
     }
 
-    fn fail(&self, what: &'static str, why: &'static str) {
+    pub fn fail(&self, what: &'static str, why: &'static str) {
         self.set(|inside| {
             inside.failing.insert(what, why);
         });
     }
 
-    fn mend(&self, what: &'static str) {
+    pub fn mend(&self, what: &'static str) {
         self.set(|inside| {
             inside.failing.remove(what);
         });
@@ -127,7 +127,7 @@ impl Places for StandIn {
     }
 }
 
-fn bench(scripts: Value) -> (Bench, Arc<StandIn>) {
+pub fn bench(scripts: Value) -> (Bench, Arc<StandIn>) {
     let bench =
         Bench::with(json!({ "agents": { "claude": { "isolation": "sandbox" } }, "scripts": scripts, "sandbox": { "sbx": "/usr/bin/true" } }), json!({}));
     let sbx = bench.home.join("sbx");
@@ -388,7 +388,17 @@ fn the_work_of_a_continuation_goes_on_from_what_its_parent_brought_out() {
     bench.edit("spec/01-intro.md", "Goals", "Goals, changed");
     let child = runs.done(&runs.continue_run(&parent.id).unwrap().id);
     assert_eq!((child.status, child.error.as_deref()), (RunStatus::Succeeded, None));
-    assert_eq!(places.calls("landed"), [String::new(), parent.outcome.unwrap().head_commit.unwrap()]);
+    let landed = [String::new(), parent.outcome.unwrap().head_commit.unwrap(), child.outcome.unwrap().head_commit.unwrap()];
+    assert_eq!(places.calls("landed"), landed[..2]);
+
+    places.fail("collect", "the daemon said no");
+    bench.edit("spec/01-intro.md", "changed", "changed twice");
+    let stranded = runs.done(&runs.continue_run(&child.id).unwrap().id);
+    assert_eq!(stranded.end_reason, Some(RunEndReason::BringOutFailed));
+    places.mend("collect");
+    bench.edit("spec/01-intro.md", "twice", "thrice");
+    let last = runs.done(&runs.continue_run(&stranded.id).unwrap().id);
+    assert_eq!((last.status, places.calls("landed").pop()), (RunStatus::Succeeded, landed.last().cloned()));
 }
 
 #[test]

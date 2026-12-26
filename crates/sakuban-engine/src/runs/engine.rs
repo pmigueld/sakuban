@@ -466,13 +466,11 @@ impl RunEngine {
             let run = desk.store.require(&run_id)?.clone();
             Ok((run, desk.take_off(Flight::Collecting, &run_id)))
         })?;
-        let again = self.collect_again(&run, &place);
-        drop(landing);
-        again?;
+        self.collect_again(&run, &place, landing)?;
         self.require(id)
     }
 
-    fn collect_again(&self, run: &Run, place: &RunIsolation) -> Fallible<()> {
+    fn collect_again(&self, run: &Run, place: &RunIsolation, landing: desk::Landing) -> Fallible<()> {
         let id = run.id.clone();
         if let Some(why) = follow::bring_out_work(&self.link, run, place, Try::Again) {
             let message = format!("{why}. It is kept there; bringing it out again may work.");
@@ -485,6 +483,7 @@ impl RunEngine {
                 desk.store.save(&id)?;
                 desk.status(&id, message, true);
                 desk.publish(&id);
+                desk.land(landing);
                 Ok(())
             });
         }
@@ -495,6 +494,7 @@ impl RunEngine {
         self.link.look(move |desk| {
             desk.status(&id, told, false);
             desk.publish(&id);
+            desk.land(landing);
         })
     }
 

@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use rune::rune_json::Value;
@@ -9,10 +8,7 @@ use sakuban_ui::{AppState, app, kit};
 
 const FRAME: f64 = 1.0 / 60.0;
 
-#[derive(Default)]
-struct Desk {
-    asked: RefCell<Vec<HostRequest>>,
-}
+struct Desk;
 
 impl Backend for Desk {
     fn capabilities(&self) -> Capabilities {
@@ -21,9 +17,7 @@ impl Backend for Desk {
 
     fn send(&self, _: Opening, _: Ticket, _: Request) {}
 
-    fn host(&self, request: HostRequest) {
-        self.asked.borrow_mut().push(request);
-    }
+    fn host(&self, _: HostRequest) {}
 
     fn preference(&self, _: &str) -> Option<String> {
         None
@@ -32,15 +26,15 @@ impl Backend for Desk {
 
 pub struct Screen {
     pub runtime: Runtime<AppState>,
-    desk: Rc<Desk>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Seen {
     pub role: String,
     pub name: String,
     pub description: String,
     pub value: String,
+    pub range: [f64; 3],
     pub states: Vec<String>,
 }
 
@@ -72,6 +66,7 @@ fn seen(node: &Value) -> Seen {
         name: field(node, "name"),
         description: field(node, "description"),
         value: node.get("value").map(said).unwrap_or_default(),
+        range: [0, 1, 2].map(|at| node.get("range").and_then(Value::as_array).and_then(|range| range.get(at)).and_then(Value::as_f64).unwrap_or_default()),
         states: states.filter_map(Value::as_str).map(str::to_owned).collect(),
     }
 }
@@ -79,9 +74,8 @@ fn seen(node: &Value) -> Seen {
 impl Screen {
     pub fn open(scene: &str) -> Self {
         let (_, set) = kit::gallery::SCENES.iter().find(|(name, _)| *name == scene).unwrap();
-        let desk = Rc::new(Desk::default());
-        let runtime = app(desk.clone(), Inbox::default()).headless_runtime((1100.0, 900.0), Env::new(false, 1.0));
-        let mut screen = Self { runtime, desk };
+        let runtime = app(Rc::new(Desk), Inbox::default()).headless_runtime((1100.0, 900.0), Env::new(false, 1.0));
+        let mut screen = Self { runtime };
         screen.runtime.update(|state, _| set(state));
         screen.settle();
         screen
@@ -166,7 +160,7 @@ impl Screen {
         let tree = self.runtime.accessibility_json();
         let mut active = String::new();
         walk(&tree, &mut |node| {
-            if let Some(named) = node.get("active_descendant") {
+            if let Some(named) = node.get("activeDescendant") {
                 active = said(named);
             }
         });
@@ -175,9 +169,5 @@ impl Screen {
 
     pub fn answer(&self) -> String {
         self.see("answer").name
-    }
-
-    pub fn outside(&self) -> Vec<HostRequest> {
-        self.desk.asked.borrow().clone()
     }
 }

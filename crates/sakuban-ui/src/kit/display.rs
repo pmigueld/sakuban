@@ -25,7 +25,7 @@ pub fn meter(look: &Look, key: impl Into<String>, label: impl Into<String>, valu
         .key(key.into())
         .role("meter")
         .label(label)
-        .range_value(f64::from(value), 0.0, f64::from(most))
+        .range_value(f64::from(value.min(most)), 0.0, f64::from(most))
         .w_full()
         .h(4.0)
         .radius(look.radius.pill)

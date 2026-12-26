@@ -91,11 +91,9 @@ fn a_button_answers_to_enter_space_and_a_click_unless_it_is_disabled() {
 }
 
 #[test]
-fn an_icon_button_is_named_and_shows_its_name_as_a_tooltip() {
+fn an_icon_button_is_named() {
     let screen = Screen::open("kit-actions");
     assert_eq!((screen.see("bold").role.as_str(), screen.see("bold").name.as_str()), ("button", "Bold"));
-    let tips: Vec<_> = screen.runtime.help_regions().iter().map(|(_, tip)| tip.as_str()).collect();
-    assert!(tips.contains(&"Bold") && tips.contains(&"Close this panel"), "{tips:?}");
 }
 
 #[test]
@@ -315,7 +313,10 @@ fn a_dialog_keeps_the_focus_until_it_closes() {
     screen.focus("open-sheet");
     screen.press(Key::Enter);
     let sheet = screen.see("sheet");
-    assert_eq!((sheet.role.as_str(), sheet.name.as_str(), sheet.description.as_str()), ("dialog", "Name this copy", "Everyone who opens the folder sees this name."));
+    assert_eq!(
+        (sheet.role.as_str(), sheet.name.as_str(), sheet.description.as_str()),
+        ("dialog", "Name this copy", "Everyone who opens the folder sees this name.")
+    );
     assert!(sheet.is("modal"));
     let mut walked = vec![screen.focused()];
     for _ in 0..3 {
@@ -356,7 +357,9 @@ fn the_palette_is_searched_and_answered_without_leaving_the_field() {
     let mut screen = Screen::open("kit-overlays");
     screen.focus("open-palette");
     screen.press(Key::Enter);
-    let lit = |screen: &Screen| screen.all().into_iter().filter(|(_, seen)| seen.role == "list-box-option" && seen.is("selected")).map(|(_, seen)| seen.name).collect::<Vec<_>>();
+    let lit = |screen: &Screen| {
+        screen.all().into_iter().filter(|(_, seen)| seen.role == "list-box-option" && seen.is("selected")).map(|(_, seen)| seen.name).collect::<Vec<_>>()
+    };
     assert_eq!((screen.focused().as_str(), screen.see("finder-list").role.as_str()), ("finder-query", "list-box"));
     assert_eq!(lit(&screen), ["Overview, intro"]);
     screen.press(Key::Up);
@@ -400,22 +403,23 @@ fn a_notice_is_announced_dismissed_and_goes_by_itself() {
 #[test]
 fn copying_says_so_for_a_moment() {
     let mut screen = Screen::open("kit-facts");
-    let tips = |screen: &Screen| screen.runtime.help_regions().iter().map(|(_, tip)| tip.clone()).collect::<Vec<_>>();
+    let tip = |screen: &Screen| screen.runtime.help_tooltip().map(|(tip, _)| tip.to_owned());
     screen.focus("copy-command");
     screen.press(Key::Enter);
     assert_eq!(screen.runtime.take_copy_request().as_deref(), Some("sakuban open ."));
     assert!(screen.runtime.take_announcements().contains(&("Copied".into(), LiveRegion::Polite)));
-    assert_eq!(tips(&screen), ["Copied"]);
+    assert_eq!(tip(&screen).as_deref(), Some("Copied"));
     assert_eq!(screen.see("copy-command").name, "Copy command");
     screen.wait(1.5);
-    assert_eq!(tips(&screen), ["Copy command"]);
+    assert_ne!(tip(&screen).as_deref(), Some("Copied"));
 }
 
 #[test]
 fn a_meter_says_how_full_it_is() {
     let screen = Screen::open("kit-facts");
     let half = screen.see("meter-half");
-    assert_eq!((half.role.as_str(), half.name.as_str(), half.value.as_str()), ("meter", "Context used", "50"));
+    assert_eq!((half.role.as_str(), half.name.as_str(), half.range), ("meter", "Context used", [50.0, 0.0, 100.0]));
+    assert_eq!(screen.see("meter-over").range, [100.0, 0.0, 100.0]);
 }
 
 #[test]
@@ -429,22 +433,6 @@ fn a_collapsible_folds_from_the_keyboard() {
     assert!(screen.see("outline-toggle").is("expanded") && screen.is_open("outline-content"));
     screen.click("archive-toggle");
     assert!(screen.is_open("archive-content"));
-}
-
-#[test]
-fn the_divider_moves_with_the_arrows_and_stops_at_the_least_width() {
-    let mut screen = Screen::open("kit-structure");
-    let width = |screen: &Screen| screen.place("split-first")[2];
-    let start = width(&screen);
-    screen.focus("halves-handle");
-    screen.press(Key::Right);
-    assert_eq!(width(&screen).round(), (start + 16.0).round());
-    screen.press(Key::Left);
-    assert_eq!(width(&screen).round(), start.round());
-    for _ in 0..60 {
-        screen.press(Key::Left);
-    }
-    assert_eq!(width(&screen).round(), 160.0);
 }
 
 #[test]

@@ -170,7 +170,7 @@ fn a_first_card_goes_back_to_an_empty_folder_and_beside_other_chapters() {
 #[test]
 fn text_that_did_reach_the_file_after_all_is_forgotten_without_a_word() {
     let saved = DOC.replace("A run is one try.", "Typed at the end.");
-    let renamed = DOC.replace("## Runs\n\nA run is one try.", "## Tries\n\nTyped at the end.");
+    let renamed = DOC.replace("## Runs\n\nA run is one try.", "## Tries <!-- section:id=\"runs\" -->\n\nTyped at the end.");
     let mut under_a_new_name = section("b", "Typed at the end.");
     under_a_new_name.unsaved.draft.title = "Tries".into();
     for (now, kept) in [(&saved, section("a", "Typed at the end.")), (&saved, raw("a", DOC, &saved)), (&renamed, under_a_new_name)] {
@@ -179,6 +179,29 @@ fn text_that_did_reach_the_file_after_all_is_forgotten_without_a_word() {
     }
     let desk = opened(&[("00-plan.md", "# Plan\n\nBegin here.\n")], vec![first_card("a")]);
     assert_eq!((desk.state.editing.is_none(), desk.fake.forgotten().len()), (true, 1));
+}
+
+#[test]
+fn text_that_only_another_section_has_was_not_saved() {
+    let twins = DOC.replace("A run is one try.", "A run is one try.\n\n## Runs\n\nThe same words.");
+    let mut desk = opened(&[("01-doc.md", &twins)], vec![section("a", "The same words.")]);
+    assert_eq!((body(&desk), desk.state.editing_ref(), desk.fake.forgotten().len()), (Some("The same words."), Some(RUNS), 0));
+    edit(&mut desk, EditEvent::Save);
+    assert_eq!((desk.fake.on_disk("01-doc.md"), desk.fake.forgotten().len()), (Some(twins.replace("A run is one try.", "The same words.")), 1));
+
+    let other_name = twins.replace("## Runs\n\nA run is one try.\n\n## Runs", "## Tries");
+    let mut under_a_new_name = section("a", "The same words.");
+    under_a_new_name.unsaved.draft.title = "Tries".into();
+    let below = format!("{DOC}\n## Later\n\nThe same words.\n");
+    let changed = below.replace("one try", "several tries").replace("Later", "Runs");
+    for (now, kept) in [(other_name, under_a_new_name), (changed, section("a", "The same words."))] {
+        let desk = opened(&[("01-doc.md", &now)], vec![kept]);
+        assert_eq!((body(&desk), desk.state.orphaned_draft()), (Some("The same words."), Some(PLACE_CHANGED)), "{now}");
+        assert!(desk.fake.forgotten().is_empty());
+    }
+
+    let desk = opened(&[("05-plan.md", "# Plan\n\nBegin here.\n")], vec![first_card("a")]);
+    assert_eq!((body(&desk), desk.state.orphaned_draft(), desk.fake.forgotten().len()), (Some("Begin here."), Some(PLACE_CHANGED), 0));
 }
 
 #[test]

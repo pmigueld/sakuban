@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use rune::Tx;
-use sakuban_core::{ApiResult, Reply, Request, chapter_key_of, new_chapter_content, slugify, text::trim};
+use sakuban_core::{ApiResult, Chapter, Reply, Request, chapter_key_of, new_chapter_content, slugify, text::trim};
 
 use super::edit_session::{Editing, SaveOutcome};
 use super::editing::settle_editing;
@@ -14,7 +16,10 @@ use super::sync::{load_runs_and_agents, reason_of};
 use crate::state::{AppState, NoticeKind};
 
 pub fn suggest_chapter_path(state: &AppState, title: &str) -> String {
-    let chapters = &state.spec.chapters;
+    new_chapter_path(&state.spec.chapters, title)
+}
+
+pub(crate) fn new_chapter_path(chapters: &[Arc<Chapter>], title: &str) -> String {
     let digits = |key: &str| key.chars().take_while(char::is_ascii_digit).collect::<String>();
     let numbers: Vec<String> = chapters.iter().filter(|chapter| !chapter.key.contains('/')).map(|chapter| digits(&chapter.key)).collect();
     let numbers: Vec<&String> = numbers.iter().filter(|number| !number.is_empty()).collect();

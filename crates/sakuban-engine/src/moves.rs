@@ -65,7 +65,7 @@ mod at {
     use std::os::unix::fs::OpenOptionsExt;
     use std::path::PathBuf;
 
-    use super::{Folder, Kind, text_in};
+    use super::{Folder, Kind};
 
     pub(super) fn name(text: &OsStr) -> io::Result<CString> {
         Ok(CString::new(text.as_bytes())?)
@@ -134,12 +134,19 @@ mod at {
             Ok(unsafe { File::from_raw_fd(opened) })
         }
 
-        pub(crate) fn read(&self, from: &OsStr) -> io::Result<String> {
-            text_in(self.reader(from)?)
+        pub(super) fn move_exclusively(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
+            rename_exclusively((self.handle.as_raw_fd(), &name(from)?), (other.handle.as_raw_fd(), &name(to)?))
         }
-        pub(crate) fn move_to(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
-            super::publication(rename_exclusively((self.handle.as_raw_fd(), &name(from)?), (other.handle.as_raw_fd(), &name(to)?)))
+
+        pub(super) fn move_over(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
+            done(unsafe { libc::renameat(self.handle.as_raw_fd(), name(from)?.as_ptr(), other.handle.as_raw_fd(), name(to)?.as_ptr()) }).map(drop)
         }
+
+        pub(crate) fn link(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+            let folder = self.handle.as_raw_fd();
+            done(unsafe { libc::linkat(folder, name(from)?.as_ptr(), folder, name(to)?.as_ptr(), 0) }).map(drop)
+        }
+
         pub(crate) fn exchange(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
             let dir = self.handle.as_raw_fd();
             let (a, b) = (name(from)?, name(to)?);
@@ -149,16 +156,7 @@ mod at {
             let result = done(unsafe { libc::renameatx_np(dir, a.as_ptr(), dir, b.as_ptr(), libc::RENAME_SWAP) });
             #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             let result: io::Result<i32> = Err(io::ErrorKind::Unsupported.into());
-            super::publication(result.map(drop))
-        }
-        pub(crate) fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
-            let folder = self.handle.as_raw_fd();
-            done(unsafe { libc::renameat(folder, name(from)?.as_ptr(), folder, name(to)?.as_ptr()) }).map(drop)
-        }
-
-        pub(crate) fn rename_to_free_name(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
-            let folder = self.handle.as_raw_fd();
-            rename_exclusively((folder, &name(from)?), (folder, &name(to)?))
+            result.map(drop)
         }
 
         pub(crate) fn remove(&self, file: &OsStr) -> io::Result<()> {
@@ -169,29 +167,26 @@ mod at {
 
 #[cfg(not(unix))]
 impl Folder {
-    pub(crate) fn reader(&self, _: &OsStr) -> io::Result<File> {
-        Err(ErrorKind::Unsupported.into())
-    }
-    pub(crate) fn move_to(&self, _: &OsStr, _: &Self, _: &OsStr) -> io::Result<()> {
-        Err(ErrorKind::Unsupported.into())
-    }
-    pub(crate) fn exchange(&self, _: &OsStr, _: &OsStr) -> io::Result<()> {
-        Err(ErrorKind::Unsupported.into())
-    }
-
     pub(crate) fn open(path: PathBuf) -> io::Result<Self> {
         fs::read_dir(&path)?;
         Ok(Self { path })
     }
 
-    pub(crate) fn child(&self, _: &OsStr, _: u32) -> io::Result<Self> {
-        Err(ErrorKind::Unsupported.into())
+    pub(crate) fn child(&self, part: &OsStr, _: u32) -> io::Result<Self> {
+        let path = self.join(part);
+        match fs::create_dir(&path) {
+            Err(error) if error.kind() != ErrorKind::AlreadyExists => Err(error),
+            _ if fs::symlink_metadata(&path)?.is_dir() => Ok(Self { path }),
+            _ => Err(ErrorKind::NotADirectory.into()),
+        }
     }
-    pub(crate) fn create(&self, _: &OsStr) -> io::Result<File> {
-        Err(ErrorKind::Unsupported.into())
+
+    pub(crate) fn create(&self, file: &OsStr) -> io::Result<File> {
+        File::options().write(true).create_new(true).open(self.join(file))
     }
+
     pub(crate) fn kind(&self, of: &OsStr) -> io::Result<Kind> {
-        let kind = fs::symlink_metadata(self.path.join(of))?.file_type();
+        let kind = fs::symlink_metadata(self.join(of))?.file_type();
         Ok(if kind.is_file() {
             Kind::File
         } else if kind.is_symlink() {
@@ -201,20 +196,28 @@ impl Folder {
         })
     }
 
-    pub(crate) fn read(&self, from: &OsStr) -> io::Result<String> {
-        read_regular(&self.path.join(from))
+    pub(crate) fn reader(&self, from: &OsStr) -> io::Result<File> {
+        File::open(self.join(from))
     }
 
-    pub(crate) fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
-        fs::rename(self.path.join(from), self.path.join(to))
+    fn move_exclusively(&self, _: &OsStr, _: &Self, _: &OsStr) -> io::Result<()> {
+        Err(ErrorKind::Unsupported.into())
     }
 
-    pub(crate) fn rename_to_free_name(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
-        rename_to_free_name(&self.path.join(from), &self.path.join(to))
+    fn move_over(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
+        fs::rename(self.join(from), other.join(to))
+    }
+
+    pub(crate) fn link(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        fs::hard_link(self.join(from), self.join(to))
+    }
+
+    pub(crate) fn exchange(&self, _: &OsStr, _: &OsStr) -> io::Result<()> {
+        Err(ErrorKind::Unsupported.into())
     }
 
     pub(crate) fn remove(&self, file: &OsStr) -> io::Result<()> {
-        fs::remove_file(self.path.join(file))
+        fs::remove_file(self.join(file))
     }
 }
 
@@ -222,20 +225,34 @@ impl Folder {
     pub(crate) fn join(&self, name: &OsStr) -> PathBuf {
         self.path.join(name)
     }
+
+    pub(crate) fn read(&self, from: &OsStr) -> io::Result<String> {
+        text_in(self.reader(from)?)
+    }
+
+    pub(crate) fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        self.move_over(from, self, to)
+    }
+
+    pub(crate) fn move_to(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
+        match self.move_exclusively(from, other, to) {
+            Err(error) if is_unsupported(&error) => self.move_to_claimed(from, other, to),
+            done => done,
+        }
+    }
+
+    fn move_to_claimed(&self, from: &OsStr, other: &Self, to: &OsStr) -> io::Result<()> {
+        self.kind(from)?;
+        drop(other.create(to)?);
+        self.move_over(from, other, to).inspect_err(|_| {
+            if other.reader(to).and_then(|file| file.metadata()).is_ok_and(|info| info.len() == 0) {
+                let _ = other.remove(to);
+            }
+        })
+    }
 }
 
-fn publication(result: io::Result<()>) -> io::Result<()> {
-    result.map_err(|e| {
-        if is_unsupported(&e) { io::Error::new(ErrorKind::Unsupported, "This disk does not support safe exclusive rename. Nothing was moved.") } else { e }
-    })
-}
-
-#[cfg(any(test, not(unix)))]
-pub(crate) fn rename_to_free_name(from: &Path, to: &Path) -> io::Result<()> {
-    publication(rename_exclusively(from, to))
-}
-
-fn is_unsupported(error: &io::Error) -> bool {
+pub(crate) fn is_unsupported(error: &io::Error) -> bool {
     #[cfg(unix)]
     if let Some(code) = error.raw_os_error() {
         return [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOSYS, libc::EINVAL, libc::EPERM, libc::EMLINK].contains(&code);
@@ -243,56 +260,56 @@ fn is_unsupported(error: &io::Error) -> bool {
     error.kind() == ErrorKind::Unsupported
 }
 
-#[cfg(all(test, unix))]
-fn rename_exclusively(from: &Path, to: &Path) -> io::Result<()> {
-    at::rename_exclusively((libc::AT_FDCWD, &at::name(from.as_os_str())?), (libc::AT_FDCWD, &at::name(to.as_os_str())?))
-}
-
-#[cfg(not(unix))]
-fn rename_exclusively(_from: &Path, _to: &Path) -> io::Result<()> {
-    Err(ErrorKind::Unsupported.into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn in_a_folder(test: impl Fn(&Path)) {
-        let folder = std::env::temp_dir().join(passing_name("moves-", "test"));
-        fs::create_dir(&folder).unwrap();
-        test(&folder);
-        fs::remove_dir_all(folder).unwrap();
+    type Way = fn(&Folder, &OsStr, &Folder, &OsStr) -> io::Result<()>;
+    const WAYS: [Way; 2] = [Folder::move_to, Folder::move_to_claimed];
+
+    fn in_a_folder(test: impl Fn(Way, &Folder)) {
+        for way in WAYS {
+            let path = std::env::temp_dir().join(passing_name("moves-", "test"));
+            fs::create_dir(&path).unwrap();
+            test(way, &Folder::open(path.clone()).unwrap());
+            fs::remove_dir_all(path).unwrap();
+        }
     }
 
-    fn names(folder: &Path) -> Vec<String> {
-        let mut names: Vec<_> = fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    fn names(folder: &Folder) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(&folder.path).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         names
     }
 
+    fn write(folder: &Folder, name: &str, text: &str) {
+        fs::write(folder.join(name.as_ref()), text).unwrap();
+    }
+
     #[test]
-    fn whatever_the_file_system_can_do_a_text_moves_to_a_free_name_and_never_over_another() {
-        in_a_folder(|folder| {
-            let (from, to, taken) = (folder.join("from"), folder.join("to"), folder.join("taken"));
-            fs::write(&from, "mine").unwrap();
-            fs::write(&taken, "theirs").unwrap();
-            assert_eq!(rename_to_free_name(&from, &taken).unwrap_err().kind(), ErrorKind::AlreadyExists);
-            assert_eq!((fs::read_to_string(&from).unwrap().as_str(), fs::read_to_string(&taken).unwrap().as_str()), ("mine", "theirs"));
-            rename_to_free_name(&from, &to).unwrap();
-            assert_eq!((names(folder), fs::read_to_string(&to).unwrap().as_str()), (vec!["taken".to_owned(), "to".to_owned()], "mine"));
-            assert_eq!(rename_to_free_name(&from, &to).unwrap_err().kind(), ErrorKind::NotFound);
+    fn whatever_the_disk_can_do_a_text_moves_to_a_free_name_and_never_over_another() {
+        in_a_folder(|go, folder| {
+            let [from, to, taken] = ["from", "to", "taken"].map(OsStr::new);
+            write(folder, "from", "mine");
+            write(folder, "taken", "theirs");
+            assert_eq!(go(folder, from, folder, taken).unwrap_err().kind(), ErrorKind::AlreadyExists);
+            assert_eq!([from, taken].map(|name| folder.read(name).unwrap()), ["mine", "theirs"]);
+            go(folder, from, folder, to).unwrap();
+            assert_eq!((names(folder), folder.read(to).unwrap().as_str()), (vec!["taken".to_owned(), "to".to_owned()], "mine"));
+            assert_eq!(go(folder, from, folder, OsStr::new("new")).unwrap_err().kind(), ErrorKind::NotFound);
+            assert_eq!(names(folder), ["taken", "to"]);
         });
     }
 
     #[test]
     fn of_many_that_move_to_one_name_one_arrives_and_the_others_stay() {
-        in_a_folder(|folder| {
+        in_a_folder(|go, folder| {
             let arrived = std::thread::scope(|scope| {
                 let movers: Vec<_> = (0..8)
                     .map(|mover| {
-                        let from = folder.join(format!("from-{mover}"));
-                        fs::write(&from, mover.to_string()).unwrap();
-                        scope.spawn(move || rename_to_free_name(&from, &folder.join("to")).is_ok())
+                        let from = format!("from-{mover}");
+                        write(folder, &from, &mover.to_string());
+                        scope.spawn(move || go(folder, from.as_ref(), folder, "to".as_ref()).is_ok())
                     })
                     .collect();
                 movers.into_iter().map(|mover| mover.join().unwrap()).filter(|arrived| *arrived).count()
@@ -302,9 +319,23 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_exclusive_rename_refuses_instead_of_copying() {
-        let err = publication(Err(ErrorKind::Unsupported.into())).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Unsupported);
-        assert!(err.to_string().contains("Nothing was moved"));
+    fn an_empty_file_of_somebody_else_is_not_moved_over() {
+        in_a_folder(|go, folder| {
+            write(folder, "from", "mine");
+            let there = folder.child("there".as_ref(), 0o777).unwrap();
+            write(&there, "to", "");
+            assert_eq!(go(folder, "from".as_ref(), &there, "to".as_ref()).unwrap_err().kind(), ErrorKind::AlreadyExists);
+            assert_eq!((folder.read("from".as_ref()).unwrap().as_str(), names(&there)), ("mine", vec!["to".to_owned()]));
+        });
+    }
+
+    #[test]
+    fn only_a_refusal_of_the_way_itself_leads_to_another() {
+        assert!(!is_unsupported(&ErrorKind::AlreadyExists.into()) && !is_unsupported(&ErrorKind::PermissionDenied.into()));
+        assert!(is_unsupported(&ErrorKind::Unsupported.into()));
+        #[cfg(unix)]
+        for (code, unsupported) in [(libc::ENOTSUP, true), (libc::EINVAL, true), (libc::ENOSYS, true), (libc::EEXIST, false), (libc::EACCES, false)] {
+            assert_eq!(is_unsupported(&io::Error::from_raw_os_error(code)), unsupported);
+        }
     }
 }

@@ -1,8 +1,8 @@
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use sakuban_core::{RunStatus, ServerEvent};
@@ -97,20 +97,25 @@ fn an_output_that_goes_on_growing_is_read_to_where_it_was_when_its_agent_was_fou
 fn an_agent_is_found_gone_however_much_is_still_being_written_to_its_output() {
     const MOST: usize = 16;
     const LINES: usize = 75;
-    let bench = saying(&format!("for i in $(seq {LINES}); do head -c 60000 /dev/zero | tr '\\0' x; echo; done"));
-    let (seen, block) = (Arc::new(AtomicUsize::new(0)), format!("{}\n", "x".repeat(60_000)).repeat(LINES));
-    let (counted, folder) = (seen.clone(), bench.root.join(".sakuban/runs"));
+    let bench = saying(&format!("yes \"$(head -c 60000 /dev/zero | tr '\\0' x)\" | head -n {LINES}"));
+    let (agent, seen, late) = (Arc::new(OnceLock::new()), AtomicUsize::new(0), Arc::new(AtomicUsize::new(0)));
+    let (pid, after, folder) = (agent.clone(), late.clone(), bench.root.join(".sakuban/runs"));
+    let block = format!("{}\n", "x".repeat(60_000)).repeat(LINES);
     let runs = bench.engine_telling(move |event| {
         if let ServerEvent::RunEvent { run_id, event } = event
             && event.text.starts_with("xxx")
-            && counted.fetch_add(1, Ordering::SeqCst) % 60 == 0
-            && counted.load(Ordering::SeqCst) < MOST * 60
+            && seen.fetch_add(1, Ordering::SeqCst) % LINES == 0
+            && after.load(Ordering::SeqCst) < MOST
         {
+            let is_gone = pid.get().is_some_and(|pid| !exists(*pid));
+            after.fetch_add(usize::from(is_gone), Ordering::SeqCst);
             append(&folder.join(format!("{run_id}.stdout.jsonl")), &block);
         }
     });
     let run = runs.many(&[target("mine", None)]).remove(0);
+    agent.set(runs.pid(&run.id)).unwrap();
     assert_eq!(runs.done(&run.id).status, RunStatus::Succeeded);
-    let blocks = seen.load(Ordering::SeqCst) / 60;
-    assert!(blocks < MOST / 2, "{blocks}");
+    let late = late.load(Ordering::SeqCst);
+    println!("{late} blocks read after the end");
+    assert!(late < MOST / 2, "{late}");
 }

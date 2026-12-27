@@ -1,6 +1,0 @@
-[run]
-bun = true
-
-[test]
-preload = ["./scripts/test-preload.ts"]
-pathIgnorePatterns = ["node_modules/**", "dist/**", ".sakuban/**", ".cindy-worktrees/**", "src-tauri/**"]

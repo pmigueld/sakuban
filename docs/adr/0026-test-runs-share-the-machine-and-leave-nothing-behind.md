@@ -1,5 +1,7 @@
 # Test runs share the machine and leave nothing behind
 
+*Replaced by ADR 0037: there is no test runner of our own any more. That tests see no signed-in agent and none of the machine's git configuration, and wait for conditions rather than for time, stands.*
+
 Sakuban is built by several agents at once, each in its own worktree, each running the tests. Earlier, every Vitest run took nine of the machine's ten cores and left its temporary folders behind; later, the Mac still ran out of memory when several agents tested at once, because the runner shared the cores but not the memory. A custom Bun test runner (`scripts/test.ts`, `scripts/test-run.ts`, `scripts/test-preload.ts`) now shares both cores and memory, isolates each test file in its own process, and cleans up after itself.
 
 **One process per file.** `bun run test [paths] [-t pattern] [--bail]` runs `scripts/test.ts`. It finds the test files with `git` (tracked and untracked, not ignored), selects by path (a path naming a test file selects that file alone; anything else matches part of a path, and a path filter that matches no test file is an error), and runs each file in its own `bun test` process. `bun test --parallel` and `--isolate` were not used: in Bun 1.4.4 an isolated worker blocked on a child process it never reaped, and the files waiting in its share were never handed to another worker, so a run never ended. One process per file also gives each file its own module mocks and DOM, because Bun's module mocks last for the life of the process.

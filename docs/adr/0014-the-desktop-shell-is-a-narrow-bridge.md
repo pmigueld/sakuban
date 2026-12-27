@@ -1,5 +1,7 @@
 # The desktop shell lets the page ask for seven things and nothing else
 
+*Replaced by ADR 0033: there is no page and no bridge. The numbered openings, the list of recent folders, the check of a link and the login shell's environment stand, in `crates/sakuban-app/src`.*
+
 The desktop app is a Tauri 2 window around the same interface, plus a helper process that is the same local server (ADR 0015). The page can ask the shell for exactly seven things: a Sakuban API request, the event stream (open and close), what is open, the folder chooser, a recently opened folder, and a web link opened in the author's browser. Every command is named in `src-tauri/build.rs`, which makes each one need a grant in `capabilities/main.json`; a command that is not granted is refused. Through the shell the page cannot read a file, start a program or reach any other address. The page's whole side of this is `src/desktop/bridge.ts`.
 
 - **Tauri version floor.** Tauri must be 2.11.6 or later, the first release with both 2026 IPC advisories fixed.

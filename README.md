@@ -24,72 +24,55 @@ The header switches between two views of the same workspace.
 - **Columns** is what a workspace opens in: the specification as a tree of cards, each section between its parent and its subsections.
 - **Document** is the same sections as one flowing page. The margin beside it holds everything about the selected section that is not its text: here, its runs.
 
-Each view is shown in each of Modern's three sets of colours (Neutral, Catppuccin and Solarized), light and dark. The picture follows your light or dark setting. It shows Sakuban's own specification; the runs were made by a stand-in agent that calls no model. It was made before the Ledger and the Retro theme were removed, so it still shows both.
+The picture follows your light or dark setting. It was recorded with an earlier version of the app, so details differ.
 
 ## Run it
 
-Requires [Bun](https://bun.sh) and git, on macOS or Linux. Windows is not supported yet. The Bun version is pinned to 1.5.0 in `package.json`; use that one, because Bun 1.3.10 rewrites the lockfile.
+Sakuban is a desktop app for macOS and Linux. Windows is not supported yet. Building it from this repository needs git, a C compiler and [Rust](https://rustup.rs). The Rust version is pinned in `rust-toolchain.toml`; `rustup` reads that file and installs the version the first time it is needed.
 
 | System | Install first |
 | --- | --- |
-| macOS | Xcode Command Line Tools: `xcode-select --install` |
-| Fedora | `sudo dnf install git procps-ng webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel gcc gcc-c++` |
-| Debian, Ubuntu | `sudo apt install git procps build-essential libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev` |
-| Arch | `sudo pacman -S --needed git procps-ng webkit2gtk-4.1 base-devel curl wget file openssl appmenu-gtk-module libappindicator-gtk3 librsvg xdotool` |
-| Immutable Fedora, such as Bazzite or Silverblue | Nothing on the host but Bun and Rust. The packages go in a distrobox, see [Desktop app](#desktop-app) |
-
-The packages are needed for the desktop app only: `bun run dev` needs Bun and git.
+| macOS 13 or newer | Xcode Command Line Tools: `xcode-select --install` |
+| Debian, Ubuntu | `sudo apt install git procps util-linux build-essential libvulkan1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libfontconfig1 libssl3` |
+| Fedora | `sudo dnf install git procps-ng util-linux gcc vulkan-loader libxkbcommon libxkbcommon-x11 libwayland-client fontconfig openssl-libs` |
+| Arch | `sudo pacman -S --needed git procps-ng util-linux gcc vulkan-icd-loader libxkbcommon libxkbcommon-x11 wayland fontconfig openssl` |
 
 ```sh
-bun install
-bun run doctor         # read-only: reports what is missing and changes nothing
-bun run dev            # http://localhost:3000, on this repository's own spec/
+cargo xtask doctor               # read-only: reports what is missing and changes nothing
+cargo run -- /path/to/project    # the app in a window, on that project
+cargo run -- .                   # on this repository's own spec/
 ```
 
-The desktop app and the TLA+ model checks also need [Rust](https://rustup.rs). The toolchain is pinned to 1.93.1 in `rust-toolchain.toml`, and `rustup` reads that file itself, so it installs that version the first time it is needed. `mise install` installs the pinned Bun and `tla-mc` from `mise.toml`, if you use [mise](https://mise.jdx.dev); Rust is left to `rustup`.
+The project needs a `spec/` folder of markdown files; Sakuban offers to create the first chapter if there is none. Started without a folder, the app opens the project that was open last. Another project is opened with File → Open Folder, by dropping its folder on the window, or by naming it in a second start. On Linux there is a File menu only where the desktop shows a global menu, as KDE Plasma can; elsewhere the Files button in the header opens a folder.
 
-To open another project, point Sakuban at its folder. The project needs a `spec/` folder of markdown files; Sakuban offers to create the first chapter if there is none.
+It has been run on macOS on Apple silicon, and from its packages on Ubuntu 22.04 and Fedora 45 on arm64. No x86_64 build has been run, and the package names for Arch have not been tried.
+
+### Packages
 
 ```sh
-bun bin/sakuban.mjs /path/to/project --port 3000           # the document, and runs shown read-only
-bun bin/sakuban.mjs /path/to/project --port 3000 --runs    # runs started from the browser as well
+cargo xtask bundle                     # everything this system can make, into dist/
+cargo xtask bundle --format app        # only the .app on macOS; also zip, dmg, tar, deb, rpm, appimage
 ```
 
-Agents run from the desktop app. A copy opened in a browser shows the document, its history and every run, but starts and changes none unless it is started with `--runs`; the development server (`bun run dev`) always runs them. See [`spec/05-server.md`](spec/05-server.md#running-agents-or-only-reading).
-
-For a built copy instead of the development server:
+On macOS this makes `Sakuban.app`, a `.zip` and a `.dmg`. On Linux it makes a `.deb`, an `.rpm`, an AppImage and a `.tar.gz`; the tools it needs are listed by `cargo xtask doctor`. A Linux package needs at least the glibc of the system it was built on, so build in the container of `packaging/linux/Dockerfile`, which is Ubuntu 22.04 and gives packages for glibc 2.35 and newer:
 
 ```sh
-bun run build
-bun run start
+docker build -t sakuban-linux:22.04 packaging/linux
+docker run --rm -v "$PWD":/work sakuban-linux:22.04 cargo xtask bundle
 ```
 
-## Desktop app
+An app built this way is not signed for distribution: on macOS it is signed ad hoc, which is enough for the machine it was built on, and the names of the `.zip` and the `.dmg` end in `-unsigned`. Every package carries the licences of the libraries, typefaces and icons in it. How the app is put together, and how a release is made, is in [`spec/06-desktop.md`](spec/06-desktop.md).
 
-Sakuban can also be built as an app with its own window, using [Tauri 2](https://tauri.app). It is the same interface and the same server; the server runs as a helper process that only the app can reach, with no network port open. This needs the packages in the table above, a [Rust](https://rustup.rs) toolchain and Bun.
+### In a browser
+
+The same interface also runs in a browser, as an editor only: it has no agents, no runs and no git history.
 
 ```sh
-bun run desktop:dev      # the app in a window, reloading as the interface is edited
-bun run desktop:build    # the installable app, under src-tauri/target/release/bundle/
+cargo xtask web                                     # into dist/web; also needs wasm-bindgen and python3
+python3 -m http.server --directory dist/web 8000    # or any other static web server
 ```
 
-On macOS the last step of a build lays out the disk image's window by driving Finder. Where that is not possible, such as a remote or automated session, build with `CI=true bun run desktop:build`, which skips it.
-
-On Linux, `desktop:build` makes a `.deb` and an `.rpm` package, and no AppImage. Linux has been run on Fedora 45 (Bazzite, in a distrobox). Debian, Ubuntu and Arch are listed from Tauri's prerequisites and have not been tried.
-
-On an immutable system such as Bazzite or Silverblue, install the packages in a distrobox rather than on the host:
-
-```sh
-distrobox assemble create --file distrobox.ini    # creates sakuban-dev, from Fedora 45
-distrobox enter sakuban-dev
-bun run desktop:dev                               # in the repository, from inside the container
-```
-
-The container shares your home folder, so Bun and Rust are not installed in it: the copies in `~/.bun` and `~/.cargo` on the host are used there. If `bun` or `cargo` is not found inside the container, add `~/.bun/bin` and `~/.cargo/bin` to its `PATH`.
-
-Open a project with File → Open Folder, or by naming it: `open -a Sakuban /path/to/project` on macOS, and `sakuban /path/to/project` on Linux, where `sakuban` is the app's binary (`src-tauri/target/release/sakuban` in a build). On macOS a folder can also be dropped on the app's icon. The app starts in the folder that was open last.
-
-The build is for the machine it was made on and is not signed for distribution. Signing and updates are not done yet, and neither are Windows builds. How the app is put together, and what the page inside it may and may not do, is in [`spec/06-desktop.md`](spec/06-desktop.md).
+There is no server behind it. In Chrome and Edge it opens a folder on your computer, once you allow it. Every browser can also keep one document of its own, which markdown files can be brought into and saved out of. That document exists in that browser only. See [`spec/05-server.md`](spec/05-server.md#running-agents-or-only-editing).
 
 ## Agents
 
@@ -129,45 +112,53 @@ Runs need the project to be a git repository with at least one commit. Run recor
 
 ## The same context, outside Sakuban
 
-Sakuban is meant to work alongside a chat harness such as T3 Code or Cindy: the harness holds the conversation, Sakuban holds the specification. Any agent can be handed exactly the slice a run would get:
+Sakuban is meant to work alongside a chat harness such as T3 Code or Cindy: the harness holds the conversation, Sakuban holds the specification. Any agent can be handed exactly the slice a run would get, by the same program that is the app:
 
 ```sh
-bun bin/sakuban.mjs context                               # list every section
-bun bin/sakuban.mjs context 03-execution#lifecycle        # the context a model would be given
-bun bin/sakuban.mjs context 03-execution#runs --chain     # a section and everything beneath it
+sakuban context                               # list every section
+sakuban context 03-execution#lifecycle        # the context a model would be given
+sakuban context 03-execution#runs --chain     # a section and everything beneath it
+sakuban propose 03-execution.md draft.md      # queue a changed chapter for your review; never writes it
 ```
 
-The desktop app's helper answers the same command, without the source: `Sakuban.app/Contents/MacOS/sakuban-helper context <ref>` on macOS.
+Both commands work on the project in the current folder, or on the one named with `--root <folder>`. The `.deb` and the `.rpm` install `sakuban` on the `PATH`. On macOS it is inside the app: `Sakuban.app/Contents/MacOS/sakuban context <ref>`. From this repository it is `cargo run -q -- context <ref>`.
 
 ## Develop
 
 ```sh
-bun run test                            # bun test: core, interface and server, including the compiled desktop helper
-bun run test <paths> [-t pattern]       # run matching test files, for example one file
-bun run test:changed                    # only test files that reach a file changed since the last commit
-bun run test:watch <paths>              # watch the named files (pass a path; watching all puts them in one process)
-bun run test:desktop                    # builds the helper, then runs the desktop shell's cargo tests
-bun run lint                            # type-check the client, server and tests, and refuse new code comments
-bun run verify:tla                      # TLA+ model checks via tla-mc (installed by mise, or: cargo install tla-mc --version 0.3.0 --locked)
-bun run bench [server|ui|all] [pattern] # mitata benchmarks
+cargo xtask check                 # format, comments, lints, tests and the web build
+cargo xtask check sakuban-core    # the same for the named crates only
+cargo test --workspace            # the tests alone
+cargo test -p sakuban-ui <name>   # one crate's tests, or those whose name contains <name>
+cargo xtask verify                # TLA+ model checks via tla-mc (cargo install tla-mc --version 0.3.0 --locked)
+cargo xtask comments              # code comments that should not be there
 ```
 
-A bare `bun test` is refused: every test file must start through the runner (`bun run test`), which sets up its isolated environment and shares cores and memory.
+A debug build can draw a named screen to a picture without opening a window, which is the quickest way to see a change:
 
-The code carries no comments. A design decision goes in [`docs/adr/`](docs/adr/). `scripts/comment-ratchet.json` can hold a file that still has comments to the number it has, until they are removed.
+```sh
+cargo run -- --list-scenes
+cargo run -- --snap page.png --scene page --theme dark --size 1360x860
+```
+
+The checks of the web editor in Chromium, Firefox and WebKit are described in [`crates/sakuban-web/checks`](crates/sakuban-web/checks/README.md). They are the only part that needs Node.
+
+The code carries no comments. A design decision goes in [`docs/adr/`](docs/adr/).
 
 | Folder | What is in it |
 | --- | --- |
 | `spec/` | The specification of Sakuban itself |
 | `docs/adr/` | Why the code is the way it is: one decision record per decision |
-| `src/core/` | Parsing, lossless edits, links and the context compiler. Shared by the server and the browser |
-| `src/features/`, `src/store/` | The interface |
-| `server/` | The local server: files, git, agents and runs. `server/desktop.ts` is the same server as the desktop app's helper |
-| `src/desktop/` | The interface's side of the desktop app: everything the page may ask the shell for |
-| `src-tauri/` | The desktop shell: the window, and the only way from the page to the helper |
-| `scripts/` | Build steps, such as compiling the helper |
+| `crates/sakuban-core/` | Parsing, lossless edits, links and the context compiler, and the requests and answers the other crates share |
+| `crates/sakuban-engine/` | Files, git, agents and runs. It runs inside the app |
+| `crates/sakuban-ui/` | The interface, drawn with [Rune](https://github.com/anomalyco/rune). The same on the desktop and in a browser |
+| `crates/sakuban-app/` | The `sakuban` program: the window, the menus, opening folders and the command line |
+| `crates/sakuban-web/` | The web editor: the interface in a browser, with the browser's own storage behind it |
+| `packaging/` | Icons and what the macOS and Linux packages are made from |
+| `verify/tla/` | TLA+ models of the protocols where programs and requests interleave |
+| `xtask/` | Checks, builds and packages: `cargo xtask` |
 
-The server listens on the loopback interface only and answers only its own page, but any program running as you can call it, just as it could run the same commands itself. The desktop app opens no port: its helper listens on a socket file only your account can reach.
+The app opens no network port, so no web page and no other computer can reach it. That is no boundary against a program running as you, which can run the same commands itself.
 
 ## Licence
 

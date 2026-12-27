@@ -1,5 +1,7 @@
 # The local server answers only its own page, and the page renders no untrusted markup
 
+*The server, its guard and the page it served are replaced by ADR 0033: the engine runs inside the app and nobody can send it a request. The rule that untrusted text never becomes markup stands; it is `crates/sakuban-ui/src/kit/markdown.rs` now, and the web editor's page has a content security policy of its own (`crates/sakuban-web/page/index.html`).*
+
 The server writes files and starts agents, so a request it accepts is as strong as a shell. It accepts a request only when all of these hold (`server/app.ts`, `guard`):
 
 - `Host` is a loopback name, which stops DNS rebinding.

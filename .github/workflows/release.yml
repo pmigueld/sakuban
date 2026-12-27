@@ -1,0 +1,290 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish_web:
+        description: Publish the web editor to GitHub Pages
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CI: "true"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: actions/checkout v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - id: version
+        name: Read the version, which a tag has to name
+        run: |
+          version=$(sed -n '/^name = "sakuban"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          test -n "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "v$version" = "$GITHUB_REF_NAME"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: linux ${{ matrix.arch }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, arch: x86_64, appimagetool: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0, runtime: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d }
+          - { os: ubuntu-22.04-arm, arch: aarch64, appimagetool: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158, runtime: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444 }
+    steps:
+      - name: actions/checkout v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        env:
+          TARGET: ${{ matrix.arch }}-unknown-linux-gnu
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
+
+      - name: Install the packaging tools
+        env:
+          TOOL_SHA256: ${{ matrix.appimagetool }}
+          RUNTIME_SHA256: ${{ matrix.runtime }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm file
+          cd "$RUNNER_TEMP"
+          from=https://github.com/AppImage
+          curl --proto '=https' --tlsv1.2 -fsSLo appimagetool "$from/appimagetool/releases/download/1.9.1/appimagetool-$(uname -m).AppImage"
+          curl --proto '=https' --tlsv1.2 -fsSLo runtime "$from/type2-runtime/releases/download/20251108/runtime-$(uname -m)"
+          printf '%s  appimagetool\n%s  runtime\n' "$TOOL_SHA256" "$RUNTIME_SHA256" | sha256sum --check --strict
+          chmod +x appimagetool
+          {
+            echo "APPIMAGETOOL=$PWD/appimagetool"
+            echo "APPIMAGE_RUNTIME=$PWD/runtime"
+          } >> "$GITHUB_ENV"
+
+      - name: Build and package
+        env:
+          TARGET: ${{ matrix.arch }}-unknown-linux-gnu
+        run: cargo xtask bundle --target "$TARGET"
+
+      - name: actions/upload-artifact v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: package-linux-${{ matrix.arch }}
+          path: dist/Sakuban-*
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-build:
+    name: macos ${{ matrix.arch }}, built
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+    steps:
+      - name: actions/checkout v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        env:
+          TARGET: ${{ matrix.arch }}-apple-darwin
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
+
+      - name: Build the app
+        env:
+          TARGET: ${{ matrix.arch }}-apple-darwin
+        run: |
+          cargo xtask bundle --format app --target "$TARGET"
+          tar -cf app.tar -C dist Sakuban.app
+
+      - name: actions/upload-artifact v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: app-${{ matrix.arch }}
+          path: app.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-sign:
+    name: macos ${{ matrix.arch }}, signed
+    needs: [version, macos-build]
+    runs-on: macos-15
+    timeout-minutes: 150
+    environment: signing
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+    steps:
+      - name: actions/checkout v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: actions/download-artifact v4.3.0
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: app-${{ matrix.arch }}
+          path: built
+
+      - name: Sign and package what was built, without running it
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+          NAME: Sakuban-${{ needs.version.outputs.version }}-macos-${{ matrix.arch }}
+        run: |
+          mkdir dist
+          tar -xf built/app.tar -C built Sakuban.app
+          packaging/macos/with-certificate.sh packaging/macos/sign.sh built/Sakuban.app "dist/$NAME" zip dmg
+
+      - name: actions/upload-artifact v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: package-macos-${{ matrix.arch }}
+          path: dist/Sakuban-*
+          if-no-files-found: error
+          retention-days: 7
+
+  web:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: actions/checkout v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - run: cargo install wasm-bindgen-cli --locked --version "$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)"
+      - run: cargo xtask web
+      - name: Pack the web editor
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          tar -czf "Sakuban-$VERSION-web.tar.gz" -C dist/web .
+          tar --dereference --hard-dereference -cf "$RUNNER_TEMP/artifact.tar" -C dist/web .
+
+      - name: actions/upload-artifact v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: package-web
+          path: Sakuban-*-web.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: actions/upload-artifact v4.6.2, as GitHub Pages reads it
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_web
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  complete:
+    needs: [linux, macos-sign, web]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: actions/checkout v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: actions/download-artifact v4.3.0
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: package-*
+          path: files
+          merge-multiple: true
+
+      - name: Check that every file is there, and write the checksums and the notes
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo xtask release files
+
+      - name: actions/upload-artifact v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release
+          path: files
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: complete
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: actions/checkout v4.4.0
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: actions/download-artifact v4.3.0
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release
+          path: files
+
+      - name: Make the draft release hold these files and no others
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: packaging/draft.sh "$GITHUB_REF_NAME" files
+
+  pages:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_web
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: actions/deploy-pages v4.0.5
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e

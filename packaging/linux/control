@@ -1,0 +1,14 @@
+Package: sakuban
+Version: @VERSION@
+Architecture: @ARCH@
+Section: devel
+Priority: optional
+Maintainer: Sakuban <pmigueld@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: libc6 (>= @GLIBC@), libvulkan1, libxkbcommon0, libfontconfig1, libssl3, libwayland-client0, libxkbcommon-x11-0, procps, util-linux
+Recommends: mesa-vulkan-drivers, git, xdg-desktop-portal, libx11-6
+Homepage: https://github.com/pmigueld/sakuban
+Description: living specification that agents build from
+ You write one Markdown document, split across as many files as it needs.
+ Coding agents implement sections of it in the background, each in its own
+ git worktree. You read their work side by side and keep what is good.

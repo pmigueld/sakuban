@@ -1,0 +1,26 @@
+pub mod branches;
+mod checkout;
+pub mod clock;
+mod command;
+pub mod continuation;
+mod desk;
+pub mod diffs;
+pub mod ending;
+pub mod engine;
+mod files;
+mod follow;
+mod guarded;
+pub mod lifecycle;
+pub mod lock;
+pub mod origin;
+pub mod output;
+pub mod processes;
+pub mod scripts;
+pub mod store;
+mod undone;
+mod unsaved;
+mod work;
+pub mod wrapper;
+
+pub(crate) use guarded::Git;
+pub(crate) use work::checked_out_at;
